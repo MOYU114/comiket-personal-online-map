@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: ed8fdaa1fdf22e374a2c0115ee995781390c9b09
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T00:49:00+08:00
+updated_at: 2026-12-19T01:10:00+08:00
 ---
 
 # Phase Plan-M17 独立评审单（远期排期 P2 纯 Spec 立项：iOS PWA 离线增强 + 可选 TestFlight 打包）
@@ -38,3 +38,32 @@ updated_at: 2026-12-19T00:49:00+08:00
 ## 4. Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+### Round 1 · Claude 审查（2026-12-19）
+
+审核基线: ed8fdaa1fdf22e374a2c0115ee995781390c9b09
+
+结论：**APPROVED_TERMINATE**（内容通过；合入前需同步 main，见下）。
+
+- 方案务实：iOS 不上架 App Store，Phase 1 用 PWA（PNG 图标 + Service Worker + IndexedDB 离线快照/写队列），Phase 2 TestFlight 可选。排期 P2，排在 M13–M16 之后，合理。
+- 安全边界写对了：`/api/auth/*`、`/api/cloud/*` 只走网络；`/api/booths` 原始响应不进 Cache Storage，只在应用层核对当前用户后存 IndexedDB，登出清空，避免同一台设备换账号串数据。
+- 没有真实账号、网址或项目编号。
+
+非阻塞建议（实现时处理）：
+1. **合入冲突**：本单基于 `5a44151`，之后 main 合入的 CI 修复在 `specs/README.md` 同一位置加了一行；在最新 main `6dbe5f5` 上演练合并会冲突（两行都保留即可）。看板合入前需要先同步一次 main。
+2. Phase 2 打包说明的文件名前后不一致：需求写 `scripts/build_ios_testflight.md`，设计写 `docs/ios-testflight.md`，实现时统一成后者。
+3. WebKit 的“7 天不访问清空存储”对**已添加到主屏幕**的 Web App 不适用，只影响 Safari 标签页。提示“上次同步时间”和“一键预热离线包”仍然有用，但文案不必吓用户。
+4. `nav_graph_C109.json` 是 M13 的产物，M17 开工时以 M13 实际文件名为准。
+5. 离线改“备注”回放时，现有接口是整条更新，需要实现时补按字段更新或时间戳比对，否则可能覆盖别的设备上的新备注。
+
+#### 合入说明（给 jing）
+- **改了什么**：只加了一份计划书（M17），不改任何网站代码。内容是让 iPhone 也能离线用：第一步做成“添加到主屏幕”的网页 App（补清晰的图标、断网也能打开地图、打卡、规划路线，联网后自动同步）；第二步（可选）如果你有苹果开发者账号，再出一个 TestFlight 测试版。
+- **为什么**：安卓已经有离线安装包，iPhone 还没有；正式上架 App Store 费用高、审核风险大，不划算。
+- **影响范围**：只有 `specs/` 下的文档。**不需要重新部署**。
+- **风险**：无（纯文档）。排在 M13–M16 之后做。
+- **测试**：纯文档，无需测试。
+- **合入后要做的**：无。注意合入前需要先同步一次 main（索引表有一行冲突），可以让 Gemini 同步，或你说一声我来处理。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
