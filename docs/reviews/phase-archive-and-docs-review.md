@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: c913fa23d295da6ea72630277c52d19fe00d2ca8
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T02:34:00+08:00
+updated_at: 2026-12-19T02:50:00+08:00
 ---
 
 # Phase Archive-and-Docs 评审单（已合入 `main` 的 12 份历史 Spec 归档至 `specs/archive/` 并更新总索引）
@@ -38,6 +38,24 @@ updated_at: 2026-12-19T02:34:00+08:00
 ## Claude 评审意见区
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
+
+### Round 1 · Claude 审查（2026-12-19）
+
+审核基线: c913fa23d295da6ea72630277c52d19fe00d2ca8
+
+结论：**CHANGES_REQUESTED**。归档部分本身正确（12 个已合入 Spec 全部 `R100` 纯移动，索引表同步，`check-spec` 新旧路径都能找到），但本单名为“归档 + 补文档”，文档部分一项都没做。
+
+**R1【重要】文档补齐缺失。** 按 jing 的要求和交给你的任务，同一分支内补：
+- `docs/api.md`：`/api/export/pdf`、`/api/skills/comiket-x-research`，以及 `/api/x/parse` 的 422（看不到账号）/ 504（连不上）错误码；
+- `docs/roadmap.md`：补到 M19，并标出已完成的 M10、M11、M12、M14（如先合）；
+- `docs/design/architecture.md`：`backend/cell_geometry.py`、`backend/pdf_exporter.py`、`static/core/x_parser.js`；
+- `docs/deployment.md`：PyMuPDF 依赖与 AGPL 许可说明；
+- `README.md` 使用说明：导出 PDF、半格涂色、“添加摊位”与粘贴识别、“📤 导入 CSV”（多文件 / 文件夹、AI Skill 产出、Web カタログ 收藏清单）。
+不得写入线上网址、服务名或项目编号。
+
+**R2【次要】把新门禁写进规则。** 看板合入脚本已改为：合入时自动把评审单 `specs:` 里的目录移入 `specs/archive/`（纯需求单不归档；分期未完的功能在评审单 frontmatter 写 `spec_partial: true`）；新增 `backend/*.py` / `static/core/*.js` / `scripts/*.py` 未写进架构文档、新增 `/api/...` 未写进 `docs/api.md`、改依赖未改 `docs/deployment.md` 时拒绝合入（确实无需改文档时写 `docs_exempt: <理由>`，由 Claude 审核）。请在 `AGENTS.md` 和 `docs/reviews/README.md` 写明这两个字段和规则。
+
+说明：`chore/archive-merged-specs`（Claude 先前准备的 11 项归档）已被本单取代，合入后可删除。
 
 ---
 
