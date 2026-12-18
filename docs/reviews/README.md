@@ -22,8 +22,10 @@
      - 拒绝工作区存在未提交改动的评审单，并通过 `git show <target_ref>:<file>` 读取已提交评审单；
      - 要求终止标记**独占一行**；
      - 使用 `git diff --no-renames --name-only <reviewed_commit>..<target_ref>` 校验除 `docs/reviews/` 外无任何文件增删改或重命名。
-5. **`main` 唯一合入通道与后续同步**：
+5. **`main` 唯一合入通道、自动归档与文档门禁**：
    - **Antigravity（AG / implementer）**：**任何情况下都不推 `main`、不改 `supervisor_signoff`**；仅负责功能/修复分支开发 → 合入 `test/integration` 并同次推送带评审单 → 按 Claude 意见修复。
    - **Claude（reviewer）**：独立审核并签发 `APPROVED_TERMINATE`，结果呈报至看板。
    - **合入 `main`**：**只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单审过的 `reviewed_commit`**（通过 `agent_guard.py check-merge` / CI `main-merge-gate`）。
+   - **自动归档规则（`spec_partial`）**：合入 `main` 时，看板合入脚本会自动把评审单 frontmatter `specs:` 中列出的目录移入 `specs/archive/` 并更新 `specs/README.md`；纯需求/Spec 文档评审单（无实现代码）不会归档；若某功能分期开发尚未完结，必须在评审单 frontmatter 写 `spec_partial: true` 跳过本次归档。
+   - **文档同步门禁（`docs_exempt`）**：看板合入脚本在合入前校验文档同步——新增 `backend/*.py` / `static/core/*.js` / `scripts/*.py` 未写入 `docs/design/architecture.md`、新增 `/api/...` 未写入 `docs/api.md`、或修改 `requirements*.txt` / `Dockerfile` / `package.json` 未写入 `docs/deployment.md` 时**拒绝合入**。若改动确实无需更新文档，在评审单 frontmatter 填写 `docs_exempt: <理由>`，由 Claude 审核把关。
    - **Antigravity 同步**：合入完成后执行 `git fetch origin` 将 `main` 最新提交同步到工作分支，再推进下一阶段。
