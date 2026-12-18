@@ -17,4 +17,11 @@
 执行命令：`python3 -m unittest discover -s tests -v`
 
 ## 执行记录
-（实现方填写）
+2026-12-19 · 实现 `5f7b6ad3241e369e68a76cd1a01c53c89a63e58f`，基线 `bbd1ca2`。
+`python3 -m unittest discover -s tests -p test_m14_catalog.py` 5/5；`python3 -m unittest discover -s tests -v` 116/116；`node --check static/app.js` 通过。
+T14-1–11：合成 UTF-8 BOM、Shift_JIS/CR、无头 CP932、中文表和标准表 5 组 Python/Node 黄金结果一致；含 a/b、合并、跨日、色号保存、手动映射、预览不落摊位、确认入库、无 X 去重与编辑、公式防护、SQLite 离线规划。未提供真实导出文件，附加列仅提取 HTTP(S) 链接。未做可选反向导出。
+最终分支 SHA 和集成回归见 `docs/reviews/phase-m14-review.md`。
+
+补测 `55322ccd0b644ddedea760c5f664b578434a0496`：相同命令专项 5/5、全量 116/116。两种编码均确认入库，补填待定展位后在线及离线均定位到 b 半格并进入路线。架构和接口已同步。
+
+变基复验（基线 `origin/main` `fd11e0b`，基于 `95bcf43`）：`python3 -m unittest discover -s tests -v` 全量 117/117 通过（含 `test_m14_catalog.py` 5/5）；`node --check static/app.js static/core/catalog_csv.js static/core/data_provider.js` 全部通过；`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m14-circle-csv-import` 全部通过。
