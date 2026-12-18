@@ -10,8 +10,8 @@ tests_synced: true
 supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
-release_revision: "cmk-4cac2839-00013-k4w"
-release_url: "https://cmk-4cac2839-8473605476.asia-northeast1.run.app"
+release_revision: "<service>-00013-k4w"
+release_url: "<线上地址已隐去>"
 updated_at: 2026-12-18T22:58:56+08:00
 ---
 
