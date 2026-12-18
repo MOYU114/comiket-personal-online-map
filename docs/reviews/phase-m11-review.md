@@ -7,12 +7,12 @@ reviewed_commit: 584a807039cc8172d36cf3498b66795f7fa2d904
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T00:55:00+08:00
+updated_at: 2026-12-19T00:48:20+08:00
 ---
 
 # Phase M11 评审单（Comiket Web Catalog 风格矢量路线图 PDF 导出）
@@ -96,5 +96,8 @@ updated_at: 2026-12-19T00:55:00+08:00
 第 1 轮的合入说明（含 PyMuPDF 的 AGPL 许可提醒）继续有效。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 00:48（看板按钮）
+jing 于 2026-12-19 00:48 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
