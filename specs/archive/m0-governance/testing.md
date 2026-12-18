@@ -42,3 +42,7 @@
 - `agent_guard.py check-privacy` 新增文件内容扫描：已跟踪/暂存文件中出现 Cloud Run 默认域名（`*-<项目编号>.<region>.run.app` 与旧版 `*.a.run.app`）即报错。
 - 新增回归用例 `test_check_privacy_blocks_cloud_run_url_in_content`。
 - `python3 -m unittest discover -s tests` → **90 / 90 OK**；`check-privacy` → **OK**。
+
+### 2026-12-19 · `chore/worktree-location`
+- `AGENTS.md` 第 2 节新增第 5 条：worktree 统一建在 `~/comiket-worktrees/`，主管合入 main 后由本机清理脚本自动删除已合入且干净的 worktree。纯文档改动。
+- `python3 scripts/agent_guard.py check-privacy` → OK。
