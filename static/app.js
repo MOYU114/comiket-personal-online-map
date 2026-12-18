@@ -4297,6 +4297,17 @@ async function boot() {
     api("/api/auth/me", { skipAuthRedirect: true }),
   ]);
   applyConfig(cfg);
+  // Best-effort preload of M13 corridor nav-mesh for client-side realtime reroute parity
+  if (window.ComiketRouter && typeof window.ComiketRouter.setNavGraph === "function") {
+    api("/api/nav-graph", { skipAuthRedirect: true })
+      .then((ng) => {
+        if (ng && ng.maps) {
+          window.ComiketRouter.setNavGraph(ng, cfg && cfg.event_code);
+          window.__COMIKET_NAV_GRAPH__ = ng;
+        }
+      })
+      .catch(() => {});
+  }
   ui.authConfig = {
     google_client_id: (me && me.google_client_id !== undefined) ? me.google_client_id : (cfg.google_client_id || ""),
     allow_registration: (me && me.allow_registration !== undefined) ? me.allow_registration : (cfg.allow_registration !== false),
