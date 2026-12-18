@@ -125,6 +125,7 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
 
     is_r18 = bool(re.search(r"🔞|R-?18|成人向け|成年向け", full, re.I))
     menu_ready = bool(re.search(r"お品書き|頒布物一覧|メニュー", norm_text))
+    venue_only = bool(re.search(r"会場限定|通販なし|通販予定なし|通販無し|イベント限定|先着限定|現地限定", full))
     if menu_ready:
         link_label = "お品書き"
     elif re.search(r"新刊|表紙|予約", norm_text):
@@ -146,9 +147,17 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
         "budget": budget,
         "is_r18": is_r18,
         "menu_ready": menu_ready,
+        "venue_only": venue_only,
         "link_label": link_label,
         "notes": clean_note,
     }
+
+
+def _safe_int(val: Any) -> int:
+    try:
+        return max(0, int(val or 0))
+    except (ValueError, TypeError):
+        return 0
 
 
 def _http_get_json(url: str, timeout: float = 10.0) -> dict[str, Any]:
@@ -165,6 +174,7 @@ def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
 
     screen_name = parsed["screen_name"]
     author_name, bio, text, photos, sensitive = screen_name, "", "", [], False
+    followers, post_likes, post_retweets, post_bookmarks = 0, 0, 0, 0
 
     if parsed["type"] == "tweet":
         fetched = False
@@ -175,7 +185,11 @@ def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
                 author = tw.get("author") or {}
                 author_name = author.get("name") or screen_name
                 bio = author.get("description") or ""
+                followers = _safe_int(author.get("followers"))
                 text = tw.get("text") or ""
+                post_likes = _safe_int(tw.get("likes"))
+                post_retweets = _safe_int(tw.get("retweets"))
+                post_bookmarks = _safe_int(tw.get("bookmarks"))
                 sensitive = bool(tw.get("possibly_sensitive"))
                 media = tw.get("media") or {}
                 photos = [p["url"] for p in (media.get("photos") or []) if p.get("url")]
@@ -187,6 +201,8 @@ def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
             d2 = _http_get_json(f"https://api.vxtwitter.com/{screen_name}/status/{parsed['status_id']}")
             author_name = d2.get("user_name") or screen_name
             text = d2.get("text") or ""
+            post_likes = _safe_int(d2.get("likes"))
+            post_retweets = _safe_int(d2.get("retweets"))
             sensitive = bool(d2.get("possibly_sensitive"))
             photos = list(d2.get("mediaURLs") or [])
     else:
@@ -196,11 +212,16 @@ def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
             raise RuntimeError("未找到用户资料")
         author_name = user.get("name") or screen_name
         bio = user.get("description") or ""
+        followers = _safe_int(user.get("followers"))
         text = f"【画师主页简介】{bio}"
 
     meta = parse_comiket_metadata(text, author_name, bio)
     if sensitive:
         meta["is_r18"] = True
+    meta["followers"] = followers
+    meta["post_likes"] = post_likes
+    meta["post_retweets"] = post_retweets
+    meta["post_bookmarks"] = post_bookmarks
 
     return {
         "ok": True,
@@ -211,4 +232,56 @@ def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
         "raw_text": f"{author_name}\n{text}".strip(),
         "photos": photos,
         "meta": meta,
+    }
+
+
+def fetch_artist_heat(handle: str = "", links: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    """Fetch followers and latest C109 post engagement via fxtwitter without needing an X API key."""
+    followers, likes, retweets, bookmarks = 0, 0, 0, 0
+    venue_only = False
+    got_any = False
+
+    # 1. Prefer a tweet link (returns author followers + tweet likes/retweets/bookmarks in 1 call)
+    for lnk in (links or []):
+        url = str((lnk or {}).get("url") or "").strip()
+        p = parse_x_url(url)
+        if not p or p["type"] != "tweet":
+            continue
+        try:
+            data = _http_get_json(f"https://api.fxtwitter.com/{p['screen_name']}/status/{p['status_id']}", timeout=8.0)
+            tw = data.get("tweet") or {}
+            if tw:
+                author = tw.get("author") or {}
+                followers = max(followers, _safe_int(author.get("followers")))
+                likes = max(likes, _safe_int(tw.get("likes")))
+                retweets = max(retweets, _safe_int(tw.get("retweets")))
+                bookmarks = max(bookmarks, _safe_int(tw.get("bookmarks")))
+                txt = str(tw.get("text") or "")
+                if re.search(r"会場限定|通販なし|通販予定なし|通販無し|イベント限定|先着限定|現地限定", txt):
+                    venue_only = True
+                got_any = True
+                break
+        except Exception:
+            continue
+
+    # 2. Fallback to profile endpoint if we still don't have followers
+    if followers == 0 and handle:
+        p = parse_x_url(handle)
+        if p:
+            try:
+                data = _http_get_json(f"https://api.fxtwitter.com/{p['screen_name']}", timeout=8.0)
+                user = data.get("user") or {}
+                if user:
+                    followers = max(followers, _safe_int(user.get("followers")))
+                    got_any = True
+            except Exception:
+                pass
+
+    return {
+        "ok": got_any,
+        "followers": followers,
+        "post_likes": likes,
+        "post_retweets": retweets,
+        "post_bookmarks": bookmarks,
+        "venue_only": venue_only,
     }

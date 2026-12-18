@@ -14,7 +14,8 @@ from .router import plan_route
 def generate_markdown(
     booths: list[dict[str, Any]] | None = None,
     entries_by_day: dict[int, str] | None = None,
-    mode: str = "strict",
+    mode: str = "smart",
+    ticket_type: str = "early",
     config: dict[str, Any] | None = None,
     user_id: str | None = None,
     db_path: Path | None = None,
@@ -57,31 +58,34 @@ def generate_markdown(
 
     for day_info in cfg["days"]:
         d = int(day_info["day"])
-        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, config=cfg)
+        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type, config=cfg)
         day_booths = [b for b in items if b["day"] == d]
         day_budget = sum(b["budget"] for b in day_booths if b["priority"] != "NONE")
 
         lines.append(f"## {day_info['full_label']}")
         lines.append("")
-        lines.append(f"- **入口**：{r['entry']['label']}")
+        lines.append(f"- **入口**：{r['entry']['label']} ｜ **入场票种**：{r.get('ticket_label', '早鸟票 (10:30)')}")
         lines.append(
-            f"- **已选**：{len(r['steps'])} 摊 ｜ **预估步行**：约 {r['total_meters']}m（约 {r['total_mins']} 分钟）｜ **当日预算**：¥{day_budget:,}"
+            f"- **已选**：{len(r['steps'])} 摊 ｜ **预估步行**：约 {r['total_meters']}m（步行 {r.get('total_walk_mins', 0)}分 + 排队 {r.get('total_queue_mins', 0)}分，预计 {r.get('finish_clock', '')} 买完）｜ **当日预算**：¥{day_budget:,}"
         )
+        for w in (r.get("warnings") or []):
+            lines.append(f"- ⚠️ {w['message']}")
         lines.append("")
 
         if r["steps"]:
-            lines.append("### 推荐逛展顺序（按优先级路径规划）")
+            lines.append("### 推荐逛展顺序（热度感知 + 时间轴路径规划）")
             for s in r["steps"]:
                 b = s["booth"]
                 if s["cross_hall"]:
                     lines.append(f"> 🚶 跨馆移动：{s['via']}（约 {s['leg_meters']}m / {s['leg_mins']}分）")
                     lines.append("")
                 chk = "x" if b["bought"] else " "
-                wall = "（壁）" if b["is_wall"] else ""
+                tier_tag = f"（{s.get('tier_icon', '')}{s.get('tier_label', '')}·热度{s.get('heat_score', 0)}）"
+                eta_tag = f"`{s.get('eta_str', '')}` 排~{s.get('queue_mins', 0)}分"
                 links_md = " · ".join(f"[{l['label']}]({l['url']})" for l in b["links"])
                 memo_part = f" ｜ 个人备注：{b['memo']}" if b["memo"] else ""
                 lines.append(
-                    f"- [{chk}] **#{s['order']} [{b['priority']}] {b['booth']}**{wall} ｜ **{b['artist']}**（`{b['handle']}` / {b['circle']}）｜ {b['genre']}（{b['characters']}）｜ ¥{b['budget']:,} ｜ {b['notes']}{memo_part} ｜ {links_md}"
+                    f"- [{chk}] **#{s['order']} [{b['priority']}] {b['booth']}**{tier_tag} {eta_tag} ｜ **{b['artist']}**（`{b['handle']}` / {b['circle']}）｜ {b['genre']}（{b['characters']}）｜ ¥{b['budget']:,} ｜ {b['notes']}{memo_part} ｜ {links_md}"
                 )
             lines.append("")
 
@@ -98,7 +102,7 @@ def generate_markdown(
     lines.append("| :---: | :---: | :---: | :--- | :--- | :--- | :--- | ---: | :--- | :--- |")
     for day_info in cfg["days"]:
         d = int(day_info["day"])
-        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, config=cfg)
+        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type, config=cfg)
         ord_map = {s["booth_id"]: s["order"] for s in r["steps"]}
         for b in [x for x in items if x["day"] == d]:
             status = "✅已买" if b["bought"] else ("☑️要去" if b["priority"] != "NONE" else "☐不去")
@@ -132,11 +136,12 @@ def main() -> None:
     parser.add_argument("--user", help="User email or ID (defaults to first user in SQLite DB)")
     parser.add_argument("--db", type=Path, help="Optional SQLite DB path")
     parser.add_argument("--out", type=Path, help="Output Markdown file path (prints to stdout if omitted)")
-    parser.add_argument("--mode", default="strict", choices=["strict", "smart", "shortest", "custom"])
+    parser.add_argument("--mode", default="smart", choices=["smart", "strict", "shortest", "custom"])
+    parser.add_argument("--ticket", default="early", choices=["early", "am", "pm"])
     args = parser.parse_args()
 
     uid = _resolve_cli_user_id(args.user, db_path=args.db)
-    md = generate_markdown(user_id=uid, mode=args.mode, db_path=args.db)
+    md = generate_markdown(user_id=uid, mode=args.mode, ticket_type=args.ticket, db_path=args.db)
     if args.out:
         args.out.write_text(md, encoding="utf-8")
         print(f"Exported Markdown to {args.out}")

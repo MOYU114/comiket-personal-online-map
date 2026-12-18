@@ -15,7 +15,8 @@ const ui = {
   mapId: "e123",
   entryByDay: {},
   lastPrioById: {},
-  routeMode: "strict",
+  routeMode: "smart",
+  ticketType: "early",
   viewMode: "card",
   pfilter: "ALL",
   hallFilter: "ALL",
@@ -70,6 +71,22 @@ function renderSafeLinks(links, prefix = "", suffix = "", wrapDiv = false) {
     })
     .filter(Boolean)
     .join("");
+}
+
+function fmtShortNum(n) {
+  const v = Number(n) || 0;
+  if (v >= 10000) return `${(v / 10000).toFixed(1)}万`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return String(v);
+}
+
+function renderTierTag(b, compact = false) {
+  const tier = (b && (b.effective_tier || b.booth_tier)) || (b && b.is_wall ? "wall" : "island");
+  if (tier === "shutter") return `<span class="tag tag-shutter" title="卷帘门壁摊（极热/长队）">🚪${compact ? "门" : "门摊"}</span>`;
+  if (tier === "wall") return `<span class="tag tag-wall" title="靠墙壁摊">🧱${compact ? "壁" : "壁摊"}</span>`;
+  if (tier === "corner") return `<span class="tag tag-corner" title="岛屿端角（生日席）">📐${compact ? "角" : "岛角"}</span>`;
+  if (tier === "corporate") return `<span class="tag tag-corp" title="企业摊">🏢${compact ? "企" : "企业"}</span>`;
+  return compact ? "" : "";
 }
 
 async function api(url, opts = {}) {
@@ -205,7 +222,7 @@ async function refreshRouteAndRender() {
   if (!ui.config) return;
   const effDay = ui.day === 0 ? 1 : ui.day;
   const entry = ui.entryByDay[effDay] || ui.config.default_entries[String(effDay)] || "e1_galleria";
-  const qs = new URLSearchParams({ day: String(effDay), entry, mode: ui.routeMode });
+  const qs = new URLSearchParams({ day: String(effDay), entry, mode: ui.routeMode, ticket: ui.ticketType });
   ui.route = await api(`/api/route?${qs.toString()}`);
   renderAll();
 }
@@ -241,7 +258,7 @@ async function applyCustomOrder(orderedIds) {
   ui.routeMode = "custom";
   const res = await api("/api/route/order", {
     method: "POST",
-    body: JSON.stringify({ day: effDay, ordered_ids: orderedIds, entry }),
+    body: JSON.stringify({ day: effDay, ordered_ids: orderedIds, entry, ticket: ui.ticketType }),
   });
   ui.booths = res.booths;
   ui.route = res.route;
@@ -340,6 +357,8 @@ function renderTopAndKpis() {
     `<option value="${escapeHtml(e.id)}" ${ui.entryByDay[effDay] === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`
   ).join("");
   document.getElementById("modeSelect").value = ui.routeMode;
+  const ticketEl = document.getElementById("ticketSelect");
+  if (ticketEl) ticketEl.value = ui.ticketType;
   document.getElementById("btnResetOrder").style.display = ui.routeMode === "custom" ? "inline-flex" : "none";
   document.getElementById("chkShowRoute").checked = ui.showRoute;
   document.getElementById("chkShowUnselected").checked = ui.showUnselected;
@@ -593,21 +612,33 @@ function renderOverviewMap(svg, route) {
 function renderItinerary() {
   const route = ui.route;
   const stats = document.getElementById("itineraryStats");
+  const warnBox = document.getElementById("itineraryWarnings");
   const list = document.getElementById("itineraryList");
   if (!route || route.steps.length === 0) {
     stats.innerHTML = `<span>当日暂无已选摊位</span>`;
+    if (warnBox) warnBox.innerHTML = "";
     list.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">请在右侧勾选要去的画师或分配优先级，Python 后端会实时生成最优走廊动线。</div>`;
     return;
   }
 
   stats.innerHTML = `
-    <span>日程：<strong>${route.day}日目</strong></span>
+    <span>日程：<strong>${Number(route.day)}日目</strong></span>
     <span>站点数：<strong>${route.steps.length} 摊</strong></span>
-    <span>预估步行：<strong>约 ${route.total_meters} m</strong></span>
-    <span>耗时：<strong>约 ${route.total_mins} 分钟</strong>${route.transfers > 0 ? `（跨馆 ${route.transfers} 次）` : "（同馆直达）"}</span>
+    <span>步行：<strong>约 ${Number(route.total_meters)} m（${Number(route.total_walk_mins ?? route.total_mins)}分）</strong></span>
+    <span>排队：<strong>约 ${Number(route.total_queue_mins ?? 0)} 分</strong></span>
+    <span>预计买完：<strong>${escapeHtml(route.finish_clock || "")}</strong>${route.transfers > 0 ? `（跨馆 ${Number(route.transfers)} 次）` : "（同馆直达）"}</span>
   `;
 
-  let html = `<div class="route-start">🚪 起点：${escapeHtml(route.entry.label)}</div>`;
+  if (warnBox) {
+    const warns = route.warnings || [];
+    warnBox.innerHTML = warns.map(w => {
+      const lvl = ["danger", "warn", "info"].includes(w.level) ? w.level : "warn";
+      const icon = lvl === "danger" ? "🚨" : (lvl === "info" ? "💡" : "⚠️");
+      return `<div class="route-warn ${lvl}">${icon} ${escapeHtml(w.message)}</div>`;
+    }).join("");
+  }
+
+  let html = `<div class="route-start">🚪 ${escapeHtml(route.start_clock || "10:30")} 入场起点：${escapeHtml(route.entry.label)}（${escapeHtml(route.ticket_label || "")}）</div>`;
   const totalSteps = route.steps.length;
   for (let i = 0; i < totalSteps; i++) {
     const s = route.steps[i];
@@ -616,19 +647,24 @@ function renderItinerary() {
     if (s.cross_hall) {
       html += `<div class="route-transfer">🚶 跨馆移动：${escapeHtml(s.via)}（约 ${Number(s.leg_meters)}m / ${Number(s.leg_mins)}分钟）</div>`;
     }
+    const reasonTip = escapeHtml((s.heat_reasons || []).join(" · "));
+    const tierPill = renderTierTag({ effective_tier: s.effective_tier, is_wall: b.is_wall }, true);
     html += `
       <div class="route-step ${b.bought ? "bought" : ""}" data-id="${escapeHtml(b.id)}" data-idx="${i}" draggable="true">
         <span class="drag-handle" title="按住拖拽调整顺序">⋮⋮</span>
         <span class="step-num" style="background:${b.bought ? "#059669" : escapeHtml(m.color)}">${Number(s.order)}</span>
         <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+            ${s.eta_str ? `<span class="tag tag-eta" title="预计到达 ${escapeHtml(s.eta_str)}，离开 ${escapeHtml(s.leave_str || "")}">${escapeHtml(s.eta_str)}</span>` : ""}
             <span class="rs-name" style="font-weight:700;">${escapeHtml(b.artist)}</span>
             <span class="booth-code">${escapeHtml(b.booth)}</span>
             <span class="mini-pill" style="background:${escapeHtml(m.bg)};color:${escapeHtml(m.color)};">${escapeHtml(b.priority)}</span>
-            ${b.is_wall ? '<span class="tag tag-wall">壁</span>' : ""}
+            ${tierPill}
+            <span class="tag tag-heat" title="热度拆解：${reasonTip}">🔥${Number(s.heat_score ?? 0)}</span>
+            ${s.late_risk ? `<span class="tag tag-late" title="预计到达时间偏晚，有完售/爆排风险">偏晚</span>` : ""}
           </div>
           <div style="font-size:11px;color:var(--muted);margin-top:2px;">
-            ${escapeHtml(b.characters)} · 距上站约 ${Number(s.leg_meters)}m · 预算 ¥${Number(b.budget || 0).toLocaleString()}
+            排 ~${Number(s.queue_mins ?? 0)}分 · 步行 ${Number(s.leg_meters)}m · 预算 ¥${Number(b.budget || 0).toLocaleString()} · ${escapeHtml(b.characters)}
           </div>
         </div>
         <div class="move-btns">
@@ -774,8 +810,9 @@ function renderList() {
                   <span class="booth-code" data-focus="${safeId}">${escapeHtml(b.booth)}</span>
                   <div>
                     <span class="tag tag-day">${Number(b.day)}日目</span>
-                    ${b.is_wall ? '<span class="tag tag-wall">壁</span>' : ""}
+                    ${renderTierTag(b, true)}
                     ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
+                    ${b.venue_only ? '<span class="tag tag-venue">限定</span>' : ""}
                   </div>
                 </td>
                 <td>
@@ -819,7 +856,9 @@ function renderList() {
                 <div style="margin-top:3px;">
                   <span class="booth-code" data-focus="${safeId}">📍 ${escapeHtml(b.booth)}</span>
                   <span class="tag tag-day">${Number(b.day)}日目</span>
-                  ${b.is_wall ? '<span class="tag tag-wall">壁摊</span>' : ""}
+                  ${renderTierTag(b, false)}
+                  ${b.followers > 0 ? `<span class="tag tag-heat" title="X 粉丝数${b.post_likes > 0 ? ` · 推文 ${fmtShortNum(b.post_likes)}赞` : ""}">👥${fmtShortNum(b.followers)}${b.post_likes > 0 ? ` · ❤️${fmtShortNum(b.post_likes)}` : ""}</span>` : ""}
+                  ${b.venue_only ? '<span class="tag tag-venue">会场限定</span>' : ""}
                   ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
                   ${b.menu_ready ? '<span class="tag tag-menu">已出菜单</span>' : ""}
                 </div>
@@ -895,7 +934,9 @@ function openBoothPopover(id) {
         <div style="margin-top:2px;">
           <span class="booth-code">${escapeHtml(b.booth)}</span>
           <span class="tag tag-day">${Number(b.day)}日目</span>
-          ${b.is_wall ? '<span class="tag tag-wall">壁摊</span>' : ""}
+          ${renderTierTag(b, false)}
+          ${b.followers > 0 ? `<span class="tag tag-heat">👥${fmtShortNum(b.followers)}</span>` : ""}
+          ${b.venue_only ? '<span class="tag tag-venue">限定</span>' : ""}
           ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
         </div>
       </div>
@@ -993,6 +1034,8 @@ function renderAll() {
 let xEditId = null;
 let xLastAuthor = "";
 let xLastBio = "";
+let xLastRetweets = 0;
+let xLastBookmarks = 0;
 
 function setXStatus(msg, cls = "") {
   const el = document.getElementById("xFetchStatus");
@@ -1045,7 +1088,7 @@ async function updateCoordAndDupPreview() {
 }
 
 function resetXForm(defaultDay) {
-  xEditId = null; xLastAuthor = ""; xLastBio = "";
+  xEditId = null; xLastAuthor = ""; xLastBio = ""; xLastRetweets = 0; xLastBookmarks = 0;
   document.getElementById("xModalTitle").textContent = "➕ 从 X (Twitter) 链接添加 / 更新画师";
   document.getElementById("xUrlInput").value = "";
   document.getElementById("xRawText").value = "";
@@ -1068,6 +1111,11 @@ function resetXForm(defaultDay) {
   document.getElementById("xfWall").checked = false;
   document.getElementById("xfR18").checked = false;
   document.getElementById("xfMenu").checked = false;
+  document.getElementById("xfVenueOnly").checked = false;
+  document.getElementById("xfTier").value = "";
+  document.getElementById("xfQueueOverride").value = "0";
+  document.getElementById("xfFollowers").value = "0";
+  document.getElementById("xfPostLikes").value = "0";
   document.getElementById("btnDeleteBooth").style.display = "none";
   setXStatus("");
   updateCoordAndDupPreview();
@@ -1084,6 +1132,8 @@ function openXModalForEdit(id) {
   if (!b) return;
   resetXForm(b.day);
   xEditId = id;
+  xLastRetweets = Number(b.post_retweets || 0);
+  xLastBookmarks = Number(b.post_bookmarks || 0);
   document.getElementById("xModalTitle").textContent = `✎ 编辑摊位：${b.artist} (${b.booth})`;
   document.getElementById("xfArtist").value = b.artist;
   document.getElementById("xfHandle").value = b.handle || "";
@@ -1101,6 +1151,11 @@ function openXModalForEdit(id) {
   document.getElementById("xfWall").checked = !!b.is_wall;
   document.getElementById("xfR18").checked = !!b.is_r18;
   document.getElementById("xfMenu").checked = !!b.menu_ready;
+  document.getElementById("xfVenueOnly").checked = !!b.venue_only;
+  document.getElementById("xfTier").value = b.booth_tier || "";
+  document.getElementById("xfQueueOverride").value = String(b.queue_mins_override || 0);
+  document.getElementById("xfFollowers").value = String(b.followers || 0);
+  document.getElementById("xfPostLikes").value = String(b.post_likes || 0);
   document.getElementById("btnDeleteBooth").style.display = "inline-flex";
   document.getElementById("xModalBackdrop").classList.add("open");
   updateCoordAndDupPreview();
@@ -1122,6 +1177,11 @@ function applyMetaToForm(meta, url, handle) {
   document.getElementById("xfWall").checked = !!(meta.resolved && meta.resolved.is_wall);
   document.getElementById("xfR18").checked = !!meta.is_r18;
   document.getElementById("xfMenu").checked = !!meta.menu_ready;
+  if (meta.venue_only) document.getElementById("xfVenueOnly").checked = true;
+  if (meta.followers > 0) document.getElementById("xfFollowers").value = String(meta.followers);
+  if (meta.post_likes > 0) document.getElementById("xfPostLikes").value = String(meta.post_likes);
+  if (meta.post_retweets > 0) xLastRetweets = Number(meta.post_retweets);
+  if (meta.post_bookmarks > 0) xLastBookmarks = Number(meta.post_bookmarks);
   updateCoordAndDupPreview();
 }
 
@@ -1208,6 +1268,13 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     is_wall: document.getElementById("xfWall").checked,
     is_r18: document.getElementById("xfR18").checked,
     menu_ready: document.getElementById("xfMenu").checked,
+    venue_only: document.getElementById("xfVenueOnly").checked,
+    booth_tier: document.getElementById("xfTier").value,
+    queue_mins_override: Math.max(0, Number(document.getElementById("xfQueueOverride").value) || 0),
+    followers: Math.max(0, Number(document.getElementById("xfFollowers").value) || 0),
+    post_likes: Math.max(0, Number(document.getElementById("xfPostLikes").value) || 0),
+    post_retweets: xLastRetweets,
+    post_bookmarks: xLastBookmarks,
     links: url ? [{ label: linkLabel, url }] : [],
   };
 
@@ -1256,13 +1323,18 @@ document.getElementById("modeSelect").addEventListener("change", (e) => {
   refreshRouteAndRender();
 });
 
+document.getElementById("ticketSelect").addEventListener("change", (e) => {
+  ui.ticketType = e.target.value;
+  refreshRouteAndRender();
+});
+
 document.getElementById("btnResetOrder").onclick = async () => {
   const effDay = ui.day === 0 ? 1 : ui.day;
   const res = await api("/api/booths/batch", { method: "POST", body: JSON.stringify({ action: "reset_order", day: effDay }) });
   ui.booths = res.booths;
-  ui.routeMode = "strict";
+  ui.routeMode = "smart";
   await refreshRouteAndRender();
-  showToast("已重置为自动优先级规划");
+  showToast("已重置为实战热度优先规划");
 };
 
 document.getElementById("chkShowRoute").addEventListener("change", (e) => { ui.showRoute = e.target.checked; renderMap(); });
@@ -1281,6 +1353,28 @@ document.querySelectorAll("[data-pfilter]").forEach(btn => {
     renderList();
   });
 });
+
+document.getElementById("btnRefreshHeat").onclick = async () => {
+  const btn = document.getElementById("btnRefreshHeat");
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ 抓取热度中...";
+  showToast("正在通过 X 公开接口补全画师粉丝与推文热度...");
+  try {
+    const res = await api("/api/booths/refresh-heat", {
+      method: "POST",
+      body: JSON.stringify({ day: ui.day, force: false }),
+    });
+    if (res.booths) ui.booths = res.booths;
+    await refreshRouteAndRender();
+    showToast(`✅ 热度刷新完成：更新 ${res.updated || 0} 摊${res.failed ? `，跳过/失败 ${res.failed} 摊` : ""}`);
+  } catch (err) {
+    showToast("刷新热度失败：" + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+};
 
 document.getElementById("btnBatchWallS").onclick = async () => {
   const res = await api("/api/booths/batch", { method: "POST", body: JSON.stringify({ action: "wall_to_s", day: ui.day }) });
@@ -1562,7 +1656,7 @@ document.getElementById("cloudModalBackdrop").addEventListener("click", (e) => {
 });
 
 document.getElementById("btnExportMd").onclick = async () => {
-  const qs = new URLSearchParams({ mode: ui.routeMode });
+  const qs = new URLSearchParams({ mode: ui.routeMode, ticket: ui.ticketType });
   for (const d of [1, 2, 3]) if (ui.entryByDay[d]) qs.set(`entry_${d}`, ui.entryByDay[d]);
   const { markdown } = await api(`/api/export/markdown?${qs.toString()}`);
 
@@ -1787,7 +1881,8 @@ function clearSessionState() {
   ui.selectedBoothId = null;
   ui.lastPrioById = {};
   ui.cloudStatus = null;
-  ui.routeMode = "strict";
+  ui.routeMode = "smart";
+  ui.ticketType = "early";
   closeAllModalsAndPopovers();
   renderUserArea();
 
@@ -1799,6 +1894,8 @@ function clearSessionState() {
   document.getElementById("kpiAllBudget").textContent = "0";
   document.getElementById("kpiBought").textContent = "0";
   document.getElementById("itineraryStats").innerHTML = "";
+  const wBox = document.getElementById("itineraryWarnings");
+  if (wBox) wBox.innerHTML = "";
   document.getElementById("itineraryList").innerHTML = "";
   document.getElementById("listContainer").innerHTML = "";
   document.getElementById("mapSvg").innerHTML = "";
@@ -1837,7 +1934,7 @@ async function onAuthSuccess(user) {
   ui.day = 1;
   ui.mapId = "e123";
   ui.selectedBoothId = null;
-  ui.routeMode = "strict";
+  ui.routeMode = "smart";
   resetZoom();
   await loadUserData();
   if (user.password_reset_for_security) {

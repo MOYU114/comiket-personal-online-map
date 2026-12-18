@@ -51,7 +51,7 @@ from .db import (
 )
 from .exporter import generate_markdown
 from .router import plan_route
-from .x_fetcher import fetch_and_parse_x_url, parse_comiket_metadata
+from .x_fetcher import fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
 MAX_BODY_BYTES = 2 * 1024 * 1024        # 2 MiB max request body (protects 256Mi container)
@@ -367,20 +367,27 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/route":
                 day = int((qs.get("day") or ["1"])[0])
                 entry_id = (qs.get("entry") or [None])[0]
-                mode = (qs.get("mode") or ["strict"])[0]
+                mode = (qs.get("mode") or ["smart"])[0]
+                ticket_type = (qs.get("ticket") or ["early"])[0]
                 booths = list_user_booths(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode=mode)
+                route = plan_route(booths, day=day, entry_id=entry_id, mode=mode, ticket_type=ticket_type)
                 self._send_json(route)
                 return
 
             if path == "/api/export/markdown":
-                mode = (qs.get("mode") or ["strict"])[0]
+                mode = (qs.get("mode") or ["smart"])[0]
+                ticket_type = (qs.get("ticket") or ["early"])[0]
                 entries: dict[int, str] = {}
                 for d in (1, 2, 3):
                     val = (qs.get(f"entry_{d}") or [None])[0]
                     if val:
                         entries[d] = val
-                md = generate_markdown(booths=list_user_booths(uid), entries_by_day=entries or None, mode=mode)
+                md = generate_markdown(
+                    booths=list_user_booths(uid),
+                    entries_by_day=entries or None,
+                    mode=mode,
+                    ticket_type=ticket_type,
+                )
                 if (qs.get("download") or ["0"])[0] == "1":
                     self._send_bytes(
                         md.encode("utf-8"),
@@ -427,7 +434,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                         f"auth_email:{path}", *AUTH_RATE_LIMIT, key_suffix=target_email
                     ):
                         return
-            elif path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull"):
+            elif path in ("/api/x/parse", "/api/booths/refresh-heat", "/api/cloud/push", "/api/cloud/pull"):
                 if not self._check_rate_limit(f"ext:{path}", *EXTERNAL_RATE_LIMIT):
                     return
                 body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
@@ -529,13 +536,69 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"booths": booths, "count": len(booths)})
                 return
 
+            if path == "/api/booths/refresh-heat":
+                req_ids = {str(x) for x in (body.get("booth_ids") or []) if x}
+                day_filter = int(body.get("day", 0) or 0)
+                force = bool(body.get("force", False))
+                all_booths = list_user_booths(uid)
+                targets = []
+                for b in all_booths:
+                    if req_ids and b["id"] not in req_ids:
+                        continue
+                    if not req_ids and day_filter != 0 and b["day"] != day_filter:
+                        continue
+                    if not (b.get("handle") or b.get("links")):
+                        continue
+                    if not force and not req_ids and int(b.get("followers") or 0) > 0 and int(b.get("post_likes") or 0) > 0:
+                        continue
+                    targets.append(b)
+                targets = targets[:35]
+
+                updated_cnt, failed_cnt = 0, 0
+                for idx_t, b in enumerate(targets):
+                    if idx_t > 0:
+                        time.sleep(0.25)
+                    try:
+                        res = fetch_artist_heat(handle=b.get("handle", ""), links=b.get("links") or [])
+                        if res.get("ok"):
+                            patch: dict[str, Any] = {}
+                            if res["followers"] > 0:
+                                patch["followers"] = res["followers"]
+                            if res["post_likes"] > 0:
+                                patch["post_likes"] = res["post_likes"]
+                            if res["post_retweets"] > 0:
+                                patch["post_retweets"] = res["post_retweets"]
+                            if res["post_bookmarks"] > 0:
+                                patch["post_bookmarks"] = res["post_bookmarks"]
+                            if res.get("venue_only"):
+                                patch["venue_only"] = True
+                            if patch:
+                                patch_user_booth(uid, b["id"], patch)
+                                updated_cnt += 1
+                        else:
+                            failed_cnt += 1
+                    except Exception:
+                        failed_cnt += 1
+
+                if updated_cnt > 0:
+                    _schedule_user_sync(uid)
+                self._send_json({
+                    "ok": True,
+                    "checked": len(targets),
+                    "updated": updated_cnt,
+                    "failed": failed_cnt,
+                    "booths": list_user_booths(uid),
+                })
+                return
+
             if path == "/api/route/order":
                 day = int(body.get("day", 1))
                 ordered_ids = [str(x) for x in (body.get("ordered_ids") or [])]
                 entry_id = body.get("entry")
+                ticket_type = str(body.get("ticket") or "early")
                 booths = save_user_route_order(uid, day, ordered_ids)
                 _schedule_user_sync(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom")
+                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom", ticket_type=ticket_type)
                 self._send_json({"booths": booths, "route": route})
                 return
 

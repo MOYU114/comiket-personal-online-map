@@ -71,15 +71,23 @@
 
     <div class="route-bar">
       <div class="ctrl-group">
-        <label for="entrySelect">🚪 当日入口</label>
+        <label for="entrySelect">🚪 入口</label>
         <select id="entrySelect"></select>
       </div>
       <div class="ctrl-group">
-        <label for="modeSelect">🧭 规划策略</label>
+        <label for="ticketSelect">🎟️ 票种</label>
+        <select id="ticketSelect">
+          <option value="early" selected>早鸟票 (10:30)</option>
+          <option value="am">午前票 (11:00)</option>
+          <option value="pm">午后票 (12:30)</option>
+        </select>
+      </div>
+      <div class="ctrl-group">
+        <label for="modeSelect">🧭 策略</label>
         <select id="modeSelect">
-          <option value="strict">严格优先级 (S→A→B→C 组内最短)</option>
-          <option value="smart">智能顺路 (优先高优 + 顺手扫隔壁摊)</option>
-          <option value="shortest">最短步行距离 (无视优先级)</option>
+          <option value="smart" selected>🔥 实战热度优先 (门摊→壁摊→岛摊+时间轴)</option>
+          <option value="strict">🎯 严格 S→A→B→C (层内按热度+壁摊)</option>
+          <option value="shortest">📏 纯最短步行距离 (无视热度)</option>
           <option value="custom">✋ 自定义顺序 (拖拽 / ↑↓ 调整)</option>
         </select>
       </div>
@@ -121,6 +129,7 @@
         </div>
         <div class="itinerary-stats" id="itineraryStats"></div>
       </div>
+      <div class="itinerary-warnings route-warnings" id="itineraryWarnings"></div>
       <div class="itinerary-list" id="itineraryList"></div>
     </div>
   </section>
@@ -161,6 +170,7 @@
         <button class="chip-toggle" data-pfilter="WALL">仅壁摊</button>
         <button class="chip-toggle" data-pfilter="R18">仅 R18</button>
         <span style="flex:1"></span>
+        <button class="btn btn-sm" id="btnRefreshHeat" title="通过 X 公开接口批量补全当前视图画师的粉丝数与推文互动量">🔄 刷新热度</button>
         <button class="btn btn-sm" id="btnBatchWallS" title="将当前视图的全部壁摊设为S">壁摊→S</button>
         <button class="btn btn-sm" id="btnBatchClear" title="取消当前视图全部勾选">清空当日</button>
       </div>
@@ -261,6 +271,28 @@
             <label class="inline-chk"><input type="checkbox" id="xfWall" /> 壁摊</label>
             <label class="inline-chk"><input type="checkbox" id="xfR18" /> 🔞R18</label>
             <label class="inline-chk"><input type="checkbox" id="xfMenu" /> 已出菜单</label>
+            <label class="inline-chk"><input type="checkbox" id="xfVenueOnly" /> 会场限定/无通贩</label>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="xfTier">配置层级覆写 & 排队时长(分)</label>
+          <div style="display:flex;gap:6px;">
+            <select id="xfTier" style="flex:1;">
+              <option value="">自动识别（按展位号）</option>
+              <option value="shutter">🚪 门摊（卷帘门）</option>
+              <option value="wall">🧱 普通壁摊</option>
+              <option value="corner">📐 岛角（生日席）</option>
+              <option value="island">🏝️ 普通岛摊</option>
+              <option value="corporate">🏢 企业摊</option>
+            </select>
+            <input type="number" id="xfQueueOverride" min="0" max="180" step="5" value="0" style="width:82px;" title="0 表示自动估算，大于 0 则按手动分钟数计算" placeholder="排队分" />
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="xfFollowers">X 粉丝数 & 推文点赞（自动抓取，可微调）</label>
+          <div style="display:flex;gap:6px;">
+            <input type="number" id="xfFollowers" min="0" value="0" style="flex:1;" placeholder="粉丝数" />
+            <input type="number" id="xfPostLikes" min="0" value="0" style="flex:1;" placeholder="推文赞数" />
           </div>
         </div>
       </div>

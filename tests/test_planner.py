@@ -14,11 +14,11 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, cloud_sync, db, server as srv
+from backend import auth, cloud_sync, db, router, server as srv, x_fetcher
 from backend.config import EXAMPLE_CSV_PATH, load_event_config
 from backend.coords import resolve_booth_coords
 from backend.exporter import generate_markdown
-from backend.router import plan_route
+from backend.router import compute_booth_heat, plan_route
 from backend.server import ComiketRequestHandler, parse_cookie_value
 from backend.x_fetcher import parse_comiket_metadata, parse_x_url
 
@@ -55,6 +55,32 @@ class TestCoords(unittest.TestCase):
         corp = resolve_booth_coords("西3ホール No.1111")
         self.assertIsNotNone(corp)
         self.assertEqual(corp["map_id"], "w3")
+        self.assertEqual(corp["booth_tier"], "corporate")
+
+    def test_resolve_booth_tiers_shutter_wall_corner_island(self) -> None:
+        shutter = resolve_booth_coords("東1 ア-04ab")
+        self.assertEqual(shutter["booth_tier"], "shutter")
+        self.assertTrue(shutter["is_double_space"])
+        self.assertTrue(shutter["is_wall"])
+
+        wall = resolve_booth_coords("東1 ア-09a")
+        self.assertEqual(wall["booth_tier"], "wall")
+        self.assertFalse(wall["is_double_space"])
+
+        corner_std = resolve_booth_coords("東1 カ-01a")
+        self.assertEqual(corner_std["booth_tier"], "corner")
+        self.assertFalse(corner_std["is_wall"])
+
+        corner_short = resolve_booth_coords("東2 ス-24b")
+        self.assertEqual(corner_short["booth_tier"], "corner")
+
+        island = resolve_booth_coords("東2 ス-12a")
+        self.assertEqual(island["booth_tier"], "island")
+
+        e7_shutter = resolve_booth_coords("東7 A-22ab")
+        self.assertEqual(e7_shutter["booth_tier"], "shutter")
+        e7_corner = resolve_booth_coords("東7 G-48a")
+        self.assertEqual(e7_corner["booth_tier"], "corner")
 
 
 class TestAuthAndSessions(unittest.TestCase):
@@ -440,6 +466,126 @@ class TestRouterAndExporter(unittest.TestCase):
 
             md_by_list = generate_markdown(booths=db.list_user_booths(user["id"], db_path=db_path))
             self.assertEqual(md_by_uid, md_by_list)
+
+    def test_heat_aware_smart_vs_strict_and_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "heat_route.db"
+            u, _ = auth.register_email_user("heat@example.com", "strongpass1", db_path=db_path)
+            db.replace_user_booths(u["id"], [], db_path=db_path)
+
+            # Island booth right next to e1_galleria entrance (x=84.0) with S priority but cold/low heat
+            s_cold_island, _ = db.upsert_user_booth(
+                u["id"],
+                {"day": 1, "artist": "ColdIslandS", "booth": "東1 カ-12a", "priority": "S", "followers": 1500, "post_likes": 80},
+                force_new=True,
+                db_path=db_path,
+            )
+            # Shutter booth with A priority & high engagement (farther from entrance)
+            a_hot_shutter, _ = db.upsert_user_booth(
+                u["id"],
+                {"day": 1, "artist": "HotShutterA", "booth": "東1 ア-04ab", "priority": "A", "followers": 180000, "post_likes": 9500, "post_retweets": 2100, "venue_only": True},
+                force_new=True,
+                db_path=db_path,
+            )
+            # Second shutter booth in S tier -> should be #1 AND trigger shutter_jail warning
+            s_hot_shutter, _ = db.upsert_user_booth(
+                u["id"],
+                {"day": 1, "artist": "TopShutterS", "booth": "東1 ア-13ab", "priority": "S", "followers": 250000, "post_likes": 12000},
+                force_new=True,
+                db_path=db_path,
+            )
+
+            booths = db.list_user_booths(u["id"], db_path=db_path)
+
+            # 1) Smart mode: A-tier hot shutter MUST precede S-tier cold island!
+            smart = plan_route(booths, day=1, entry_id="e1_galleria", mode="smart", ticket_type="early")
+            smart_order = [s["booth_id"] for s in smart["steps"]]
+            self.assertEqual(smart_order[0], s_hot_shutter["id"])
+            self.assertLess(smart_order.index(a_hot_shutter["id"]), smart_order.index(s_cold_island["id"]))
+            self.assertTrue(any(w["code"] == "shutter_jail" for w in smart["warnings"]))
+            self.assertGreater(smart["total_queue_mins"], 0)
+            self.assertTrue(smart["steps"][0]["eta_str"].startswith("10:"))
+
+            # 2) Strict mode: S tier strictly before A tier, and inside S tier shutter precedes closer cold island!
+            strict = plan_route(booths, day=1, entry_id="e1_galleria", mode="strict", ticket_type="early")
+            strict_order = [s["booth_id"] for s in strict["steps"]]
+            self.assertEqual(strict_order, [s_hot_shutter["id"], s_cold_island["id"], a_hot_shutter["id"]])
+
+            # 3) PM ticket triggers pm_hot_booth warning
+            pm_route = plan_route(booths, day=1, entry_id="e1_galleria", mode="smart", ticket_type="pm")
+            self.assertEqual(pm_route["start_clock"], "12:30")
+            self.assertTrue(any(w["code"] == "pm_hot_booth" for w in pm_route["warnings"]))
+
+            # 4) Missing social data re-normalization: shutter without followers still outscores island without followers
+            h_shutter = compute_booth_heat({"booth": "東1 ア-05ab", "priority": "A", "followers": 0, "post_likes": 0})
+            h_island = compute_booth_heat({"booth": "東1 カ-12a", "priority": "A", "followers": 0, "post_likes": 0})
+            self.assertGreater(h_shutter["heat_score"], h_island["heat_score"] + 40)
+
+    def test_peak_west_to_east_warning_and_anti_backtrack(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "cross_hall.db"
+            u, _ = auth.register_email_user("cross@example.com", "strongpass1", db_path=db_path)
+            db.replace_user_booths(u["id"], [], db_path=db_path)
+
+            w_wall, _ = db.upsert_user_booth(
+                u["id"], {"day": 3, "artist": "WestWall", "booth": "西2 あ-20ab", "priority": "S", "followers": 80000}, force_new=True, db_path=db_path
+            )
+            e_wall, _ = db.upsert_user_booth(
+                u["id"], {"day": 3, "artist": "EastWall", "booth": "東7 A-22ab", "priority": "S", "followers": 90000}, force_new=True, db_path=db_path
+            )
+            booths = db.list_user_booths(u["id"], db_path=db_path)
+            # Starting at West 1-2 with AM ticket (11:00) and going West -> East hits peak congestion warning
+            r = plan_route(booths, day=3, entry_id="w12_atrium", mode="custom", ticket_type="am")
+            db.save_user_route_order(u["id"], 3, [w_wall["id"], e_wall["id"]], db_path=db_path)
+            booths = db.list_user_booths(u["id"], db_path=db_path)
+            r = plan_route(booths, day=3, entry_id="w12_atrium", mode="custom", ticket_type="am")
+            self.assertTrue(any(w["code"] == "peak_west_to_east" for w in r["warnings"]))
+            self.assertGreaterEqual(r["steps"][1]["leg_mins"], 32.0)
+
+    def test_x_heat_fetcher_and_legacy_db_migration(self) -> None:
+        # 1) Mock fxtwitter tweet + profile responses
+        fake_tweet = {
+            "tweet": {
+                "text": "C109 1日目 東1 ア-04ab 会場限定セット！",
+                "likes": 4500,
+                "retweets": 900,
+                "bookmarks": 1200,
+                "author": {"name": "MockArtist", "followers": 120000},
+            }
+        }
+        with mock.patch.object(x_fetcher, "_http_get_json", return_value=fake_tweet):
+            res = x_fetcher.fetch_artist_heat(
+                handle="@mock_artist",
+                links=[{"label": "お品書き", "url": "https://x.com/mock_artist/status/9999999"}],
+            )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["followers"], 120000)
+        self.assertEqual(res["post_likes"], 4500)
+        self.assertEqual(res["post_retweets"], 900)
+        self.assertEqual(res["post_bookmarks"], 1200)
+        self.assertTrue(res["venue_only"])
+
+        # 2) Legacy SQLite without new columns migrates cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_db = Path(tmp) / "legacy.db"
+            import sqlite3
+            conn = sqlite3.connect(str(legacy_db))
+            conn.executescript(
+                """
+                CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, display_name TEXT DEFAULT '', password_hash TEXT DEFAULT '', auth_provider TEXT DEFAULT 'email', google_sub TEXT UNIQUE, avatar_url TEXT DEFAULT '', created_at TEXT NOT NULL);
+                CREATE TABLE booths (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, day INTEGER DEFAULT 1, priority TEXT DEFAULT 'A', bought INTEGER DEFAULT 0, route_order INTEGER DEFAULT 0, artist TEXT DEFAULT '', handle TEXT DEFAULT '', circle TEXT DEFAULT '', hall TEXT DEFAULT '東1', map_id TEXT DEFAULT 'e123', booth TEXT DEFAULT '', is_wall INTEGER DEFAULT 0, is_r18 INTEGER DEFAULT 0, menu_ready INTEGER DEFAULT 0, genre TEXT DEFAULT '', characters TEXT DEFAULT '', budget INTEGER DEFAULT 0, budget_confirmed INTEGER DEFAULT 0, notes TEXT DEFAULT '', memo TEXT DEFAULT '', links_json TEXT DEFAULT '[]', x REAL DEFAULT 50, y REAL DEFAULT 50, ax REAL DEFAULT 50, ay REAL DEFAULT 50, is_custom INTEGER DEFAULT 0, updated_at TEXT NOT NULL);
+                INSERT INTO users (id, email, created_at) VALUES ('u1', 'old@example.com', '2026-01-01T00:00:00');
+                INSERT INTO booths (id, user_id, day, artist, booth, is_wall, updated_at) VALUES ('b1', 'u1', 1, 'LegacyArtist', '東1 ア-04ab', 1, '2026-01-01T00:00:00');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            db.init_db(legacy_db)
+            rows = db.list_user_booths("u1", db_path=legacy_db)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["effective_tier"], "shutter")
+            self.assertEqual(rows[0]["followers"], 0)
 
 
 class TestXParser(unittest.TestCase):

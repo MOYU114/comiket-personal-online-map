@@ -29,6 +29,20 @@ def _nearest(val: float, candidates: list[float]) -> float:
     return min(candidates, key=lambda v: abs(v - val))
 
 
+def _in_ranges(num: int, ranges: list[list[int]] | None) -> bool:
+    for pair in (ranges or []):
+        if len(pair) == 2 and pair[0] <= num <= pair[1]:
+            return True
+    return False
+
+
+_DEFAULT_SHUTTER_RANGES: dict[str, list[list[int]]] = {
+    "e123": [[4, 7], [12, 15], [20, 22], [24, 30], [38, 46], [50, 56], [60, 68], [76, 84]],
+    "e7": [[19, 48]],
+    "w12": [[16, 57]],
+}
+
+
 def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Resolve a Comiket booth string (e.g. '東1 ア-04ab', '東7 I-13ab', '西1 ひ-04a')
     into normalized hall, map_id, booth code, wall flag, pin (x, y)%, and facing aisle (ax, ay)%.
@@ -39,6 +53,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
 
     cfg = config or load_event_config()
     grids = cfg["corridor_grids"]
+    shutter_cfg = cfg.get("shutter_ranges") or _DEFAULT_SHUTTER_RANGES
 
     # Corporate West 3/4
     if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
@@ -47,6 +62,8 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             "map_id": "w3",
             "booth": raw_booth.strip(),
             "is_wall": False,
+            "booth_tier": "corporate",
+            "is_double_space": False,
             "x": 50.0,
             "y": 50.0,
             "ax": 50.0,
@@ -63,6 +80,13 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         ab = (m.group(3) or "").lower()
         formatted = f"東7 {blk}-{num:02d}{ab}"
         is_wall = blk == "A"
+        is_double = ab == "ab"
+        if is_wall:
+            booth_tier = "shutter" if _in_ranges(num, shutter_cfg.get("e7", _DEFAULT_SHUTTER_RANGES["e7"])) else "wall"
+        elif num in (1, 24, 25, 48):
+            booth_tier = "corner"
+        else:
+            booth_tier = "island"
         x, y, ax, ay = 28.0, 40.0, 28.3, 40.0
         g = grids["e7"]
 
@@ -114,6 +138,8 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             "map_id": "e7",
             "booth": formatted,
             "is_wall": is_wall,
+            "booth_tier": booth_tier,
+            "is_double_space": is_double,
             "x": round(x, 1),
             "y": round(y, 1),
             "ax": round(ax, 1),
@@ -130,6 +156,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         num = max(1, min(88, int(m.group(3))))
         ab = (m.group(4) or "").lower()
         is_wall = blk == "ア"
+        is_double = ab == "ab"
         g = grids["e123"]
 
         e1_blks = {"イ": 92.8, "ウ": 90.7, "エ": 88.5, "オ": 86.2, "カ": 84.0, "キ": 81.7, "ク": 79.5, "ケ": 75.9, "コ": 73.7, "サ": 71.5, "シ": 69.2}
@@ -210,11 +237,20 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             ax = _nearest(x + (1.1 if is_right else -1.1), g["xs"])
             ay = y
 
+        if is_wall:
+            booth_tier = "shutter" if _in_ranges(num, shutter_cfg.get("e123", _DEFAULT_SHUTTER_RANGES["e123"])) else "wall"
+        else:
+            is_short_blk = blk in ("ス", "セ", "ハ")
+            corner_nums = (1, 24, 25, 48) if is_short_blk else (1, 30, 31, 60)
+            booth_tier = "corner" if num in corner_nums else "island"
+
         return {
             "hall": hall,
             "map_id": "e123",
             "booth": formatted,
             "is_wall": is_wall,
+            "booth_tier": booth_tier,
+            "is_double_space": is_double,
             "x": round(x, 1),
             "y": round(y, 1),
             "ax": round(ax, 1),
@@ -231,6 +267,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         num = max(1, min(73, int(m.group(3))))
         ab = (m.group(4) or "").lower()
         is_wall = blk in ("あ", "め")
+        is_double = ab == "ab"
         g = grids["w12"]
 
         w2_upper = {"き": 88.8, "く": 85.7, "け": 82.6, "こ": 79.5, "さ": 76.4, "し": 73.2, "す": 70.3, "せ": 67.2, "そ": 64.2, "た": 59.0, "ち": 55.6}
@@ -291,11 +328,20 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             y = 89.0 - ((idx - 1) / 25.0) * 36.0
             ax, ay = _nearest(x, g["xs"]), 50.5
 
+        if is_wall:
+            booth_tier = "shutter" if _in_ranges(num, shutter_cfg.get("w12", _DEFAULT_SHUTTER_RANGES["w12"])) else "wall"
+        elif blk in ("し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ"):
+            booth_tier = "corner" if num in (1, 14, 15, 28) else "island"
+        else:
+            booth_tier = "corner" if num in (1, 26, 27, 52) else "island"
+
         return {
             "hall": hall,
             "map_id": "w12",
             "booth": formatted,
             "is_wall": is_wall,
+            "booth_tier": booth_tier,
+            "is_double_space": is_double,
             "x": round(x, 1),
             "y": round(y, 1),
             "ax": round(ax, 1),
