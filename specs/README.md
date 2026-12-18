@@ -8,11 +8,15 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m8-official-booth-cells](./m8-official-booth-cells/) | `feat/m8-official-booth-cells` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m9-route-style-playback](./m9-route-style-playback/) | `feat/m9-route-style-playback` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m8-official-booth-cells](./m8-official-booth-cells/) | `feat/m8-official-booth-cells` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m9-route-style-playback](./m9-route-style-playback/) | `feat/m9-route-style-playback` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Hotfix** | [fix-search-autofill](./fix-search-autofill/) | `fix/search-autofill` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-fix-search-autofill-review.md` |
+| **M10** | [m10-ai-research-skill-import](./m10-ai-research-skill-import/) | `feat/m10-ai-research-skill-import` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m10-review.md` |
+| **M12** | [m12-catalog-cell-highlight](./m12-catalog-cell-highlight/) | `feat/m12-catalog-cell-highlight` | 📋 Spec 定稿，待实现（依赖 M8/M9） | `docs/reviews/phase-m12-review.md` |
+| **M11** | [m11-export-map-pdf](./m11-export-map-pdf/) | `feat/m11-export-map-pdf` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m11-review.md` |
 | **M13** | [m13-corridor-nav-mesh](./m13-corridor-nav-mesh/) | `feat/m13-corridor-nav-mesh` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m13-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
