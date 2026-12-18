@@ -12,12 +12,12 @@ reviewed_commit: ac0afe1ccd3de3e90712d108b4e1f7ad263ee3c4
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:10:00+08:00
+updated_at: 2026-12-18T23:07:48+08:00
 ---
 
 # Phase 2 独立评审单（Archive 机制 + M8 官方 PDF 精确摊位格 + M9 动线视觉与恒速跟随 + M3/M4/M5 集成）
@@ -150,5 +150,8 @@ updated_at: 2026-12-18T23:10:00+08:00
   - `fix/phase-2-review`（`ac0afe1`）：`python3 -m unittest discover -s tests -v` → **78 / 78 PASS**；`python3 scripts/verify_booth_cells.py` → **PASS (`errors=0`, 4,701 格)**；全部前端 JS `node --check` → **OK**；`agent_guard.py check-branch && check-privacy && check-spec` → **OK**。
   - `test/integration`（`515a4cb`）：全量回归 **79 / 79 PASS**。
 - 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
+
+### 主管终审 · 2026-12-18 23:07（看板按钮）
+jing 于 2026-12-18 23:07 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
