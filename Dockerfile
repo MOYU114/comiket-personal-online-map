@@ -11,10 +11,11 @@ WORKDIR /app
 COPY requirements-cloud.txt ./
 RUN pip install --no-cache-dir -r requirements-cloud.txt
 
-# Copy application code, static assets, and initial data
+# Copy application code, static assets, AI skill template, and initial data
 COPY app.py ./
 COPY backend ./backend
 COPY static ./static
+COPY docs/skills ./docs/skills
 COPY data ./data
 
 # Non-root runtime user with write access to /app/data

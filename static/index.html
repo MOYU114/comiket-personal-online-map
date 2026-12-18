@@ -32,12 +32,13 @@
   <button type="button" class="btn mobile-menu-btn" id="btnMobileMenu" aria-label="更多工具" aria-expanded="false" aria-controls="mobileDrawer">☰ 工具</button>
 
   <div class="top-actions">
-    <button class="btn btn-success" id="btnAddFromX">➕ 从 X 链接添加</button>
+    <button class="btn btn-success" id="btnAddFromX">➕ 添加摊位</button>
     <button class="btn btn-primary" id="btnExportMd">📋 导出 Obsidian MD</button>
     <button class="btn" id="btnCloudSync">☁️ 云盘同步</button>
     <a class="btn" href="/api/export/csv" download="booths.csv">📥 导出 CSV</a>
-    <button class="btn" id="btnImportCsv" title="导入 CSV 文件到当前账号（支持合并或覆盖）">📤 导入 CSV</button>
-    <input type="file" id="csvFileInput" accept=".csv,text/csv" style="display:none;" />
+    <button class="btn" id="btnImportCsv" title="导入 CSV 文件/AI 输出文件夹，或获取标准 AI 调研 Skill">📤 导入 CSV</button>
+    <input type="file" id="csvFileInput" accept=".csv,text/csv" multiple style="display:none;" />
+    <input type="file" id="csvDirInput" webkitdirectory multiple accept=".csv,text/csv" style="display:none;" />
     <div class="user-area" id="userArea" style="display:none;">
       <div class="user-badge" id="userBadge">
         <span class="user-initial" id="userAvatarWrap">U</span>
@@ -246,7 +247,7 @@
 <div class="modal-backdrop" id="xModalBackdrop">
   <div class="modal" style="width:min(780px, 100%);">
     <div class="modal-head">
-      <span id="xModalTitle">➕ 从 X (Twitter) 链接添加 / 更新画师</span>
+      <span id="xModalTitle">➕ 添加 / 编辑摊位</span>
       <button class="pop-close" id="xModalClose">×</button>
     </div>
     <div class="modal-body">
@@ -465,27 +466,54 @@
   </div>
 </div>
 
-<!-- Modal: CSV Import Confirmation -->
+<!-- Modal: Unified CSV & AI Research Skill Import -->
 <div class="modal-backdrop" id="csvModalBackdrop">
-  <div class="modal" style="width:min(480px, 100%);">
+  <div class="modal" style="width:min(560px, 100%);">
     <div class="modal-head">
-      <span>📤 导入 CSV 到当前账号</span>
-      <button class="pop-close" id="csvModalClose">×</button>
+      <span>📤 导入 CSV · 🤖 AI 调研导入</span>
+      <button type="button" class="pop-close" id="csvModalClose">×</button>
     </div>
     <div class="modal-body">
-      <div class="csv-summary-box" id="csvImportSummary"></div>
+      <div class="ai-skill-card" id="aiSkillSection">
+        <div class="ai-skill-head">
+          <span class="ai-skill-title">🤖 获取 AI 调研 Skill（唯一标准）</span>
+          <span class="ai-skill-badge">comiket-x-research</span>
+        </div>
+        <p class="ai-skill-desc">
+          让你的本地 AI（Antigravity / Claude / Cursor / ChatGPT 等）加载此 Skill 调研你的 X 关注画师，导出标准 CSV 到本地文件夹，再在下方一键导入。
+        </p>
+        <ol class="ai-skill-steps">
+          <li>下载或复制标准 <code>SKILL.md</code> 给你的本地 AI</li>
+          <li>AI 按偏好筛选参展画师并导出标准 CSV 到本地目录</li>
+          <li>在下方选择单个 CSV 或整个输出文件夹一键导入</li>
+        </ol>
+        <div class="ai-skill-actions">
+          <a class="btn btn-sm btn-primary" id="btnDownloadAiSkill" href="/api/skills/comiket-x-research?download=1" download="comiket-x-research-SKILL.md">📥 下载 SKILL.md</a>
+          <button type="button" class="btn btn-sm" id="btnCopyAiSkill">📋 复制 Skill 提示词</button>
+        </div>
+      </div>
+
+      <div class="csv-picker-section">
+        <div class="csv-picker-title">📤 选择 CSV 文件或 AI 输出文件夹</div>
+        <div class="csv-picker-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="btnPickCsvFile">📄 选择 CSV 文件</button>
+          <button type="button" class="btn btn-sm" id="btnPickCsvDir">📁 选择 AI 输出文件夹</button>
+        </div>
+        <div class="csv-summary-box" id="csvImportSummary">尚未选择 CSV 文件（请选择单个/多个 .csv 文件或 AI 输出文件夹）</div>
+      </div>
+
       <p style="margin:10px 0 0;font-size:12.5px;color:var(--muted);line-height:1.55;">
         请选择导入方式：<br />
-        • <strong>合并追加</strong>：保留现有摊位，仅新增或更新 CSV 中的条目。<br />
-        • <strong>覆盖导入</strong>：清空当前账号已有摊位，完全替换为 CSV 内容。
+        • <strong>合并追加</strong>：保留现有摊位与已打卡「已买」状态，仅新增或更新 CSV 中的条目。<br />
+        • <strong>覆盖导入</strong>：清空当前账号已有摊位，完全替换为所选 CSV 内容。
       </p>
       <div class="x-status" id="csvImportStatus" style="margin-top:10px;margin-bottom:0;"></div>
     </div>
     <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
-      <button class="btn" id="csvModalCancel">取消</button>
+      <button type="button" class="btn" id="csvModalCancel">取消</button>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-primary" id="btnCsvMerge">➕ 合并追加</button>
-        <button class="btn btn-danger" id="btnCsvReplace">♻️ 覆盖现有清单</button>
+        <button type="button" class="btn btn-primary" id="btnCsvMerge" disabled>➕ 合并追加</button>
+        <button type="button" class="btn btn-danger" id="btnCsvReplace" disabled>♻️ 覆盖现有清单</button>
       </div>
     </div>
   </div>
@@ -610,9 +638,9 @@
       </div>
     </div>
     <div class="mobile-drawer-section-label">摊位与数据</div>
-    <button type="button" class="drawer-action-btn primary" data-drawer-trigger="btnAddFromX">➕ 从 X 链接添加画师</button>
+    <button type="button" class="drawer-action-btn primary" data-drawer-trigger="btnAddFromX">➕ 添加摊位</button>
     <button type="button" class="drawer-action-btn" data-drawer-trigger="btnCloudSync">☁️ 云盘同步 (Google Sheets)</button>
-    <button type="button" class="drawer-action-btn" data-drawer-trigger="btnImportCsv">📤 导入 CSV</button>
+    <button type="button" class="drawer-action-btn" data-drawer-trigger="btnImportCsv">📤 导入 CSV / AI 调研</button>
     <a class="drawer-action-btn" id="mobileDrawerExportCsv" href="/api/export/csv" download="booths.csv">📥 导出 CSV</a>
     <button type="button" class="drawer-action-btn" data-drawer-trigger="btnExportMd">📋 导出 Obsidian MD</button>
     <div class="mobile-drawer-account-actions" id="mobileDrawerAccountActions" style="display:none;">
