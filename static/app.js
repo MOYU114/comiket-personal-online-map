@@ -6,6 +6,8 @@
 const ui = {
   config: null,
   user: null,
+  googleDriveToken: null,
+  googleDriveTokenExp: 0,
   authConfig: { google_client_id: "", allow_registration: true },
   authTab: "login",
   cloudStatus: null,
@@ -1729,6 +1731,7 @@ function setAuthTab(tab) {
 
 function renderGoogleButton(clientId) {
   const wrap = document.getElementById("googleBtnWrap");
+  const switchBtn = document.getElementById("btnSwitchGoogleAccount");
   const hint = document.getElementById("googleHint");
   if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
 
@@ -1742,6 +1745,7 @@ function renderGoogleButton(clientId) {
 
   wrap.innerHTML = "";
   wrap.style.display = "flex";
+  if (switchBtn) switchBtn.style.display = "inline-flex";
   hint.style.display = "none";
   window.google.accounts.id.renderButton(wrap, {
     theme: "outline",
@@ -1755,11 +1759,13 @@ function renderGoogleButton(clientId) {
 function setupGoogleSignIn() {
   const clientId = (ui.authConfig.google_client_id || "").trim();
   const wrap = document.getElementById("googleBtnWrap");
+  const switchBtn = document.getElementById("btnSwitchGoogleAccount");
   const hint = document.getElementById("googleHint");
 
   if (!clientId) {
     wrap.style.display = "none";
     wrap.innerHTML = "";
+    if (switchBtn) switchBtn.style.display = "none";
     hint.textContent = "管理员配置 GOOGLE_OAUTH_CLIENT_ID 后即可启用 Google 一键登录（当前可直接用 Gmail 或任意邮箱注册登录）";
     hint.style.display = "block";
     return;
@@ -1823,6 +1829,57 @@ async function handleGoogleCredential(response) {
   }
 }
 
+async function handleGoogleAccessTokenResponse(response) {
+  if (!response || response.error || !response.access_token) {
+    if (response && response.error === "access_denied") {
+      showAuthError("已取消 Google 账号选择");
+    } else {
+      showAuthError("切换 Google 账号失败，请重试");
+    }
+    return;
+  }
+  showAuthError("");
+  let res;
+  try {
+    res = await api("/api/auth/google-token", {
+      method: "POST",
+      skipAuthRedirect: true,
+      body: JSON.stringify({ access_token: response.access_token }),
+    });
+  } catch (err) {
+    showAuthError("Google 账号切换失败：" + err.message);
+    return;
+  }
+  try {
+    await onAuthSuccess(res.user);
+  } catch (err) {
+    showToast("加载数据失败：" + err.message);
+  }
+}
+
+const switchGoogleBtn = document.getElementById("btnSwitchGoogleAccount");
+if (switchGoogleBtn) {
+  switchGoogleBtn.addEventListener("click", () => {
+    const clientId = (ui.authConfig.google_client_id || "").trim();
+    if (!clientId) {
+      showAuthError("服务端未配置 GOOGLE_OAUTH_CLIENT_ID");
+      return;
+    }
+    if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+      showAuthError("Google 登录组件尚未加载完成，请稍后重试");
+      return;
+    }
+    showAuthError("");
+    const tokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: "openid email profile",
+      prompt: "select_account",
+      callback: handleGoogleAccessTokenResponse,
+    });
+    tokenClient.requestAccessToken({ prompt: "select_account" });
+  });
+}
+
 function renderUserArea() {
   const area = document.getElementById("userArea");
   const badge = document.getElementById("userBadge");
@@ -1876,6 +1933,8 @@ function closeAllModalsAndPopovers() {
 
 function clearSessionState() {
   ui.user = null;
+  ui.googleDriveToken = null;
+  ui.googleDriveTokenExp = 0;
   ui.booths = [];
   ui.route = null;
   ui.selectedBoothId = null;
@@ -2011,6 +2070,11 @@ document.getElementById("authForm").addEventListener("submit", async (e) => {
 document.getElementById("btnLogout").onclick = async () => {
   try {
     await api("/api/auth/logout", { method: "POST", skipAuthRedirect: true });
+  } catch {}
+  try {
+    if (window.google && window.google.accounts && window.google.accounts.id && typeof window.google.accounts.id.disableAutoSelect === "function") {
+      window.google.accounts.id.disableAutoSelect();
+    }
   } catch {}
   clearSessionState();
   ui.authTab = "login";

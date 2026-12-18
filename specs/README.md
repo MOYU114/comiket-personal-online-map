@@ -10,6 +10,7 @@
 | **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | ⚪ 待开工 | `docs/reviews/phase-2-review.md` |
 | **Phase 3** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | ⚪ 待开工 | `docs/reviews/phase-3-review.md` |
 | **Phase 4** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | ⚪ 规划中（二期） | `docs/reviews/phase-4-review.md` |
+| **M6** | [m6-google-auth-cloud-sync](./m6-google-auth-cloud-sync/) | `feat/m6-google-auth-cloud-sync` | 🔵 Batch 1 开发中 | `docs/reviews/phase-m6-review.md` |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)

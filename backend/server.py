@@ -20,6 +20,7 @@ from .auth import (
     delete_session,
     get_user_by_session,
     login_email_user,
+    login_or_register_google_access_token,
     login_or_register_google_user,
     register_email_user,
     set_or_change_password,
@@ -422,7 +423,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            if path in ("/api/auth/register", "/api/auth/login", "/api/auth/google", "/api/auth/password"):
+            if path in ("/api/auth/register", "/api/auth/login", "/api/auth/google", "/api/auth/google-token", "/api/auth/password"):
                 if not self._check_rate_limit("global:auth", *GLOBAL_AUTH_RATE_LIMIT, key_suffix="all"):
                     return
                 if not self._check_rate_limit(f"auth:{path}", *AUTH_RATE_LIMIT):
@@ -472,6 +473,17 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/auth/google":
                 credential = str(body.get("credential") or body.get("id_token") or "").strip()
                 user, token = login_or_register_google_user(credential)
+                schedule_gcs_backup()
+                self._send_json(
+                    {"user": user},
+                    HTTPStatus.OK,
+                    extra_headers=[("Set-Cookie", self._session_cookie_header(token))],
+                )
+                return
+
+            if path == "/api/auth/google-token":
+                access_token = str(body.get("access_token") or "").strip()
+                user, token = login_or_register_google_access_token(access_token)
                 schedule_gcs_backup()
                 self._send_json(
                     {"user": user},

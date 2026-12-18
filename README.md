@@ -91,7 +91,7 @@ python3 -m unittest discover -s tests -v
 
 ```bash
 cp .env.example .env
-# 可在 .env 中配置 GOOGLE_OAUTH_CLIENT_ID、OWNER_EMAIL、GCS_BUCKET 等
+# 可在 .env 中配置 GOOGLE_OAUTH_CLIENT_ID、GCS_BUCKET、ALLOW_REGISTRATION 等
 docker compose up -d --build
 ```
 
@@ -102,17 +102,15 @@ docker compose up -d --build
 Cloud Run 容器文件系统在缩容后会重置，只需创建一个私有 GCS Bucket 并配置 `GCS_BUCKET`，容器即可在**启动前自动拉取 `comiket.db`**，并在**每次数据变动后防抖同步快照回 GCS**（免静态密钥，直接使用 GCP Metadata Server）：
 
 1. 在 GCP 创建私有存储桶（例如 `my-comiket-planner-db`），授予 Cloud Run Service Account 该存储桶的 **Storage Object Admin** 权限。
-2. （可选）在 Google Cloud Console 创建 OAuth 2.0 Web Client ID，将 Cloud Run 域名加入 Authorized JavaScript origins，并设置 `GOOGLE_OAUTH_CLIENT_ID` 开启 **Google 一键登录**。
-3. （可选）设置 `OWNER_EMAIL`（以及 `GOOGLE_SHEET_ID`），站长首次用该邮箱注册时会自动拉取自己的表格；其他访客则自动获得匿名示例清单。
-4. 一键部署到东京节点（`asia-northeast1`，紧邻东京国际展示场）：
+2. （可选）在 Google Cloud Console 创建 OAuth 2.0 Web Client ID，将 Cloud Run 域名加入 Authorized JavaScript origins，并设置 `GOOGLE_OAUTH_CLIENT_ID` 开启 **Google 一键登录与多账号切换**。
+3. 一键部署到东京节点（`asia-northeast1`，紧邻东京国际展示场）：
    ```bash
    GCS_BUCKET="my-comiket-planner-db" \
-   OWNER_EMAIL="you@example.com" \
    GOOGLE_OAUTH_CLIENT_ID="xxx.apps.googleusercontent.com" \
    ALLOW_REGISTRATION=true \
    ./deploy/cloudrun.sh <你的_GCP_PROJECT_ID> asia-northeast1
    ```
-5. 部署完成后，每位登录用户均可点击顶部 **「☁️ 云盘同步」** 绑定自己的 Google Sheet ID（将表格共享编辑权限给 Cloud Run Service Account 即可双向同步）。
+4. 部署完成后，每位新注册用户均从匿名示例清单起步，可通过 **「📤 导入 CSV」** 或顶部 **「☁️ 云盘同步」** 导入与管理自己的摊位数据。
 
 ---
 
