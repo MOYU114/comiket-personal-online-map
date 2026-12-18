@@ -33,6 +33,8 @@ flowchart TB
 
 ## 2. 模块边界与依赖关系
 
+**M18 粘贴识别**使用 `static/core/booth_text_parser.js` 在本地按行提取展位、日程、名称与链接。`backend/booth_text_parser.py` 使用同一套黄金样例，`x_parser.js` 与 `x_fetcher.py` 为旧入口保留兼容默认值。Web 通过 `GET /api/booth-cells` 加载当前届公开格库，离线端读取打包资源。预览复用 `coords.js` 与 `cell_geometry.js`，仅保存时向 `POST /api/booths` 提交确认后的表单字段，链接抓取需单独触发。
+
 - **M0（治理与门禁）**：所有后续模块的前置底座，定义 `AGENTS.md`、Spec 目录规范、`agent_guard.py` 与 CI 流水线。
 - **M1（移动端适配）与 M2（真矢量缩放）**：可并行开发；M1 专注布局/手势/底部抽屉/PWA，M2 专注 SVG 底图管线与 `viewBox` 渲染，两者在 `mapStageWrap` 交互层解耦对接。
 - **M3（Android 离线端）**：依赖 M1 + M2 完成后的移动端矢量体验，引入同构 JS 寻路引擎、`DataProvider` 适配层与 Capacitor Android 工程 + GitHub Actions APK 自动打包。

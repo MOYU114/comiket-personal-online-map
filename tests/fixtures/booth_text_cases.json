@@ -1,0 +1,322 @@
+[
+  {
+    "id": "T18-1-nickname",
+    "text": "サンプル🐾C109 1日目(火)東1【ア31ab】",
+    "expected": {
+      "day": 1,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": "サンプル🐾",
+      "handle": null,
+      "links": [],
+      "sources": { "day": 1, "artist": 1, "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-2-placement-tweet",
+    "text": "◎貴方のサークル「サンプル堂」は、火曜日 東地区 東１ホール ア31ab に配置されました。",
+    "expected": {
+      "day": 1,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": "サンプル堂",
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "day": 1, "circle": 1, "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-1-2-merged-multiline",
+    "text": "サンプル🐾C109 1日目(火)東1【ア31ab】\n◎貴方のサークル「サンプル堂」は、火曜日 東地区 東１ホール ア31ab に配置されました。\nhttps://x.com/sample_artist/status/1234567890",
+    "expected": {
+      "day": 1,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": "サンプル堂",
+      "artist": "サンプル🐾",
+      "handle": "@sample_artist",
+      "links": ["https://x.com/sample_artist/status/1234567890"],
+      "sources": { "day": 1, "artist": 1, "booth": 1, "hall": 1, "map_id": 1, "circle": 2, "links": 3, "handle": 3 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-3-square-brackets",
+    "text": "東1[ア31ab]",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-3-parens",
+    "text": "東1(ア31ab)",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-3-compact",
+    "text": "東1ア31ab",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-3-spaced-half",
+    "text": "東1 ア-31 ab",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-3-fullwidth-hall",
+    "text": "東１ホール ア31ab",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-3-district-and-hall",
+    "text": "東地区 東1ホール ア-31ab",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-4-west-hall",
+    "text": "西1館（あ-12a）",
+    "expected": {
+      "day": null,
+      "hall": "西2",
+      "map_id": "w12",
+      "booth": "西2 あ-12a",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-4-east7-fullwidth",
+    "text": "東7ホール「Ａ１０ｂ」",
+    "expected": {
+      "day": null,
+      "hall": "東7",
+      "map_id": "e7",
+      "booth": "東7 A-10b",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-4-bare-block-lookup",
+    "text": "ア31ab",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-4-corporate",
+    "text": "西4ホール No.1234",
+    "expected": {
+      "day": null,
+      "hall": "西4",
+      "map_id": "w3",
+      "booth": "西4 No.1234",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-5-day-variants-1",
+    "text": "1日目 東1 ア-31ab",
+    "expected": {
+      "day": 1,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "day": 1, "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-5-day-variants-weekday",
+    "text": "火曜日 東1 ア-31ab",
+    "expected": {
+      "day": 1,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "day": 1, "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-5-day-variants-date",
+    "text": "12/29 東1 ア-31ab",
+    "expected": {
+      "day": 1,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "day": 1, "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-5-day-variants-day1",
+    "text": "DAY1 東1 ア-31ab",
+    "expected": {
+      "day": 1,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "day": 1, "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-5-day2-water",
+    "text": "水曜日 12/30 東7 A-10b",
+    "expected": {
+      "day": 2,
+      "hall": "東7",
+      "map_id": "e7",
+      "booth": "東7 A-10b",
+      "circle": null,
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "day": 1, "booth": 1, "hall": 1, "map_id": 1 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-12-fake-booth-in-url-handle-r18",
+    "text": "R-18 新刊告知 @sample_a12a\nhttps://x.com/sample_a12a/status/9876543210\nサークル名：サンプル屋",
+    "expected": {
+      "day": null,
+      "hall": null,
+      "map_id": null,
+      "booth": null,
+      "circle": "サンプル屋",
+      "artist": null,
+      "handle": "@sample_a12a",
+      "links": ["https://x.com/sample_a12a/status/9876543210"],
+      "sources": { "handle": 1, "links": 2, "circle": 3 },
+      "warnings": []
+    }
+  },
+  {
+    "id": "T18-12-prefer-explicit-and-half",
+    "text": "東1 ア-04\n東1『ア31ab』\nサークル名：テスト",
+    "expected": {
+      "day": null,
+      "hall": "東1",
+      "map_id": "e123",
+      "booth": "東1 ア-31ab",
+      "circle": "テスト",
+      "artist": null,
+      "handle": null,
+      "links": [],
+      "sources": { "booth": 2, "hall": 2, "map_id": 2, "circle": 3 },
+      "warnings": []
+    }
+  }
+]

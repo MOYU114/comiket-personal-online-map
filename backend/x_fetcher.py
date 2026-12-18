@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from .booth_text_parser import parse_booth_text
 from .coords import resolve_booth_coords, to_half_width
 
 USER_AGENT = "ComiketPlanner/1.0 (+https://github.com/comiket-planner)"
@@ -52,63 +53,12 @@ def clean_artist_name(raw_name: str) -> str:
     return head.strip() or raw_name.strip()
 
 
-BOOTH_PATTERN = re.compile(
-    r"西\s*[34]\s*No\.?\s*\d{3,4}|"
-    r"(?:(東\s*[1237]?|西\s*[12]?)\s*-?\s*|(?<![A-Za-z0-9ァ-ンぁ-ん]))"
-    r"([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})(?!\d)(?:\s*(ab|a|b)(?![a-z]))?", re.I
-)
-
-
-def extract_booth(source: str) -> str:
-    clean = re.sub(r"[【】「」『』\[\]()]", " ", to_half_width(source))
-    clean = re.sub(r"([東西]\s*\d?)\s*(?:ホ-ル|地区|館)", r"\1 ", clean)
-    clean = " ".join(clean.split())
-    candidates = []
-    for match in BOOTH_PATTERN.finditer(clean):
-        hall, block, number, half = match.groups()
-        if not block:
-            candidates.append((2, match.group().strip()))
-            continue
-        if not hall and not half and block.isascii() and "-" not in match.group():
-            continue
-        raw = match.group().strip()
-        if not hall and not resolve_booth_coords(raw):
-            continue
-        score = 2 * bool(hall and hall[-1].isdigit()) + bool(half)
-        candidates.append((score, raw))
-    return max(candidates, key=lambda item: item[0], default=(0, ""))[1]
-
-
 def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> dict[str, Any]:
     norm_text = to_half_width(text or "")
     original = f"{text or ''}\n{author_name or ''}\n{bio or ''}"
     full = to_half_width(original)
-
-    # 1. Day
-    day = 1
-    if re.search(r"3日目|三日目|12/31|12月31日|木曜日|\(木\)", full):
-        day = 3
-    elif re.search(r"2日目|二日目|12/30|12月30日|水曜日|\(水\)", full):
-        day = 2
-    elif re.search(r"1日目|一日目|12/29|12月29日|火曜日|\(火\)", full):
-        day = 1
-
-    # 2. Booth code (check tweet text first, then author display name, then bio)
-    booth_raw = ""
-    for src in (text, author_name, bio):
-        booth_raw = extract_booth(src)
-        if booth_raw:
-            break
-
-    resolved = resolve_booth_coords(booth_raw) if booth_raw else None
-
-    # 3. Circle name
-    circle = ""
-    cm = (re.search(r"サークル[名：:\s]*[「『【]([^」』】\n]{1,30})[」』】]", original)
-          or re.search(r"サークル名[ \t]*[:：][ \t]*([^\r\n]{1,30})", original)
-          or re.search(r"[「『]([^」』\n]{1,30})[」』]\s*(?:は|で|の)?(?:参加|当選|配置|スペース|お品書き)", original))
-    if cm:
-        circle = cm.group(1).strip()
+    parsed = parse_booth_text(original)
+    resolved = resolve_booth_coords(parsed["booth"]) if parsed["booth"] else None
 
     # 4. Genre
     genre_rules = [
@@ -156,10 +106,11 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
     clean_note = re.sub(r"\s+", " ", re.sub(r"https?://\S+", "", text or "")).strip()[:140]
 
     return {
-        "artist": clean_artist_name(author_name),
-        "circle": circle,
-        "day": day,
-        "booth": resolved["booth"] if resolved else booth_raw,
+        **parsed,
+        "artist": clean_artist_name(author_name) or parsed["artist"] or "",
+        "circle": parsed["circle"] or "",
+        "day": parsed["day"] or 1,
+        "booth": parsed["booth"] or "",
         "resolved": resolved,
         "hall": resolved["hall"] if resolved else "",
         "map_id": resolved["map_id"] if resolved else "",
@@ -189,7 +140,7 @@ class XFetchError(Exception):
 
 def _fetch_error(unavailable: bool) -> XFetchError:
     if unavailable:
-        return XFetchError("X_NOT_VISIBLE", "抓取服务看不到这个账号（可能是锁推或被标记为敏感内容），请复制推文原文或画师昵称粘贴到下方，手动解析")
+        return XFetchError("X_NOT_VISIBLE", "抓取服务看不到这个账号（可能是锁推或被标记为敏感内容），请复制推文文字或画师昵称粘贴到上面")
     return XFetchError("X_NETWORK", "抓取服务暂时连不上，请稍后重试或手动粘贴")
 
 

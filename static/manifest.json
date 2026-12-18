@@ -9,6 +9,15 @@
   "theme_color": "#2563eb",
   "background_color": "#f4f6fa",
   "lang": "zh-CN",
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  },
   "icons": [
     {
       "src": "/icon.svg",
