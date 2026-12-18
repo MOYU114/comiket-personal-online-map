@@ -7,7 +7,7 @@ Two independent sync layers:
    - `pull_db_from_gcs()` on startup BEFORE SQLite opens (ignores 404 on first boot).
    - `push_db_to_gcs()` / debounced `schedule_gcs_backup()` (~1.5s) using `snapshot_sqlite_bytes()`.
 2. Per-User Google Sheets Bidirectional Sync (User Incremental OAuth `drive.file` ONLY):
-   - Every Sheets operation requires a verified `X-Google-Access-Token` matching the logged-in
+   - Every Sheets operation requires a verified `X-Drive-Access-Token` matching the logged-in
      user's `google_sub`, `GOOGLE_OAUTH_CLIENT_ID` (`aud`), and `drive.file` scope.
    - Legacy shared Service Account Sheets sync has been completely retired (zero fallback).
 """

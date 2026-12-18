@@ -11,7 +11,8 @@
 | T6-5 | 拉取预览与合并精确规则（R3） | `pull/preview` 零写副作用；`merge` 按 `id` → `(handle, day)` → `(artist, booth, day)` 正确匹配（含无 handle 摊位），保留本地独有摊位且 `local.bought=True` 不被远端 `false` 冲掉；`replace` 整表替换；取消零改动 | ✅ 通过（Batch 2） |
 | T6-6 | 老绑定迁移与旧 SA 下线（Batch 3 + R4） | `sheet_auth_mode='legacy_sa'` 老绑定保留原 Sheet 链接并提示一次性重新授权；无 `X-Google-Access-Token` 绝不回退 SA；`cloud_sync.SCOPES` 仅剩 `devstorage.read_write`；`.env.example`/`auth.py` 零死配置死导入 | ✅ 通过（Batch 3） |
 | T6-7 | CSP、安全与 GCS 全量回归 | 严格 CSP 无 `'unsafe-inline'`、无内联 `onclick=`、GCS 快照推拉与全量单测绿灯 | ✅ 通过（Batch 3） |
-| T6-8 | `api()` 自定义 headers 保留 JSON `Content-Type` | `static/app.js` `api()` 传入 `headers: { "X-Google-Access-Token": ... }` 时保留默认 `"Content-Type": "application/json"`（且仍允许显式覆盖 `Content-Type`），杜绝 `/api/cloud/create-sheet` 等接口触发 HTTP 415 | ✅ 通过（`fix/m6-api-headers`） |
+| T6-8 | `api()` 自定义 headers 保留 JSON `Content-Type` | `static/app.js` `api()` 传入 `headers: { "X-Drive-Access-Token": ... }` 时保留默认 `"Content-Type": "application/json"`（且仍允许显式覆盖 `Content-Type`），杜绝 `/api/cloud/create-sheet` 等接口触发 HTTP 415 | ✅ 通过（`fix/m6-api-headers`） |
+| T6-9 | Cloud Run/GFE `X-Drive-Access-Token` 请求头迁移与 401 状态徽章同步 | 前端 `driveAuthHeaders()` 改发 `X-Drive-Access-Token`（规避 GFE/Cloud Run 剥离外部 `X-Google-*` 请求头），不再发送 `X-Google-Access-Token`；后端 `_read_drive_access_token()` 优先读取 `X-Drive-Access-Token` 并兼容回退 `X-Google-Access-Token`；`api()` 捕获 401 `DRIVE_AUTH_REQUIRED` 清除内存 Token 时同步刷新云盘弹窗授权徽章 | ✅ 通过（`fix/m6-drive-token-header`） |
 
 ## 2. 实测记录
 - **Batch 1（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 20:42 +08:00`**：
@@ -36,3 +37,10 @@
   - Cloud Run（`cmk-4cac2839-00010-gpj`）真实浏览器实测发现：`static/app.js` `api()` 中 `...fetchOpts` 位于 `headers` 之后，导致传了 `X-Google-Access-Token` 的 `POST /api/cloud/create-sheet` 等请求丢失 `Content-Type: application/json`，触发后端严格校验返回 HTTP 415。
   - 修复：在 `api()` 中解构 `headers` 并将 `headers: { "Content-Type": "application/json", ...(headers || {}) }` 置于 `...fetchOpts` 之后；在 `tests/test_m6_batch2.py` 新增 Node 实跑回归测试 `test_frontend_api_preserves_content_type_with_custom_headers`。
   - 验证：`python3 -m unittest discover -s tests -v` → **56 / 56 PASS**（`9.781s`）；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → **OK**；`agent_guard.py check-branch && check-privacy && check-spec specs/m6-google-auth-cloud-sync` → **OK**。
+- **线上实测热修复（`fix/m6-drive-token-header`）· `2026-12-18 23:25 +08:00`**：
+  - Cloud Run（`cmk-4cac2839-00013-k4w`）真实浏览器实测发现：Google Front End (GFE) / Cloud Run 会剥离外部 `X-Google-*` HTTP 请求头，导致前端发送的 `X-Google-Access-Token` 无法到达容器，`POST /api/cloud/create-sheet` 在已授权后仍返回 HTTP 401 `DRIVE_AUTH_REQUIRED`；同时 `api()` 捕获 401 清空 `ui.googleDriveToken` 后未同步刷新弹窗授权徽章。
+  - 修复：
+    - `static/app.js`：`driveAuthHeaders()` 改为发送 `X-Drive-Access-Token`；抽出 `refreshCloudAuthBadges()`，在 `api()` 捕获 401 `DRIVE_AUTH_REQUIRED` 清空内存 Token 后同步刷新 `#cloudDriveTokenBadge` 与 `#cloudAuthModeBadge`（且不覆盖表单未保存输入）。
+    - `backend/server.py`：统一使用 `_read_drive_access_token()`（覆盖 `/api/cloud/settings`、`/api/cloud/create-sheet`、`/api/cloud/push`、`/api/cloud/pull/preview`、`/api/cloud/pull`），优先读取 `X-Drive-Access-Token` 并兼容回退 `X-Google-Access-Token`；同步更新 `backend/cloud_sync.py` 头部注释。
+    - `tests/test_m6_batch2.py`：新增 `test_http_drive_access_token_header_end_to_end_and_fallback`（端到端验证 5 个云盘接口、`X-Drive-Access-Token` 优先级与旧头回退）与 `test_frontend_uses_drive_access_token_header_and_refreshes_badges_on_401`（静态断言零 `X-Google-Access-Token` + Node 实跑验证 `driveAuthHeaders()` 与 401 徽章刷新）。
+  - 验证：`python3 -m unittest discover -s tests -v` → **81 / 81 PASS**（`12.551s`）；`node --check static/app.js` → **OK**；`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m6-google-auth-cloud-sync` → **OK**。
