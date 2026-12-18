@@ -10,3 +10,6 @@
 ## 2. 实测记录（分支 `feat/m4-gps-nav` · `2026-12-18 21:27 +08:00`）
 - 执行命令：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m4-gps-nav && python3 -m unittest discover -s tests -v && node --check static/core/geo_calibration.js && node --check static/gps_nav.js`
 - 结果：**46 / 46 PASS**（含新增 `tests/test_m4_gps_nav.py`）。
+
+- **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
+  - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，含 `tests/test_m4_gps_nav.py` 与严格 CSP 回归）。

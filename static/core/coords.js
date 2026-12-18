@@ -1,6 +1,7 @@
 /**
  * Isomorphic Tokyo Big Sight Comiket booth-code -> exact map coordinate resolver.
- * Exact numerical parity with `backend/coords.py` for offline Android & Web use.
+ * Exact numerical parity with `backend/coords.py` (including M8 official PDF booth-cell lookup
+ * and `exact: false` fallback estimation) for offline Android & Web use.
  *
  * Exposes `window.ComiketCoords` in browsers and `module.exports` in Node.js.
  */
@@ -8,19 +9,79 @@
   "use strict";
 
   const DEFAULT_SHUTTER_RANGES = {
-    e123: [[4, 7], [12, 15], [20, 22], [24, 30], [38, 46], [50, 56], [60, 68], [76, 84]],
+    e123: [[4, 7], [16, 19], [30, 32], [47, 49], [64, 66], [77, 80]],
     e7: [[19, 48]],
-    w12: [[16, 57]],
+    w12: [[19, 21], [34, 36], [43, 45], [52, 54]],
   };
 
+  const _cellsCache = {};
+  let _customCells = null;
+
+  function setBoothCells(cellsObj) {
+    if (cellsObj && typeof cellsObj === "object") {
+      _customCells = cellsObj.cells && typeof cellsObj.cells === "object" ? cellsObj.cells : cellsObj;
+    } else {
+      _customCells = null;
+    }
+  }
+
+  function loadBoothCells(eventCode) {
+    if (_customCells) return _customCells;
+    if (root && root.__COMIKET_BOOTH_CELLS__) {
+      const g = root.__COMIKET_BOOTH_CELLS__;
+      return g.cells && typeof g.cells === "object" ? g.cells : g;
+    }
+    const code = String(eventCode || "C109").trim().toUpperCase();
+    if (_cellsCache[code]) return _cellsCache[code];
+
+    // In Node.js environment, load data/booth_cells_<EVENT>.json directly (mirroring backend/coords.py)
+    if (typeof require === "function" && typeof __dirname === "string") {
+      try {
+        const fs = require("fs");
+        const path = require("path");
+        const dataDir = path.resolve(__dirname, "..", "..", "data");
+        let filePath = path.join(dataDir, `booth_cells_${code}.json`);
+        if (!fs.existsSync(filePath)) {
+          filePath = path.join(dataDir, "booth_cells_C109.json");
+        }
+        if (fs.existsSync(filePath)) {
+          const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+          const cells = parsed && typeof parsed.cells === "object" ? parsed.cells : {};
+          _cellsCache[code] = cells;
+          return cells;
+        }
+      } catch (_) {}
+    }
+    return {};
+  }
+
   function pyRound(val, ndigits = 0) {
+    if (!Number.isFinite(val)) return val;
     const factor = ndigits === 0 ? 1 : Math.pow(10, ndigits);
     const scaled = val * factor;
     const floorVal = Math.floor(scaled);
     const diff = scaled - floorVal;
     let rounded;
     if (Math.abs(diff - 0.5) < 1e-12) {
-      rounded = floorVal % 2 === 0 ? floorVal : floorVal + 1;
+      // Match CPython's exact-decimal IEEE-754 rounding (e.g. 15.95 is 15.949999999999999289... -> 15.9)
+      if (ndigits > 0) {
+        const sign = val < 0 ? -1 : 1;
+        const absStr = Math.abs(val).toFixed(ndigits + 18);
+        const dot = absStr.indexOf(".");
+        const frac = dot >= 0 ? absStr.slice(dot + 1) : "";
+        const tail = frac.slice(ndigits); // exact digits after ndigits
+        const half = "5" + "0".repeat(Math.max(0, tail.length - 1));
+        const baseInt = Math.floor(Math.abs(val) * factor + 1e-9);
+        if (tail < half) {
+          rounded = sign * baseInt;
+        } else if (tail > half) {
+          rounded = sign * (baseInt + 1);
+        } else {
+          rounded = sign * (baseInt % 2 === 0 ? baseInt : baseInt + 1);
+        }
+      } else {
+        rounded = floorVal % 2 === 0 ? floorVal : floorVal + 1;
+      }
     } else {
       rounded = Math.round(scaled);
     }
@@ -72,14 +133,46 @@
     return n < 10 ? `0${n}` : `${n}`;
   }
 
-  function resolveBoothCoords(rawBooth, config) {
+  function _resolveFromCell(cell, ab) {
+    const pt = ab === "a" ? cell.a : (ab === "b" ? cell.b : cell.ab);
+    const hall = String(cell.hall);
+    const blk = String(cell.block);
+    const num = Number(cell.number);
+    const formatted = `${hall} ${blk}-${pad2(num)}${ab}`;
+    const tier = String(cell.tier || "island");
+    const facing = String(cell.facing_aisle || "");
+    const aisleXy = cell.aisle_xy || pt;
+    const ax = Number(aisleXy[0]);
+    const ay = (facing === "left" || facing === "right") ? Number(pt[1]) : Number(aisleXy[1]);
+
+    return {
+      hall,
+      map_id: String(cell.map_id),
+      booth: formatted,
+      is_wall: tier === "shutter" || tier === "wall",
+      booth_tier: tier,
+      is_double_space: ab === "ab",
+      x: pyRound(Number(pt[0]), 2),
+      y: pyRound(Number(pt[1]), 2),
+      ax: pyRound(ax, 2),
+      ay: pyRound(ay, 2),
+      dir: String(cell.dir || ""),
+      facing_aisle: facing,
+      cell_bbox: [
+        pyRound(Number(cell.x0), 3),
+        pyRound(Number(cell.y0), 3),
+        pyRound(Number(cell.x1), 3),
+        pyRound(Number(cell.y1), 3),
+      ],
+      exact: true,
+      note: `${hall} 官方PDF精确定位`,
+    };
+  }
+
+  function legacyEstimateBoothCoords(rawBooth, cfg) {
     const s = toHalfWidth(String(rawBooth || "")).trim();
     if (!s) return null;
 
-    const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
-    if (!cfg || !cfg.corridor_grids) {
-      throw new Error("resolveBoothCoords requires event config with corridor_grids");
-    }
     const grids = cfg.corridor_grids;
     const shutterCfg = cfg.shutter_ranges || DEFAULT_SHUTTER_RANGES;
 
@@ -101,13 +194,14 @@
       };
     }
 
-    // East 7: 東7 A-22ab / 東7 G-10a
-    let m = s.match(/東\s*7\s*[-]?\s*([A-W])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})/i);
+    // East 7
+    let m = s.match(/東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
     if (m) {
       const blk = m[1].toUpperCase();
-      const num = Math.max(1, Math.min(48, parseInt(m[2], 10)));
+      const rawNum = parseInt(m[2], 10);
+      const num = Math.max(1, Math.min(48, rawNum));
       const ab = (m[3] || "").toLowerCase();
-      const formatted = `東7 ${blk}-${pad2(num)}${ab}`;
+      const formatted = `東7 ${blk}-${pad2(rawNum)}${ab}`;
       const isWall = blk === "A";
       const isDouble = ab === "ab";
       let boothTier;
@@ -118,10 +212,7 @@
       } else {
         boothTier = "island";
       }
-      let x = 28.0;
-      let y = 40.0;
-      let ax = 28.3;
-      let ay = 40.0;
+      let x = 28.0, y = 40.0, ax = 28.3, ay = 40.0;
       const g = grids.e7;
 
       if (blk === "A") {
@@ -184,42 +275,34 @@
         is_wall: isWall,
         booth_tier: boothTier,
         is_double_space: isDouble,
-        x: pyRound(x, 1),
-        y: pyRound(y, 1),
-        ax: pyRound(ax, 1),
-        ay: pyRound(ay, 1),
-        exact: true,
-        note: "東7 官方图精确定位",
+        x: pyRound(x, 2),
+        y: pyRound(y, 2),
+        ax: pyRound(ax, 2),
+        ay: pyRound(ay, 2),
+        exact: false,
+        note: "東7 估算位置（官方格表未命中）",
       };
     }
 
-    // East 1-3: 東1/2/3 (or 東) + Katakana ア..ユ
-    m = s.match(/東\s*([123])?\s*[-]?\s*([ア-ユ])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})/i);
+    // East 1-3
+    m = s.match(/東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
     if (m) {
       let hallNum = m[1] || "";
       const blk = m[2];
-      const num = Math.max(1, Math.min(88, parseInt(m[3], 10)));
+      const rawNum = parseInt(m[3], 10);
+      const num = Math.max(1, Math.min(95, rawNum));
       const ab = (m[4] || "").toLowerCase();
       const isWall = blk === "ア";
       const isDouble = ab === "ab";
       const g = grids.e123;
 
-      const e1Blks = {
-        イ: 92.8, ウ: 90.7, エ: 88.5, オ: 86.2, カ: 84.0, キ: 81.7,
-        ク: 79.5, ケ: 75.9, コ: 73.7, サ: 71.5, シ: 69.2,
-      };
-      const e2Blks = {
-        ス: 66.5, セ: 63.9, ソ: 61.7, タ: 59.5, チ: 57.2, ツ: 55.0,
-        テ: 52.8, ト: 50.5, ナ: 47.0, ニ: 44.8, ヌ: 42.6, ネ: 40.3, ノ: 38.1, ハ: 35.5,
-      };
-      const e3Blks = {
-        ヒ: 32.8, フ: 30.6, ヘ: 28.4, ホ: 26.1, マ: 23.9, ミ: 21.7,
-        ム: 19.5, メ: 15.9, モ: 13.7, ヤ: 11.5, ユ: 9.2,
-      };
+      const e1Blks = { "イ": 92.8, "ウ": 90.7, "エ": 88.5, "オ": 86.2, "カ": 84.0, "キ": 81.7, "ク": 79.5, "ケ": 75.9, "コ": 73.7, "サ": 71.5, "シ": 69.2 };
+      const e2Blks = { "ス": 66.5, "セ": 63.9, "ソ": 61.7, "タ": 59.5, "チ": 57.2, "ツ": 55.0, "テ": 52.8, "ト": 50.5, "ナ": 47.0, "ニ": 44.8, "ヌ": 42.6, "ネ": 40.3, "ノ": 38.1, "ハ": 35.5 };
+      const e3Blks = { "ヒ": 32.8, "フ": 30.6, "ヘ": 28.4, "ホ": 26.1, "マ": 23.9, "ミ": 21.7, "ム": 19.5, "メ": 15.9, "モ": 13.7, "ヤ": 11.5, "ユ": 9.2 };
 
       if (!hallNum) {
         if (isWall) {
-          hallNum = num <= 32 ? "1" : (num <= 56 ? "2" : "3");
+          hallNum = num <= 39 ? "1" : (num <= 56 ? "2" : "3");
         } else if (Object.prototype.hasOwnProperty.call(e1Blks, blk)) {
           hallNum = "1";
         } else if (Object.prototype.hasOwnProperty.call(e2Blks, blk)) {
@@ -230,7 +313,7 @@
       }
 
       const hall = `東${hallNum}`;
-      const formatted = `${hall} ${blk}-${pad2(num)}${ab}`;
+      const formatted = `${hall} ${blk}-${pad2(rawNum)}${ab}`;
       let x, y, ax, ay;
 
       if (isWall) {
@@ -254,34 +337,32 @@
           y = 22.8;
           ax = _nearest(x, g.xs);
           ay = 24.5;
-        } else if (num <= 74) {
-          x = 33.6 - ((num - 57) / 17.0) * 25.4;
+        } else if (num <= 73) {
+          x = 33.6 - ((num - 57) / 16.0) * 25.4;
           y = 22.4;
           ax = _nearest(x, g.xs);
           ay = 24.5;
         } else {
           x = 4.6;
-          y = 27.5 + ((num - 75) / 13.0) * 37.0;
+          y = 27.5 + ((Math.min(95, num) - 74) / 21.0) * 37.5;
           ax = 5.5;
           ay = y;
         }
       } else {
-        const cx =
-          e1Blks[blk] !== undefined
-            ? e1Blks[blk]
-            : (e2Blks[blk] !== undefined ? e2Blks[blk] : (e3Blks[blk] !== undefined ? e3Blks[blk] : 75.9));
-        const isShort = blk === "ス" || blk === "セ" || blk === "ハ";
+        const cx = e1Blks[blk] ?? e2Blks[blk] ?? e3Blks[blk] ?? 75.9;
+        const isShort = blk === "ス" || blk === "セ" || blk === "ノ" || blk === "ハ";
         const half = isShort ? 24 : 30;
-        const isRight = num <= half;
+        const clamped = Math.max(1, Math.min(2 * half, num));
+        const isRight = clamped <= half;
         x = isRight ? cx + 0.4 : cx - 0.4;
         if (isShort) {
-          const idx = isRight ? num : 49 - num;
+          const idx = isRight ? clamped : 49 - clamped;
           if (idx <= 5) y = 61.5 - (idx - 1) * 1.15;
           else if (idx <= 12) y = 54.0 - (idx - 6) * 1.15;
           else if (idx <= 19) y = 42.5 - (idx - 13) * 1.15;
           else y = 33.4 - (idx - 20) * 1.15;
         } else {
-          const idx = isRight ? num : 61 - num;
+          const idx = isRight ? clamped : 61 - clamped;
           if (idx <= 7) y = 63.8 - (idx - 1) * 1.15;
           else if (idx <= 15) y = 54.8 - (idx - 8) * 1.15;
           else if (idx <= 23) y = 43.2 - (idx - 16) * 1.15;
@@ -295,7 +376,7 @@
       if (isWall) {
         boothTier = _inRanges(num, shutterCfg.e123 || DEFAULT_SHUTTER_RANGES.e123) ? "shutter" : "wall";
       } else {
-        const isShortBlk = blk === "ス" || blk === "セ" || blk === "ハ";
+        const isShortBlk = blk === "ス" || blk === "セ" || blk === "ノ" || blk === "ハ";
         const cornerNums = isShortBlk ? [1, 24, 25, 48] : [1, 30, 31, 60];
         boothTier = cornerNums.includes(num) ? "corner" : "island";
       }
@@ -307,53 +388,38 @@
         is_wall: isWall,
         booth_tier: boothTier,
         is_double_space: isDouble,
-        x: pyRound(x, 1),
-        y: pyRound(y, 1),
-        ax: pyRound(ax, 1),
-        ay: pyRound(ay, 1),
-        exact: true,
-        note: `${hall} 官方图精确定位`,
+        x: pyRound(x, 2),
+        y: pyRound(y, 2),
+        ax: pyRound(ax, 2),
+        ay: pyRound(ay, 2),
+        exact: false,
+        note: `${hall} 估算位置（官方格表未命中）`,
       };
     }
 
-    // West 1-2: 西1/2 + Hiragana あ..む/め
-    m = s.match(/西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})/i);
+    // West 1-2
+    m = s.match(/西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
     if (m) {
       let hallNum = m[1] || "";
       const blk = m[2];
-      const num = Math.max(1, Math.min(73, parseInt(m[3], 10)));
+      const rawNum = parseInt(m[3], 10);
+      const num = Math.max(1, Math.min(73, rawNum));
       const ab = (m[4] || "").toLowerCase();
       const isWall = blk === "あ" || blk === "め";
       const isDouble = ab === "ab";
       const g = grids.w12;
 
-      const w2Upper = {
-        き: 88.8, く: 85.7, け: 82.6, こ: 79.5, さ: 76.4, し: 73.2,
-        す: 70.3, せ: 67.2, そ: 64.2, た: 59.0, ち: 55.6,
-      };
-      const w2Lower = { い: 88.8, う: 85.7, え: 82.6, お: 79.5, か: 76.4 };
-      const w1Upper = {
-        つ: 44.3, て: 41.0, と: 36.2, な: 33.2, に: 30.2, ぬ: 27.1,
-        ね: 24.0, の: 21.0, は: 18.0, ひ: 14.8, ふ: 11.7,
-      };
-      const w1Lower = { へ: 24.0, ほ: 21.0, ま: 18.0, み: 14.8, む: 11.7 };
+      const w2Upper = { "き": 88.8, "く": 85.7, "け": 82.6, "こ": 79.5, "さ": 76.4, "し": 73.2, "す": 70.3, "せ": 67.2, "そ": 64.2, "た": 59.0, "ち": 55.6 };
+      const w2Lower = { "い": 88.8, "う": 85.7, "え": 82.6, "お": 79.5, "か": 76.4 };
+      const w1Upper = { "つ": 44.3, "て": 41.0, "と": 36.2, "な": 33.2, "に": 30.2, "ぬ": 27.1, "ね": 24.0, "の": 21.0, "は": 18.0, "ひ": 14.8, "ふ": 11.7 };
+      const w1Lower = { "へ": 24.0, "ほ": 21.0, "ま": 18.0, "み": 14.8, "む": 11.7 };
 
       if (!hallNum) {
-        hallNum =
-          blk === "あ" ||
-          Object.prototype.hasOwnProperty.call(w2Upper, blk) ||
-          Object.prototype.hasOwnProperty.call(w2Lower, blk)
-            ? "2"
-            : "1";
+        hallNum = (blk === "あ" || Object.prototype.hasOwnProperty.call(w2Upper, blk) || Object.prototype.hasOwnProperty.call(w2Lower, blk)) ? "2" : "1";
       }
       const hall = `西${hallNum}`;
-      const formatted = `${hall} ${blk}-${pad2(num)}${ab}`;
-      let x = 50.0;
-      let y = 30.0;
-      let ax = 53.6;
-      let ay = 25.7;
-
-      const shortW = new Set(["し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ"]);
+      const formatted = `${hall} ${blk}-${pad2(rawNum)}${ab}`;
+      let x = 50.0, y = 30.0, ax = 53.6, ay = 25.7;
 
       if (blk === "あ") {
         if (num >= 58 && num <= 61) {
@@ -369,6 +435,11 @@
         } else if (num >= 16 && num <= 39) {
           x = 92.5;
           y = 84.0 - ((num - 16) / 23.0) * 68.0;
+          ax = 72.0;
+          ay = _nearest(y, g.ys);
+        } else if (num >= 66) {
+          x = 71.9;
+          y = 69.0 + ((num - 66) / 7.0) * 19.0;
           ax = 72.0;
           ay = _nearest(y, g.ys);
         } else {
@@ -388,40 +459,41 @@
           y = 10.6;
           ax = _nearest(x, g.xs);
           ay = 13.0;
+        } else if (num >= 66) {
+          x = 28.9;
+          y = 69.0 + ((num - 66) / 7.0) * 19.0;
+          ax = 28.0;
+          ay = _nearest(y, g.ys);
         } else {
           x = 7.8;
           y = 84.0 - (Math.min(39, num) / 39.0) * 68.0;
           ax = 16.4;
           ay = _nearest(y, g.ys);
         }
-      } else if (
-        Object.prototype.hasOwnProperty.call(w2Upper, blk) ||
-        Object.prototype.hasOwnProperty.call(w1Upper, blk)
-      ) {
-        const cx = w2Upper[blk] !== undefined ? w2Upper[blk] : (w1Upper[blk] !== undefined ? w1Upper[blk] : 50.0);
-        const isShort = shortW.has(blk);
+      } else if (Object.prototype.hasOwnProperty.call(w2Upper, blk) || Object.prototype.hasOwnProperty.call(w1Upper, blk)) {
+        const cx = w2Upper[blk] ?? w1Upper[blk] ?? 50.0;
+        const isShort = ["し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ"].includes(blk);
         const half = isShort ? 14 : 26;
-        const isRight = num <= half;
+        const clamped = Math.max(1, Math.min(2 * half, num));
+        const isRight = clamped <= half;
         x = isRight ? cx + 0.4 : cx - 0.4;
         if (isShort) {
-          const idx = isRight ? num : 29 - num;
+          const idx = isRight ? clamped : 29 - clamped;
           y = idx <= 6 ? 33.4 - (idx - 1) * 1.2 : 23.8 - (idx - 7) * 1.15;
         } else {
-          const idx = isRight ? num : 53 - num;
+          const idx = isRight ? clamped : 53 - clamped;
           if (idx <= 11) y = 49.2 - (idx - 1) * 1.12;
           else if (idx <= 18) y = 34.8 - (idx - 12) * 1.15;
           else y = 24.0 - (idx - 19) * 1.15;
         }
         ax = _nearest(x + (isRight ? 1.2 : -1.2), g.xs);
         ay = y;
-      } else if (
-        Object.prototype.hasOwnProperty.call(w2Lower, blk) ||
-        Object.prototype.hasOwnProperty.call(w1Lower, blk)
-      ) {
-        const cx = w2Lower[blk] !== undefined ? w2Lower[blk] : (w1Lower[blk] !== undefined ? w1Lower[blk] : 50.0);
-        const isRight = num <= 26;
+      } else if (Object.prototype.hasOwnProperty.call(w2Lower, blk) || Object.prototype.hasOwnProperty.call(w1Lower, blk)) {
+        const cx = w2Lower[blk] ?? w1Lower[blk] ?? 50.0;
+        const clamped = Math.max(1, Math.min(52, num));
+        const isRight = clamped <= 26;
         x = isRight ? cx + 0.4 : cx - 0.4;
-        const idx = isRight ? num : 53 - num;
+        const idx = isRight ? clamped : 53 - clamped;
         y = 89.0 - ((idx - 1) / 25.0) * 36.0;
         ax = _nearest(x, g.xs);
         ay = 50.5;
@@ -430,7 +502,7 @@
       let boothTier;
       if (isWall) {
         boothTier = _inRanges(num, shutterCfg.w12 || DEFAULT_SHUTTER_RANGES.w12) ? "shutter" : "wall";
-      } else if (shortW.has(blk)) {
+      } else if (["し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ"].includes(blk)) {
         boothTier = [1, 14, 15, 28].includes(num) ? "corner" : "island";
       } else {
         boothTier = [1, 26, 27, 52].includes(num) ? "corner" : "island";
@@ -443,23 +515,90 @@
         is_wall: isWall,
         booth_tier: boothTier,
         is_double_space: isDouble,
-        x: pyRound(x, 1),
-        y: pyRound(y, 1),
-        ax: pyRound(ax, 1),
-        ay: pyRound(ay, 1),
-        exact: true,
-        note: `${hall} 官方图精确定位`,
+        x: pyRound(x, 2),
+        y: pyRound(y, 2),
+        ax: pyRound(ax, 2),
+        ay: pyRound(ay, 2),
+        exact: false,
+        note: `${hall} 估算位置（官方格表未命中）`,
       };
     }
 
     return null;
   }
 
+  function resolveBoothCoords(rawBooth, config) {
+    const s = toHalfWidth(String(rawBooth || "")).trim();
+    if (!s) return null;
+
+    const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
+    if (!cfg || !cfg.corridor_grids) {
+      throw new Error("resolveBoothCoords requires event config with corridor_grids");
+    }
+
+    // Corporate West 3/4
+    if (/西[34]|企業|No\.\d+/i.test(s)) {
+      return {
+        hall: "西3",
+        map_id: "w3",
+        booth: String(rawBooth || "").trim(),
+        is_wall: false,
+        booth_tier: "corporate",
+        is_double_space: false,
+        x: 50.0,
+        y: 50.0,
+        ax: 50.0,
+        ay: 50.0,
+        exact: true,
+        note: "西3・4 企业摊（全体总览定位）",
+      };
+    }
+
+    const cells = loadBoothCells(cfg.event_code || "C109");
+
+    // 1. East 7
+    let m = s.match(/東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
+    if (m) {
+      const blk = m[1].toUpperCase();
+      const num = parseInt(m[2], 10);
+      const ab = (m[3] || "").toLowerCase();
+      const cell = cells[`e7:${blk}:${num}`];
+      if (cell) return _resolveFromCell(cell, ab);
+      return legacyEstimateBoothCoords(rawBooth, cfg);
+    }
+
+    // 2. East 1-3
+    m = s.match(/東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
+    if (m) {
+      const blk = m[2];
+      const num = parseInt(m[3], 10);
+      const ab = (m[4] || "").toLowerCase();
+      const cell = cells[`e123:${blk}:${num}`];
+      if (cell) return _resolveFromCell(cell, ab);
+      return legacyEstimateBoothCoords(rawBooth, cfg);
+    }
+
+    // 3. West 1-2
+    m = s.match(/西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
+    if (m) {
+      const blk = m[2];
+      const num = parseInt(m[3], 10);
+      const ab = (m[4] || "").toLowerCase();
+      const cell = cells[`w12:${blk}:${num}`];
+      if (cell) return _resolveFromCell(cell, ab);
+      return legacyEstimateBoothCoords(rawBooth, cfg);
+    }
+
+    return null;
+  }
+
   const api = {
-    pyRound,
     toHalfWidth,
+    pyRound,
+    setBoothCells,
+    loadBoothCells,
+    legacyEstimateBoothCoords,
     resolveBoothCoords,
-    DEFAULT_SHUTTER_RANGES,
   };
 
   if (typeof module !== "undefined" && module.exports) {

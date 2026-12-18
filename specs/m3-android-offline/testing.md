@@ -23,3 +23,7 @@
     && node --check static/core/data_provider.js
   ```
 - 结果：**47 / 47 PASS**（`7.984s`），全量 `node --check` 与隐私/Spec 门禁通过。
+
+- **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
+  - 升级 `static/core/coords.js` 对齐 M8 `data/booth_cells_C109.json` 精确查表与 `pyRound` IEEE-754 精确舍入，同步 `scripts/sync_mobile_assets.py` 与 `tests/fixtures/golden_vectors.json`；
+  - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，Python/JS 24 组坐标 + 6 组路线场景 100% 零漂移对齐）。

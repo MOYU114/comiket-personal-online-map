@@ -28,12 +28,19 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
         ('href="/icon.svg"', 'href="./icon.svg"'),
         ('href="/styles.css"', 'href="./styles.css"'),
         ('href="/mobile.css"', 'href="./mobile.css"'),
+        ('href="/gps_nav.css"', 'href="./gps_nav.css"'),
+        ('href="/realtime_reroute.css"', 'href="./realtime_reroute.css"'),
         ('src="/core/map_viewport.js"', 'src="./core/map_viewport.js"'),
+        ('src="/core/route_playback.js"', 'src="./core/route_playback.js"'),
         ('src="/core/coords.js"', 'src="./core/coords.js"'),
         ('src="/core/router.js"', 'src="./core/router.js"'),
         ('src="/core/data_provider.js"', 'src="./core/data_provider.js"'),
+        ('src="/core/geo_calibration.js"', 'src="./core/geo_calibration.js"'),
+        ('src="/core/realtime_reroute.js"', 'src="./core/realtime_reroute.js"'),
         ('src="/app.js"', 'src="./app.js"'),
         ('src="/mobile.js"', 'src="./mobile.js"'),
+        ('src="/gps_nav.js"', 'src="./gps_nav.js"'),
+        ('src="/realtime_reroute_ui.js"', 'src="./realtime_reroute_ui.js"'),
     ]
     out = html
     for old, new in replacements:
@@ -63,10 +70,10 @@ def sync_mobile_assets(dest_dir: Path | None = None) -> dict[str, int]:
             shutil.copy2(src, dst)
         copied += 1
 
-    # Copy ONLY anonymous public config + example CSV into mobile/www/data/
+    # Copy ONLY anonymous public config + booth cells + example CSV into mobile/www/data/
     data_dst = target / "data"
     data_dst.mkdir(parents=True, exist_ok=True)
-    for fname in ("event_config.json", "booths.example.csv"):
+    for fname in ("event_config.json", "booth_cells_C109.json", "booths.example.csv"):
         src_file = DATA_DIR / fname
         if src_file.is_file():
             shutil.copy2(src_file, data_dst / fname)

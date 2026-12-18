@@ -4,13 +4,15 @@
 
 > **归档约定**：凡已通过评审并正式合入 `main` 的功能 Spec，统一迁入 `specs/archive/<feature>/`，保持 `specs/` 根目录聚焦当前活跃开发任务。`scripts/agent_guard.py check-spec` 同时兼容 `specs/<feature>` 与 `specs/archive/<feature>`。
 
-## 进行中 / 待合入 `main`（`specs/`）
+## 进行中 / 待评审合入 `main`（`specs/`）
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | 🟢 分支全绿，待合入 `test/integration` | `docs/reviews/phase-2-review.md` |
-| **Phase 3** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | 🟢 分支全绿，待合入 `test/integration` | `docs/reviews/phase-3-review.md` |
-| **Phase 4** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | 🟢 分支全绿，待合入 `test/integration` | `docs/reviews/phase-4-review.md` |
+| **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m8-official-booth-cells](./m8-official-booth-cells/) | `feat/m8-official-booth-cells` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m9-route-style-playback](./m9-route-style-playback/) | `feat/m9-route-style-playback` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 

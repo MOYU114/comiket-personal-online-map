@@ -9,12 +9,20 @@
         "is_wall": true,
         "booth_tier": "shutter",
         "is_double_space": true,
-        "x": 95.8,
-        "y": 59.5,
+        "x": 96.37,
+        "y": 59.43,
         "ax": 94.6,
-        "ay": 59.5,
+        "ay": 59.43,
+        "dir": "up",
+        "facing_aisle": "left",
+        "cell_bbox": [
+          96.051,
+          58.769,
+          96.695,
+          60.087
+        ],
         "exact": true,
-        "note": "東1 官方图精确定位"
+        "note": "東1 官方PDF精确定位"
       }
     },
     {
@@ -26,12 +34,20 @@
         "is_wall": true,
         "booth_tier": "wall",
         "is_double_space": false,
-        "x": 95.8,
-        "y": 63.7,
+        "x": 95.73,
+        "y": 64.32,
         "ax": 94.6,
-        "ay": 63.7,
+        "ay": 64.32,
+        "dir": "up",
+        "facing_aisle": "left",
+        "cell_bbox": [
+          95.404,
+          63.346,
+          96.048,
+          64.64
+        ],
         "exact": true,
-        "note": "東1 官方图精确定位"
+        "note": "東1 官方PDF精确定位"
       }
     },
     {
@@ -41,14 +57,22 @@
         "map_id": "e123",
         "booth": "東1 ア-26ab",
         "is_wall": true,
-        "booth_tier": "shutter",
+        "booth_tier": "wall",
         "is_double_space": true,
-        "x": 89.5,
-        "y": 22.0,
+        "x": 89.72,
+        "y": 23.31,
         "ax": 89.6,
         "ay": 24.5,
+        "dir": "left",
+        "facing_aisle": "down",
+        "cell_bbox": [
+          89.3,
+          22.853,
+          90.133,
+          23.762
+        ],
         "exact": true,
-        "note": "東1 官方图精确定位"
+        "note": "東1 官方PDF精确定位"
       }
     },
     {
@@ -58,14 +82,22 @@
         "map_id": "e123",
         "booth": "東2 ア-44ab",
         "is_wall": true,
-        "booth_tier": "shutter",
+        "booth_tier": "wall",
         "is_double_space": true,
-        "x": 58.0,
-        "y": 22.8,
-        "ax": 57.0,
+        "x": 59.07,
+        "y": 23.2,
+        "ax": 60.6,
         "ay": 24.5,
+        "dir": "left",
+        "facing_aisle": "down",
+        "cell_bbox": [
+          58.651,
+          22.741,
+          59.486,
+          23.65
+        ],
         "exact": true,
-        "note": "東2 官方图精确定位"
+        "note": "東2 官方PDF精确定位"
       }
     },
     {
@@ -77,12 +109,20 @@
         "is_wall": true,
         "booth_tier": "shutter",
         "is_double_space": true,
-        "x": 4.6,
-        "y": 36.0,
+        "x": 4.39,
+        "y": 34.0,
         "ax": 5.5,
-        "ay": 36.0,
+        "ay": 34.0,
+        "dir": "down",
+        "facing_aisle": "right",
+        "cell_bbox": [
+          4.065,
+          33.35,
+          4.709,
+          34.644
+        ],
         "exact": true,
-        "note": "東3 官方图精确定位"
+        "note": "東3 官方PDF精确定位"
       }
     },
     {
@@ -94,12 +134,20 @@
         "is_wall": false,
         "booth_tier": "corner",
         "is_double_space": false,
-        "x": 93.2,
-        "y": 63.8,
+        "x": 93.36,
+        "y": 64.08,
         "ax": 94.6,
-        "ay": 63.8,
+        "ay": 64.08,
+        "dir": "up",
+        "facing_aisle": "right",
+        "cell_bbox": [
+          92.904,
+          63.234,
+          93.814,
+          64.362
+        ],
         "exact": true,
-        "note": "東1 官方图精确定位"
+        "note": "東1 官方PDF精确定位"
       }
     },
     {
@@ -111,12 +159,20 @@
         "is_wall": false,
         "booth_tier": "corner",
         "is_double_space": false,
-        "x": 66.9,
-        "y": 28.8,
-        "ax": 67.6,
-        "ay": 28.8,
+        "x": 67.5,
+        "y": 28.98,
+        "ax": 70.4,
+        "ay": 28.98,
+        "dir": "up",
+        "facing_aisle": "right",
+        "cell_bbox": [
+          67.048,
+          28.724,
+          67.958,
+          29.752
+        ],
         "exact": true,
-        "note": "東2 官方图精确定位"
+        "note": "東2 官方PDF精确定位"
       }
     },
     {
@@ -128,12 +184,20 @@
         "is_wall": false,
         "booth_tier": "island",
         "is_double_space": true,
-        "x": 66.1,
-        "y": 31.1,
+        "x": 66.59,
+        "y": 31.35,
         "ax": 65.1,
-        "ay": 31.1,
+        "ay": 31.35,
+        "dir": "down",
+        "facing_aisle": "left",
+        "cell_bbox": [
+          66.138,
+          30.815,
+          67.048,
+          31.878
+        ],
         "exact": true,
-        "note": "東2 官方图精确定位"
+        "note": "東2 官方PDF精确定位"
       }
     },
     {
@@ -149,8 +213,8 @@
         "y": 63.8,
         "ax": 5.5,
         "ay": 63.8,
-        "exact": true,
-        "note": "東3 官方图精确定位"
+        "exact": false,
+        "note": "東3 估算位置（官方格表未命中）"
       }
     },
     {
@@ -162,12 +226,20 @@
         "is_wall": true,
         "booth_tier": "shutter",
         "is_double_space": true,
-        "x": 32.8,
-        "y": 13.6,
+        "x": 34.45,
+        "y": 13.71,
         "ax": 34.1,
         "ay": 15.8,
+        "dir": "left",
+        "facing_aisle": "down",
+        "cell_bbox": [
+          33.778,
+          13.144,
+          35.115,
+          14.269
+        ],
         "exact": true,
-        "note": "東7 官方图精确定位"
+        "note": "東7 官方PDF精确定位"
       }
     },
     {
@@ -179,12 +251,20 @@
         "is_wall": true,
         "booth_tier": "wall",
         "is_double_space": false,
-        "x": 40.4,
-        "y": 75.9,
-        "ax": 43.8,
+        "x": 39.19,
+        "y": 79.1,
+        "ax": 34.1,
         "ay": 68.5,
+        "dir": "diag_up_right",
+        "facing_aisle": "up_left",
+        "cell_bbox": [
+          38.731,
+          77.818,
+          39.951,
+          79.716
+        ],
         "exact": true,
-        "note": "東7 官方图精确定位"
+        "note": "東7 官方PDF精确定位"
       }
     },
     {
@@ -196,12 +276,20 @@
         "is_wall": true,
         "booth_tier": "shutter",
         "is_double_space": true,
-        "x": 9.2,
-        "y": 68.0,
+        "x": 9.3,
+        "y": 68.22,
         "ax": 10.5,
-        "ay": 68.0,
+        "ay": 68.22,
+        "dir": "down",
+        "facing_aisle": "right",
+        "cell_bbox": [
+          8.875,
+          67.405,
+          9.727,
+          69.042
+        ],
         "exact": true,
-        "note": "東7 官方图精确定位"
+        "note": "東7 官方PDF精确定位"
       }
     },
     {
@@ -213,12 +301,20 @@
         "is_wall": false,
         "booth_tier": "island",
         "is_double_space": true,
-        "x": 27.1,
-        "y": 31.3,
+        "x": 27.3,
+        "y": 31.4,
         "ax": 28.3,
-        "ay": 31.3,
+        "ay": 31.4,
+        "dir": "up",
+        "facing_aisle": "right",
+        "cell_bbox": [
+          26.796,
+          30.772,
+          27.795,
+          32.031
+        ],
         "exact": true,
-        "note": "東7 官方图精确定位"
+        "note": "東7 官方PDF精确定位"
       }
     },
     {
@@ -230,12 +326,20 @@
         "is_wall": false,
         "booth_tier": "corner",
         "is_double_space": false,
-        "x": 13.5,
-        "y": 84.0,
+        "x": 13.15,
+        "y": 83.74,
         "ax": 10.5,
-        "ay": 84.0,
+        "ay": 83.74,
+        "dir": "down",
+        "facing_aisle": "left",
+        "cell_bbox": [
+          12.651,
+          83.427,
+          13.65,
+          84.687
+        ],
         "exact": true,
-        "note": "東7 官方图精确定位"
+        "note": "東7 官方PDF精确定位"
       }
     },
     {
@@ -248,11 +352,11 @@
         "booth_tier": "shutter",
         "is_double_space": true,
         "x": 92.5,
-        "y": 72.2,
+        "y": 72.17,
         "ax": 72.0,
         "ay": 50.5,
-        "exact": true,
-        "note": "西2 官方图精确定位"
+        "exact": false,
+        "note": "西2 估算位置（官方格表未命中）"
       }
     },
     {
@@ -264,12 +368,20 @@
         "is_wall": true,
         "booth_tier": "wall",
         "is_double_space": false,
-        "x": 66.9,
-        "y": 38.7,
+        "x": 66.02,
+        "y": 38.48,
         "ax": 65.5,
         "ay": 35.8,
+        "dir": "right",
+        "facing_aisle": "up",
+        "cell_bbox": [
+          65.738,
+          37.943,
+          66.871,
+          39.015
+        ],
         "exact": true,
-        "note": "西2 官方图精确定位"
+        "note": "西2 官方PDF精确定位"
       }
     },
     {
@@ -281,12 +393,20 @@
         "is_wall": true,
         "booth_tier": "shutter",
         "is_double_space": true,
-        "x": 20.8,
-        "y": 10.6,
+        "x": 19.63,
+        "y": 10.27,
         "ax": 16.4,
         "ay": 13.0,
+        "dir": "right",
+        "facing_aisle": "down",
+        "cell_bbox": [
+          19.05,
+          9.73,
+          20.207,
+          10.802
+        ],
         "exact": true,
-        "note": "西1 官方图精确定位"
+        "note": "西1 官方PDF精确定位"
       }
     },
     {
@@ -298,12 +418,20 @@
         "is_wall": false,
         "booth_tier": "island",
         "is_double_space": false,
-        "x": 15.2,
-        "y": 45.8,
+        "x": 15.63,
+        "y": 46.2,
         "ax": 16.4,
-        "ay": 45.8,
+        "ay": 46.2,
+        "dir": "up",
+        "facing_aisle": "right",
+        "cell_bbox": [
+          15.032,
+          45.325,
+          16.225,
+          46.493
+        ],
         "exact": true,
-        "note": "西1 官方图精确定位"
+        "note": "西1 官方PDF精确定位"
       }
     },
     {
@@ -315,12 +443,20 @@
         "is_wall": false,
         "booth_tier": "corner",
         "is_double_space": false,
-        "x": 73.6,
-        "y": 15.8,
-        "ax": 72.0,
-        "ay": 15.8,
+        "x": 72.61,
+        "y": 16.17,
+        "ax": 68.8,
+        "ay": 16.17,
+        "dir": "down",
+        "facing_aisle": "left",
+        "cell_bbox": [
+          72.008,
+          15.138,
+          73.202,
+          16.516
+        ],
         "exact": true,
-        "note": "西2 官方图精确定位"
+        "note": "西2 官方PDF精确定位"
       }
     },
     {
@@ -332,12 +468,20 @@
         "is_wall": false,
         "booth_tier": "corner",
         "is_double_space": false,
-        "x": 12.1,
-        "y": 53.0,
+        "x": 12.49,
+        "y": 53.7,
         "ax": 16.4,
-        "ay": 50.5,
+        "ay": 53.7,
+        "dir": "up",
+        "facing_aisle": "right",
+        "cell_bbox": [
+          11.889,
+          52.756,
+          13.083,
+          54.02
+        ],
         "exact": true,
-        "note": "西1 官方图精确定位"
+        "note": "西1 官方PDF精确定位"
       }
     },
     {
@@ -366,12 +510,20 @@
         "is_wall": false,
         "booth_tier": "island",
         "is_double_space": true,
-        "x": 66.1,
-        "y": 31.1,
+        "x": 66.59,
+        "y": 31.35,
         "ax": 65.1,
-        "ay": 31.1,
+        "ay": 31.35,
+        "dir": "down",
+        "facing_aisle": "left",
+        "cell_bbox": [
+          66.138,
+          30.815,
+          67.048,
+          31.878
+        ],
         "exact": true,
-        "note": "東2 官方图精确定位"
+        "note": "東2 官方PDF精确定位"
       }
     },
     {
@@ -410,10 +562,10 @@
           "post_retweets": 4500,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 95.8,
-          "y": 59.5,
+          "x": 96.37,
+          "y": 59.43,
           "ax": 94.6,
-          "ay": 59.5
+          "ay": 59.43
         },
         {
           "id": "b2",
@@ -438,9 +590,9 @@
           "post_retweets": 2100,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 58.0,
-          "y": 22.8,
-          "ax": 57.0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
           "ay": 24.5
         },
         {
@@ -466,10 +618,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 66.1,
-          "y": 31.1,
+          "x": 66.59,
+          "y": 31.35,
           "ax": 65.1,
-          "ay": 31.1
+          "ay": 31.35
         },
         {
           "id": "b4",
@@ -494,10 +646,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 27.1,
-          "y": 48.8,
+          "x": 27.3,
+          "y": 49.37,
           "ax": 28.3,
-          "ay": 48.8
+          "ay": 49.37
         },
         {
           "id": "b5",
@@ -522,10 +674,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 15.2,
-          "y": 45.8,
+          "x": 15.63,
+          "y": 46.2,
           "ax": 16.4,
-          "ay": 45.8
+          "ay": 46.2
         },
         {
           "id": "b6",
@@ -578,10 +730,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 93.2,
-          "y": 52.5,
+          "x": 93.36,
+          "y": 53.35,
           "ax": 94.6,
-          "ay": 52.5
+          "ay": 53.35
         },
         {
           "id": "b8",
@@ -607,7 +759,7 @@
           "post_bookmarks": 0,
           "queue_mins_override": 0,
           "x": 92.5,
-          "y": 72.2,
+          "y": 72.17,
           "ax": 72.0,
           "ay": 50.5
         }
@@ -622,7 +774,7 @@
         "ticket_type": "early",
         "ticket_label": "早鸟票 (10:30)",
         "start_clock": "10:30",
-        "finish_clock": "12:58",
+        "finish_clock": "12:48",
         "entry": {
           "id": "e1_galleria",
           "label": "東1 ガレリア入口（东馆常规入口）",
@@ -641,85 +793,6 @@
         "steps": [
           {
             "order": 1,
-            "booth_id": "b1",
-            "booth": {
-              "id": "b1",
-              "day": 1,
-              "priority": "S",
-              "bought": false,
-              "route_order": 0,
-              "artist": "Shutter Alpha",
-              "handle": "@sample_b1",
-              "circle": "Circle b1",
-              "hall": "東1",
-              "map_id": "e123",
-              "booth": "東1 ア-04ab",
-              "is_wall": true,
-              "booth_tier": "",
-              "is_double_space": true,
-              "is_r18": false,
-              "menu_ready": true,
-              "venue_only": true,
-              "followers": 180000,
-              "post_likes": 24000,
-              "post_retweets": 4500,
-              "post_bookmarks": 0,
-              "queue_mins_override": 0,
-              "x": 95.8,
-              "y": 59.5,
-              "ax": 94.6,
-              "ay": 59.5
-            },
-            "leg_meters": 43,
-            "leg_mins": 0.8,
-            "queue_mins": 37,
-            "eta_min": 0.8,
-            "eta_str": "10:31",
-            "leave_min": 37.8,
-            "leave_str": "11:08",
-            "late_risk": false,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 92,
-            "heat_reasons": [
-              "🚪门摊(连摊)",
-              "推文 2.4万赞/4.5k转",
-              "粉丝 18.0万",
-              "会场限定/无通贩"
-            ],
-            "cross_hall": false,
-            "peak_west_to_east": false,
-            "via": "",
-            "corridor_pts": [
-              {
-                "x": 85.1,
-                "y": 69.0
-              },
-              {
-                "x": 85.1,
-                "y": 65.5
-              },
-              {
-                "x": 89.6,
-                "y": 65.5
-              },
-              {
-                "x": 94.6,
-                "y": 65.5
-              },
-              {
-                "x": 94.6,
-                "y": 59.5
-              },
-              {
-                "x": 95.8,
-                "y": 59.5
-              }
-            ]
-          },
-          {
-            "order": 2,
             "booth_id": "b2",
             "booth": {
               "id": "b2",
@@ -744,25 +817,25 @@
               "post_retweets": 2100,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 58.0,
-              "y": 22.8,
-              "ax": 57.0,
+              "x": 59.07,
+              "y": 23.2,
+              "ax": 60.6,
               "ay": 24.5
             },
-            "leg_meters": 181,
-            "leg_mins": 6.5,
-            "queue_mins": 34,
-            "eta_min": 44.3,
-            "eta_str": "11:14",
-            "leave_min": 78.1,
-            "leave_str": "11:48",
-            "late_risk": true,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 80,
+            "leg_meters": 154,
+            "leg_mins": 2.8,
+            "queue_mins": 17,
+            "eta_min": 2.8,
+            "eta_str": "10:33",
+            "leave_min": 20.0,
+            "leave_str": "10:50",
+            "late_risk": false,
+            "effective_tier": "wall",
+            "tier_label": "壁摊",
+            "tier_icon": "🧱",
+            "heat_score": 71,
             "heat_reasons": [
-              "🚪门摊(连摊)",
+              "🧱壁摊(连摊)",
               "推文 1.2万赞/2.1k转",
               "粉丝 9.5万"
             ],
@@ -771,12 +844,257 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 95.8,
-                "y": 59.5
+                "x": 85.1,
+                "y": 69.0
+              },
+              {
+                "x": 85.1,
+                "y": 65.5
+              },
+              {
+                "x": 84.8,
+                "y": 65.5
+              },
+              {
+                "x": 84.0,
+                "y": 65.5
+              },
+              {
+                "x": 80.6,
+                "y": 65.5
+              },
+              {
+                "x": 80.6,
+                "y": 56.2
+              },
+              {
+                "x": 77.6,
+                "y": 56.2
+              },
+              {
+                "x": 74.8,
+                "y": 56.2
+              },
+              {
+                "x": 74.8,
+                "y": 45.2
+              },
+              {
+                "x": 74.8,
+                "y": 34.4
+              },
+              {
+                "x": 70.4,
+                "y": 34.4
+              },
+              {
+                "x": 70.4,
+                "y": 24.5
+              },
+              {
+                "x": 67.6,
+                "y": 24.5
+              },
+              {
+                "x": 65.1,
+                "y": 24.5
+              },
+              {
+                "x": 60.6,
+                "y": 24.5
+              },
+              {
+                "x": 59.07,
+                "y": 23.2
+              }
+            ]
+          },
+          {
+            "order": 2,
+            "booth_id": "b1",
+            "booth": {
+              "id": "b1",
+              "day": 1,
+              "priority": "S",
+              "bought": false,
+              "route_order": 0,
+              "artist": "Shutter Alpha",
+              "handle": "@sample_b1",
+              "circle": "Circle b1",
+              "hall": "東1",
+              "map_id": "e123",
+              "booth": "東1 ア-04ab",
+              "is_wall": true,
+              "booth_tier": "",
+              "is_double_space": true,
+              "is_r18": false,
+              "menu_ready": true,
+              "venue_only": true,
+              "followers": 180000,
+              "post_likes": 24000,
+              "post_retweets": 4500,
+              "post_bookmarks": 0,
+              "queue_mins_override": 0,
+              "x": 96.37,
+              "y": 59.43,
+              "ax": 94.6,
+              "ay": 59.43
+            },
+            "leg_meters": 170,
+            "leg_mins": 3.1,
+            "queue_mins": 37,
+            "eta_min": 23.1,
+            "eta_str": "10:53",
+            "leave_min": 60.1,
+            "leave_str": "11:30",
+            "late_risk": true,
+            "effective_tier": "shutter",
+            "tier_label": "门摊",
+            "tier_icon": "🚪",
+            "heat_score": 92,
+            "heat_reasons": [
+              "🚪门摊(连摊)",
+              "推文 2.4万赞/4.5k转",
+              "粉丝 18.0万",
+              "会场限定/无通贩"
+            ],
+            "cross_hall": false,
+            "peak_west_to_east": false,
+            "via": "",
+            "corridor_pts": [
+              {
+                "x": 59.07,
+                "y": 23.2
+              },
+              {
+                "x": 60.6,
+                "y": 24.5
+              },
+              {
+                "x": 65.1,
+                "y": 24.5
+              },
+              {
+                "x": 67.6,
+                "y": 24.5
+              },
+              {
+                "x": 70.4,
+                "y": 24.5
+              },
+              {
+                "x": 74.8,
+                "y": 24.5
+              },
+              {
+                "x": 77.6,
+                "y": 24.5
+              },
+              {
+                "x": 80.6,
+                "y": 24.5
+              },
+              {
+                "x": 84.0,
+                "y": 24.5
+              },
+              {
+                "x": 84.8,
+                "y": 24.5
+              },
+              {
+                "x": 85.1,
+                "y": 24.5
+              },
+              {
+                "x": 89.6,
+                "y": 24.5
               },
               {
                 "x": 94.6,
-                "y": 59.5
+                "y": 24.5
+              },
+              {
+                "x": 94.6,
+                "y": 34.4
+              },
+              {
+                "x": 94.6,
+                "y": 45.2
+              },
+              {
+                "x": 94.6,
+                "y": 56.2
+              },
+              {
+                "x": 94.6,
+                "y": 59.43
+              },
+              {
+                "x": 96.37,
+                "y": 59.43
+              }
+            ]
+          },
+          {
+            "order": 3,
+            "booth_id": "b3",
+            "booth": {
+              "id": "b3",
+              "day": 1,
+              "priority": "A",
+              "bought": false,
+              "route_order": 0,
+              "artist": "East2 Island",
+              "handle": "@sample_b3",
+              "circle": "Circle b3",
+              "hall": "東2",
+              "map_id": "e123",
+              "booth": "東2 ス-27ab",
+              "is_wall": false,
+              "booth_tier": "",
+              "is_double_space": true,
+              "is_r18": false,
+              "menu_ready": false,
+              "venue_only": false,
+              "followers": 15000,
+              "post_likes": 1800,
+              "post_retweets": 0,
+              "post_bookmarks": 0,
+              "queue_mins_override": 0,
+              "x": 66.59,
+              "y": 31.35,
+              "ax": 65.1,
+              "ay": 31.35
+            },
+            "leg_meters": 144,
+            "leg_mins": 5.1,
+            "queue_mins": 5,
+            "eta_min": 65.2,
+            "eta_str": "11:35",
+            "leave_min": 70.3,
+            "leave_str": "11:40",
+            "late_risk": false,
+            "effective_tier": "island",
+            "tier_label": "岛摊",
+            "tier_icon": "🏝️",
+            "heat_score": 32,
+            "heat_reasons": [
+              "🏝️岛摊(连摊)",
+              "推文 1.8k赞",
+              "粉丝 1.5万"
+            ],
+            "cross_hall": false,
+            "peak_west_to_east": false,
+            "via": "",
+            "corridor_pts": [
+              {
+                "x": 96.37,
+                "y": 59.43
+              },
+              {
+                "x": 94.6,
+                "y": 59.43
               },
               {
                 "x": 94.6,
@@ -807,122 +1125,36 @@
                 "y": 56.2
               },
               {
-                "x": 77.6,
-                "y": 45.2
-              },
-              {
                 "x": 74.8,
-                "y": 45.2
-              },
-              {
-                "x": 74.8,
-                "y": 34.4
-              },
-              {
-                "x": 74.8,
-                "y": 24.5
+                "y": 56.2
               },
               {
                 "x": 70.4,
-                "y": 24.5
+                "y": 56.2
               },
               {
                 "x": 67.6,
-                "y": 24.5
+                "y": 56.2
+              },
+              {
+                "x": 67.6,
+                "y": 45.2
               },
               {
                 "x": 65.1,
-                "y": 24.5
-              },
-              {
-                "x": 60.6,
-                "y": 24.5
-              },
-              {
-                "x": 57.0,
-                "y": 24.5
-              },
-              {
-                "x": 58.0,
-                "y": 22.8
-              }
-            ]
-          },
-          {
-            "order": 3,
-            "booth_id": "b3",
-            "booth": {
-              "id": "b3",
-              "day": 1,
-              "priority": "A",
-              "bought": false,
-              "route_order": 0,
-              "artist": "East2 Island",
-              "handle": "@sample_b3",
-              "circle": "Circle b3",
-              "hall": "東2",
-              "map_id": "e123",
-              "booth": "東2 ス-27ab",
-              "is_wall": false,
-              "booth_tier": "",
-              "is_double_space": true,
-              "is_r18": false,
-              "menu_ready": false,
-              "venue_only": false,
-              "followers": 15000,
-              "post_likes": 1800,
-              "post_retweets": 0,
-              "post_bookmarks": 0,
-              "queue_mins_override": 0,
-              "x": 66.1,
-              "y": 31.1,
-              "ax": 65.1,
-              "ay": 31.1
-            },
-            "leg_meters": 40,
-            "leg_mins": 1.4,
-            "queue_mins": 5,
-            "eta_min": 79.5,
-            "eta_str": "11:50",
-            "leave_min": 84.6,
-            "leave_str": "11:55",
-            "late_risk": false,
-            "effective_tier": "island",
-            "tier_label": "岛摊",
-            "tier_icon": "🏝️",
-            "heat_score": 32,
-            "heat_reasons": [
-              "🏝️岛摊(连摊)",
-              "推文 1.8k赞",
-              "粉丝 1.5万"
-            ],
-            "cross_hall": false,
-            "peak_west_to_east": false,
-            "via": "",
-            "corridor_pts": [
-              {
-                "x": 58.0,
-                "y": 22.8
-              },
-              {
-                "x": 57.0,
-                "y": 24.5
-              },
-              {
-                "x": 60.6,
-                "y": 24.5
+                "y": 45.2
               },
               {
                 "x": 65.1,
-                "y": 24.5
+                "y": 34.4
               },
               {
                 "x": 65.1,
-                "y": 31.1
+                "y": 31.35
               },
               {
-                "x": 66.1,
-                "y": 31.1
+                "x": 66.59,
+                "y": 31.35
               }
             ]
           },
@@ -952,18 +1184,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 27.1,
-              "y": 48.8,
+              "x": 27.3,
+              "y": 49.37,
               "ax": 28.3,
-              "ay": 48.8
+              "ay": 49.37
             },
             "leg_meters": 280,
             "leg_mins": 10.2,
-            "queue_mins": 6,
-            "eta_min": 94.8,
-            "eta_str": "12:05",
-            "leave_min": 100.6,
-            "leave_str": "12:11",
+            "queue_mins": 8,
+            "eta_min": 80.5,
+            "eta_str": "11:50",
+            "leave_min": 88.7,
+            "leave_str": "11:59",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -981,59 +1213,6 @@
           },
           {
             "order": 5,
-            "booth_id": "b5",
-            "booth": {
-              "id": "b5",
-              "day": 1,
-              "priority": "B",
-              "bought": false,
-              "route_order": 0,
-              "artist": "West1 Island",
-              "handle": "@sample_b5",
-              "circle": "Circle b5",
-              "hall": "西1",
-              "map_id": "w12",
-              "booth": "西1 ひ-04a",
-              "is_wall": false,
-              "booth_tier": "",
-              "is_double_space": false,
-              "is_r18": false,
-              "menu_ready": false,
-              "venue_only": false,
-              "followers": 8000,
-              "post_likes": 600,
-              "post_retweets": 0,
-              "post_bookmarks": 0,
-              "queue_mins_override": 0,
-              "x": 15.2,
-              "y": 45.8,
-              "ax": 16.4,
-              "ay": 45.8
-            },
-            "leg_meters": 650,
-            "leg_mins": 21.8,
-            "queue_mins": 3,
-            "eta_min": 122.4,
-            "eta_str": "12:32",
-            "leave_min": 125.5,
-            "leave_str": "12:36",
-            "late_risk": false,
-            "effective_tier": "island",
-            "tier_label": "岛摊",
-            "tier_icon": "🏝️",
-            "heat_score": 21,
-            "heat_reasons": [
-              "🏝️岛摊",
-              "推文 600赞",
-              "粉丝 8.0k"
-            ],
-            "cross_hall": true,
-            "peak_west_to_east": false,
-            "via": "東7 → 东ガレリア → 西展示栋1F（西1・2）",
-            "corridor_pts": null
-          },
-          {
-            "order": 6,
             "booth_id": "b6",
             "booth": {
               "id": "b6",
@@ -1063,13 +1242,13 @@
               "ax": 50.0,
               "ay": 50.0
             },
-            "leg_meters": 180,
-            "leg_mins": 5.0,
+            "leg_meters": 720,
+            "leg_mins": 24.6,
             "queue_mins": 17,
-            "eta_min": 130.5,
-            "eta_str": "12:40",
-            "leave_min": 147.5,
-            "leave_str": "12:58",
+            "eta_min": 113.3,
+            "eta_str": "12:23",
+            "leave_min": 130.3,
+            "leave_str": "12:40",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -1080,26 +1259,79 @@
             ],
             "cross_hall": true,
             "peak_west_to_east": false,
-            "via": "西アトリウム扶梯 1F → 4F（西3企业摊）",
+            "via": "東7 → 东ガレリア → 西4F（西3企业摊）",
+            "corridor_pts": null
+          },
+          {
+            "order": 6,
+            "booth_id": "b5",
+            "booth": {
+              "id": "b5",
+              "day": 1,
+              "priority": "B",
+              "bought": false,
+              "route_order": 0,
+              "artist": "West1 Island",
+              "handle": "@sample_b5",
+              "circle": "Circle b5",
+              "hall": "西1",
+              "map_id": "w12",
+              "booth": "西1 ひ-04a",
+              "is_wall": false,
+              "booth_tier": "",
+              "is_double_space": false,
+              "is_r18": false,
+              "menu_ready": false,
+              "venue_only": false,
+              "followers": 8000,
+              "post_likes": 600,
+              "post_retweets": 0,
+              "post_bookmarks": 0,
+              "queue_mins_override": 0,
+              "x": 15.63,
+              "y": 46.2,
+              "ax": 16.4,
+              "ay": 46.2
+            },
+            "leg_meters": 180,
+            "leg_mins": 5.0,
+            "queue_mins": 3,
+            "eta_min": 135.3,
+            "eta_str": "12:45",
+            "leave_min": 138.4,
+            "leave_str": "12:48",
+            "late_risk": true,
+            "effective_tier": "island",
+            "tier_label": "岛摊",
+            "tier_icon": "🏝️",
+            "heat_score": 21,
+            "heat_reasons": [
+              "🏝️岛摊",
+              "推文 600赞",
+              "粉丝 8.0k"
+            ],
+            "cross_hall": true,
+            "peak_west_to_east": false,
+            "via": "西アトリウム扶梯 4F → 1F（西1・2）",
             "corridor_pts": null
           }
         ],
         "warnings": [
           {
-            "level": "danger",
-            "code": "shutter_jail",
-            "message": "门摊坐牢预警：当日选中了 2 个卷帘门摊（Shutter Alpha、Shutter Beta），单人硬排可能导致 12:30 才买完 2–3 摊，请备足零钱或评估取舍。"
-          },
-          {
             "level": "warn",
             "code": "late_sellout",
-            "message": "完售风险提示：#2Shutter Beta(11:14) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
+            "message": "完售风险提示：#2Shutter Alpha(10:53) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
+          },
+          {
+            "level": "info",
+            "code": "early_cutoff",
+            "message": "早鸟 10:55 黄金切点：预计在 #1 Shutter Beta（10:50 离开）前后收束首波热摊，准备在 11:00 午前大军入馆前转场下一站。"
           }
         ],
-        "total_meters": 1374,
-        "total_mins": 148,
-        "total_walk_mins": 46,
-        "total_queue_mins": 102,
+        "total_meters": 1648,
+        "total_mins": 138,
+        "total_walk_mins": 51,
+        "total_queue_mins": 88,
         "transfers": 3
       }
     },
@@ -1129,10 +1361,10 @@
           "post_retweets": 4500,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 95.8,
-          "y": 59.5,
+          "x": 96.37,
+          "y": 59.43,
           "ax": 94.6,
-          "ay": 59.5
+          "ay": 59.43
         },
         {
           "id": "b2",
@@ -1157,9 +1389,9 @@
           "post_retweets": 2100,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 58.0,
-          "y": 22.8,
-          "ax": 57.0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
           "ay": 24.5
         },
         {
@@ -1185,10 +1417,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 66.1,
-          "y": 31.1,
+          "x": 66.59,
+          "y": 31.35,
           "ax": 65.1,
-          "ay": 31.1
+          "ay": 31.35
         },
         {
           "id": "b4",
@@ -1213,10 +1445,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 27.1,
-          "y": 48.8,
+          "x": 27.3,
+          "y": 49.37,
           "ax": 28.3,
-          "ay": 48.8
+          "ay": 49.37
         },
         {
           "id": "b5",
@@ -1241,10 +1473,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 15.2,
-          "y": 45.8,
+          "x": 15.63,
+          "y": 46.2,
           "ax": 16.4,
-          "ay": 45.8
+          "ay": 46.2
         },
         {
           "id": "b6",
@@ -1297,10 +1529,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 93.2,
-          "y": 52.5,
+          "x": 93.36,
+          "y": 53.35,
           "ax": 94.6,
-          "ay": 52.5
+          "ay": 53.35
         },
         {
           "id": "b8",
@@ -1326,7 +1558,7 @@
           "post_bookmarks": 0,
           "queue_mins_override": 0,
           "x": 92.5,
-          "y": 72.2,
+          "y": 72.17,
           "ax": 72.0,
           "ay": 50.5
         }
@@ -1341,7 +1573,7 @@
         "ticket_type": "am",
         "ticket_label": "午前票 (11:00)",
         "start_clock": "11:00",
-        "finish_clock": "13:30",
+        "finish_clock": "13:18",
         "entry": {
           "id": "e1_galleria",
           "label": "東1 ガレリア入口（东馆常规入口）",
@@ -1384,10 +1616,10 @@
               "post_retweets": 4500,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 95.8,
-              "y": 59.5,
+              "x": 96.37,
+              "y": 59.43,
               "ax": 94.6,
-              "ay": 59.5
+              "ay": 59.43
             },
             "leg_meters": 43,
             "leg_mins": 1.5,
@@ -1429,11 +1661,11 @@
               },
               {
                 "x": 94.6,
-                "y": 59.5
+                "y": 59.43
               },
               {
-                "x": 95.8,
-                "y": 59.5
+                "x": 96.37,
+                "y": 59.43
               }
             ]
           },
@@ -1463,25 +1695,25 @@
               "post_retweets": 2100,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 58.0,
-              "y": 22.8,
-              "ax": 57.0,
+              "x": 59.07,
+              "y": 23.2,
+              "ax": 60.6,
               "ay": 24.5
             },
-            "leg_meters": 181,
-            "leg_mins": 6.5,
-            "queue_mins": 34,
-            "eta_min": 88.0,
+            "leg_meters": 170,
+            "leg_mins": 6.1,
+            "queue_mins": 23,
+            "eta_min": 87.6,
             "eta_str": "11:58",
-            "leave_min": 121.8,
-            "leave_str": "12:32",
+            "leave_min": 110.8,
+            "leave_str": "12:21",
             "late_risk": true,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 80,
+            "effective_tier": "wall",
+            "tier_label": "壁摊",
+            "tier_icon": "🧱",
+            "heat_score": 71,
             "heat_reasons": [
-              "🚪门摊(连摊)",
+              "🧱壁摊(连摊)",
               "推文 1.2万赞/2.1k转",
               "粉丝 9.5万"
             ],
@@ -1490,12 +1722,12 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 95.8,
-                "y": 59.5
+                "x": 96.37,
+                "y": 59.43
               },
               {
                 "x": 94.6,
-                "y": 59.5
+                "y": 59.43
               },
               {
                 "x": 94.6,
@@ -1558,12 +1790,8 @@
                 "y": 24.5
               },
               {
-                "x": 57.0,
-                "y": 24.5
-              },
-              {
-                "x": 58.0,
-                "y": 22.8
+                "x": 59.07,
+                "y": 23.2
               }
             ]
           },
@@ -1593,18 +1821,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 66.1,
-              "y": 31.1,
+              "x": 66.59,
+              "y": 31.35,
               "ax": 65.1,
-              "ay": 31.1
+              "ay": 31.35
             },
-            "leg_meters": 40,
-            "leg_mins": 1.0,
+            "leg_meters": 30,
+            "leg_mins": 0.7,
             "queue_mins": 4,
-            "eta_min": 122.8,
-            "eta_str": "12:33",
-            "leave_min": 126.7,
-            "leave_str": "12:37",
+            "eta_min": 111.5,
+            "eta_str": "12:22",
+            "leave_min": 115.4,
+            "leave_str": "12:25",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -1620,12 +1848,8 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 58.0,
-                "y": 22.8
-              },
-              {
-                "x": 57.0,
-                "y": 24.5
+                "x": 59.07,
+                "y": 23.2
               },
               {
                 "x": 60.6,
@@ -1637,11 +1861,11 @@
               },
               {
                 "x": 65.1,
-                "y": 31.1
+                "y": 31.35
               },
               {
-                "x": 66.1,
-                "y": 31.1
+                "x": 66.59,
+                "y": 31.35
               }
             ]
           },
@@ -1671,18 +1895,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 27.1,
-              "y": 48.8,
+              "x": 27.3,
+              "y": 49.37,
               "ax": 28.3,
-              "ay": 48.8
+              "ay": 49.37
             },
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 133.7,
-            "eta_str": "12:44",
-            "leave_min": 139.5,
-            "leave_str": "12:50",
+            "eta_min": 122.4,
+            "eta_str": "12:32",
+            "leave_min": 128.2,
+            "leave_str": "12:38",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -1724,18 +1948,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 15.2,
-              "y": 45.8,
+              "x": 15.63,
+              "y": 46.2,
               "ax": 16.4,
-              "ay": 45.8
+              "ay": 46.2
             },
             "leg_meters": 650,
             "leg_mins": 15.0,
             "queue_mins": 3,
-            "eta_min": 154.5,
-            "eta_str": "13:04",
-            "leave_min": 157.6,
-            "leave_str": "13:08",
+            "eta_min": 143.2,
+            "eta_str": "12:53",
+            "leave_min": 146.3,
+            "leave_str": "12:56",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -1785,10 +2009,10 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 162.6,
-            "eta_str": "13:13",
-            "leave_min": 179.6,
-            "leave_str": "13:30",
+            "eta_min": 151.3,
+            "eta_str": "13:01",
+            "leave_min": 168.3,
+            "leave_str": "13:18",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -1805,20 +2029,15 @@
         ],
         "warnings": [
           {
-            "level": "danger",
-            "code": "shutter_jail",
-            "message": "门摊坐牢预警：当日选中了 2 个卷帘门摊（Shutter Alpha、Shutter Beta），单人硬排可能导致 12:30 才买完 2–3 摊，请备足零钱或评估取舍。"
-          },
-          {
             "level": "warn",
             "code": "late_sellout",
             "message": "完售风险提示：#2Shutter Beta(11:58) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1374,
-        "total_mins": 150,
-        "total_walk_mins": 36,
-        "total_queue_mins": 114,
+        "total_meters": 1353,
+        "total_mins": 138,
+        "total_walk_mins": 35,
+        "total_queue_mins": 103,
         "transfers": 3
       }
     },
@@ -1848,10 +2067,10 @@
           "post_retweets": 4500,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 95.8,
-          "y": 59.5,
+          "x": 96.37,
+          "y": 59.43,
           "ax": 94.6,
-          "ay": 59.5
+          "ay": 59.43
         },
         {
           "id": "b2",
@@ -1876,9 +2095,9 @@
           "post_retweets": 2100,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 58.0,
-          "y": 22.8,
-          "ax": 57.0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
           "ay": 24.5
         },
         {
@@ -1904,10 +2123,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 66.1,
-          "y": 31.1,
+          "x": 66.59,
+          "y": 31.35,
           "ax": 65.1,
-          "ay": 31.1
+          "ay": 31.35
         },
         {
           "id": "b4",
@@ -1932,10 +2151,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 27.1,
-          "y": 48.8,
+          "x": 27.3,
+          "y": 49.37,
           "ax": 28.3,
-          "ay": 48.8
+          "ay": 49.37
         },
         {
           "id": "b5",
@@ -1960,10 +2179,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 15.2,
-          "y": 45.8,
+          "x": 15.63,
+          "y": 46.2,
           "ax": 16.4,
-          "ay": 45.8
+          "ay": 46.2
         },
         {
           "id": "b6",
@@ -2016,10 +2235,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 93.2,
-          "y": 52.5,
+          "x": 93.36,
+          "y": 53.35,
           "ax": 94.6,
-          "ay": 52.5
+          "ay": 53.35
         },
         {
           "id": "b8",
@@ -2045,7 +2264,7 @@
           "post_bookmarks": 0,
           "queue_mins_override": 0,
           "x": 92.5,
-          "y": 72.2,
+          "y": 72.17,
           "ax": 72.0,
           "ay": 50.5
         }
@@ -2060,7 +2279,7 @@
         "ticket_type": "early",
         "ticket_label": "早鸟票 (10:30)",
         "start_clock": "10:30",
-        "finish_clock": "12:51",
+        "finish_clock": "12:46",
         "entry": {
           "id": "e1_galleria",
           "label": "東1 ガレリア入口（东馆常规入口）",
@@ -2103,10 +2322,10 @@
               "post_retweets": 4500,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 95.8,
-              "y": 59.5,
+              "x": 96.37,
+              "y": 59.43,
               "ax": 94.6,
-              "ay": 59.5
+              "ay": 59.43
             },
             "leg_meters": 43,
             "leg_mins": 0.8,
@@ -2148,11 +2367,11 @@
               },
               {
                 "x": 94.6,
-                "y": 59.5
+                "y": 59.43
               },
               {
-                "x": 95.8,
-                "y": 59.5
+                "x": 96.37,
+                "y": 59.43
               }
             ]
           },
@@ -2182,10 +2401,10 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 27.1,
-              "y": 48.8,
+              "x": 27.3,
+              "y": 49.37,
               "ax": 28.3,
-              "ay": 48.8
+              "ay": 49.37
             },
             "leg_meters": 280,
             "leg_mins": 10.2,
@@ -2235,25 +2454,25 @@
               "post_retweets": 2100,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 58.0,
-              "y": 22.8,
-              "ax": 57.0,
+              "x": 59.07,
+              "y": 23.2,
+              "ax": 60.6,
               "ay": 24.5
             },
             "leg_meters": 280,
             "leg_mins": 10.2,
-            "queue_mins": 34,
+            "queue_mins": 23,
             "eta_min": 66.4,
             "eta_str": "11:36",
-            "leave_min": 100.2,
-            "leave_str": "12:10",
+            "leave_min": 89.6,
+            "leave_str": "12:00",
             "late_risk": true,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 80,
+            "effective_tier": "wall",
+            "tier_label": "壁摊",
+            "tier_icon": "🧱",
+            "heat_score": 71,
             "heat_reasons": [
-              "🚪门摊(连摊)",
+              "🧱壁摊(连摊)",
               "推文 1.2万赞/2.1k转",
               "粉丝 9.5万"
             ],
@@ -2288,18 +2507,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 66.1,
-              "y": 31.1,
+              "x": 66.59,
+              "y": 31.35,
               "ax": 65.1,
-              "ay": 31.1
+              "ay": 31.35
             },
-            "leg_meters": 40,
-            "leg_mins": 1.0,
+            "leg_meters": 30,
+            "leg_mins": 1.1,
             "queue_mins": 4,
-            "eta_min": 101.2,
-            "eta_str": "12:11",
-            "leave_min": 105.1,
-            "leave_str": "12:15",
+            "eta_min": 90.7,
+            "eta_str": "12:01",
+            "leave_min": 94.6,
+            "leave_str": "12:05",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -2315,12 +2534,8 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 58.0,
-                "y": 22.8
-              },
-              {
-                "x": 57.0,
-                "y": 24.5
+                "x": 59.07,
+                "y": 23.2
               },
               {
                 "x": 60.6,
@@ -2332,11 +2547,11 @@
               },
               {
                 "x": 65.1,
-                "y": 31.1
+                "y": 31.35
               },
               {
-                "x": 66.1,
-                "y": 31.1
+                "x": 66.59,
+                "y": 31.35
               }
             ]
           },
@@ -2366,18 +2581,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 15.2,
-              "y": 45.8,
+              "x": 15.63,
+              "y": 46.2,
               "ax": 16.4,
-              "ay": 45.8
+              "ay": 46.2
             },
             "leg_meters": 450,
-            "leg_mins": 11.0,
+            "leg_mins": 15.9,
             "queue_mins": 3,
-            "eta_min": 116.1,
-            "eta_str": "12:26",
-            "leave_min": 119.2,
-            "leave_str": "12:29",
+            "eta_min": 110.5,
+            "eta_str": "12:20",
+            "leave_min": 113.6,
+            "leave_str": "12:24",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -2427,10 +2642,10 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 124.2,
-            "eta_str": "12:34",
-            "leave_min": 141.2,
-            "leave_str": "12:51",
+            "eta_min": 118.6,
+            "eta_str": "12:29",
+            "leave_min": 135.6,
+            "leave_str": "12:46",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -2447,20 +2662,15 @@
         ],
         "warnings": [
           {
-            "level": "danger",
-            "code": "shutter_jail",
-            "message": "门摊坐牢预警：当日选中了 2 个卷帘门摊（Shutter Alpha、Shutter Beta），单人硬排可能导致 12:30 才买完 2–3 摊，请备足零钱或评估取舍。"
-          },
-          {
             "level": "warn",
             "code": "late_sellout",
             "message": "完售风险提示：#3Shutter Beta(11:36) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1273,
-        "total_mins": 141,
-        "total_walk_mins": 38,
-        "total_queue_mins": 103,
+        "total_meters": 1263,
+        "total_mins": 136,
+        "total_walk_mins": 43,
+        "total_queue_mins": 92,
         "transfers": 4
       }
     },
@@ -2490,10 +2700,10 @@
           "post_retweets": 4500,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 95.8,
-          "y": 59.5,
+          "x": 96.37,
+          "y": 59.43,
           "ax": 94.6,
-          "ay": 59.5
+          "ay": 59.43
         },
         {
           "id": "b2",
@@ -2518,9 +2728,9 @@
           "post_retweets": 2100,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 58.0,
-          "y": 22.8,
-          "ax": 57.0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
           "ay": 24.5
         },
         {
@@ -2546,10 +2756,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 66.1,
-          "y": 31.1,
+          "x": 66.59,
+          "y": 31.35,
           "ax": 65.1,
-          "ay": 31.1
+          "ay": 31.35
         },
         {
           "id": "b4",
@@ -2574,10 +2784,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 27.1,
-          "y": 48.8,
+          "x": 27.3,
+          "y": 49.37,
           "ax": 28.3,
-          "ay": 48.8
+          "ay": 49.37
         },
         {
           "id": "b5",
@@ -2602,10 +2812,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 15.2,
-          "y": 45.8,
+          "x": 15.63,
+          "y": 46.2,
           "ax": 16.4,
-          "ay": 45.8
+          "ay": 46.2
         },
         {
           "id": "b6",
@@ -2658,10 +2868,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 93.2,
-          "y": 52.5,
+          "x": 93.36,
+          "y": 53.35,
           "ax": 94.6,
-          "ay": 52.5
+          "ay": 53.35
         },
         {
           "id": "b8",
@@ -2687,7 +2897,7 @@
           "post_bookmarks": 0,
           "queue_mins_override": 0,
           "x": 92.5,
-          "y": 72.2,
+          "y": 72.17,
           "ax": 72.0,
           "ay": 50.5
         }
@@ -2702,7 +2912,7 @@
         "ticket_type": "pm",
         "ticket_label": "午后票 (12:30)",
         "start_clock": "12:30",
-        "finish_clock": "14:25",
+        "finish_clock": "14:21",
         "entry": {
           "id": "e1_galleria",
           "label": "東1 ガレリア入口（东馆常规入口）",
@@ -2721,52 +2931,51 @@
         "steps": [
           {
             "order": 1,
-            "booth_id": "b1",
+            "booth_id": "b2",
             "booth": {
-              "id": "b1",
+              "id": "b2",
               "day": 1,
               "priority": "S",
               "bought": false,
               "route_order": 0,
-              "artist": "Shutter Alpha",
-              "handle": "@sample_b1",
-              "circle": "Circle b1",
-              "hall": "東1",
+              "artist": "Shutter Beta",
+              "handle": "@sample_b2",
+              "circle": "Circle b2",
+              "hall": "東2",
               "map_id": "e123",
-              "booth": "東1 ア-04ab",
+              "booth": "東2 ア-44ab",
               "is_wall": true,
               "booth_tier": "",
               "is_double_space": true,
               "is_r18": false,
               "menu_ready": true,
-              "venue_only": true,
-              "followers": 180000,
-              "post_likes": 24000,
-              "post_retweets": 4500,
+              "venue_only": false,
+              "followers": 95000,
+              "post_likes": 12000,
+              "post_retweets": 2100,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 95.8,
-              "y": 59.5,
-              "ax": 94.6,
-              "ay": 59.5
+              "x": 59.07,
+              "y": 23.2,
+              "ax": 60.6,
+              "ay": 24.5
             },
-            "leg_meters": 43,
-            "leg_mins": 1.0,
-            "queue_mins": 31,
-            "eta_min": 121.0,
-            "eta_str": "12:31",
-            "leave_min": 152.4,
-            "leave_str": "13:02",
+            "leg_meters": 154,
+            "leg_mins": 3.7,
+            "queue_mins": 15,
+            "eta_min": 123.7,
+            "eta_str": "12:34",
+            "leave_min": 138.3,
+            "leave_str": "12:48",
             "late_risk": true,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 92,
+            "effective_tier": "wall",
+            "tier_label": "壁摊",
+            "tier_icon": "🧱",
+            "heat_score": 71,
             "heat_reasons": [
-              "🚪门摊(连摊)",
-              "推文 2.4万赞/4.5k转",
-              "粉丝 18.0万",
-              "会场限定/无通贩"
+              "🧱壁摊(连摊)",
+              "推文 1.2万赞/2.1k转",
+              "粉丝 9.5万"
             ],
             "cross_hall": false,
             "peak_west_to_east": false,
@@ -2781,20 +2990,60 @@
                 "y": 65.5
               },
               {
-                "x": 89.6,
+                "x": 84.8,
                 "y": 65.5
               },
               {
-                "x": 94.6,
+                "x": 84.0,
                 "y": 65.5
               },
               {
-                "x": 94.6,
-                "y": 59.5
+                "x": 80.6,
+                "y": 65.5
               },
               {
-                "x": 95.8,
-                "y": 59.5
+                "x": 80.6,
+                "y": 56.2
+              },
+              {
+                "x": 77.6,
+                "y": 56.2
+              },
+              {
+                "x": 74.8,
+                "y": 56.2
+              },
+              {
+                "x": 74.8,
+                "y": 45.2
+              },
+              {
+                "x": 74.8,
+                "y": 34.4
+              },
+              {
+                "x": 70.4,
+                "y": 34.4
+              },
+              {
+                "x": 70.4,
+                "y": 24.5
+              },
+              {
+                "x": 67.6,
+                "y": 24.5
+              },
+              {
+                "x": 65.1,
+                "y": 24.5
+              },
+              {
+                "x": 60.6,
+                "y": 24.5
+              },
+              {
+                "x": 59.07,
+                "y": 23.2
               }
             ]
           },
@@ -2824,18 +3073,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 66.1,
-              "y": 31.1,
+              "x": 66.59,
+              "y": 31.35,
               "ax": 65.1,
-              "ay": 31.1
+              "ay": 31.35
             },
-            "leg_meters": 145,
-            "leg_mins": 3.5,
+            "leg_meters": 30,
+            "leg_mins": 0.7,
             "queue_mins": 4,
-            "eta_min": 155.9,
-            "eta_str": "13:06",
-            "leave_min": 159.8,
-            "leave_str": "13:10",
+            "eta_min": 139.0,
+            "eta_str": "12:49",
+            "leave_min": 142.9,
+            "leave_str": "12:53",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -2851,150 +3100,147 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 95.8,
-                "y": 59.5
-              },
-              {
-                "x": 94.6,
-                "y": 59.5
-              },
-              {
-                "x": 94.6,
-                "y": 56.2
-              },
-              {
-                "x": 89.6,
-                "y": 56.2
-              },
-              {
-                "x": 85.1,
-                "y": 56.2
-              },
-              {
-                "x": 84.8,
-                "y": 56.2
-              },
-              {
-                "x": 84.0,
-                "y": 56.2
-              },
-              {
-                "x": 80.6,
-                "y": 56.2
-              },
-              {
-                "x": 77.6,
-                "y": 56.2
-              },
-              {
-                "x": 74.8,
-                "y": 56.2
-              },
-              {
-                "x": 70.4,
-                "y": 56.2
-              },
-              {
-                "x": 67.6,
-                "y": 56.2
-              },
-              {
-                "x": 67.6,
-                "y": 45.2
-              },
-              {
-                "x": 65.1,
-                "y": 45.2
-              },
-              {
-                "x": 65.1,
-                "y": 34.4
-              },
-              {
-                "x": 65.1,
-                "y": 31.1
-              },
-              {
-                "x": 66.1,
-                "y": 31.1
-              }
-            ]
-          },
-          {
-            "order": 3,
-            "booth_id": "b2",
-            "booth": {
-              "id": "b2",
-              "day": 1,
-              "priority": "S",
-              "bought": false,
-              "route_order": 0,
-              "artist": "Shutter Beta",
-              "handle": "@sample_b2",
-              "circle": "Circle b2",
-              "hall": "東2",
-              "map_id": "e123",
-              "booth": "東2 ア-44ab",
-              "is_wall": true,
-              "booth_tier": "",
-              "is_double_space": true,
-              "is_r18": false,
-              "menu_ready": true,
-              "venue_only": false,
-              "followers": 95000,
-              "post_likes": 12000,
-              "post_retweets": 2100,
-              "post_bookmarks": 0,
-              "queue_mins_override": 0,
-              "x": 58.0,
-              "y": 22.8,
-              "ax": 57.0,
-              "ay": 24.5
-            },
-            "leg_meters": 40,
-            "leg_mins": 1.0,
-            "queue_mins": 21,
-            "eta_min": 160.8,
-            "eta_str": "13:11",
-            "leave_min": 182.0,
-            "leave_str": "13:32",
-            "late_risk": true,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 80,
-            "heat_reasons": [
-              "🚪门摊(连摊)",
-              "推文 1.2万赞/2.1k转",
-              "粉丝 9.5万"
-            ],
-            "cross_hall": false,
-            "peak_west_to_east": false,
-            "via": "",
-            "corridor_pts": [
-              {
-                "x": 66.1,
-                "y": 31.1
-              },
-              {
-                "x": 65.1,
-                "y": 31.1
-              },
-              {
-                "x": 65.1,
-                "y": 24.5
+                "x": 59.07,
+                "y": 23.2
               },
               {
                 "x": 60.6,
                 "y": 24.5
               },
               {
-                "x": 57.0,
+                "x": 65.1,
                 "y": 24.5
               },
               {
-                "x": 58.0,
-                "y": 22.8
+                "x": 65.1,
+                "y": 31.35
+              },
+              {
+                "x": 66.59,
+                "y": 31.35
+              }
+            ]
+          },
+          {
+            "order": 3,
+            "booth_id": "b1",
+            "booth": {
+              "id": "b1",
+              "day": 1,
+              "priority": "S",
+              "bought": false,
+              "route_order": 0,
+              "artist": "Shutter Alpha",
+              "handle": "@sample_b1",
+              "circle": "Circle b1",
+              "hall": "東1",
+              "map_id": "e123",
+              "booth": "東1 ア-04ab",
+              "is_wall": true,
+              "booth_tier": "",
+              "is_double_space": true,
+              "is_r18": false,
+              "menu_ready": true,
+              "venue_only": true,
+              "followers": 180000,
+              "post_likes": 24000,
+              "post_retweets": 4500,
+              "post_bookmarks": 0,
+              "queue_mins_override": 0,
+              "x": 96.37,
+              "y": 59.43,
+              "ax": 94.6,
+              "ay": 59.43
+            },
+            "leg_meters": 144,
+            "leg_mins": 3.4,
+            "queue_mins": 31,
+            "eta_min": 146.3,
+            "eta_str": "12:56",
+            "leave_min": 177.7,
+            "leave_str": "13:28",
+            "late_risk": true,
+            "effective_tier": "shutter",
+            "tier_label": "门摊",
+            "tier_icon": "🚪",
+            "heat_score": 92,
+            "heat_reasons": [
+              "🚪门摊(连摊)",
+              "推文 2.4万赞/4.5k转",
+              "粉丝 18.0万",
+              "会场限定/无通贩"
+            ],
+            "cross_hall": false,
+            "peak_west_to_east": false,
+            "via": "",
+            "corridor_pts": [
+              {
+                "x": 66.59,
+                "y": 31.35
+              },
+              {
+                "x": 65.1,
+                "y": 31.35
+              },
+              {
+                "x": 65.1,
+                "y": 34.4
+              },
+              {
+                "x": 67.6,
+                "y": 34.4
+              },
+              {
+                "x": 70.4,
+                "y": 34.4
+              },
+              {
+                "x": 74.8,
+                "y": 34.4
+              },
+              {
+                "x": 77.6,
+                "y": 34.4
+              },
+              {
+                "x": 80.6,
+                "y": 34.4
+              },
+              {
+                "x": 84.0,
+                "y": 34.4
+              },
+              {
+                "x": 84.8,
+                "y": 34.4
+              },
+              {
+                "x": 85.1,
+                "y": 34.4
+              },
+              {
+                "x": 89.6,
+                "y": 34.4
+              },
+              {
+                "x": 94.6,
+                "y": 34.4
+              },
+              {
+                "x": 94.6,
+                "y": 45.2
+              },
+              {
+                "x": 94.6,
+                "y": 56.2
+              },
+              {
+                "x": 94.6,
+                "y": 59.43
+              },
+              {
+                "x": 96.37,
+                "y": 59.43
               }
             ]
           },
@@ -3024,18 +3270,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 27.1,
-              "y": 48.8,
+              "x": 27.3,
+              "y": 49.37,
               "ax": 28.3,
-              "ay": 48.8
+              "ay": 49.37
             },
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 189.0,
-            "eta_str": "13:39",
-            "leave_min": 194.8,
-            "leave_str": "13:45",
+            "eta_min": 184.7,
+            "eta_str": "13:35",
+            "leave_min": 190.5,
+            "leave_str": "13:40",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -3077,18 +3323,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 15.2,
-              "y": 45.8,
+              "x": 15.63,
+              "y": 46.2,
               "ax": 16.4,
-              "ay": 45.8
+              "ay": 46.2
             },
             "leg_meters": 650,
             "leg_mins": 15.0,
             "queue_mins": 3,
-            "eta_min": 209.8,
-            "eta_str": "14:00",
-            "leave_min": 212.9,
-            "leave_str": "14:03",
+            "eta_min": 205.5,
+            "eta_str": "13:56",
+            "leave_min": 208.6,
+            "leave_str": "13:59",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -3138,10 +3384,10 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 217.9,
-            "eta_str": "14:08",
-            "leave_min": 234.9,
-            "leave_str": "14:25",
+            "eta_min": 213.6,
+            "eta_str": "14:04",
+            "leave_min": 230.6,
+            "leave_str": "14:21",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -3158,20 +3404,15 @@
         ],
         "warnings": [
           {
-            "level": "danger",
-            "code": "shutter_jail",
-            "message": "门摊坐牢预警：当日选中了 2 个卷帘门摊（Shutter Alpha、Shutter Beta），单人硬排可能导致 12:30 才买完 2–3 摊，请备足零钱或评估取舍。"
-          },
-          {
             "level": "warn",
             "code": "pm_hot_booth",
-            "message": "午后票提示：12:30 入场时 Shutter Alpha、Shutter Beta 等高热/门摊大概率已完售，建议排队前先刷新 X 实时完售情报。"
+            "message": "午后票提示：12:30 入场时 Shutter Alpha 等高热/门摊大概率已完售，建议排队前先刷新 X 实时完售情报。"
           }
         ],
-        "total_meters": 1338,
-        "total_mins": 115,
-        "total_walk_mins": 32,
-        "total_queue_mins": 82,
+        "total_meters": 1438,
+        "total_mins": 111,
+        "total_walk_mins": 35,
+        "total_queue_mins": 76,
         "transfers": 3
       }
     },
@@ -3201,10 +3442,10 @@
           "post_retweets": 4500,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 95.8,
-          "y": 59.5,
+          "x": 96.37,
+          "y": 59.43,
           "ax": 94.6,
-          "ay": 59.5
+          "ay": 59.43
         },
         {
           "id": "b2",
@@ -3229,9 +3470,9 @@
           "post_retweets": 2100,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 58.0,
-          "y": 22.8,
-          "ax": 57.0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
           "ay": 24.5
         },
         {
@@ -3257,10 +3498,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 66.1,
-          "y": 31.1,
+          "x": 66.59,
+          "y": 31.35,
           "ax": 65.1,
-          "ay": 31.1
+          "ay": 31.35
         },
         {
           "id": "b4",
@@ -3285,10 +3526,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 27.1,
-          "y": 48.8,
+          "x": 27.3,
+          "y": 49.37,
           "ax": 28.3,
-          "ay": 48.8
+          "ay": 49.37
         },
         {
           "id": "b5",
@@ -3313,10 +3554,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 15.2,
-          "y": 45.8,
+          "x": 15.63,
+          "y": 46.2,
           "ax": 16.4,
-          "ay": 45.8
+          "ay": 46.2
         },
         {
           "id": "b6",
@@ -3369,10 +3610,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 93.2,
-          "y": 52.5,
+          "x": 93.36,
+          "y": 53.35,
           "ax": 94.6,
-          "ay": 52.5
+          "ay": 53.35
         },
         {
           "id": "b8",
@@ -3398,7 +3639,7 @@
           "post_bookmarks": 0,
           "queue_mins_override": 0,
           "x": 92.5,
-          "y": 72.2,
+          "y": 72.17,
           "ax": 72.0,
           "ay": 50.5
         }
@@ -3413,7 +3654,7 @@
         "ticket_type": "early",
         "ticket_label": "早鸟票 (10:30)",
         "start_clock": "10:30",
-        "finish_clock": "13:16",
+        "finish_clock": "13:09",
         "entry": {
           "id": "e1_galleria",
           "label": "東1 ガレリア入口（东馆常规入口）",
@@ -3456,10 +3697,10 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 66.1,
-              "y": 31.1,
+              "x": 66.59,
+              "y": 31.35,
               "ax": 65.1,
-              "ay": 31.1
+              "ay": 31.35
             },
             "leg_meters": 128,
             "leg_mins": 2.3,
@@ -3536,11 +3777,11 @@
               },
               {
                 "x": 65.1,
-                "y": 31.1
+                "y": 31.35
               },
               {
-                "x": 66.1,
-                "y": 31.1
+                "x": 66.59,
+                "y": 31.35
               }
             ]
           },
@@ -3570,12 +3811,12 @@
               "post_retweets": 4500,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 95.8,
-              "y": 59.5,
+              "x": 96.37,
+              "y": 59.43,
               "ax": 94.6,
-              "ay": 59.5
+              "ay": 59.43
             },
-            "leg_meters": 145,
+            "leg_meters": 144,
             "leg_mins": 2.6,
             "queue_mins": 37,
             "eta_min": 9.5,
@@ -3598,12 +3839,12 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 66.1,
-                "y": 31.1
+                "x": 66.59,
+                "y": 31.35
               },
               {
                 "x": 65.1,
-                "y": 31.1
+                "y": 31.35
               },
               {
                 "x": 65.1,
@@ -3659,11 +3900,11 @@
               },
               {
                 "x": 94.6,
-                "y": 59.5
+                "y": 59.43
               },
               {
-                "x": 95.8,
-                "y": 59.5
+                "x": 96.37,
+                "y": 59.43
               }
             ]
           },
@@ -3744,10 +3985,10 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 15.2,
-              "y": 45.8,
+              "x": 15.63,
+              "y": 46.2,
               "ax": 16.4,
-              "ay": 45.8
+              "ay": 46.2
             },
             "leg_meters": 180,
             "leg_mins": 7.2,
@@ -3797,25 +4038,25 @@
               "post_retweets": 2100,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 58.0,
-              "y": 22.8,
-              "ax": 57.0,
+              "x": 59.07,
+              "y": 23.2,
+              "ax": 60.6,
               "ay": 24.5
             },
             "leg_meters": 450,
             "leg_mins": 32.0,
-            "queue_mins": 21,
+            "queue_mins": 15,
             "eta_min": 131.6,
             "eta_str": "12:42",
-            "leave_min": 152.8,
-            "leave_str": "13:03",
+            "leave_min": 146.2,
+            "leave_str": "12:56",
             "late_risk": true,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 80,
+            "effective_tier": "wall",
+            "tier_label": "壁摊",
+            "tier_icon": "🧱",
+            "heat_score": 71,
             "heat_reasons": [
-              "🚪门摊(连摊)",
+              "🧱壁摊(连摊)",
               "推文 1.2万赞/2.1k转",
               "粉丝 9.5万"
             ],
@@ -3850,18 +4091,18 @@
               "post_retweets": 0,
               "post_bookmarks": 0,
               "queue_mins_override": 0,
-              "x": 27.1,
-              "y": 48.8,
+              "x": 27.3,
+              "y": 49.37,
               "ax": 28.3,
-              "ay": 48.8
+              "ay": 49.37
             },
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 159.8,
-            "eta_str": "13:10",
-            "leave_min": 165.6,
-            "leave_str": "13:16",
+            "eta_min": 153.2,
+            "eta_str": "13:03",
+            "leave_min": 159.0,
+            "leave_str": "13:09",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -3881,11 +4122,6 @@
         "warnings": [
           {
             "level": "danger",
-            "code": "shutter_jail",
-            "message": "门摊坐牢预警：当日选中了 2 个卷帘门摊（Shutter Alpha、Shutter Beta），单人硬排可能导致 12:30 才买完 2–3 摊，请备足零钱或评估取舍。"
-          },
-          {
-            "level": "danger",
             "code": "peak_west_to_east",
             "message": "高峰跨馆预警：第 #5 站（12:42 前后）存在西馆→东馆单向移动，高峰期可能耗时 30 分钟以上，建议调整当日入口优先东馆。"
           },
@@ -3895,10 +4131,10 @@
             "message": "完售风险提示：#5Shutter Beta(12:42) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1703,
-        "total_mins": 166,
+        "total_meters": 1702,
+        "total_mins": 159,
         "total_walk_mins": 70,
-        "total_queue_mins": 96,
+        "total_queue_mins": 89,
         "transfers": 4
       }
     },
@@ -3928,10 +4164,10 @@
           "post_retweets": 4500,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 95.8,
-          "y": 59.5,
+          "x": 96.37,
+          "y": 59.43,
           "ax": 94.6,
-          "ay": 59.5
+          "ay": 59.43
         },
         {
           "id": "b2",
@@ -3956,9 +4192,9 @@
           "post_retweets": 2100,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 58.0,
-          "y": 22.8,
-          "ax": 57.0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
           "ay": 24.5
         },
         {
@@ -3984,10 +4220,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 66.1,
-          "y": 31.1,
+          "x": 66.59,
+          "y": 31.35,
           "ax": 65.1,
-          "ay": 31.1
+          "ay": 31.35
         },
         {
           "id": "b4",
@@ -4012,10 +4248,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 27.1,
-          "y": 48.8,
+          "x": 27.3,
+          "y": 49.37,
           "ax": 28.3,
-          "ay": 48.8
+          "ay": 49.37
         },
         {
           "id": "b5",
@@ -4040,10 +4276,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 15.2,
-          "y": 45.8,
+          "x": 15.63,
+          "y": 46.2,
           "ax": 16.4,
-          "ay": 45.8
+          "ay": 46.2
         },
         {
           "id": "b6",
@@ -4096,10 +4332,10 @@
           "post_retweets": 0,
           "post_bookmarks": 0,
           "queue_mins_override": 0,
-          "x": 93.2,
-          "y": 52.5,
+          "x": 93.36,
+          "y": 53.35,
           "ax": 94.6,
-          "ay": 52.5
+          "ay": 53.35
         },
         {
           "id": "b8",
@@ -4125,7 +4361,7 @@
           "post_bookmarks": 0,
           "queue_mins_override": 0,
           "x": 92.5,
-          "y": 72.2,
+          "y": 72.17,
           "ax": 72.0,
           "ay": 50.5
         }

@@ -15,3 +15,6 @@
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m9-route-style-playback` → **OK**
   - `python3 -m unittest discover -s tests -v` → **58 / 58 PASS**（`9.674s`，含新增 `tests/test_route_style_playback.py` 3 组端到端与 Node.js 引擎测试）
   - `node --check static/core/map_viewport.js static/core/route_playback.js static/app.js static/mobile.js` → **OK**
+
+- **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
+  - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，与 M3/M4/M5/M8 全部前端模块联调绿灯，零内联 `onclick=`）。

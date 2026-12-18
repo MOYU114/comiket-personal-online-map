@@ -10,3 +10,6 @@
 ## 2. 实测记录（分支 `feat/m5-realtime-reroute` · `2026-12-18 21:29 +08:00`）
 - 执行命令：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m5-realtime-reroute && python3 -m unittest discover -s tests -v && node --check static/core/realtime_reroute.js && node --check static/realtime_reroute_ui.js`
 - 结果：**47 / 47 PASS**（含新增 `tests/test_m5_realtime_reroute.py`）。
+
+- **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
+  - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，含 `tests/test_m5_realtime_reroute.py` 与严格 CSP 回归）。

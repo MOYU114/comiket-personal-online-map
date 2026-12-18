@@ -25,3 +25,7 @@
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m8-official-booth-cells` → **OK**
   - `python3 -m unittest discover -s tests -v` → **61 / 61 PASS**（`9.871s`，含新增 `tests/test_booth_cells.py` 6 组端到端与精度测试）
   - `node --check static/app.js` → **OK**
+
+- **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
+  - `python3 scripts/verify_booth_cells.py` → **PASS (errors=0, 4,701 格)**
+  - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，Python `coords.py` 与 M3 `static/core/coords.js` 精确半格查表 100% 对齐）。
