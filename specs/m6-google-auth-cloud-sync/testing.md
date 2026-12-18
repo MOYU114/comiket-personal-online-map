@@ -11,6 +11,7 @@
 | T6-5 | 拉取预览与合并精确规则（R3） | `pull/preview` 零写副作用；`merge` 按 `id` → `(handle, day)` → `(artist, booth, day)` 正确匹配（含无 handle 摊位），保留本地独有摊位且 `local.bought=True` 不被远端 `false` 冲掉；`replace` 整表替换；取消零改动 | ✅ 通过（Batch 2） |
 | T6-6 | 老绑定迁移与旧 SA 下线（Batch 3 + R4） | `sheet_auth_mode='legacy_sa'` 老绑定保留原 Sheet 链接并提示一次性重新授权；无 `X-Google-Access-Token` 绝不回退 SA；`cloud_sync.SCOPES` 仅剩 `devstorage.read_write`；`.env.example`/`auth.py` 零死配置死导入 | ✅ 通过（Batch 3） |
 | T6-7 | CSP、安全与 GCS 全量回归 | 严格 CSP 无 `'unsafe-inline'`、无内联 `onclick=`、GCS 快照推拉与全量单测绿灯 | ✅ 通过（Batch 3） |
+| T6-8 | `api()` 自定义 headers 保留 JSON `Content-Type` | `static/app.js` `api()` 传入 `headers: { "X-Google-Access-Token": ... }` 时保留默认 `"Content-Type": "application/json"`（且仍允许显式覆盖 `Content-Type`），杜绝 `/api/cloud/create-sheet` 等接口触发 HTTP 415 | ✅ 通过（`fix/m6-api-headers`） |
 
 ## 2. 实测记录
 - **Batch 1（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 20:42 +08:00`**：
@@ -31,3 +32,7 @@
 - **Round 2 评审修复复测（`fix/m6-review` → `test/integration`）· `2026-12-18 21:20 +08:00`**：
   - 修复 Claude 第 1 轮评审 **R1**（`static/app.js` 全部 9 类摊位写操作：新增/保存、删除、patch、自定义调序、重置排序、热度刷新有更新时、壁摊批量设 S、清空当日、CSV 导入均触发 2.5s 防抖 `scheduleFrontendAutoSync()`，避免删除/清空后被 `merge` 回弹）、**R2**（去掉 `expires_in` 的 300s 人工下限）、**R3**（`backend/db.py` 新增 `_parse_day` 兼容 `1日目`/`Day 2` 并跳过单行不可解析异常行，`pull_user_sheet` 返回 `skipped_rows` 并在前端提示）、**R4**（对齐 Google Picker 官方 CSP 域清单：`script-src`/`style-src` 放行 `https://www.gstatic.com`，`frame-src` 放行 `https://drive.google.com`，`connect-src` 放行 `https://apis.google.com` 与 `https://www.googleapis.com`，保持 `script-src` 零 `'unsafe-inline'`；注：真实浏览器配置 `GOOGLE_PICKER_API_KEY` 的实点验收待 Cloud Run 配置 Key 后补充，当前未配 Key 时优雅降级为一键建表）。
   - 全量复测：`python3 -m unittest discover -s tests -v` → **55 / 55 PASS**；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → **OK**。
+- **线上实测热修复（`fix/m6-api-headers`）· `2026-12-18 22:34 +08:00`**：
+  - Cloud Run（`cmk-4cac2839-00010-gpj`）真实浏览器实测发现：`static/app.js` `api()` 中 `...fetchOpts` 位于 `headers` 之后，导致传了 `X-Google-Access-Token` 的 `POST /api/cloud/create-sheet` 等请求丢失 `Content-Type: application/json`，触发后端严格校验返回 HTTP 415。
+  - 修复：在 `api()` 中解构 `headers` 并将 `headers: { "Content-Type": "application/json", ...(headers || {}) }` 置于 `...fetchOpts` 之后；在 `tests/test_m6_batch2.py` 新增 Node 实跑回归测试 `test_frontend_api_preserves_content_type_with_custom_headers`。
+  - 验证：`python3 -m unittest discover -s tests -v` → **56 / 56 PASS**（`9.781s`）；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → **OK**；`agent_guard.py check-branch && check-privacy && check-spec specs/m6-google-auth-cloud-sync` → **OK**。

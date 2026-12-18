@@ -92,11 +92,11 @@ function renderTierTag(b, compact = false) {
 }
 
 async function api(url, opts = {}) {
-  const { skipAuthRedirect, ...fetchOpts } = opts;
+  const { skipAuthRedirect, headers, ...fetchOpts } = opts;
   const res = await fetch(url, {
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(fetchOpts.headers || {}) },
     ...fetchOpts,
+    headers: { "Content-Type": "application/json", ...(headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.code === "DRIVE_AUTH_REQUIRED") {
