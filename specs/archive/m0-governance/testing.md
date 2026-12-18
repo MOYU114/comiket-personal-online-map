@@ -36,3 +36,9 @@
   1. 按主管（jing）最新治理拍板与 Claude Round 1 意见（R1/R2）更新 `AGENTS.md`（§1、§2、§4）与 `docs/reviews/README.md`：明确 AG 任何情况不推 `main`/不改 `supervisor_signoff`、看板点击后由脚本合入 `reviewed_commit`、合入 `test/integration` 同次推送必带评审单、审核期合新功能另开新单不改旧单，以及 **`reviewed_commit` 必须填功能/修复分支（从最新 `main` 切出）最新提交而非 `test/integration` 合并提交**；
   2. 将本轮 `testing.md` 更新直接提交于 `fix/governance-merge-rules` 分支（祖先仅为最新 `main` `94d5b66`，与 `phase-2` 完全解耦可独立合入 `main`）；
   3. 独立分支自检：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**；`python3 -m unittest discover -s tests -v` → 全绿。
+
+### 2026-12-18 · `fix/redact-deploy-url`（基于 `main` `3334b68`）
+- 隐去仓库中的 Cloud Run 线上地址、服务名与 GCP 项目编号（评审单、`specs/README.md`、M6 `testing.md`、`tests/test_m6_batch2.py` 改为占位符/假编号 `123456789012`）。
+- `agent_guard.py check-privacy` 新增文件内容扫描：已跟踪/暂存文件中出现 Cloud Run 默认域名（`*-<项目编号>.<region>.run.app` 与旧版 `*.a.run.app`）即报错。
+- 新增回归用例 `test_check_privacy_blocks_cloud_run_url_in_content`。
+- `python3 -m unittest discover -s tests` → **90 / 90 OK**；`check-privacy` → **OK**。
