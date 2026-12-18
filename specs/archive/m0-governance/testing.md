@@ -46,3 +46,8 @@
 ### 2026-12-19 · `chore/worktree-location`
 - `AGENTS.md` 第 2 节新增第 5 条：worktree 统一建在 `~/comiket-worktrees/`，主管合入 main 后由本机清理脚本自动删除已合入且干净的 worktree。纯文档改动。
 - `python3 scripts/agent_guard.py check-privacy` → OK。
+
+### 2026-12-19 · `chore/archive-and-docs`（基于 `main` `fd11e0b`）
+- 将 12 个已合入 `main` 的 Spec 目录（`m3-android-offline`、`m4-gps-nav`、`m5-realtime-reroute`、`m8-official-booth-cells`、`m9-route-style-playback`、`docs-readme-user-guide`、`fix-search-autofill`、`m10-ai-research-skill-import`、`m11-export-map-pdf`、`m12-catalog-cell-highlight`、`fix-ci-android-sdk`、`fix-x-parse-booth`）纯移动至 `specs/archive/`，保留 7 个未合入活跃 Spec（`m13`–`m19`）在 `specs/`，并同步更新 `specs/README.md` 双表索引。
+- `python3 scripts/agent_guard.py check-branch && check-privacy` → **OK**；`check-spec` 对 12 组新旧路径 + 7 个活跃 Spec + `specs/m0-governance` 全部 **OK**。
+- `python3 -m unittest discover -s tests -v` → **Ran 112 tests in 23.039s — OK**。
