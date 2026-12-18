@@ -713,6 +713,19 @@ def merge_user_booths(
                         if v is not None:
                             patch[k] = v
                     patch["day"] = day
+                    if "booth" in patch and str(patch["booth"]).strip() != matched["booth"]:
+                        resolved = resolve_booth_coords(str(patch["booth"]).strip())
+                        if resolved:
+                            if not patch.get("hall"):
+                                patch["hall"] = resolved["hall"]
+                            if not patch.get("map_id"):
+                                patch["map_id"] = resolved["map_id"]
+                            patch["booth"] = resolved["booth"]
+                            if "x" not in patch or "y" not in patch:
+                                patch["x"] = resolved["x"]
+                                patch["y"] = resolved["y"]
+                                patch["ax"] = resolved["ax"]
+                                patch["ay"] = resolved["ay"]
 
                     merged_bought = bool(matched["bought"]) or _parse_bool(raw.get("bought", False))
                     nb = normalize_booth_dict(
@@ -753,9 +766,7 @@ def import_csv_text_for_user(user_id: str, csv_text: str, replace: bool = True, 
     ]
     if replace:
         return replace_user_booths(user_id, rows, db_path=db_path)
-    for row in rows:
-        upsert_user_booth(user_id, row, force_new=False, db_path=db_path)
-    return list_user_booths(user_id, db_path=db_path)
+    return merge_user_booths(user_id, rows, db_path=db_path)
 
 
 def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[list[str]]:

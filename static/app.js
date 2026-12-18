@@ -853,7 +853,7 @@ function renderList() {
 
   if (rows.length === 0) {
     const emptyMsg = ui.booths.length === 0
-      ? `你的参展清单还是空的，点击顶部「➕ 从 X 链接添加」或「📤 导入 CSV」即可开始规划！`
+      ? `你的参展清单还是空的，点击顶部「➕ 添加摊位」或「📤 导入 CSV」即可开始规划！`
       : `没有符合当前筛选条件的摊位`;
     container.innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);font-size:13px;">${emptyMsg}</div>`;
     return;
@@ -1411,7 +1411,7 @@ async function updateCoordAndDupPreview() {
 
 function resetXForm(defaultDay) {
   xEditId = null; xLastAuthor = ""; xLastBio = ""; xLastRetweets = 0; xLastBookmarks = 0;
-  document.getElementById("xModalTitle").textContent = "➕ 从 X (Twitter) 链接添加 / 更新画师";
+  document.getElementById("xModalTitle").textContent = "➕ 添加 / 编辑摊位";
   document.getElementById("xUrlInput").value = "";
   document.getElementById("xRawText").value = "";
   document.getElementById("xRawDetails").open = false;
@@ -1726,71 +1726,259 @@ document.getElementById("btnBatchClear").onclick = async () => {
   scheduleFrontendAutoSync();
 };
 
-// ========== CSV IMPORT ==========
+// ========== CSV & AI SKILL UNIFIED IMPORT ==========
 let pendingCsvImport = null;
+let cachedAiSkillContent = "";
+
+const CSV_DEFAULT_SUMMARY = "尚未选择 CSV 文件（请选择单个/多个 .csv 文件或 AI 输出文件夹）";
 
 function setCsvStatus(msg, cls = "") {
   const el = document.getElementById("csvImportStatus");
+  if (!el) return;
   if (!msg) { el.className = "x-status"; el.textContent = ""; return; }
   el.className = `x-status show ${cls}`;
   el.textContent = msg;
 }
 
+function updateCsvImportButtons() {
+  const hasFiles = !!(pendingCsvImport && Array.isArray(pendingCsvImport.files) && pendingCsvImport.files.length > 0);
+  const mergeBtn = document.getElementById("btnCsvMerge");
+  const replaceBtn = document.getElementById("btnCsvReplace");
+  if (mergeBtn) mergeBtn.disabled = !hasFiles;
+  if (replaceBtn) replaceBtn.disabled = !hasFiles;
+}
+
+function resetCsvImportSelection() {
+  pendingCsvImport = null;
+  const summaryEl = document.getElementById("csvImportSummary");
+  if (summaryEl) summaryEl.textContent = CSV_DEFAULT_SUMMARY;
+  setCsvStatus("");
+  updateCsvImportButtons();
+}
+
+function openCsvModal() {
+  resetCsvImportSelection();
+  document.getElementById("csvModalBackdrop").classList.add("open");
+}
+
 function closeCsvModal() {
   document.getElementById("csvModalBackdrop").classList.remove("open");
-  pendingCsvImport = null;
-  setCsvStatus("");
+  resetCsvImportSelection();
+}
+
+async function copyTextWithFallback(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch (_) {
+    ok = false;
+  } finally {
+    ta.remove();
+  }
+  return ok;
+}
+
+async function handleCopyAiSkill() {
+  const btn = document.getElementById("btnCopyAiSkill");
+  if (!btn) return;
+  const origLabel = "📋 复制 Skill 提示词";
+  btn.disabled = true;
+  try {
+    if (!cachedAiSkillContent) {
+      const res = await fetch("/api/skills/comiket-x-research", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.content) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      cachedAiSkillContent = data.content;
+    }
+    const copied = await copyTextWithFallback(cachedAiSkillContent);
+    if (!copied) throw new Error("浏览器不允许写入剪贴板，请改用「下载 SKILL.md」");
+    btn.textContent = "✅ 已复制 Skill";
+    showToast("✅ 已复制 AI 调研 Skill 提示词，可直接粘贴给本地 AI");
+    setTimeout(() => { btn.textContent = origLabel; }, 2200);
+  } catch (err) {
+    setCsvStatus("复制 Skill 失败：" + err.message, "err");
+    showToast("复制 Skill 失败：" + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadSelectedCsvFiles(fileList, fromDirectory) {
+  const rawFiles = Array.from(fileList || []);
+  const csvFiles = rawFiles
+    .filter(f => f && typeof f.name === "string" && f.name.toLowerCase().endsWith(".csv") && !f.name.startsWith("._"))
+    .sort((a, b) => {
+      const pa = a.webkitRelativePath || a.name;
+      const pb = b.webkitRelativePath || b.name;
+      return pa.localeCompare(pb);
+    });
+
+  if (csvFiles.length === 0) {
+    resetCsvImportSelection();
+    setCsvStatus(
+      fromDirectory ? "所选文件夹中未找到 .csv 文件，请确认 AI 已导出 booths.csv。" : "请选择扩展名为 .csv 的文件。",
+      "err"
+    );
+    return;
+  }
+
+  try {
+    const parsedFiles = [];
+    let totalRows = 0;
+    let totalSize = 0;
+    for (const file of csvFiles) {
+      const csvText = await file.text();
+      if (!csvText.trim()) continue;
+      const nonEmptyLines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
+      const estRows = Math.max(0, nonEmptyLines.length - 1);
+      parsedFiles.push({
+        name: file.webkitRelativePath || file.name,
+        shortName: file.name,
+        csvText,
+        estRows,
+        size: file.size || csvText.length,
+      });
+      totalRows += estRows;
+      totalSize += file.size || csvText.length;
+    }
+
+    if (parsedFiles.length === 0) {
+      resetCsvImportSelection();
+      setCsvStatus("所选 CSV 文件内容为空，请检查文件内容后重试。", "err");
+      return;
+    }
+
+    pendingCsvImport = {
+      fromDirectory: !!fromDirectory,
+      files: parsedFiles,
+      totalRows,
+      totalSize,
+    };
+
+    const summaryEl = document.getElementById("csvImportSummary");
+    if (parsedFiles.length === 1) {
+      const f = parsedFiles[0];
+      summaryEl.textContent =
+        `已选择文件：${f.name}（约 ${f.estRows} 条摊位记录，${(f.size / 1024).toFixed(1)} KB）`;
+    } else {
+      const previewNames = parsedFiles.slice(0, 3).map(f => f.shortName).join("、");
+      const moreSuffix = parsedFiles.length > 3 ? ` 等 ${parsedFiles.length} 个文件` : "";
+      const prefix = fromDirectory ? "已从文件夹扫描到" : "已选择";
+      summaryEl.textContent =
+        `${prefix} ${parsedFiles.length} 个 CSV 文件（${previewNames}${moreSuffix}），合计约 ${totalRows} 条摊位记录（${(totalSize / 1024).toFixed(1)} KB）`;
+    }
+    setCsvStatus("");
+    updateCsvImportButtons();
+    document.getElementById("csvModalBackdrop").classList.add("open");
+  } catch (err) {
+    resetCsvImportSelection();
+    setCsvStatus("读取 CSV 文件失败：" + err.message, "err");
+    showToast("读取 CSV 文件失败：" + err.message);
+  }
 }
 
 document.getElementById("btnImportCsv").onclick = () => {
-  const inp = document.getElementById("csvFileInput");
-  inp.value = "";
-  inp.click();
+  openCsvModal();
 };
 
-document.getElementById("csvFileInput").addEventListener("change", async (e) => {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  try {
-    const csvText = await file.text();
-    const nonEmptyLines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
-    const estRows = Math.max(0, nonEmptyLines.length - 1);
-    pendingCsvImport = { fileName: file.name, csvText };
-    document.getElementById("csvImportSummary").textContent =
-      `已选择文件：${file.name}（约 ${estRows} 条摊位记录，${(file.size / 1024).toFixed(1)} KB）`;
-    setCsvStatus("");
-    document.getElementById("csvModalBackdrop").classList.add("open");
-  } catch (err) {
-    showToast("读取 CSV 文件失败：" + err.message);
-  }
-});
+const btnCopyAiSkill = document.getElementById("btnCopyAiSkill");
+if (btnCopyAiSkill) {
+  btnCopyAiSkill.onclick = handleCopyAiSkill;
+}
+
+const csvFileInputEl = document.getElementById("csvFileInput");
+const csvDirInputEl = document.getElementById("csvDirInput");
+const btnPickCsvFile = document.getElementById("btnPickCsvFile");
+const btnPickCsvDir = document.getElementById("btnPickCsvDir");
+
+const supportsDirectoryPicker = !!(csvDirInputEl && "webkitdirectory" in csvDirInputEl);
+if (btnPickCsvDir && !supportsDirectoryPicker) {
+  btnPickCsvDir.style.display = "none";
+}
+
+if (btnPickCsvFile && csvFileInputEl) {
+  btnPickCsvFile.onclick = () => {
+    csvFileInputEl.value = "";
+    csvFileInputEl.click();
+  };
+}
+
+if (btnPickCsvDir && csvDirInputEl) {
+  btnPickCsvDir.onclick = () => {
+    if (!supportsDirectoryPicker) {
+      csvFileInputEl.value = "";
+      csvFileInputEl.click();
+      return;
+    }
+    csvDirInputEl.value = "";
+    csvDirInputEl.click();
+  };
+}
+
+if (csvFileInputEl) {
+  csvFileInputEl.addEventListener("change", async (e) => {
+    await loadSelectedCsvFiles(e.target.files, false);
+  });
+}
+
+if (csvDirInputEl) {
+  csvDirInputEl.addEventListener("change", async (e) => {
+    await loadSelectedCsvFiles(e.target.files, true);
+  });
+}
 
 async function executeCsvImport(replace) {
-  if (!pendingCsvImport) return;
-  if (replace && !confirm("覆盖导入将清空当前账号已有的全部摊位并替换为 CSV 内容，确定继续吗？")) return;
+  if (!pendingCsvImport || !pendingCsvImport.files || pendingCsvImport.files.length === 0) return;
+  if (replace && !confirm("覆盖导入将清空当前账号已有的全部摊位并替换为所选 CSV 内容，确定继续吗？")) return;
   const mergeBtn = document.getElementById("btnCsvMerge");
   const replaceBtn = document.getElementById("btnCsvReplace");
   mergeBtn.disabled = true;
   replaceBtn.disabled = true;
-  setCsvStatus("正在导入 CSV 并解析展位坐标...");
+  const files = pendingCsvImport.files;
+  let lastRes = null;
   try {
-    const res = await api("/api/booths/import-csv", {
-      method: "POST",
-      body: JSON.stringify({ csv_text: pendingCsvImport.csvText, replace }),
-    });
-    ui.booths = res.booths || [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const stepReplace = i === 0 ? replace : false;
+      setCsvStatus(
+        files.length > 1
+          ? `正在导入 (${i + 1}/${files.length})：${f.shortName} 并解析展位坐标...`
+          : "正在导入 CSV 并解析展位坐标..."
+      );
+      lastRes = await api("/api/booths/import-csv", {
+        method: "POST",
+        body: JSON.stringify({ csv_text: f.csvText, replace: stepReplace }),
+      });
+    }
+    ui.booths = (lastRes && lastRes.booths) || [];
     for (const b of ui.booths) {
       if (b.priority !== "NONE") ui.lastPrioById[b.id] = b.priority;
     }
+    const totalCount = (lastRes && lastRes.count != null) ? lastRes.count : ui.booths.length;
+    const fileNote = files.length > 1 ? `（共 ${files.length} 个文件）` : "";
     closeCsvModal();
     await refreshRouteAndRender();
-    showToast(`✅ CSV 导入成功（${replace ? "覆盖" : "合并"} ${res.count ?? ui.booths.length} 条）`);
+    showToast(`✅ CSV 导入成功${fileNote}（${replace ? "覆盖后共" : "合并后共"} ${totalCount} 条）`);
     scheduleFrontendAutoSync();
   } catch (err) {
     setCsvStatus("导入失败：" + err.message, "err");
   } finally {
-    mergeBtn.disabled = false;
-    replaceBtn.disabled = false;
+    updateCsvImportButtons();
   }
 }
 
