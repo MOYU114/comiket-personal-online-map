@@ -55,17 +55,20 @@ comiket-planner/
 │   └── reviews/                     # Claude ↔ Antigravity 同步评审文档（phase-N-review.md）
 └── specs/
     ├── README.md                    # 全局 Spec 索引与多阶段进度总表
-    └── <feature>/                   # 例：m0-governance, m1-mobile-ui, m2-vector-map ...
-        ├── requirements.md          # 需求文档（目标、范围、非目标、验收标准）
-        ├── design.md                # 详细设计文档（架构、接口、数据结构、边界与风险）
-        ├── design/                  # 本功能设计稿/线框图/前后对比截图（按需存放）
-        ├── roadmap.md               # Task Roadmap（细分任务勾选与执行留痕）
-        └── testing.md               # 测试文档（测试计划、执行命令、与 Claude 同步的实测记录）
+    ├── <feature>/                   # 进行中 / 待合入 main 的功能 Spec
+    │   ├── requirements.md          # 需求文档（目标、范围、非目标、验收标准）
+    │   ├── design.md                # 详细设计文档（架构、接口、数据结构、边界与风险）
+    │   ├── design/                  # 本功能设计稿/线框图/前后对比截图（按需存放）
+    │   ├── roadmap.md               # Task Roadmap（细分任务勾选与执行留痕）
+    │   └── testing.md               # 测试文档（测试计划、执行命令、与 Claude 同步的实测记录）
+    └── archive/                     # 已合入 main 的历史 Spec 归档目录
+        └── <merged-feature>/        # 例：m0-governance, m1-mobile-ui, m2-vector-map, m6-google-auth-cloud-sync
 ```
 
 - **强制要求**：
   - 开发前完成 `requirements.md`、`design.md`、`roadmap.md`；
-  - 每次向 `test/integration` 提审或修复后，必须同步更新对应模块的 `testing.md`（写明最新 commit、测试命令、通过项数与新增回归用例）。
+  - 每次向 `test/integration` 提审或修复后，必须同步更新对应模块的 `testing.md`（写明最新 commit、测试命令、通过项数与新增回归用例）；
+  - **归档机制**：功能正式合入 `main` 后，不再堆积在 `specs/` 根目录，须随后续分支迁移至 `specs/archive/<feature>/` 并更新 `specs/README.md`；`scripts/agent_guard.py check-spec` 自动兼容 `specs/<feature>` 与 `specs/archive/<feature>`，确保历史评审单与 CI 校验持续通过。
 
 ---
 
