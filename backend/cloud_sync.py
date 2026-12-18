@@ -653,8 +653,9 @@ def pull_user_sheet(
             user_id, settings, user_access_token=user_access_token, db_path=db_path
         )
         rows = _fetch_remote_sheet_rows(settings, tok)
+        merge_stats: dict[str, int] = {}
         if clean_mode == "merge":
-            booths = merge_user_booths(user_id, rows, db_path=db_path)
+            booths = merge_user_booths(user_id, rows, db_path=db_path, stats=merge_stats)
         else:
             booths = replace_user_booths(user_id, rows, db_path=db_path)
         now = _utcnow()
@@ -667,6 +668,7 @@ def pull_user_sheet(
             "sheet_id": sheet_id,
             "tab": tab,
             "rows": len(rows),
+            "skipped_rows": merge_stats.get("skipped", 0),
             "booths": booths,
         }
     except Exception as exc:

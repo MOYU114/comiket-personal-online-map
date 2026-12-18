@@ -1310,6 +1310,7 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     await refreshRouteAndRender();
     focusBooth(saved.id);
     showToast(res.updated ? `已更新「${saved.artist}」并刷新规划路线` : `已新增「${saved.artist} · ${saved.booth}」并加入清单`);
+    scheduleFrontendAutoSync();
   } catch (err) {
     alert("保存失败：" + err.message);
   }
@@ -1323,6 +1324,7 @@ document.getElementById("btnDeleteBooth").onclick = async () => {
   closeXModal();
   await refreshRouteAndRender();
   showToast("已删除该摊位");
+  scheduleFrontendAutoSync();
 };
 
 document.querySelectorAll(".map-tab").forEach(btn => {
@@ -1357,6 +1359,7 @@ document.getElementById("btnResetOrder").onclick = async () => {
   ui.routeMode = "smart";
   await refreshRouteAndRender();
   showToast("已重置为实战热度优先规划");
+  scheduleFrontendAutoSync();
 };
 
 document.getElementById("chkShowRoute").addEventListener("change", (e) => { ui.showRoute = e.target.checked; renderMap(); });
@@ -1390,6 +1393,7 @@ document.getElementById("btnRefreshHeat").onclick = async () => {
     if (res.booths) ui.booths = res.booths;
     await refreshRouteAndRender();
     showToast(`✅ 热度刷新完成：更新 ${res.updated || 0} 摊${res.failed ? `，跳过/失败 ${res.failed} 摊` : ""}`);
+    if ((res.updated || 0) > 0) scheduleFrontendAutoSync();
   } catch (err) {
     showToast("刷新热度失败：" + err.message);
   } finally {
@@ -1403,6 +1407,7 @@ document.getElementById("btnBatchWallS").onclick = async () => {
   ui.booths = res.booths;
   await refreshRouteAndRender();
   showToast("已将当前视图的全部壁摊设为 S 必去并保存");
+  scheduleFrontendAutoSync();
 };
 
 document.getElementById("btnBatchClear").onclick = async () => {
@@ -1410,6 +1415,7 @@ document.getElementById("btnBatchClear").onclick = async () => {
   ui.booths = res.booths;
   await refreshRouteAndRender();
   showToast("已清空当前视图勾选并保存");
+  scheduleFrontendAutoSync();
 };
 
 // ========== CSV IMPORT ==========
@@ -1471,6 +1477,7 @@ async function executeCsvImport(replace) {
     closeCsvModal();
     await refreshRouteAndRender();
     showToast(`✅ CSV 导入成功（${replace ? "覆盖" : "合并"} ${res.count ?? ui.booths.length} 条）`);
+    scheduleFrontendAutoSync();
   } catch (err) {
     setCsvStatus("导入失败：" + err.message, "err");
   } finally {
@@ -1583,7 +1590,8 @@ async function requestGoogleDriveToken(forceConsent = false) {
           reject(new Error(resp && resp.error === "access_denied" ? "已取消 Google 云盘授权" : "Google 云盘授权失败，请重试"));
           return;
         }
-        const expiresIn = Math.max(300, Number(resp.expires_in) || 3500);
+        const rawExp = Number(resp.expires_in);
+        const expiresIn = Number.isFinite(rawExp) && rawExp > 0 ? rawExp : 3500;
         ui.googleDriveToken = resp.access_token;
         ui.googleDriveTokenExp = Date.now() + expiresIn * 1000;
         resolve(resp.access_token);
@@ -1901,8 +1909,10 @@ async function executeCloudPull(mode) {
     hidePullPreviewBox();
     await refreshRouteAndRender();
     const label = mode === "merge" ? "合并拉取" : "覆盖拉取";
-    setCloudStatusMsg(`✅ 已完成${label} (${res.synced_at || "刚刚"})`, "ok");
-    showToast(`✅ 已从我的表格完成${label}`);
+    const skipped = (res.result && Number(res.result.skipped_rows)) || 0;
+    const skipNote = skipped > 0 ? `，已跳过 ${skipped} 行格式异常记录` : "";
+    setCloudStatusMsg(`✅ 已完成${label} (${res.synced_at || "刚刚"}${skipNote})`, "ok");
+    showToast(`✅ 已从我的表格完成${label}${skipNote}`);
   } catch (err) {
     setCloudStatusMsg("拉取失败：" + err.message, "err");
   } finally {

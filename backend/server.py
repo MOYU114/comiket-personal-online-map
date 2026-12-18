@@ -69,10 +69,10 @@ EXTERNAL_RATE_LIMIT = (20, 60.0)        # 20 requests / 60s per IP on X fetch & 
 
 CSP_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com; "
-    "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; "
-    "frame-src https://accounts.google.com/gsi/ https://docs.google.com; "
-    "connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com; "
+    "script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com https://www.gstatic.com; "
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://www.gstatic.com; "
+    "frame-src https://accounts.google.com/gsi/ https://docs.google.com https://drive.google.com; "
+    "connect-src 'self' https://accounts.google.com/gsi/ https://apis.google.com https://oauth2.googleapis.com https://www.googleapis.com; "
     "img-src 'self' data: https:; "
     "base-uri 'self'; "
     "frame-ancestors 'none'; "

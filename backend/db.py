@@ -53,6 +53,25 @@ def _parse_int(val: Any, default: int = 0) -> int:
         return default
 
 
+def _parse_day(val: Any, default: int | None = 1) -> int | None:
+    """Parse Comiket day (1-3) tolerantly (e.g., 1, '2', '1日目', 'Day 3'); returns default if empty or unparseable."""
+    if val is None:
+        return default
+    s = str(val).strip()
+    if not s:
+        return default
+    s_norm = s.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+    try:
+        d = int(float(s_norm))
+        return max(1, min(3, d))
+    except (ValueError, TypeError):
+        pass
+    m = re.search(r"([1-3])\s*日目|day\s*([1-3])\b", s_norm, re.IGNORECASE)
+    if m:
+        return int(m.group(1) or m.group(2))
+    return default
+
+
 def _parse_float(val: Any, default: float | None = None) -> float | None:
     s = str(val).strip() if val is not None else ""
     if not s:
@@ -318,10 +337,10 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
     return {
         "id": bid,
         "user_id": user_id,
-        "day": int(raw.get("day") or 1),
+        "day": _parse_day(raw.get("day"), 1) or 1,
         "priority": prio,
         "bought": _parse_bool(raw.get("bought", False)),
-        "route_order": max(0, int(float(raw.get("route_order") or 0))),
+        "route_order": _parse_int(raw.get("route_order"), 0),
         "artist": str(raw.get("artist", "")).strip(),
         "handle": handle,
         "circle": str(raw.get("circle", "")).strip() or "（未填社团）",
@@ -336,7 +355,7 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "menu_ready": _parse_bool(raw.get("menu_ready", False)),
         "genre": str(raw.get("genre", "")).strip() or "二次创作",
         "characters": str(raw.get("characters", "")).strip() or "待补充",
-        "budget": max(0, int(float(raw.get("budget") or 0))),
+        "budget": _parse_int(raw.get("budget"), 0),
         "budget_confirmed": _parse_bool(raw.get("budget_confirmed", False)),
         "followers": _parse_int(raw.get("followers"), 0),
         "post_likes": _parse_int(raw.get("post_likes"), 0),
@@ -599,7 +618,12 @@ def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_pat
     return list_user_booths(user_id, db_path=db_path)
 
 
-def merge_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Path | None = None) -> list[dict[str, Any]]:
+def merge_user_booths(
+    user_id: str,
+    raw_rows: list[dict[str, Any]],
+    db_path: Path | None = None,
+    stats: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
     """Merge remote rows (e.g. Google Sheets pull mode='merge') into user's existing SQLite booths.
 
     Match priority within user_id:
@@ -611,8 +635,10 @@ def merge_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Pat
       - Links are deduplicated union (new remote links prepended)
       - `bought` is preserved as `local.bought OR remote.bought` (never unchecks bought booths)
       - Unmatched local booths stay untouched; unmatched remote booths are inserted with new user-scoped IDs.
+      - Malformed rows (e.g. unparseable non-empty `day`) are skipped without aborting the batch.
     """
     init_db(db_path)
+    skipped = 0
     with _DB_LOCK, get_conn(db_path) as conn:
         existing_rows = conn.execute("SELECT * FROM booths WHERE user_id = ?", (user_id,)).fetchall()
         by_id: dict[str, dict[str, Any]] = {}
@@ -636,7 +662,15 @@ def merge_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Pat
         for raw in raw_rows:
             if not (raw.get("artist") or raw.get("booth")):
                 continue
-            day = int(raw.get("day") or 1)
+            raw_day_val = raw.get("day")
+            if raw_day_val is None or str(raw_day_val).strip() == "":
+                day = 1
+            else:
+                parsed_day = _parse_day(raw_day_val, default=None)
+                if parsed_day is None:
+                    skipped += 1
+                    continue
+                day = parsed_day
             raw_id = str(raw.get("id") or "").strip()
             raw_handle = str(raw.get("handle") or "").strip()
             if raw_handle.startswith("'@"):
@@ -654,43 +688,50 @@ def merge_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Pat
             elif (raw_artist.lower(), raw_booth.lower(), day) in by_artist_booth_day:
                 matched = by_artist_booth_day[(raw_artist.lower(), raw_booth.lower(), day)]
 
-            if matched is not None:
-                merged_links = list(matched["links"])
-                for lnk in parse_links(raw.get("links") if "links" in raw else raw.get("links_json")):
-                    if lnk["url"] and not any(x["url"] == lnk["url"] for x in merged_links):
-                        merged_links.insert(0, lnk)
+            try:
+                if matched is not None:
+                    merged_links = list(matched["links"])
+                    for lnk in parse_links(raw.get("links") if "links" in raw else raw.get("links_json")):
+                        if lnk["url"] and not any(x["url"] == lnk["url"] for x in merged_links):
+                            merged_links.insert(0, lnk)
 
-                patch: dict[str, Any] = {}
-                for k, v in raw.items():
-                    if k in ("id", "user_id", "links", "links_json", "bought"):
-                        continue
-                    if isinstance(v, str) and v.strip() == "":
-                        continue
-                    if v is not None:
-                        patch[k] = v
+                    patch: dict[str, Any] = {}
+                    for k, v in raw.items():
+                        if k in ("id", "user_id", "links", "links_json", "bought"):
+                            continue
+                        if isinstance(v, str) and v.strip() == "":
+                            continue
+                        if v is not None:
+                            patch[k] = v
+                    patch["day"] = day
 
-                merged_bought = bool(matched["bought"]) or _parse_bool(raw.get("bought", False))
-                nb = normalize_booth_dict(
-                    {
-                        **matched,
-                        **patch,
-                        "id": matched["id"],
-                        "bought": merged_bought,
-                        "links": merged_links,
-                        "is_custom": matched["is_custom"],
-                    },
-                    user_id,
-                )
-                _insert_or_replace_booth(conn, nb)
-                _index({k: v for k, v in nb.items() if k != "user_id"})
-            else:
-                new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
-                while new_id in by_id:
+                    merged_bought = bool(matched["bought"]) or _parse_bool(raw.get("bought", False))
+                    nb = normalize_booth_dict(
+                        {
+                            **matched,
+                            **patch,
+                            "id": matched["id"],
+                            "bought": merged_bought,
+                            "links": merged_links,
+                            "is_custom": matched["is_custom"],
+                        },
+                        user_id,
+                    )
+                    _insert_or_replace_booth(conn, nb)
+                    _index({k: v for k, v in nb.items() if k != "user_id"})
+                else:
                     new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
-                nb = normalize_booth_dict({**raw, "id": new_id}, user_id)
-                _insert_or_replace_booth(conn, nb)
-                _index({k: v for k, v in nb.items() if k != "user_id"})
+                    while new_id in by_id:
+                        new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
+                    nb = normalize_booth_dict({**raw, "day": day, "id": new_id}, user_id)
+                    _insert_or_replace_booth(conn, nb)
+                    _index({k: v for k, v in nb.items() if k != "user_id"})
+            except (ValueError, TypeError):
+                skipped += 1
+                continue
 
+    if stats is not None:
+        stats["skipped"] = skipped
     return list_user_booths(user_id, db_path=db_path)
 
 

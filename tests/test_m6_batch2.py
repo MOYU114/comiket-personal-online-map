@@ -221,6 +221,47 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
                     httpd.shutdown()
                     httpd.server_close()
 
+    def test_m6_round1_review_regressions_r1_r2_r3_r4(self) -> None:
+        # R1: All booth write operations in static/app.js trigger scheduleFrontendAutoSync()
+        app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertGreaterEqual(
+            app_js.count("scheduleFrontendAutoSync()"),
+            9,
+            "All booth mutations (add, delete, patch, order, reset, heat, wall_to_s, clear_day, csv import) must trigger scheduleFrontendAutoSync()",
+        )
+        # R2: Drive token expiry must NOT artificially clamp short expires_in up to 300s
+        self.assertNotIn("Math.max(300, Number(resp.expires_in)", app_js)
+
+        # R3: merge_user_booths tolerates '1日目' and skips unparseable day rows without failing the batch
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "merge_r3.db"
+            u, _ = auth.register_email_user("r3@example.com", "strongpass1", db_path=db_path)
+            db.replace_user_booths(u["id"], [], db_path=db_path)
+            stats: dict[str, int] = {}
+            merged = db.merge_user_booths(
+                u["id"],
+                [
+                    {"day": "1日目", "artist": "JpDayArtist", "booth": "東1 ア-04ab", "budget": "invalid_num"},
+                    {"day": "TBD_BAD", "artist": "BadRow", "booth": "東2 ス-27ab"},
+                    {"day": "Day 2", "artist": "EnDayArtist", "booth": "西1 ひ-04a"},
+                ],
+                db_path=db_path,
+                stats=stats,
+            )
+            self.assertEqual(stats.get("skipped"), 1)
+            by_artist = {b["artist"]: b for b in merged}
+            self.assertEqual(len(merged), 2)
+            self.assertEqual(by_artist["JpDayArtist"]["day"], 1)
+            self.assertEqual(by_artist["JpDayArtist"]["budget"], 0)
+            self.assertEqual(by_artist["EnDayArtist"]["day"], 2)
+
+        # R4: CSP includes official Google Picker domains (www.gstatic.com, drive.google.com, apis.google.com, www.googleapis.com) without unsafe-inline in script-src
+        self.assertIn("https://www.gstatic.com", srv.CSP_POLICY)
+        self.assertIn("https://drive.google.com", srv.CSP_POLICY)
+        self.assertIn("https://www.googleapis.com", srv.CSP_POLICY)
+        script_src = [p for p in srv.CSP_POLICY.split(";") if p.strip().startswith("script-src")][0]
+        self.assertNotIn("unsafe-inline", script_src)
+
 
 if __name__ == "__main__":
     unittest.main()
