@@ -7,12 +7,12 @@ reviewed_commit: 1006bb0517a3e315d4e39ed246caa64900a29ddf
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T00:15:00+08:00
+updated_at: 2026-12-18T23:42:22+08:00
 ---
 
 # Phase M6-Drive-Header 评审单（热修：Cloud Run 上 `X-Google-Access-Token` 被 GFE 剥离导致 `DRIVE_AUTH_REQUIRED`）
@@ -69,5 +69,8 @@ updated_at: 2026-12-19T00:15:00+08:00
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+### 主管终审 · 2026-12-18 23:42（看板按钮）
+jing 于 2026-12-18 23:42 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
