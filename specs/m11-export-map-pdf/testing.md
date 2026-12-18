@@ -19,7 +19,7 @@
 - **Spec 定稿时间**：`2026-12-18 23:02 +08:00`（Planner）
 - **实现验证时间**：`2026-12-18 23:36 +08:00`（分支 `feat/m11-export-map-pdf`，基于已核验的 `feat/m12-catalog-cell-highlight` `460e9e9`）
 - **实测命令与结果**：
-  - `python3 -m unittest discover -s tests -v`：**Ran 91 tests — OK**（23.356s，0 skips / 0 failures，含新增 `tests/test_m11_pdf_export.py` 7 项测试及 M12 全部 5 项测试）
+  - `python3 -m unittest discover -s tests -v`：**Ran 92 tests — OK**（0 skips / 0 failures，含新增 `tests/test_m11_pdf_export.py` 8 项测试：新增缺省无 `pymupdf` 懒加载导入不阻断本地服务 & `/api/export/pdf` 优雅返回 `503 JSON` 验证，并以确定性底图模板缓存命中校验替换易受负载波动的严格 0.5s 墙钟断言）
   - `node --check static/app.js static/mobile.js static/core/cell_geometry.js`：OK
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m11-export-map-pdf`：全部 OK
 - **导出 PDF 实测核验（多馆 Day 1：`e123` 同格双摊 `a/b` + `e7` 斜壁 `A-05a` + `w3` 企业摊）**：

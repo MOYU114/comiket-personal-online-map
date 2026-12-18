@@ -17,9 +17,10 @@ import math
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import fitz  # PyMuPDF
+if TYPE_CHECKING:
+    import fitz
 
 from .cell_geometry import (
     CATALOG_COLORS,
@@ -71,8 +72,22 @@ class EmptyRouteExportError(ValueError):
     """Raised when the requested day(s) contain zero selected booths to export."""
 
 
-def _get_cjk_font() -> tuple[fitz.Font, bytes]:
+class PdfDependencyError(RuntimeError):
+    """Raised when PyMuPDF (`fitz`) is not installed in the Python environment."""
+
+
+def _require_fitz() -> Any:
+    """Lazily import PyMuPDF (`fitz`) so the core local server stays zero-third-party."""
+    try:
+        import fitz  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise PdfDependencyError("PDF 导出需要安装 pymupdf（请运行 pip install pymupdf）") from exc
+    return fitz
+
+
+def _get_cjk_font() -> tuple[Any, bytes]:
     global _CJK_FONT_OBJ, _CJK_FONT_BUF
+    fitz = _require_fitz()
     with _CJK_FONT_LOCK:
         if _CJK_FONT_OBJ is None or _CJK_FONT_BUF is None:
             _CJK_FONT_OBJ = fitz.Font("cjk")
@@ -156,6 +171,7 @@ def _wrap_text(text: str, fontsize: float, max_width: float, max_lines: int = 2)
 
 
 def _compute_map_rect(svg_w: float, svg_h: float) -> fitz.Rect:
+    fitz = _require_fitz()
     avail_x0 = MARGIN_X
     avail_y0 = MARGIN_Y + HEADER_H + 4.0
     avail_w = PAGE_W - 2.0 * MARGIN_X
@@ -170,6 +186,7 @@ def _compute_map_rect(svg_w: float, svg_h: float) -> fitz.Rect:
 
 def _load_base_map_template(map_id: str) -> tuple[bytes, fitz.Rect] | None:
     """Convert and cache `static/maps/{map_id}.svg` as a pre-positioned B4 vector PDF template."""
+    fitz = _require_fitz()
     svg_path = STATIC_DIR / "maps" / f"{map_id}.svg"
     if not svg_path.is_file():
         return None
@@ -284,6 +301,7 @@ def _resolve_booth_cell_meta(booth: dict[str, Any], cfg: dict[str, Any]) -> dict
 
 
 def _pct_to_pt(x_pct: float, y_pct: float, map_rect: fitz.Rect) -> fitz.Point:
+    fitz = _require_fitz()
     return fitz.Point(
         map_rect.x0 + (float(x_pct) / 100.0) * map_rect.width,
         map_rect.y0 + (float(y_pct) / 100.0) * map_rect.height,
@@ -299,6 +317,7 @@ def _draw_map_header(
     hall_steps_count: int,
     day_budget: int,
 ) -> None:
+    fitz = _require_fitz()
     hdr_rect = fitz.Rect(MARGIN_X, MARGIN_Y, PAGE_W - MARGIN_X, MARGIN_Y + HEADER_H)
     shape = page.new_shape()
     shape.draw_rect(hdr_rect)
@@ -383,6 +402,7 @@ def _draw_arrowhead(
     uy: float,
     size: float = 5.4,
 ) -> None:
+    fitz = _require_fitz()
     nx, ny = -uy, ux
     back_x = tip.x - ux * size
     back_y = tip.y - uy * size
@@ -404,6 +424,7 @@ def _draw_route_polylines(
     map_id: str,
     map_rect: fitz.Rect,
 ) -> None:
+    fitz = _require_fitz()
     legs: list[list[fitz.Point]] = []
     for step in route["steps"]:
         b = step["booth"]
@@ -525,6 +546,7 @@ def _draw_map_page(
     day_budget: int,
     cfg: dict[str, Any],
 ) -> None:
+    fitz = _require_fitz()
     tmpl = _load_base_map_template(map_id)
     if tmpl is not None:
         tmpl_bytes, map_rect = tmpl
@@ -723,6 +745,7 @@ def _draw_checklist_header(
     day_budget: int,
     continued: bool = False,
 ) -> float:
+    fitz = _require_fitz()
     hdr_rect = fitz.Rect(MARGIN_X, MARGIN_Y, PAGE_W - MARGIN_X, MARGIN_Y + 34.0)
     shape = page.new_shape()
     shape.draw_rect(hdr_rect)
@@ -773,6 +796,7 @@ _TABLE_COLS: list[tuple[str, float, str]] = [
 
 
 def _draw_table_column_headers(page: fitz.Page, y: float) -> float:
+    fitz = _require_fitz()
     th = 22.0
     x = MARGIN_X
     shape = page.new_shape()
@@ -801,6 +825,7 @@ def _draw_table_column_headers(page: fitz.Page, y: float) -> float:
 
 
 def _draw_checkbox(shape: fitz.Shape, x_center: float, y_center: float, checked: bool) -> None:
+    fitz = _require_fitz()
     half = 4.6
     rect = fitz.Rect(x_center - half, y_center - half, x_center + half, y_center + half)
     if checked:
@@ -826,6 +851,7 @@ def _draw_checklist_pages(
     day_budget: int,
     cfg: dict[str, Any],
 ) -> None:
+    fitz = _require_fitz()
     bottom_limit = PAGE_H - MARGIN_Y - FOOTER_H - 6.0
 
     def new_list_page(continued: bool) -> tuple[fitz.Page, fitz.Shape, fitz.Shape, float]:
@@ -1100,6 +1126,7 @@ def _draw_checklist_pages(
 
 
 def _stamp_footers(doc: fitz.Document, event_code: str) -> None:
+    fitz = _require_fitz()
     total = len(doc)
     for idx in range(total):
         page = doc[idx]
@@ -1141,7 +1168,9 @@ def generate_route_pdf(
 
     Raises:
         EmptyRouteExportError: When zero selected booths exist for the requested day(s).
+        PdfDependencyError: When PyMuPDF (`fitz`) is not installed.
     """
+    fitz = _require_fitz()
     cfg = config or load_event_config()
     if booths is not None:
         items = booths

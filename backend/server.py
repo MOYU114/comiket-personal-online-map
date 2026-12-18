@@ -57,7 +57,7 @@ from .db import (
     upsert_user_booth,
 )
 from .exporter import generate_markdown
-from .pdf_exporter import generate_route_pdf
+from .pdf_exporter import PdfDependencyError, generate_route_pdf
 from .router import plan_route
 from .x_fetcher import fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
@@ -531,6 +531,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except PdfDependencyError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
