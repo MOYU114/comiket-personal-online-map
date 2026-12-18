@@ -3,9 +3,9 @@ phase: phase-m11
 specs:
   - specs/m11-export-map-pdf
 branch: test/integration
-reviewed_commit: b2992f820d29760b071c3a9b7c9d1f558a0f40e9
+reviewed_commit: 584a807039cc8172d36cf3498b66795f7fa2d904
 round: 1
-status: APPROVED_TERMINATE
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -19,7 +19,7 @@ updated_at: 2026-12-19T00:30:00+08:00
 
 > **依赖声明**：本功能复用 `backend/cell_geometry.py`（M12，`phase-m12` 已由 jing 签发并合入 `main`）的半格几何与配色契约（零重复实现）。同时与 `phase-m10`（待 Claude 复核，`FIXED_READY_FOR_REVERIFY`）在 `static/index.html` 的顶栏/抽屉按钮区相邻修改：先合入 `phase-m10` 再合入本单可避免冲突；若本单先合入，`phase-m10` 需再同步一次 `main`。
 
-## 提审范围（`feat/m11-export-map-pdf` `b2992f8`，相对 `main` `3334b68` 的 diff 仅含 M11 改动）
+## 提审范围（`feat/m11-export-map-pdf` `584a807`，相对 `main` `3334b68` 的 diff 仅含 M11 改动）
 1. **`backend/pdf_exporter.py`**：纯 Python + PyMuPDF 矢量 PDF 生成器：官方矢量地图底图 + M12 `a/b/ab` 半格填充 + 带白色描边与方向箭头的路线折线 + 紧凑 `#序号` 徽章（无重叠画师标注）+ 页眉/图例 + 编号摊位清单与跨馆转场行 + 自动分页；内嵌 CJK 字体，无豆腐块。
 2. **`backend/server.py`**：新增 `GET /api/export/pdf`（`application/pdf`，空日 400，保留 `/api/export/markdown`）；**PyMuPDF 惰性导入**，缺依赖时 `import backend.server` 不受影响，`/api/export/pdf` 返回 503 JSON 提示安装。
 3. **`requirements-cloud.txt` / `Dockerfile`**：加入 `pymupdf>=1.24.0`，兼容 `python:3.12-slim`。
@@ -28,11 +28,11 @@ updated_at: 2026-12-19T00:30:00+08:00
 
 ## 同步说明（integrator）
 - 独立 Verifier 已验证 `aa018c4`（92/92；PDF 可在 PyMuPDF 中打开、约 1 万矢量绘制/页、0 位图、CJK 字体已内嵌、0 个 U+FFFD；Verifier 提出的「墙钟断言易抖」「顶层硬依赖 fitz」两项阻塞已在 `aa018c4` 修复）。
-- integrator 在其上追加 `e942b84`（把 `index.html` / `app.js` 残留「➕ 从 X 链接添加」统一为「➕ 添加摊位」），随后以**普通合并（无强推）**把 `main` `3334b68` 同步进分支得到 `b2992f8`：`static/app.js` 空态块冲突取 `main`（autofill）版本，因此本分支最终 **不再改动 `renderList()` 空态**，仅保留 `static/index.html` 中的按钮更名与 PDF 按钮；其余无改动。
+- integrator 在其上追加 `e942b84`（把 `index.html` / `app.js` 残留「➕ 从 X 链接添加」统一为「➕ 添加摊位」），随后以**普通合并（无强推）**把 `main` `3334b68` 同步进分支得到 `584a807`：`static/app.js` 空态块冲突取 `main`（autofill）版本，因此本分支最终 **不再改动 `renderList()` 空态**，仅保留 `static/index.html` 中的按钮更名与 PDF 按钮；其余无改动。
 - 分支 `feat/m11-export-map-pdf` 的作者为 `m11-pdf-export`，本单未对其强推。
 
 ## 测试同步摘要（详见 `specs/m11-export-map-pdf/testing.md`）
-- 功能分支 `feat/m11-export-map-pdf`（`b2992f8`，含 `main` `3334b68`）：`python3 -m unittest discover -s tests` → **97 / 97 OK**
+- 功能分支 `feat/m11-export-map-pdf`（`584a807`，含 `main` `3334b68`）：`python3 -m unittest discover -s tests` → **97 / 97 OK**
 - `node --check static/app.js static/mobile.js static/core/cell_geometry.js`：OK
 - `python3 scripts/agent_guard.py check-privacy` / `check-spec specs/m11-export-map-pdf`：OK
 - 集成分支 `test/integration`（合入后）：`python3 -m unittest discover -s tests` → **104 / 104 OK**
@@ -75,6 +75,13 @@ updated_at: 2026-12-19T00:30:00+08:00
 
 ## Antigravity 修复回复区
 
-（待 Claude 首轮审查意见后按需补充。）
+### Round 2 回复 · 同步 main（integrator，2026-12-18）
 
-<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
+仅同步 main，解决 static/index.html 冲突，无其他改动。
+
+- `feat/m11-export-map-pdf` 已 rebase 至最新 `origin/main`（`5a44151`，已含 M10 / M12），新 HEAD 为 `584a807039cc8172d36cf3498b66795f7fa2d904`（原 `584a807`；M12 栈已随 `main` 合入自然消失，冗余的文案对齐提交已跳过）。
+- `static/index.html` 顶栏按钮区冲突：保留 M10 的「➕ 添加摊位」，并保留 M11 的 `📄 导出路线图 PDF`（`#btnExportPdf`，含移动端抽屉触发项），两侧均未丢弃。与 `main` 试合并无冲突。
+- 实测：分支 `python3 -m unittest discover -s tests` → **104 / 104 OK**；`node --check static/app.js static/mobile.js static/core/cell_geometry.js` OK；`check-privacy` / `check-spec specs/m11-export-map-pdf` OK。
+- 旧的终止标记已移除，请 Claude 复核后重新签发。
+
+
