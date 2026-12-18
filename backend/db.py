@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .cell_geometry import parse_space_half
 from .config import DB_PATH, EXAMPLE_CSV_PATH
 from .coords import resolve_booth_coords
 
@@ -333,6 +334,11 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
 
     final_booth = resolved["booth"] if (resolved and not raw.get("keep_raw_booth")) else booth_str
     is_double_space = bool(resolved["is_double_space"]) if resolved else final_booth.lower().endswith("ab")
+    has_cell = bool(resolved and resolved.get("exact") and resolved.get("cell_bbox"))
+    cell_bbox = list(resolved["cell_bbox"]) if has_cell else None
+    cell_dir = str(resolved.get("dir", "")) if has_cell else ""
+    facing_aisle = str(resolved.get("facing_aisle", "")) if has_cell else ""
+    space_half = parse_space_half(final_booth, is_double_space=is_double_space)
 
     return {
         "id": bid,
@@ -371,6 +377,10 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "ax": round(ax, 2),
         "ay": round(ay, 2),
         "exact": bool(resolved["exact"]) if resolved else False,
+        "cell_bbox": cell_bbox,
+        "space_half": space_half,
+        "cell_dir": cell_dir,
+        "facing_aisle": facing_aisle,
         "is_custom": _parse_bool(raw.get("is_custom", False)),
     }
 
@@ -385,6 +395,11 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
     effective_tier = booth_tier or auto_tier
     is_double_space = bool(resolved["is_double_space"]) if resolved else booth_str.lower().endswith("ab")
     coord_exact = bool(resolved["exact"]) if resolved else False
+    has_cell = bool(resolved and resolved.get("exact") and resolved.get("cell_bbox"))
+    cell_bbox = list(resolved["cell_bbox"]) if has_cell else None
+    cell_dir = str(resolved.get("dir", "")) if has_cell else ""
+    facing_aisle = str(resolved.get("facing_aisle", "")) if has_cell else ""
+    space_half = parse_space_half(booth_str, is_double_space=is_double_space)
     # Upgrade coordinates dynamically when exact CAD cell lookup succeeds (so legacy DB rows snap cleanly)
     use_resolved_xy = bool(resolved and resolved.get("exact") and resolved.get("map_id") != "w3")
     x_val = resolved["x"] if use_resolved_xy else row["x"]
@@ -427,6 +442,10 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
         "ax": ax_val,
         "ay": ay_val,
         "exact": coord_exact,
+        "cell_bbox": cell_bbox,
+        "space_half": space_half,
+        "cell_dir": cell_dir,
+        "facing_aisle": facing_aisle,
         "is_custom": bool(row["is_custom"]),
     }
 
