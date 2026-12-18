@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import heapq
 import math
+from statistics import median
 from typing import Any
 
 from .config import PRIO_META, load_event_config
@@ -22,7 +23,48 @@ TIER_META: dict[str, dict[str, Any]] = {
     "island": {"id": "island", "label": "岛摊", "icon": "🏝️", "base_score": 20.0, "rank": 3},
 }
 
-_PRIO_URGENCY = {"S": 1.45, "A": 1.15, "B": 0.72, "C": 0.45, "NONE": 0.0}
+DEFAULT_PLANNER_WEIGHTS: dict[str, Any] = {
+    "tier_base": {key: meta["base_score"] for key, meta in TIER_META.items()},
+    "double_bonus": 8,
+    "component_weights": {"tier": 0.45, "risk": 0.15, "engagement": 0.25, "followers": 0.15},
+    "risk_points": {"venue_only": 50, "menu_ready": 15, "is_r18": 10, "is_double": 15},
+    "priority_urgency": {"S": 1.45, "A": 1.15, "B": 0.72, "C": 0.45},
+    "missing_strategy": "mean",
+}
+_POPULARITY_PRESETS = {"cold": (20, "冷门"), "normal": (45, "一般"), "hot": (70, "热门"), "very_hot": (90, "超热门")}
+
+
+def _check_number(value: Any, field: str, upper: int) -> None:
+    if type(value) not in (int, float) or not 0 <= value <= upper:
+        raise ValueError(f"{field} 必须是 0 到 {upper} 之间的数字")
+
+
+def validate_planner_weights(raw: Any) -> dict[str, Any]:
+    """Validate a partial JSON object and return a fresh, complete settings dict."""
+    if not isinstance(raw, dict) or raw.keys() - DEFAULT_PLANNER_WEIGHTS.keys():
+        raise ValueError("规划设置必须是对象且只能包含已知字段")
+    settings = DEFAULT_PLANNER_WEIGHTS.copy()
+    for key, defaults in DEFAULT_PLANNER_WEIGHTS.items():
+        if not isinstance(defaults, dict):
+            continue
+        partial = raw.get(key, {})
+        if not isinstance(partial, dict) or partial.keys() - defaults.keys():
+            raise ValueError(f"{key} 必须是对象且只能包含已知字段")
+        upper = {"component_weights": 1, "priority_urgency": 5}.get(key, 100)
+        for name, value in partial.items():
+            _check_number(value, f"{key}.{name}", upper)
+        settings[key] = {**defaults, **partial}
+
+    if not any(settings["component_weights"].values()):
+        raise ValueError("热度各项权重不能全为 0")
+    bonus = raw.get("double_bonus", settings["double_bonus"])
+    _check_number(bonus, "double_bonus", 100)
+    settings["double_bonus"] = bonus
+    strategy = raw.get("missing_strategy", settings["missing_strategy"])
+    if strategy not in ("mean", "median", "ignore"):
+        raise ValueError("missing_strategy 必须是 mean、median 或 ignore")
+    settings["missing_strategy"] = strategy
+    return settings
 
 
 def format_clock(mins_from_1030: float) -> str:
@@ -63,16 +105,14 @@ def infer_effective_tier(booth: dict[str, Any], config: dict[str, Any] | None = 
     return "island", is_double
 
 
-def compute_booth_heat(
-    booth: dict[str, Any],
-    ticket_type: str = "early",
-    config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Compute explainable HeatScore (0-100), base queue mins, soft deadline, and urgency weight."""
-    tier, is_double = infer_effective_tier(booth, config=config)
-    t_meta = TIER_META.get(tier, TIER_META["island"])
-
-    tier_score = min(100.0, t_meta["base_score"] + (8.0 if is_double and tier != "corporate" else 0.0))
+def _social_scores(booth: dict[str, Any]) -> dict[str, float]:
+    """Only observed or preset scores participate in the reference population."""
+    preset = booth.get("popularity_preset")
+    if preset not in (None, ""):
+        if not isinstance(preset, str) or preset not in _POPULARITY_PRESETS:
+            raise ValueError("无效的热度档位")
+        score = _POPULARITY_PRESETS[preset][0]
+        return {"engagement": score, "followers": score}
 
     followers = max(0, int(booth.get("followers") or 0))
     likes = max(0, int(booth.get("post_likes") or 0))
@@ -80,37 +120,109 @@ def compute_booth_heat(
     bookmarks = max(0, int(booth.get("post_bookmarks") or 0))
     eng_raw = likes + 3 * retweets + 2 * bookmarks
 
+    scores = {}
+    if eng_raw > 0:
+        scores["engagement"] = max(0.0, min(100.0, 100.0 * (math.log10(eng_raw) - 2.0) / 2.7))
+    if followers > 0:
+        scores["followers"] = max(0.0, min(100.0, 100.0 * (math.log10(followers) - 3.0) / 3.0))
+    return scores
+
+
+def _social_estimates(
+    booths: list[dict[str, Any]],
+    scores: dict[str, dict[str, float]],
+    day: int,
+    strategy: str,
+) -> dict[str, float]:
+    if strategy == "ignore":
+        return {}
+    estimates = {}
+    for key in ("engagement", "followers"):
+        today = [scores[b["id"]][key] for b in booths if b["day"] == day and key in scores[b["id"]]]
+        values = today if len(today) >= 3 else [s[key] for s in scores.values() if key in s]
+        if not values:
+            estimates[key] = 50.0
+        elif strategy == "median":
+            estimates[key] = median(values)
+        else:
+            # Keep the same addition order as JS across Python versions.
+            total = 0.0
+            for value in values:
+                total += value
+            estimates[key] = total / len(values)
+    return estimates
+
+
+def compute_booth_heat(
+    booth: dict[str, Any],
+    ticket_type: str = "early",
+    config: dict[str, Any] | None = None,
+    planner_weights: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Standalone calls without settings retain legacy renormalization. Routes use the user's full sample."""
+    weights = validate_planner_weights({"missing_strategy": "ignore"} if planner_weights is None else planner_weights)
+    estimates = {} if weights["missing_strategy"] == "ignore" else {"engagement": 50, "followers": 50}
+    return _compute_booth_heat(booth, ticket_type, config, weights, _social_scores(booth), estimates)
+
+
+def _compute_booth_heat(
+    booth: dict[str, Any],
+    ticket_type: str,
+    config: dict[str, Any] | None,
+    weights: dict[str, Any],
+    social: dict[str, float],
+    estimates: dict[str, float],
+) -> dict[str, Any]:
+    tier, is_double = infer_effective_tier(booth, config=config)
+    t_meta = TIER_META.get(tier, TIER_META["island"])
+    bonus = weights["double_bonus"] if is_double and tier != "corporate" else 0
+    tier_score = min(100.0, weights["tier_base"][t_meta["id"]] + bonus)
+
     venue_only = bool(booth.get("venue_only"))
     menu_ready = bool(booth.get("menu_ready"))
     is_r18 = bool(booth.get("is_r18"))
 
+    points = weights["risk_points"]
     risk_score = min(
         100.0,
-        (50.0 if venue_only else 0.0)
-        + (15.0 if menu_ready else 0.0)
-        + (10.0 if is_r18 else 0.0)
-        + (15.0 if is_double else 0.0),
+        (points["venue_only"] if venue_only else 0.0)
+        + (points["menu_ready"] if menu_ready else 0.0)
+        + (points["is_r18"] if is_r18 else 0.0)
+        + (points["is_double"] if is_double else 0.0),
     )
 
-    weighted_sum = 0.45 * tier_score + 0.15 * risk_score
-    active_weight = 0.60
-
+    w = weights["component_weights"]
+    weighted_sum = w["tier"] * tier_score + w["risk"] * risk_score
+    active_weight = w["tier"] + w["risk"]
     reasons: list[str] = [f"{t_meta['icon']}{t_meta['label']}" + ("(连摊)" if is_double else "")]
-
-    if eng_raw > 0:
-        eng_score = max(0.0, min(100.0, 100.0 * (math.log10(max(1, eng_raw)) - 2.0) / 2.7))
-        weighted_sum += 0.25 * eng_score
-        active_weight += 0.25
-        reasons.append(f"推文 {_format_count(likes)}赞" + (f"/{_format_count(retweets)}转" if retweets else ""))
-    if followers > 0:
-        fol_score = max(0.0, min(100.0, 100.0 * (math.log10(max(1, followers)) - 3.0) / 3.0))
-        weighted_sum += 0.15 * fol_score
-        active_weight += 0.15
-        reasons.append(f"粉丝 {_format_count(followers)}")
+    preset = booth.get("popularity_preset")
+    if preset:
+        reasons.append(f"热度档位：{_POPULARITY_PRESETS[preset][1]}")
+    for key, label in (("engagement", "互动分"), ("followers", "粉丝分")):
+        score = social.get(key, estimates.get(key))
+        if score is None:
+            continue
+        weighted_sum += w[key] * score
+        active_weight += w[key]
+        if key not in social:
+            reasons.append(f"{label} {round(score)}(估算)")
+        elif not preset and key == "engagement":
+            likes = max(0, int(booth.get("post_likes") or 0))
+            retweets = max(0, int(booth.get("post_retweets") or 0))
+            reasons.append(f"推文 {_format_count(likes)}赞" + (f"/{_format_count(retweets)}转" if retweets else ""))
+        elif not preset:
+            reasons.append(f"粉丝 {_format_count(int(booth['followers']))}")
     if venue_only:
         reasons.append("会场限定/无通贩")
 
-    heat_score = round(max(0.0, min(100.0, weighted_sum / active_weight)))
+    # In ignore mode all positive weights can belong to missing components.
+    auto_heat_score = round(max(0.0, min(100.0, weighted_sum / active_weight))) if active_weight else 50
+    override = booth.get("heat_override")
+    heat_score = auto_heat_score
+    if override not in (None, ""):
+        _check_number(override, "heat_override", 100)
+        heat_score = override
+        reasons.append("手动热度")
 
     # Base queue duration (minutes) & soft deadline (minutes from 10:30)
     override_q = max(0, int(booth.get("queue_mins_override") or 0))
@@ -135,7 +247,8 @@ def compute_booth_heat(
 
     base_queue = float(override_q) if override_q > 0 else round(auto_q, 1)
     prio = str(booth.get("priority") or "A").upper()
-    urgency = _PRIO_URGENCY.get(prio, 1.0) * (0.35 + 0.95 * (heat_score / 100.0))
+    factor = 0.0 if prio == "NONE" else weights["priority_urgency"].get(prio, 1.0)
+    urgency = factor * (0.35 + 0.95 * (heat_score / 100.0))
 
     return {
         "effective_tier": tier,
@@ -143,6 +256,7 @@ def compute_booth_heat(
         "tier_icon": t_meta["icon"],
         "is_double_space": is_double,
         "heat_score": heat_score,
+        **({"auto_heat_score": auto_heat_score} if override not in (None, "") else {}),
         "base_queue_mins": base_queue,
         "soft_deadline_min": deadline,
         "urgency": round(urgency, 4),
@@ -660,14 +774,18 @@ def plan_route(
     start_override: dict[str, Any] | None = None,
     start_min_override: float | None = None,
     exclude_bought: bool = False,
+    planner_weights: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Plan an ordered Comiket route with HeatScore, timeline simulation, and risk warnings.
+
+    Pass all days for one user so each missing component can draw on that user's data.
 
     Optional M5 dynamic-start parameters:
     - `start_override`: arbitrary dynamic start point `{map_id, hall, x, y, ax, ay, label}`
     - `start_min_override`: real-time elapsed minutes since 10:30
     - `exclude_bought`: skip booths already marked `bought=True`
     """
+    weights = validate_planner_weights({} if planner_weights is None else planner_weights)
     cfg = config or load_event_config()
     effective_day = 1 if day == 0 else day
     entrances = cfg["entrances"]
@@ -714,8 +832,12 @@ def plan_route(
             "transfers": 0,
         }
 
-    heat_map: dict[str, dict[str, Any]] = {
-        b["id"]: compute_booth_heat(b, ticket_type=t_type, config=cfg)
+    strategy = weights["missing_strategy"]
+    sample = selected if strategy == "ignore" else booths
+    social = {b["id"]: _social_scores(b) for b in sample}
+    estimates = _social_estimates(sample, social, effective_day, strategy)
+    heat_map = {
+        b["id"]: _compute_booth_heat(b, t_type, cfg, weights, social[b["id"]], estimates)
         for b in selected
     }
 
@@ -811,6 +933,7 @@ def plan_route(
             "tier_label": h["tier_label"],
             "tier_icon": h["tier_icon"],
             "heat_score": h["heat_score"],
+            **({"auto_heat_score": h["auto_heat_score"]} if "auto_heat_score" in h else {}),
             "heat_reasons": h["heat_reasons"],
             "cross_hall": cross_hall,
             "peak_west_to_east": peak_w2e,

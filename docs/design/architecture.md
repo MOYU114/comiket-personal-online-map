@@ -40,5 +40,6 @@ flowchart TB
 - **M0（治理与门禁）**：所有后续模块的前置底座，定义 `AGENTS.md`、Spec 目录规范、`agent_guard.py` 与 CI 流水线。
 - **M1（移动端适配）与 M2（真矢量缩放）**：可并行开发；M1 专注布局/手势/底部抽屉/PWA，M2 专注 SVG 底图管线与 `viewBox` 渲染，两者在 `mapStageWrap` 交互层解耦对接。
 - **M3（Android 离线端）**：依赖 M1 + M2 完成后的移动端矢量体验，引入同构 JS 寻路引擎、`DataProvider` 适配层与 Capacitor Android 工程 + GitHub Actions APK 自动打包。
+- **M16（热度设置）**：`backend/router.py` 与 `static/core/router.js` 在单个用户的清单内按天计算缺失项的估算值，样本不足时扩大到该用户全部天数。服务端从 `user_settings.planner_weights` 读取参数，离线端从本地 SQLite 读取。预览只计算路线，保存后调序和导出共用设置。手动分与档位随清单同步，个人权重不写入共享表格。
 - **M4（GPS 定位与保底路线跟随）**：基于 M2 的地图坐标空间与 M3 的 Android 定位能力，提供自由开关、Big Sight 坐标校准与蓝点跟随（不破坏既有路线）。
 - **M5（实时动态路径重算）**：建立在 M4 实时位置与现有热度/时间路由模型之上，以实验性双模式开关形式提供非破坏性重算建议。

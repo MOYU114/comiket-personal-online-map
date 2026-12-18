@@ -33,7 +33,10 @@
     "budget", "budget_confirmed", "notes", "memo", "links", "x", "y", "ax", "ay", "is_custom",
     "booth_tier", "is_double_space", "followers", "post_likes", "post_retweets",
     "post_bookmarks", "venue_only", "queue_mins_override",
+    "heat_override", "popularity_preset",
   ];
+
+  const VALID_POPULARITY_PRESETS = new Set(["cold", "normal", "hot", "very_hot"]);
 
   const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
   const socialFields = ['followers', 'post_likes', 'post_retweets', 'post_bookmarks'];
@@ -79,6 +82,8 @@
       post_bookmarks INTEGER NOT NULL DEFAULT 0,
       venue_only INTEGER NOT NULL DEFAULT 0,
       queue_mins_override INTEGER NOT NULL DEFAULT 0,
+      heat_override REAL,
+      popularity_preset TEXT,
       updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sync_meta (
@@ -113,6 +118,25 @@
   function parseFloatSafe(v, fallback = 50.0) {
     const n = parseFloat(String(v == null ? "" : v).trim());
     return Number.isFinite(n) ? n : fallback;
+  }
+
+  function parseHeatOverride(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === "string" && !v.trim()) return null;
+    const n = typeof v === "number" ? v : parseFloat(String(v).trim());
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      throw new Error("手动热度分 heat_override 必须在 0 至 100 之间");
+    }
+    return n;
+  }
+
+  function parsePopularityPreset(v) {
+    const s = v === null || v === undefined ? "" : String(v).trim();
+    if (!s) return null;
+    if (!VALID_POPULARITY_PRESETS.has(s)) {
+      throw new Error("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot");
+    }
+    return s;
   }
 
   function safeHttpUrl(raw) {
@@ -321,11 +345,13 @@
       ...Object.fromEntries(socialFields.map(key => [key, raw[key] === null || raw[key] === "" ? null : Math.max(0, parseIntSafe(raw[key], 0))])),
       venue_only: parseBool(raw.venue_only),
       queue_mins_override: Math.max(0, parseIntSafe(raw.queue_mins_override, 0)),
+      heat_override: parseHeatOverride(raw.heat_override),
+      popularity_preset: parsePopularityPreset(raw.popularity_preset),
       updated_at: String(raw.updated_at || utcNowIso()),
     };
   }
 
-  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {} } = {}) {
+  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null } = {}) {
     const title = (config && config.event_name) || "Comiket Planner";
     const lines = [`# ${title} 参展清单（离线导出）`, ""];
     for (const day of [1, 2, 3]) {
@@ -337,6 +363,7 @@
         mode,
         ticketType,
         config,
+        plannerWeights,
       });
       lines.push(`## Day ${day}（${route.steps.length} 摊 · 预计 ${route.total_meters}m / ${route.total_mins} 分钟）`, "");
       for (const s of route.steps) {
@@ -396,6 +423,18 @@
         const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType });
         return req(`/api/route?${qs.toString()}`);
       },
+      async getPlannerWeights() {
+        return req("/api/settings/planner");
+      },
+      async savePlannerWeights(weights) {
+        return req("/api/settings/planner", { method: "POST", body: JSON.stringify({ weights }) });
+      },
+      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
+        return req("/api/settings/planner", {
+          method: "POST",
+          body: JSON.stringify({ weights, preview: true, day, entry: entryId || "", mode, ticket: ticketType }),
+        });
+      },
       async importCsvText(csvText, { replace = false } = {}) {
         return req("/api/booths/import-csv", { method: "POST", body: JSON.stringify({ csv_text: csvText, replace }) });
       },
@@ -448,6 +487,18 @@
       }
       await driver.open(dbName);
       await driver.execute(SQLITE_SCHEMA_SQL);
+      try {
+        const cols = await driver.query("PRAGMA table_info(booths)", []);
+        const colNames = new Set((cols || []).map((c) => c.name));
+        if (colNames.size > 0) {
+          if (!colNames.has("heat_override")) {
+            await driver.execute("ALTER TABLE booths ADD COLUMN heat_override REAL;");
+          }
+          if (!colNames.has("popularity_preset")) {
+            await driver.execute("ALTER TABLE booths ADD COLUMN popularity_preset TEXT;");
+          }
+        }
+      } catch (_) {}
       const curVer = await _getMeta("sync_version");
       if (curVer === null) {
         await _setMeta("sync_version", "0");
@@ -526,6 +577,8 @@
         ...Object.fromEntries(socialFields.map(key => [key, r[key] === -1 ? null : Number(r[key] || 0)])),
         venue_only: Boolean(r.venue_only),
         queue_mins_override: Number(r.queue_mins_override || 0),
+        heat_override: r.heat_override !== null && r.heat_override !== undefined ? Number(r.heat_override) : null,
+        popularity_preset: r.popularity_preset || null,
         updated_at: r.updated_at || "",
       };
     }
@@ -536,8 +589,9 @@
           id, day, priority, bought, route_order, artist, handle, circle, hall, map_id, booth,
           is_wall, is_r18, menu_ready, genre, characters, budget, budget_confirmed, notes, memo,
           links_json, x, y, ax, ay, is_custom, booth_tier, is_double_space, followers,
-          post_likes, post_retweets, post_bookmarks, venue_only, queue_mins_override, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          post_likes, post_retweets, post_bookmarks, venue_only, queue_mins_override,
+          heat_override, popularity_preset, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
           day=excluded.day, priority=excluded.priority, bought=excluded.bought, route_order=excluded.route_order,
           artist=excluded.artist, handle=excluded.handle, circle=excluded.circle, hall=excluded.hall,
@@ -549,14 +603,17 @@
           is_double_space=excluded.is_double_space, followers=excluded.followers,
           post_likes=excluded.post_likes, post_retweets=excluded.post_retweets,
           post_bookmarks=excluded.post_bookmarks, venue_only=excluded.venue_only,
-          queue_mins_override=excluded.queue_mins_override, updated_at=excluded.updated_at`,
+          queue_mins_override=excluded.queue_mins_override,
+          heat_override=excluded.heat_override, popularity_preset=excluded.popularity_preset,
+          updated_at=excluded.updated_at`,
         [
           b.id, b.day, b.priority, b.bought ? 1 : 0, b.route_order, b.artist, b.handle, b.circle,
           b.hall, b.map_id, b.booth, b.is_wall ? 1 : 0, b.is_r18 ? 1 : 0, b.menu_ready ? 1 : 0,
           b.genre, b.characters, b.budget, b.budget_confirmed ? 1 : 0, b.notes, b.memo,
           JSON.stringify(b.links || []), b.x, b.y, b.ax, b.ay, b.is_custom ? 1 : 0,
           b.booth_tier, b.is_double_space ? 1 : 0, ...socialFields.map(key => b[key] ?? -1),
-          b.venue_only ? 1 : 0, b.queue_mins_override, b.updated_at,
+          b.venue_only ? 1 : 0, b.queue_mins_override,
+          b.heat_override ?? null, b.popularity_preset ?? null, b.updated_at,
         ]
       );
     }
@@ -667,6 +724,40 @@
       return listBooths();
     }
 
+    async function _loadSavedPlannerWeights() {
+      const raw = await _getMeta("planner_weights");
+      if (!raw) return {};
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    async function getPlannerWeights() {
+      await ensureInit();
+      const saved = await _loadSavedPlannerWeights();
+      const weights = routerMod.validatePlannerWeights(saved);
+      return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS };
+    }
+
+    async function savePlannerWeights(rawWeights) {
+      await ensureInit();
+      const weights = routerMod.validatePlannerWeights(rawWeights || {});
+      await _setMeta("planner_weights", JSON.stringify(weights));
+      return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS };
+    }
+
+    async function previewPlannerWeights(rawWeights, { day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
+      await ensureInit();
+      const weights = routerMod.validatePlannerWeights(rawWeights || {});
+      const cfg = await loadConfig();
+      const booths = await listBooths();
+      const route = routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
+      return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS, route };
+    }
+
     async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
       await ensureInit();
       const all = await listBooths();
@@ -685,7 +776,8 @@
       await _bumpSyncVersion();
       const booths = await listBooths();
       const cfg = await loadConfig();
-      const route = routerMod.planRoute(booths, { day, entryId, mode: "custom", ticketType, config: cfg });
+      const weights = await _loadSavedPlannerWeights();
+      const route = routerMod.planRoute(booths, { day, entryId, mode: "custom", ticketType, config: cfg, plannerWeights: weights });
       return { booths, route };
     }
 
@@ -693,7 +785,8 @@
       await ensureInit();
       const cfg = await loadConfig();
       const booths = await listBooths();
-      return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg });
+      const weights = await _loadSavedPlannerWeights();
+      return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
     }
 
     async function previewCsv(csvText, columnMap) {
@@ -778,7 +871,8 @@
     async function exportMarkdown(opts = {}) {
       const cfg = await loadConfig();
       const booths = await listBooths();
-      return generateOfflineMarkdown(booths, cfg, opts);
+      const weights = await _loadSavedPlannerWeights();
+      return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: weights });
     }
 
     async function getSyncMeta() {
@@ -844,6 +938,9 @@
       planRoute,
       previewCsv,
       importRows,
+      getPlannerWeights,
+      savePlannerWeights,
+      previewPlannerWeights,
       importCsvText,
       exportCsvText,
       exportJsonSnapshot,

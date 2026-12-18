@@ -36,7 +36,7 @@ from .cell_geometry import (
 )
 from .config import STATIC_DIR, load_event_config
 from .coords import load_booth_cells, resolve_booth_coords, to_half_width
-from .db import list_user_booths
+from .db import get_planner_weights, list_user_booths
 from .router import plan_route
 
 # B4 landscape dimensions matching official Comiket SVG maps (1031.81 x 728.504 pt)
@@ -1172,6 +1172,7 @@ def generate_route_pdf(
     """
     fitz = _require_fitz()
     cfg = config or load_event_config()
+    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
     if booths is not None:
         items = booths
     elif user_id is not None:
@@ -1200,6 +1201,7 @@ def generate_route_pdf(
     for d in target_days:
         route = plan_route(
             items,
+            planner_weights=weights,
             day=d,
             entry_id=entries.get(d),
             mode=mode,
