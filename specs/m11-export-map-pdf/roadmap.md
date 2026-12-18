@@ -1,5 +1,7 @@
 # Task Roadmap（M11 · `m11-export-map-pdf`）
 
+- [x] `fix/m11-route-closepath`：取消动线及描边的隐式闭合，回读 PDF 验证转弯路线没有首尾连线。
+
 > **角色分工**：本 Spec 由 Planner 定稿；代码实现、单测编写与提审由实现 Agent 在 M12 合入 `main` 后，从最新 `main` 切出 `feat/m11-export-map-pdf` 分支完成。
 
 - [x] **T0（Planner）**：完成 Web Catalog 打印排版方案设计与 `specs/m11-export-map-pdf/` 四件套定稿

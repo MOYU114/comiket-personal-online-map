@@ -452,7 +452,7 @@ def _draw_route_polylines(
     halo = page.new_shape()
     for pts in legs:
         halo.draw_polyline(pts)
-        halo.finish(color=(1.0, 1.0, 1.0), width=3.5, lineCap=1, lineJoin=1, stroke_opacity=0.92)
+        halo.finish(color=(1.0, 1.0, 1.0), width=3.5, lineCap=1, lineJoin=1, stroke_opacity=0.92, closePath=False)
     halo.commit()
 
     # Layer 2: high-contrast blue route line
@@ -460,7 +460,7 @@ def _draw_route_polylines(
     route_rgb = hex_to_rgb_unit("#2563eb")
     for pts in legs:
         line.draw_polyline(pts)
-        line.finish(color=route_rgb, width=1.65, lineCap=1, lineJoin=1)
+        line.finish(color=route_rgb, width=1.65, lineCap=1, lineJoin=1, closePath=False)
     line.commit()
 
     # Layer 3: uniform direction arrows along polylines

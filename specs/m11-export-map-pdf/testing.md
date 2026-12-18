@@ -1,6 +1,7 @@
 # 测试计划与实测记录（M11 · `m11-export-map-pdf`）
 
 ## 1. 测试计划
+- 用直角折线生成 PDF，回读两层描边的实际线段及端点，确认方向箭头仍有填色。
 1. **PDF 导出结构与内容单测（`tests/test_m11_pdf_export.py`）**：
    - 未登录访问 `GET /api/export/pdf` 返回 `401`；
    - 无已选摊位日程访问返回 `400` JSON 提示；
@@ -16,6 +17,11 @@
    - 断言 `requirements-cloud.txt` 包含 `pymupdf`，避免线上 Cloud Run 导入 `fitz` 报 `ModuleNotFoundError`。
 
 ## 2. 实测记录
+### 2026-12-19 · `fix/m11-route-closepath` · 代码 `0ed4ed7`（基于 `bbd1ca2`）
+- `python3 -m unittest discover -s tests -p test_m11_pdf_export.py -k test_route_and_halo`：修复前实测多出 `(80,70) → (10,10)`，修复后白色描边和蓝线都只有两段，保留填色箭头。
+- `python3 -m unittest discover -s tests`：更新基线后修复分支 112/112，集成基线 `7487afc` 合入后 112/112（PyMuPDF 1.26.5，均无跳过）。
+
+### 初版导出
 - **Spec 定稿时间**：`2026-12-18 23:02 +08:00`（Planner）
 - **实现验证时间**：`2026-12-18 23:36 +08:00`（分支 `feat/m11-export-map-pdf`，基于已核验的 `feat/m12-catalog-cell-highlight` `460e9e9`）
 - **实测命令与结果**：
