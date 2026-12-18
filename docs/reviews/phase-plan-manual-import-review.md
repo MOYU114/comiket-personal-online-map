@@ -11,12 +11,12 @@ reviewed_commit: 04f19c4fd79068ab9d8e08041821b8b075537b96
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: jing
 implementer: claude
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T01:22:00+08:00
+updated_at: 2026-12-19T01:21:30+08:00
 ---
 
 # Phase Plan-Manual-Import 评审单（手动导入为主的需求重整，纯文档）
@@ -62,5 +62,8 @@ updated_at: 2026-12-19T01:22:00+08:00
 - **合入后要做的**：让 Astra 按 M18 开工。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 01:21（看板按钮）
+jing 于 2026-12-19 01:21 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
