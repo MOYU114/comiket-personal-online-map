@@ -59,7 +59,7 @@ from .db import (
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
 from .router import plan_route
-from .x_fetcher import fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
+from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
 MAX_BODY_BYTES = 2 * 1024 * 1024        # 2 MiB max request body (protects 256Mi container)
@@ -747,7 +747,12 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 url = str(body.get("url", "")).strip()
                 raw_text = str(body.get("raw_text", "")).strip()
                 if url and not raw_text:
-                    result = fetch_and_parse_x_url(url)
+                    try:
+                        result = fetch_and_parse_x_url(url)
+                    except XFetchError as exc:
+                        status = HTTPStatus.UNPROCESSABLE_ENTITY if exc.code == "X_NOT_VISIBLE" else HTTPStatus.GATEWAY_TIMEOUT
+                        self._send_json({"error": exc.user_message, "code": exc.code}, status)
+                        return
                     self._send_json(result)
                 else:
                     meta = parse_comiket_metadata(

@@ -453,6 +453,15 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
     event_code = str(cfg.get("event_code") or "C109").strip().upper()
     cells = load_booth_cells(event_code)
 
+    bare = re.fullmatch(r"([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})\s*(ab|a|b)?", s, re.I)
+    if bare:
+        block, number, half = bare.groups()
+        for map_id in ("e123", "e7", "w12"):
+            cell = cells.get(f"{map_id}:{block.upper()}:{int(number)}")
+            if cell:
+                return _resolve_from_cell(cell, (half or "").lower())
+        return None
+
     # Corporate West 3/4 (overview-only)
     if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
         return {
