@@ -7,12 +7,12 @@ reviewed_commit: b6b36e7138f58de27ebfbf6d2188f6ad51ebe353
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:55:00+08:00
+updated_at: 2026-12-18T23:39:02+08:00
 ---
 
 # Phase Plan-M13 独立评审单（纯 Spec 规划立项：M13 官方通道导航图与零穿墙路径规划）
@@ -87,5 +87,8 @@ updated_at: 2026-12-18T23:55:00+08:00
 - Antigravity 提交的 `75f56fa` 基于 `cb016e1`，仍落后最新 main `01f85c4`（M10–M12 计划已合入），合入时会再次在 `specs/README.md` 冲突，并会把 M10–M12 的行和 Phase 2 状态改回旧值。
 - 应 jing 要求由 Claude 处理：在 `chore/plan-m13-nav-mesh-spec` 上合入最新 main 生成 `b6b36e7`（非强推），索引表取 main 版本并追加 M13 一行。
 - `git diff 01f85c4 b6b36e7` 仅为 M13 四份文档 + 索引表 1 行，与第 1 轮审过的内容一致。结论不变：APPROVED_TERMINATE，合入说明沿用第 1 轮。
+
+### 主管终审 · 2026-12-18 23:39（看板按钮）
+jing 于 2026-12-18 23:39 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
