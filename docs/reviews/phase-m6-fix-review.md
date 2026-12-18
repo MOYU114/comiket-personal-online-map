@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 45ac4015ba08ba9bdc8aac9f48eebc0a26c19064
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T22:43:00+08:00
+updated_at: 2026-12-18T23:00:00+08:00
 ---
 
 # Phase M6-Fix 评审单（修复 `api()` 自定义 headers 覆盖 `Content-Type` 导致云盘接口 HTTP 415）
@@ -48,6 +48,29 @@ updated_at: 2026-12-18T22:43:00+08:00
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
 
+
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: 45ac4015ba08ba9bdc8aac9f48eebc0a26c19064
+
+结论：**APPROVED_TERMINATE**。
+
+- 基线正确：`45ac401` 的父提交是 main `94d5b66`，只改 `static/app.js`、`tests/test_m6_batch2.py` 和 M6 测试记录 3 个文件，与 Phase 2 无关，可独立合入。代码与 rebase 前的 `a9f3ef1` 逐行相同。
+- 代码审查通过：旧 `api()` 里 `...fetchOpts` 写在 `headers` 之后，调用方一传 `headers`（如 `X-Google-Access-Token`）就把默认的 `Content-Type: application/json` 覆盖掉，后端严格校验返回 415。新写法先解构 `headers` 再合并到最后，默认值保留、显式覆盖仍生效；新增的 Node 实跑回归测试覆盖了这三种情况。
+- 实测：`45ac401` 上全量 57 个测试 OK。
+
+#### 合入说明（给 jing）
+- **改了什么**：修了网页里统一发请求的那个小函数。以前只要请求带了 Google 授权信息，就会把“我发的是 JSON”这个标记弄丢。
+- **为什么**：线上实测发现，点“新建 Google 表格 / 云同步”这类需要 Google 授权的操作会直接报错（服务器返回 415，拒收），M6 的云同步在线上等于用不了。这是线上 bug 的热修。
+- **影响范围**：只改了 `static/app.js` 里的一个函数，外加一个测试和测试记录。**合入后需要重新部署**，线上才会生效。
+- **风险**：低。改动只有 3 行，不带授权信息的普通请求行为完全不变；新测试专门验证了三种情况。
+- **测试**：全量 57 个测试通过；新增的回归测试会真的用 node 跑这个函数，检查发出去的请求头。
+- **合入后要做的**：让 Gemini 重新部署到 Cloud Run，然后在线上点一次“新建表格”确认不再报 415。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
