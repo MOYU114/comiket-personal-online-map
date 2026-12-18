@@ -1,0 +1,832 @@
+/**
+ * Unified Offline-First DataProvider for Comiket Planner (Web REST API + Android Capacitor SQLite).
+ *
+ * Offline-First Source of Truth Architecture (M3):
+ * - On normal Web browsers: uses `WebApiProvider` (delegating to existing `/api/*` endpoints).
+ * - On Android Capacitor (or explicit offline SQLite driver): uses `AndroidSqliteProvider`,
+ *   storing all booths & monotonic `sync_version` in native Android SQLite (`@capacitor-community/sqlite`),
+ *   running `ComiketCoords` & `ComiketRouter` 100% locally with zero network required.
+ * - Cloud sync policy: Local SQLite is ALWAYS Source of Truth. Default sync pushes local state to
+ *   overwrite cloud; pulling from cloud to overwrite local requires explicit user confirmation.
+ *
+ * Exposes `window.ComiketDataProvider` in browsers and `module.exports` in Node.js.
+ */
+(function (root) {
+  "use strict";
+
+  const coordsMod =
+    typeof module !== "undefined" && module.exports
+      ? require("./coords.js")
+      : (root && root.ComiketCoords);
+  const routerMod =
+    typeof module !== "undefined" && module.exports
+      ? require("./router.js")
+      : (root && root.ComiketRouter);
+
+  const CSV_FIELDS = [
+    "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
+    "hall", "map_id", "booth", "is_wall", "is_r18", "menu_ready", "genre", "characters",
+    "budget", "budget_confirmed", "notes", "memo", "links", "x", "y", "ax", "ay", "is_custom",
+    "booth_tier", "is_double_space", "followers", "post_likes", "post_retweets",
+    "post_bookmarks", "venue_only", "queue_mins_override",
+  ];
+
+  const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
+
+  const SQLITE_SCHEMA_SQL = `
+    CREATE TABLE IF NOT EXISTS booths (
+      id TEXT PRIMARY KEY,
+      day INTEGER NOT NULL DEFAULT 1,
+      priority TEXT NOT NULL DEFAULT 'A',
+      bought INTEGER NOT NULL DEFAULT 0,
+      route_order INTEGER NOT NULL DEFAULT 0,
+      artist TEXT NOT NULL DEFAULT '',
+      handle TEXT NOT NULL DEFAULT '',
+      circle TEXT NOT NULL DEFAULT '',
+      hall TEXT NOT NULL DEFAULT '東1',
+      map_id TEXT NOT NULL DEFAULT 'e123',
+      booth TEXT NOT NULL DEFAULT '',
+      is_wall INTEGER NOT NULL DEFAULT 0,
+      is_r18 INTEGER NOT NULL DEFAULT 0,
+      menu_ready INTEGER NOT NULL DEFAULT 0,
+      genre TEXT NOT NULL DEFAULT '',
+      characters TEXT NOT NULL DEFAULT '',
+      budget INTEGER NOT NULL DEFAULT 0,
+      budget_confirmed INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      memo TEXT NOT NULL DEFAULT '',
+      links_json TEXT NOT NULL DEFAULT '[]',
+      x REAL NOT NULL DEFAULT 50.0,
+      y REAL NOT NULL DEFAULT 50.0,
+      ax REAL NOT NULL DEFAULT 50.0,
+      ay REAL NOT NULL DEFAULT 50.0,
+      is_custom INTEGER NOT NULL DEFAULT 0,
+      booth_tier TEXT NOT NULL DEFAULT '',
+      is_double_space INTEGER NOT NULL DEFAULT 0,
+      followers INTEGER NOT NULL DEFAULT 0,
+      post_likes INTEGER NOT NULL DEFAULT 0,
+      post_retweets INTEGER NOT NULL DEFAULT 0,
+      post_bookmarks INTEGER NOT NULL DEFAULT 0,
+      venue_only INTEGER NOT NULL DEFAULT 0,
+      queue_mins_override INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sync_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `;
+
+  function utcNowIso() {
+    return new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  }
+
+  function genId() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return "b_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+    }
+    return "b_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function parseBool(v) {
+    if (typeof v === "boolean") return v;
+    if (typeof v === "number") return v !== 0;
+    const s = String(v == null ? "" : v).trim().toLowerCase();
+    return s === "1" || s === "true" || s === "yes" || s === "y" || s === "on";
+  }
+
+  function parseIntSafe(v, fallback = 0) {
+    const n = parseInt(String(v == null ? "" : v).trim(), 10);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function parseFloatSafe(v, fallback = 50.0) {
+    const n = parseFloat(String(v == null ? "" : v).trim());
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function safeHttpUrl(raw) {
+    const u = String(raw || "").trim();
+    if (!u) return "";
+    try {
+      const parsed = new URL(u);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.href;
+    } catch (_) {
+      return "";
+    }
+    return "";
+  }
+
+  function parseLinks(raw) {
+    let items = [];
+    if (Array.isArray(raw)) {
+      items = raw;
+    } else if (typeof raw === "string") {
+      const s = raw.trim();
+      if (!s) return [];
+      if (s.startsWith("[")) {
+        try {
+          const parsed = JSON.parse(s);
+          if (Array.isArray(parsed)) items = parsed;
+        } catch (_) {}
+      } else {
+        for (const chunk of s.split(";;")) {
+          const c = chunk.trim();
+          if (!c) continue;
+          const bar = c.indexOf("|");
+          if (bar > 0) {
+            items.push({ label: c.slice(0, bar).trim(), url: c.slice(bar + 1).trim() });
+          } else {
+            items.push({ label: "参考", url: c });
+          }
+        }
+      }
+    }
+    const out = [];
+    const seen = new Set();
+    for (const it of items) {
+      if (!it || typeof it !== "object") continue;
+      const url = safeHttpUrl(it.url);
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      out.push({ label: String(it.label || "参考").trim() || "参考", url });
+    }
+    return out;
+  }
+
+  function serializeLinks(links) {
+    return (links || []).map((l) => `${l.label || "参考"}|${l.url}`).join(";;");
+  }
+
+  function normalizeHandle(raw) {
+    const h = String(raw || "").trim();
+    if (!h) return "";
+    return h.startsWith("@") ? h : `@${h}`;
+  }
+
+  function sanitizeCsvCell(val) {
+    const s = String(val == null ? "" : val);
+    if (s && FORMULA_PREFIXES.has(s[0])) return `'${s}`;
+    return s;
+  }
+
+  function unescapeCsvCell(val) {
+    const s = String(val == null ? "" : val);
+    if (s.length >= 2 && s[0] === "'" && FORMULA_PREFIXES.has(s[1])) {
+      return s.slice(1);
+    }
+    return s;
+  }
+
+  function csvEscape(val) {
+    const s = sanitizeCsvCell(val);
+    if (/[",\r\n]/.test(s)) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  function parseCsvText(csvText) {
+    const text = String(csvText || "").replace(/^\uFEFF/, "");
+    const rows = [];
+    let row = [];
+    let field = "";
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            field += '"';
+            i += 1;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        row.push(field);
+        field = "";
+      } else if (ch === "\r" || ch === "\n") {
+        if (ch === "\r" && text[i + 1] === "\n") i += 1;
+        row.push(field);
+        field = "";
+        if (row.some((c) => c.trim() !== "")) rows.push(row);
+        row = [];
+      } else {
+        field += ch;
+      }
+    }
+    if (field.length > 0 || row.length > 0) {
+      row.push(field);
+      if (row.some((c) => c.trim() !== "")) rows.push(row);
+    }
+
+    if (rows.length < 2) return [];
+    const headers = rows[0].map((h) => h.trim());
+    const out = [];
+    for (let i = 1; i < rows.length; i++) {
+      const obj = {};
+      for (let j = 0; j < headers.length; j++) {
+        obj[headers[j]] = unescapeCsvCell(rows[i][j] || "");
+      }
+      if (obj.artist || obj.booth) out.push(obj);
+    }
+    return out;
+  }
+
+  function exportBoothsToCsv(booths) {
+    const lines = [CSV_FIELDS.join(",")];
+    for (const b of booths || []) {
+      const vals = CSV_FIELDS.map((k) => {
+        if (k === "links") return csvEscape(serializeLinks(b.links));
+        if (typeof b[k] === "boolean") return b[k] ? "true" : "false";
+        return csvEscape(b[k] == null ? "" : b[k]);
+      });
+      lines.push(vals.join(","));
+    }
+    return "\uFEFF" + lines.join("\r\n") + "\r\n";
+  }
+
+  function normalizeBooth(raw, config) {
+    const boothStr = String(raw.booth || "").trim();
+    const resolved = boothStr && config && coordsMod ? coordsMod.resolveBoothCoords(boothStr, config) : null;
+    const prioRaw = String(raw.priority || "A").trim().toUpperCase();
+    const priority = ["S", "A", "B", "C", "NONE"].includes(prioRaw) ? prioRaw : "A";
+    const day = Math.max(1, Math.min(3, parseIntSafe(raw.day, 1)));
+    const handle = normalizeHandle(raw.handle);
+
+    return {
+      id: String(raw.id || "").trim() || genId(),
+      day,
+      priority,
+      bought: parseBool(raw.bought),
+      route_order: Math.max(0, parseIntSafe(raw.route_order, 0)),
+      artist: String(raw.artist || "").trim(),
+      handle,
+      circle: String(raw.circle || "").trim(),
+      hall: String(raw.hall || (resolved && resolved.hall) || "東1").trim(),
+      map_id: String(raw.map_id || (resolved && resolved.map_id) || "e123").trim(),
+      booth: (resolved && resolved.booth) || boothStr,
+      is_wall: raw.is_wall !== undefined && raw.is_wall !== "" ? parseBool(raw.is_wall) : Boolean(resolved && resolved.is_wall),
+      is_r18: parseBool(raw.is_r18),
+      menu_ready: parseBool(raw.menu_ready),
+      genre: String(raw.genre || "").trim(),
+      characters: String(raw.characters || "").trim(),
+      budget: Math.max(0, parseIntSafe(raw.budget, 0)),
+      budget_confirmed: parseBool(raw.budget_confirmed),
+      notes: String(raw.notes || "").trim(),
+      memo: String(raw.memo || "").trim(),
+      links: parseLinks(raw.links !== undefined ? raw.links : raw.links_json),
+      x: raw.x !== undefined && raw.x !== "" ? parseFloatSafe(raw.x, 50.0) : (resolved ? resolved.x : 50.0),
+      y: raw.y !== undefined && raw.y !== "" ? parseFloatSafe(raw.y, 50.0) : (resolved ? resolved.y : 50.0),
+      ax: raw.ax !== undefined && raw.ax !== "" ? parseFloatSafe(raw.ax, 50.0) : (resolved ? resolved.ax : 50.0),
+      ay: raw.ay !== undefined && raw.ay !== "" ? parseFloatSafe(raw.ay, 50.0) : (resolved ? resolved.ay : 50.0),
+      is_custom: parseBool(raw.is_custom),
+      booth_tier: String(raw.booth_tier || "").trim().toLowerCase(),
+      is_double_space: raw.is_double_space !== undefined && raw.is_double_space !== ""
+        ? parseBool(raw.is_double_space)
+        : Boolean(resolved && resolved.is_double_space),
+      followers: Math.max(0, parseIntSafe(raw.followers, 0)),
+      post_likes: Math.max(0, parseIntSafe(raw.post_likes, 0)),
+      post_retweets: Math.max(0, parseIntSafe(raw.post_retweets, 0)),
+      post_bookmarks: Math.max(0, parseIntSafe(raw.post_bookmarks, 0)),
+      venue_only: parseBool(raw.venue_only),
+      queue_mins_override: Math.max(0, parseIntSafe(raw.queue_mins_override, 0)),
+      updated_at: String(raw.updated_at || utcNowIso()),
+    };
+  }
+
+  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {} } = {}) {
+    const title = (config && config.event_name) || "Comiket Planner";
+    const lines = [`# ${title} 参展清单（离线导出）`, ""];
+    for (const day of [1, 2, 3]) {
+      const dayBooths = (booths || []).filter((b) => b.day === day);
+      if (!dayBooths.length) continue;
+      const route = routerMod.planRoute(booths, {
+        day,
+        entryId: entriesByDay[day] || null,
+        mode,
+        ticketType,
+        config,
+      });
+      lines.push(`## Day ${day}（${route.steps.length} 摊 · 预计 ${route.total_meters}m / ${route.total_mins} 分钟）`, "");
+      for (const s of route.steps) {
+        const b = s.booth;
+        const chk = b.bought ? "x" : " ";
+        lines.push(`- [${chk}] #${s.order} [${b.priority}] **${b.artist}** (${b.booth}) · ETA ${s.eta_str}${b.budget ? ` · ¥${b.budget}` : ""}`);
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  // =========================================================================
+  // 1. WebApiProvider (default on Web browsers — 100% compatible with /api/*)
+  // =========================================================================
+  function createWebApiProvider({ apiFetch } = {}) {
+    const req =
+      apiFetch ||
+      (async (url, opts = {}) => {
+        const res = await fetch(url, {
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+          ...opts,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        return data;
+      });
+
+    return {
+      mode: "web",
+      isOffline: false,
+      async init() { return { mode: "web" }; },
+      async loadConfig() { return req("/api/config"); },
+      async listBooths() { const d = await req("/api/booths"); return d.booths || []; },
+      async upsertBooth(payload, { forceNew = false } = {}) {
+        return req("/api/booths", { method: "POST", body: JSON.stringify({ ...payload, force_new: forceNew }) });
+      },
+      async patchBooth(id, patch) {
+        return req(`/api/booths/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+      },
+      async deleteBooth(id) {
+        return req(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
+      },
+      async batchUpdateBooths(action, day) {
+        const d = await req("/api/booths/batch", { method: "POST", body: JSON.stringify({ action, day }) });
+        return d.booths || [];
+      },
+      async saveRouteOrder(day, orderedIds, entry, ticket) {
+        return req("/api/route/order", {
+          method: "POST",
+          body: JSON.stringify({ day, ordered_ids: orderedIds, entry, ticket }),
+        });
+      },
+      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
+        const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType });
+        return req(`/api/route?${qs.toString()}`);
+      },
+      async importCsvText(csvText, { replace = false } = {}) {
+        return req("/api/booths/import-csv", { method: "POST", body: JSON.stringify({ csv_text: csvText, replace }) });
+      },
+      async exportCsvText() {
+        const res = await fetch("/api/export/csv", { credentials: "same-origin" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      },
+      async exportMarkdown({ mode = "smart", ticketType = "early", entriesByDay = {} } = {}) {
+        const qs = new URLSearchParams({ mode, ticket: ticketType });
+        for (const d of [1, 2, 3]) if (entriesByDay[d]) qs.set(`entry_${d}`, entriesByDay[d]);
+        const res = await req(`/api/export/markdown?${qs.toString()}`);
+        return res.markdown || "";
+      },
+    };
+  }
+
+  // =========================================================================
+  // 2. AndroidSqliteProvider (Offline-First SQLite Source of Truth)
+  // =========================================================================
+  function createAndroidSqliteProvider({ driver, config = null, cloudTransport = null, dbName = "comiket_offline" } = {}) {
+    let resolvedConfig = config;
+    let initialized = false;
+
+    async function ensureInit() {
+      if (initialized) return;
+      if (!driver) {
+        throw new Error("AndroidSqliteProvider requires a SQLite driver (@capacitor-community/sqlite or test adapter)");
+      }
+      await driver.open(dbName);
+      await driver.execute(SQLITE_SCHEMA_SQL);
+      const curVer = await _getMeta("sync_version");
+      if (curVer === null) {
+        await _setMeta("sync_version", "0");
+      }
+      initialized = true;
+    }
+
+    async function _getMeta(key) {
+      const rows = await driver.query("SELECT value FROM sync_meta WHERE key = ?", [key]);
+      return rows && rows.length ? String(rows[0].value) : null;
+    }
+
+    async function _setMeta(key, value) {
+      await driver.run(
+        "INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [key, String(value)]
+      );
+    }
+
+    async function _bumpSyncVersion() {
+      const cur = parseIntSafe(await _getMeta("sync_version"), 0);
+      const next = cur + 1;
+      await _setMeta("sync_version", String(next));
+      await _setMeta("last_local_mutation_at", utcNowIso());
+      return next;
+    }
+
+    function _rowToBooth(r) {
+      return {
+        id: r.id,
+        day: Number(r.day),
+        priority: r.priority,
+        bought: Boolean(r.bought),
+        route_order: Number(r.route_order || 0),
+        artist: r.artist || "",
+        handle: r.handle || "",
+        circle: r.circle || "",
+        hall: r.hall || "東1",
+        map_id: r.map_id || "e123",
+        booth: r.booth || "",
+        is_wall: Boolean(r.is_wall),
+        is_r18: Boolean(r.is_r18),
+        menu_ready: Boolean(r.menu_ready),
+        genre: r.genre || "",
+        characters: r.characters || "",
+        budget: Number(r.budget || 0),
+        budget_confirmed: Boolean(r.budget_confirmed),
+        notes: r.notes || "",
+        memo: r.memo || "",
+        links: parseLinks(r.links_json),
+        x: Number(r.x),
+        y: Number(r.y),
+        ax: Number(r.ax),
+        ay: Number(r.ay),
+        is_custom: Boolean(r.is_custom),
+        booth_tier: r.booth_tier || "",
+        is_double_space: Boolean(r.is_double_space),
+        followers: Number(r.followers || 0),
+        post_likes: Number(r.post_likes || 0),
+        post_retweets: Number(r.post_retweets || 0),
+        post_bookmarks: Number(r.post_bookmarks || 0),
+        venue_only: Boolean(r.venue_only),
+        queue_mins_override: Number(r.queue_mins_override || 0),
+        updated_at: r.updated_at || "",
+      };
+    }
+
+    async function _saveBoothRow(b) {
+      await driver.run(
+        `INSERT INTO booths (
+          id, day, priority, bought, route_order, artist, handle, circle, hall, map_id, booth,
+          is_wall, is_r18, menu_ready, genre, characters, budget, budget_confirmed, notes, memo,
+          links_json, x, y, ax, ay, is_custom, booth_tier, is_double_space, followers,
+          post_likes, post_retweets, post_bookmarks, venue_only, queue_mins_override, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET
+          day=excluded.day, priority=excluded.priority, bought=excluded.bought, route_order=excluded.route_order,
+          artist=excluded.artist, handle=excluded.handle, circle=excluded.circle, hall=excluded.hall,
+          map_id=excluded.map_id, booth=excluded.booth, is_wall=excluded.is_wall, is_r18=excluded.is_r18,
+          menu_ready=excluded.menu_ready, genre=excluded.genre, characters=excluded.characters,
+          budget=excluded.budget, budget_confirmed=excluded.budget_confirmed, notes=excluded.notes,
+          memo=excluded.memo, links_json=excluded.links_json, x=excluded.x, y=excluded.y,
+          ax=excluded.ax, ay=excluded.ay, is_custom=excluded.is_custom, booth_tier=excluded.booth_tier,
+          is_double_space=excluded.is_double_space, followers=excluded.followers,
+          post_likes=excluded.post_likes, post_retweets=excluded.post_retweets,
+          post_bookmarks=excluded.post_bookmarks, venue_only=excluded.venue_only,
+          queue_mins_override=excluded.queue_mins_override, updated_at=excluded.updated_at`,
+        [
+          b.id, b.day, b.priority, b.bought ? 1 : 0, b.route_order, b.artist, b.handle, b.circle,
+          b.hall, b.map_id, b.booth, b.is_wall ? 1 : 0, b.is_r18 ? 1 : 0, b.menu_ready ? 1 : 0,
+          b.genre, b.characters, b.budget, b.budget_confirmed ? 1 : 0, b.notes, b.memo,
+          JSON.stringify(b.links || []), b.x, b.y, b.ax, b.ay, b.is_custom ? 1 : 0,
+          b.booth_tier, b.is_double_space ? 1 : 0, b.followers, b.post_likes,
+          b.post_retweets, b.post_bookmarks, b.venue_only ? 1 : 0, b.queue_mins_override, b.updated_at,
+        ]
+      );
+    }
+
+    async function loadConfig() {
+      if (resolvedConfig) return resolvedConfig;
+      if (typeof fetch === "function") {
+        const res = await fetch("./data/event_config.json");
+        if (res.ok) {
+          resolvedConfig = await res.json();
+          if (root) root.__COMIKET_CONFIG__ = resolvedConfig;
+          return resolvedConfig;
+        }
+      }
+      throw new Error("Offline event_config.json not loaded");
+    }
+
+    async function listBooths() {
+      await ensureInit();
+      const rows = await driver.query("SELECT * FROM booths ORDER BY day ASC, route_order ASC, id ASC", []);
+      return (rows || []).map(_rowToBooth);
+    }
+
+    async function upsertBooth(payload, { forceNew = false } = {}) {
+      await ensureInit();
+      const cfg = await loadConfig();
+      const all = await listBooths();
+      const normalized = normalizeBooth(payload, cfg);
+      let existing = null;
+
+      if (!forceNew) {
+        if (payload.id) existing = all.find((x) => x.id === payload.id) || null;
+        if (!existing && normalized.handle) {
+          const hl = normalized.handle.toLowerCase();
+          existing = all.find((x) => x.handle && x.handle.toLowerCase() === hl && x.day === normalized.day) || null;
+        }
+      }
+
+      let updated = false;
+      let target = normalized;
+      if (existing) {
+        updated = true;
+        target = {
+          ...existing,
+          ...normalized,
+          id: existing.id,
+          bought: payload.bought !== undefined ? normalized.bought : existing.bought,
+          links: parseLinks([...(existing.links || []), ...(normalized.links || [])]),
+          updated_at: utcNowIso(),
+        };
+      } else {
+        target.updated_at = utcNowIso();
+      }
+
+      await _saveBoothRow(target);
+      const syncVersion = await _bumpSyncVersion();
+      return { booth: target, updated, booths: await listBooths(), sync_version: syncVersion };
+    }
+
+    async function patchBooth(id, patch) {
+      await ensureInit();
+      const cfg = await loadConfig();
+      const all = await listBooths();
+      const existing = all.find((x) => x.id === id);
+      if (!existing) return null;
+      const merged = normalizeBooth({ ...existing, ...patch, id: existing.id }, cfg);
+      merged.updated_at = utcNowIso();
+      await _saveBoothRow(merged);
+      const syncVersion = await _bumpSyncVersion();
+      return { booth: merged, booths: await listBooths(), sync_version: syncVersion };
+    }
+
+    async function deleteBooth(id) {
+      await ensureInit();
+      await driver.run("DELETE FROM booths WHERE id = ?", [id]);
+      const syncVersion = await _bumpSyncVersion();
+      return { ok: true, booths: await listBooths(), sync_version: syncVersion };
+    }
+
+    async function batchUpdateBooths(action, day = 0) {
+      await ensureInit();
+      const all = await listBooths();
+      const now = utcNowIso();
+      for (const b of all) {
+        if (day !== 0 && b.day !== day) continue;
+        if (action === "walls_s" && b.is_wall) {
+          b.priority = "S";
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        } else if (action === "clear_day") {
+          b.priority = "NONE";
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        }
+      }
+      await _bumpSyncVersion();
+      return listBooths();
+    }
+
+    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
+      await ensureInit();
+      const all = await listBooths();
+      const orderMap = new Map();
+      (orderedIds || []).forEach((id, idx) => orderMap.set(id, idx + 1));
+      const now = utcNowIso();
+      for (const b of all) {
+        if (b.day !== day) continue;
+        const nextOrder = orderMap.get(b.id) || 0;
+        if (b.route_order !== nextOrder) {
+          b.route_order = nextOrder;
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        }
+      }
+      await _bumpSyncVersion();
+      const booths = await listBooths();
+      const cfg = await loadConfig();
+      const route = routerMod.planRoute(booths, { day, entryId, mode: "custom", ticketType, config: cfg });
+      return { booths, route };
+    }
+
+    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
+      await ensureInit();
+      const cfg = await loadConfig();
+      const booths = await listBooths();
+      return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg });
+    }
+
+    async function importCsvText(csvText, { replace = false } = {}) {
+      await ensureInit();
+      const cfg = await loadConfig();
+      const rows = parseCsvText(csvText);
+      if (replace) {
+        await driver.run("DELETE FROM booths", []);
+      }
+      const existing = await listBooths();
+      const byId = new Map(existing.map((b) => [b.id, b]));
+      const byHandleDay = new Map();
+      const byArtistBoothDay = new Map();
+      for (const b of existing) {
+        if (b.handle) byHandleDay.set(`${b.handle.toLowerCase()}|${b.day}`, b);
+        byArtistBoothDay.set(`${b.artist.toLowerCase()}|${b.booth.toLowerCase()}|${b.day}`, b);
+      }
+
+      for (const r of rows) {
+        const n = normalizeBooth(r, cfg);
+        let prev = (!replace && r.id && byId.get(r.id)) || null;
+        if (!prev && !replace && n.handle) prev = byHandleDay.get(`${n.handle.toLowerCase()}|${n.day}`) || null;
+        if (!prev && !replace) prev = byArtistBoothDay.get(`${n.artist.toLowerCase()}|${n.booth.toLowerCase()}|${n.day}`) || null;
+
+        if (prev) {
+          const merged = {
+            ...prev,
+            ...n,
+            id: prev.id,
+            bought: prev.bought || n.bought,
+            links: parseLinks([...(prev.links || []), ...(n.links || [])]),
+            updated_at: utcNowIso(),
+          };
+          await _saveBoothRow(merged);
+        } else {
+          n.updated_at = utcNowIso();
+          await _saveBoothRow(n);
+        }
+      }
+      const syncVersion = await _bumpSyncVersion();
+      const booths = await listBooths();
+      return { booths, count: booths.length, sync_version: syncVersion };
+    }
+
+    async function exportCsvText() {
+      const booths = await listBooths();
+      return exportBoothsToCsv(booths);
+    }
+
+    async function exportJsonSnapshot() {
+      const booths = await listBooths();
+      const meta = await getSyncMeta();
+      return JSON.stringify({ version: 1, exported_at: utcNowIso(), sync_meta: meta, booths }, null, 2);
+    }
+
+    async function importJsonSnapshot(jsonText, { replace = true } = {}) {
+      const parsed = JSON.parse(String(jsonText || "{}"));
+      const list = Array.isArray(parsed) ? parsed : (parsed.booths || []);
+      const csv = exportBoothsToCsv(list);
+      return importCsvText(csv, { replace });
+    }
+
+    async function exportMarkdown(opts = {}) {
+      const cfg = await loadConfig();
+      const booths = await listBooths();
+      return generateOfflineMarkdown(booths, cfg, opts);
+    }
+
+    async function getSyncMeta() {
+      await ensureInit();
+      return {
+        sync_version: parseIntSafe(await _getMeta("sync_version"), 0),
+        last_local_mutation_at: await _getMeta("last_local_mutation_at"),
+        last_cloud_push_at: await _getMeta("last_cloud_push_at"),
+        last_cloud_push_version: parseIntSafe(await _getMeta("last_cloud_push_version"), 0),
+        source_of_truth: "local_sqlite",
+      };
+    }
+
+    // Local-First Cloud Sync: ALWAYS pushes local SQLite to overwrite remote (Source of Truth = local)
+    async function pushLocalToCloud() {
+      await ensureInit();
+      if (!cloudTransport || typeof cloudTransport.pushSnapshot !== "function") {
+        throw new Error("未配置云端同步通道（离线模式下请使用本地 CSV/JSON 备份）");
+      }
+      const booths = await listBooths();
+      const meta = await getSyncMeta();
+      const res = await cloudTransport.pushSnapshot({
+        booths,
+        csv_text: exportBoothsToCsv(booths),
+        sync_version: meta.sync_version,
+        policy: "local_overrides_cloud",
+      });
+      const now = utcNowIso();
+      await _setMeta("last_cloud_push_at", now);
+      await _setMeta("last_cloud_push_version", String(meta.sync_version));
+      return { ok: true, direction: "local_to_cloud", synced_at: now, sync_version: meta.sync_version, remote: res };
+    }
+
+    // Explicit opt-in only (e.g. new phone initial restore): pull remote to overwrite local SQLite
+    async function pullCloudOverwriteLocal({ confirmOverwrite = false } = {}) {
+      await ensureInit();
+      if (!confirmOverwrite) {
+        throw new Error("从云端覆盖本地必须由用户显式确认（confirmOverwrite: true）");
+      }
+      if (!cloudTransport || typeof cloudTransport.pullSnapshot !== "function") {
+        throw new Error("未配置云端同步通道");
+      }
+      const remote = await cloudTransport.pullSnapshot();
+      const csvText = remote && typeof remote.csv_text === "string"
+        ? remote.csv_text
+        : exportBoothsToCsv((remote && remote.booths) || []);
+      const imported = await importCsvText(csvText, { replace: true });
+      await _setMeta("last_cloud_pull_at", utcNowIso());
+      return { ok: true, direction: "cloud_to_local", ...imported };
+    }
+
+    return {
+      mode: "android_sqlite",
+      isOffline: true,
+      init: ensureInit,
+      loadConfig,
+      listBooths,
+      upsertBooth,
+      patchBooth,
+      deleteBooth,
+      batchUpdateBooths,
+      saveRouteOrder,
+      planRoute,
+      importCsvText,
+      exportCsvText,
+      exportJsonSnapshot,
+      importJsonSnapshot,
+      exportMarkdown,
+      getSyncMeta,
+      pushLocalToCloud,
+      pullCloudOverwriteLocal,
+    };
+  }
+
+  function createCapacitorSqliteDriver() {
+    let conn = null;
+    let sqlitePlugin = null;
+    return {
+      async open(dbName = "comiket_offline") {
+        const cap = typeof window !== "undefined" ? window.Capacitor : null;
+        sqlitePlugin = cap && cap.Plugins && cap.Plugins.CapacitorSQLite;
+        if (!sqlitePlugin) {
+          throw new Error("CapacitorSQLite plugin unavailable (not running inside Android Capacitor)");
+        }
+        await sqlitePlugin.createConnection({
+          database: dbName,
+          version: 1,
+          encrypted: false,
+          mode: "no-encryption",
+          readonly: false,
+        });
+        await sqlitePlugin.open({ database: dbName, readonly: false });
+        conn = dbName;
+      },
+      async close() {
+        if (sqlitePlugin && conn) {
+          await sqlitePlugin.close({ database: conn, readonly: false });
+          conn = null;
+        }
+      },
+      async execute(statements) {
+        return sqlitePlugin.execute({ database: conn, statements, transaction: true });
+      },
+      async run(statement, values = []) {
+        return sqlitePlugin.run({ database: conn, statement, values, transaction: true });
+      },
+      async query(statement, values = []) {
+        const res = await sqlitePlugin.query({ database: conn, statement, values });
+        return (res && res.values) || [];
+      },
+    };
+  }
+
+  function isCapacitorNative() {
+    return Boolean(
+      typeof window !== "undefined" &&
+        window.Capacitor &&
+        typeof window.Capacitor.isNativePlatform === "function" &&
+        window.Capacitor.isNativePlatform()
+    );
+  }
+
+  const api = {
+    CSV_FIELDS,
+    SQLITE_SCHEMA_SQL,
+    parseCsvText,
+    exportBoothsToCsv,
+    normalizeBooth,
+    generateOfflineMarkdown,
+    createWebApiProvider,
+    createAndroidSqliteProvider,
+    createCapacitorSqliteDriver,
+    isCapacitorNative,
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.ComiketDataProvider = api;
+  }
+})(typeof window !== "undefined" ? window : globalThis);

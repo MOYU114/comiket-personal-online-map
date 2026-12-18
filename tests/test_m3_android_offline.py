@@ -1,0 +1,223 @@
+"""Tests for M3: Android Offline App, Python/JS Coords+Router Parity, SQLite Offline-First Provider, and CI APK build."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC_DIR = ROOT / "static"
+GOLDEN_PATH = ROOT / "tests" / "fixtures" / "golden_vectors.json"
+CONFIG_PATH = ROOT / "data" / "event_config.json"
+
+
+def _load_sync_module():
+    spec = importlib.util.spec_from_file_location("sync_mobile_assets", ROOT / "scripts" / "sync_mobile_assets.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestM3AndroidOfflineCore(unittest.TestCase):
+    def test_t3_1_python_js_isomorphic_coords_and_router_exact_parity(self) -> None:
+        self.assertTrue(GOLDEN_PATH.is_file(), f"Missing golden vectors: {GOLDEN_PATH}")
+        for rel in ("core/coords.js", "core/router.js", "core/data_provider.js"):
+            chk = subprocess.run(["node", "--check", str(STATIC_DIR / rel)], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"node --check failed for {rel}: {chk.stderr}")
+
+        node_script = f"""
+const assert = require("assert");
+const fs = require("fs");
+const coords = require({json.dumps(str(STATIC_DIR / "core" / "coords.js"))});
+const router = require({json.dumps(str(STATIC_DIR / "core" / "router.js"))});
+
+const cfg = JSON.parse(fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8"));
+const golden = JSON.parse(fs.readFileSync({json.dumps(str(GOLDEN_PATH))}, "utf8"));
+
+// 1. Exact parity on all 24 booth coordinate resolution vectors
+for (const tc of golden.coord_cases) {{
+  const actual = coords.resolveBoothCoords(tc.input, cfg);
+  assert.deepStrictEqual(actual, tc.expected, "Coord mismatch for input: " + JSON.stringify(tc.input));
+}}
+
+// 2. Exact parity on all 6 route planning scenarios (smart/strict/shortest/custom x early/am/pm)
+for (const sc of golden.route_cases) {{
+  const actual = router.planRoute(sc.booths, {{
+    day: sc.day,
+    entryId: sc.entry_id,
+    mode: sc.mode,
+    ticketType: sc.ticket_type,
+    config: cfg,
+  }});
+  assert.deepStrictEqual(actual, sc.expected, "Route mismatch for scenario: " + sc.name);
+}}
+console.log("PARITY_OK:" + golden.coord_cases.length + ":" + golden.route_cases.length);
+"""
+        res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"Python/JS parity test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("PARITY_OK:24:6", res.stdout)
+
+    def test_t3_2_and_t3_3_android_sqlite_persistence_and_offline_first_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sqlite_file = str(Path(tmp) / "comiket_offline.db")
+            node_script = f"""
+const assert = require("assert");
+const fs = require("fs");
+const {{ DatabaseSync }} = require("node:sqlite");
+const dp = require({json.dumps(str(STATIC_DIR / "core" / "data_provider.js"))});
+
+const cfg = JSON.parse(fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8"));
+const dbFile = {json.dumps(sqlite_file)};
+
+function createNodeSqliteDriver(filePath) {{
+  let db = null;
+  return {{
+    async open() {{ db = new DatabaseSync(filePath); }},
+    async close() {{ if (db) {{ db.close(); db = null; }} }},
+    async execute(sql) {{ db.exec(sql); }},
+    async run(sql, params = []) {{
+      const stmt = db.prepare(sql);
+      return stmt.run(...params);
+    }},
+    async query(sql, params = []) {{
+      const stmt = db.prepare(sql);
+      return stmt.all(...params);
+    }},
+  }};
+}}
+
+(async () => {{
+  const pushedPayloads = [];
+  const remoteStore = {{
+    booths: [
+      {{ id: "remote_1", day: 1, priority: "S", artist: "Cloud Only Artist", handle: "@cloud_only", booth: "東1 ア-04ab", budget: 5000 }},
+    ],
+  }};
+  const cloudTransport = {{
+    async pushSnapshot(snap) {{
+      pushedPayloads.push(snap);
+      return {{ ok: true, count: snap.booths.length }};
+    }},
+    async pullSnapshot() {{
+      return remoteStore;
+    }},
+  }};
+
+  // Session 1: offline CSV import, upsert, bought toggle, reorder, offline route, local-first cloud push
+  const driver1 = createNodeSqliteDriver(dbFile);
+  const p1 = dp.createAndroidSqliteProvider({{ driver: driver1, config: cfg, cloudTransport }});
+  await p1.init();
+
+  const csvIn = [
+    "day,priority,artist,handle,booth,budget,notes",
+    "1,S,Offline Alpha,@alpha,東1 ア-04ab,3000,=HYPERLINK(\\"http://evil\\",\\"x\\")",
+    "1,A,Offline Beta,@beta,東2 ス-27ab,2000,Normal note",
+  ].join("\\n");
+  const imp = await p1.importCsvText(csvIn, {{ replace: true }});
+  assert.strictEqual(imp.count, 2);
+  assert.strictEqual(imp.sync_version, 1);
+
+  const alpha = imp.booths.find((b) => b.artist === "Offline Alpha");
+  await p1.patchBooth(alpha.id, {{ bought: true, memo: "Got set!" }});
+
+  const route = await p1.planRoute({{ day: 1, entryId: "e1_galleria", mode: "smart", ticketType: "early" }});
+  assert.strictEqual(route.steps.length, 2);
+  assert(route.total_meters > 0);
+
+  // Formula escaping on CSV export + round-trip unescaping
+  const exportedCsv = await p1.exportCsvText();
+  assert(exportedCsv.includes("'=HYPERLINK"), "CSV export must neutralize formula injection");
+  const md = await p1.exportMarkdown({{ mode: "smart" }});
+  assert(md.includes("Offline Alpha"));
+
+  // Local-first cloud push overwrites remote with policy=local_overrides_cloud
+  const pushRes = await p1.pushLocalToCloud();
+  assert.strictEqual(pushRes.direction, "local_to_cloud");
+  assert.strictEqual(pushedPayloads.length, 1);
+  assert.strictEqual(pushedPayloads[0].policy, "local_overrides_cloud");
+  assert.strictEqual(pushedPayloads[0].booths.length, 2);
+
+  // Pull from cloud WITHOUT explicit confirmation MUST reject (prevent silent overwrite!)
+  let rejected = false;
+  try {{
+    await p1.pullCloudOverwriteLocal();
+  }} catch (err) {{
+    rejected = true;
+  }}
+  assert.strictEqual(rejected, true, "pullCloudOverwriteLocal must reject without confirmOverwrite: true");
+
+  await driver1.close();
+
+  // Session 2 (simulated App cold restart): reopen SQLite file and verify all local data & sync_version survived
+  const driver2 = createNodeSqliteDriver(dbFile);
+  const p2 = dp.createAndroidSqliteProvider({{ driver: driver2, config: cfg, cloudTransport }});
+  const restored = await p2.listBooths();
+  assert.strictEqual(restored.length, 2);
+  const restoredAlpha = restored.find((b) => b.artist === "Offline Alpha");
+  assert.strictEqual(restoredAlpha.bought, true);
+  assert.strictEqual(restoredAlpha.memo, "Got set!");
+  const meta2 = await p2.getSyncMeta();
+  assert.strictEqual(meta2.source_of_truth, "local_sqlite");
+  assert.strictEqual(meta2.sync_version, 2);
+  assert.strictEqual(meta2.last_cloud_push_version, 2);
+
+  // Explicit user-confirmed restore from cloud overwrites local cleanly
+  const pullRes = await p2.pullCloudOverwriteLocal({{ confirmOverwrite: true }});
+  assert.strictEqual(pullRes.direction, "cloud_to_local");
+  assert.strictEqual(pullRes.count, 1);
+  assert.strictEqual(pullRes.booths[0].artist, "Cloud Only Artist");
+
+  await driver2.close();
+  console.log("SQLITE_OFFLINE_OK");
+}})().catch((err) => {{
+  console.error(err);
+  process.exit(1);
+}});
+"""
+            res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"SQLite offline test failed:\n{res.stderr}\n{res.stdout}")
+            self.assertIn("SQLITE_OFFLINE_OK", res.stdout)
+
+    def test_t3_4_mobile_asset_sync_privacy_and_ci_apk_workflow(self) -> None:
+        sync_mod = _load_sync_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "www"
+            res = sync_mod.sync_mobile_assets(dest_dir=out_dir)
+            self.assertGreater(res["files_copied"], 10)
+            self.assertTrue((out_dir / "index.html").is_file())
+            self.assertTrue((out_dir / "maps" / "e123.svg").is_file())
+            self.assertTrue((out_dir / "maps" / "e7.svg").is_file())
+            self.assertTrue((out_dir / "maps" / "w12.svg").is_file())
+            self.assertTrue((out_dir / "core" / "coords.js").is_file())
+            self.assertTrue((out_dir / "core" / "router.js").is_file())
+            self.assertTrue((out_dir / "core" / "data_provider.js").is_file())
+            self.assertTrue((out_dir / "data" / "event_config.json").is_file())
+            self.assertFalse((out_dir / "data" / "booths.csv").exists())
+            self.assertFalse((out_dir / ".env").exists())
+
+            html = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn('src="./core/coords.js"', html)
+            self.assertIn('src="./core/router.js"', html)
+            self.assertIn('src="./core/data_provider.js"', html)
+            self.assertIsNone(re.search(r"\bonclick\s*=", html, re.IGNORECASE))
+
+        # Verify Capacitor config & CI android-apk Job
+        cap_cfg = json.loads((ROOT / "mobile" / "capacitor.config.json").read_text(encoding="utf-8"))
+        self.assertEqual(cap_cfg["webDir"], "www")
+        pkg = json.loads((ROOT / "mobile" / "package.json").read_text(encoding="utf-8"))
+        self.assertIn("@capacitor-community/sqlite", pkg["dependencies"])
+        self.assertIn("@capacitor/android", pkg["dependencies"])
+
+        ci_yaml = (ROOT / ".github" / "workflows" / "ci-release.yml").read_text(encoding="utf-8")
+        self.assertIn("android-apk:", ci_yaml)
+        self.assertIn("mobile/scripts/setup-android.sh", ci_yaml)
+        self.assertIn("comiket-planner-android-apk", ci_yaml)
+
+
+if __name__ == "__main__":
+    unittest.main()
