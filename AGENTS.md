@@ -37,7 +37,7 @@ flowchart TD
 3. **集成测试分支（`test/integration`）与同次推送带评审单硬约束**：
    - 所有特性/修复分支开发完成且本地自测通过后，统一合入 `test/integration` 做跨模块集成测试与回归，严禁跳过 `test/integration` 直接合并 `main`。
    - **合入必带评审单（同一次推送）**：往 `test/integration` 合入任何功能或修复，**必须在同一次 `git push` 中带上对应的 `docs/reviews/phase-*-review.md`**（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）；没有对应评审单的改动会被当作未审核，阻止其后的合入。
-   - **一单对一基线（禁止篡改待审单）**：一张评审单只对应它的 `reviewed_commit`；审核期间如果再往 `test/integration` 合入新功能或无关改动，**必须另开新的评审单，严禁修改已提审评审单的 `reviewed_commit`**（仅对同一评审单 `CHANGES_REQUESTED` 的定向修复才在原单更新为 `FIXED_READY_FOR_REVERIFY`）。
+   - **一单对一基线（`reviewed_commit` 填功能/修复分支提交，禁改待审单）**：一张评审单只对应它的 `reviewed_commit`；**评审单的 `reviewed_commit` 必须填写该功能/修复分支（从最新 `main` 切出）的最新提交，严禁填写 `test/integration` 上的合并提交**；若功能依赖另一个未合入 `main` 的功能，应基于该依赖分支切出并在评审单中写明依赖，确保每张单子都能独立合入 `main`、互不阻塞。审核期间如果再往 `test/integration` 合入新功能或无关改动，**必须另开新的评审单，严禁修改已提审评审单的 `reviewed_commit`**（仅对同一评审单 `CHANGES_REQUESTED` 的定向修复才在原单更新为 `FIXED_READY_FOR_REVERIFY`）。
 4. **Swarm 并行隔离原则**：
    - 启动 Swarm 并行开发多个模块时，每个写代码 Worker 必须使用隔离工作区（`workspace: "share"`）并锁定各自的特性分支；
    - 由 Coordinator 统一负责将各特性分支合入 `test/integration`、解决冲突、跑全量回归并更新测试与评审文档。
@@ -87,7 +87,7 @@ specs:
   - specs/m1-mobile-ui
   - specs/m2-vector-map
 branch: test/integration
-reviewed_commit: <被审代码提交的 SHA（非 review 文档提交）>
+reviewed_commit: <从最新 main 切出的功能/修复分支最新提交 SHA（严禁填 test/integration 合并提交）>
 round: 1
 status: READY_FOR_REVIEW
 tests_synced: true
@@ -110,7 +110,7 @@ updated_at: 2026-12-18T20:20:00+08:00
 
 > **角色写权限硬隔离与评审单绑定红线（jing 拍板）**：
 > - **Antigravity（implementer / AG）职责边界**：仅负责特性/修复分支开发 → 合入 `test/integration` → 测试全绿并更新 `testing.md` → **在同一次推送里带上对应的 `docs/reviews/phase-*-review.md`（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）** → 若收到 `CHANGES_REQUESTED` 则按意见修复并标 `FIXED_READY_FOR_REVERIFY`。**AG 任何情况下都不推 `main`、不改 `supervisor_signoff`、不写 `APPROVED_TERMINATE`**。
-> - **一单对一基线**：一张评审单只对应它的 `reviewed_commit`；审核期间如果再往 `test/integration` 合入新功能，必须**另开新的评审单**，**严禁修改已提审评审单的 `reviewed_commit`**。没有对应评审单的 `test/integration` 改动会被视作未审核，阻止后续合入。
+> - **一单对一基线**：一张评审单只对应它的 `reviewed_commit`（**必须填该功能/修复分支的最新提交，不填 `test/integration` 合并提交**；若有前置未合入依赖则基于依赖分支切出并在评审单写明依赖，确保各单独立合入 `main` 互不阻塞）；审核期间如果再往 `test/integration` 合入新功能，必须**另开新的评审单**，**严禁修改已提审评审单的 `reviewed_commit`**。没有对应评审单的 `test/integration` 改动会被视作未审核，阻止后续合入。
 > - **Claude（reviewer）职责边界**：负责独立审查、写入 `CHANGES_REQUESTED` 或 `APPROVED_TERMINATE` + 独占一行终止标记，将结果呈报至看板待主管（jing）终审。
 > - **`main` 唯一合入方式**：`main` **只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单审过的 `reviewed_commit`**（通过 `agent_guard.py check-merge` / CI `main-merge-gate`）。
 
@@ -128,7 +128,7 @@ updated_at: 2026-12-18T20:20:00+08:00
 1. **GitHub 远端同步约定（独立 Worktree + 同次推送带评审单）**：
    - Claude 在独立的审核 worktree 中**仅修改 `docs/reviews/`**，提交后推送至 `origin/test/integration`，不在实现方目录直接读写；
    - Antigravity 往 `test/integration` 合入任何功能或修复时，**必须在同一次 `git push origin test/integration` 中一并带上对应的 `docs/reviews/phase-*-review.md`（`status: READY_FOR_REVIEW` + `reviewed_commit`）**；禁止推送不带评审单的“裸改动”（否则被当作未审核，阻止后续合入）；
-   - 一张评审单只对应它的 `reviewed_commit`；审核期间若再向 `test/integration` 合入新功能，必须另开新评审单，不得修改已提审单子的 `reviewed_commit`；
+   - 一张评审单只对应它的 `reviewed_commit`；**评审单的 `reviewed_commit` 填该功能/修复分支（从最新 `main` 切出）的最新提交，不要填 `test/integration` 上的合并提交**（若依赖另一未合入功能则基于该分支切出并在评审单注明依赖），使每张单子可独立合入 `main`、互不阻塞；审核期间若再向 `test/integration` 合入新功能，必须另开新评审单，不得修改已提审单子的 `reviewed_commit`；
    - Antigravity 每次读取或更新评审文档前，必须先执行 `git pull --rebase origin test/integration`，杜绝合并冲突。
 2. **监听方式**：使用 Antigravity 内置定时调度（`schedule`）定期 `git fetch origin` 检查 `origin/test/integration` 上 `docs/reviews/phase-<N>-review.md` 的状态变更，禁止空转 `sleep` 轮询。
 3. **轮次上限**：单 Phase 最多自动往返 **5 轮**；超限或存在架构分歧时立即暂停并上报主管（jing）仲裁。

@@ -7,8 +7,9 @@
    - 往 `test/integration` 合入任何功能或修复，**必须在同一次 `git push origin test/integration` 里带上对应的 `docs/reviews/phase-*-review.md`**（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）；
    - 没有对应评审单的改动会被视作未审核，阻止其后的合入；
    - Claude 在独立审核 worktree 中**仅修改 `docs/reviews/`** 并推送至 `origin/test/integration`；Antigravity 每次读取或更新评审文档前须先 `git pull --rebase origin test/integration`。
-2. **一单对一基线（严禁改写待审单的 `reviewed_commit`）**：
+2. **一单对一基线（`reviewed_commit` 填分支提交，严禁改写待审单）**：
    - 一张评审单只对应它的 `reviewed_commit`；
+   - **评审单的 `reviewed_commit` 必须填该功能/修复分支（从最新 `main` 切出）的最新提交，不要填 `test/integration` 上的合并提交**；如果功能依赖另一个未合入 `main` 的功能，就基于那个分支切出，并在评审单里写明依赖。这样每张单子都能独立合入 `main`，互不阻塞；
    - **审核期间如果再往 `test/integration` 合入新功能或新改动，必须另开新的评审单**，绝不可修改已提审评审单的 `reviewed_commit`（仅针对同一评审单 `CHANGES_REQUESTED` 的修复才在原单更新为 `FIXED_READY_FOR_REVERIFY`）。
 3. **单文件双写状态机与写权限隔离**：
    - `READY_FOR_REVIEW`（Antigravity）：代码、Spec、`testing.md` 已同步，并与对应新评审单在**同一次推送**中推至 `origin/test/integration`；
