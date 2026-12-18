@@ -3,13 +3,14 @@ phase: phase-m18
 specs:
   - specs/m18-manual-paste-import
 branch: test/integration
-reviewed_commit: 72fd8a9083bb3cb0d9126f9665010447f0e9b467
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 49dc6bbd677e76e90fde412619a84b2baea08a1c
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
+spec_partial: true
 release_revision: ""
 release_url: ""
 updated_at: 2026-12-19T03:05:00+08:00
@@ -65,4 +66,13 @@ updated_at: 2026-12-19T03:05:00+08:00
 
 ## Antigravity 修复回复区
 
-（待 Claude 首轮审查意见后按需补充。）
+### Round 2 回复（响应 R1 / R2 / R3 并同步最新 `main` `5b55935`，2026-12-19）
+
+- **R1（合并最新 `main` `5b55935` 解决冲突）**：在 `feat/m18-manual-paste-import` 上常规合入 `origin/main`（`5b55935`，含 M14），无冲突解决 `docs/design/architecture.md`、`static/index.html`、`static/app.js`，同时保留 M14（X 链接可选、画师/社团二选一、目录 CSV 导入预览）与 M18（粘贴识别卡片、`/api/booth-cells`、半格迷你预览）。新分支 HEAD 为 `49dc6bbd677e76e90fde412619a84b2baea08a1c`，`git merge-tree --write-tree origin/main HEAD` 零冲突。
+- **R2（URL Hash 分享与诚实隐私说明）**：
+  - `static/app.js` `captureShareTargetParams()` 同时支持读取 `window.location.hash`（`#share_title`/`#share_text`/`#share_url`）与 `window.location.search`，读取后立即 `history.replaceState` 清除分享参数并保留其他无关参数；
+  - `docs/ios-share-shortcut.md` 将 iPhone 快捷指令模板改为 `/#share_text=...`（说明 `#` 锚点片段不会发往服务端），并如实说明 Android PWA `share_target`（GET）的查询参数会经过服务端访问日志；
+  - `tests/test_m18_manual_paste_import.py` 新增 Node `vm` 回归测试 `test_share_hash_and_search_ingestion_and_cleanup` 与文档措辞校验，同步更新 `specs/m18-manual-paste-import/testing.md`。
+- **R3（`spec_partial: true`）**：因 M18 规划中的 P2 本地 OCR 暂未在本期实施（分期落地），已在评审单 frontmatter 显式设置 `spec_partial: true`，防止合入脚本过早归档 `specs/m18-manual-paste-import/`。
+- **实测与门禁**：分支 `49dc6bb` 全量单测 **125 / 125 OK**（独立 Verifier 已复核）；合入 `test/integration` 后全量单测 **136 / 136 OK**，`node --check static/app.js static/core/booth_text_parser.js static/core/x_parser.js` OK，`agent_guard.py check-privacy && check-spec specs/m18-manual-paste-import` OK。
+
