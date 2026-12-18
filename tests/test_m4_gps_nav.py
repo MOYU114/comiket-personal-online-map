@@ -93,6 +93,78 @@ console.log("GPS_M4_OK");
         self.assertIsNone(re.search(r"\bonclick\s*=", html, re.IGNORECASE))
         self.assertIsNone(re.search(r'\bonclick\s*=\s*["\']', gps_js, re.IGNORECASE))
 
+    def test_r1_app_js_exposes_comiket_ui_and_gps_simulation_reads_live_route(self) -> None:
+        """Regression R1: app.js must expose window.__COMIKET_UI__ so gps_nav.js reads real route & next stop."""
+        app_js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn("window.__COMIKET_UI__ = ui;", app_js)
+
+        node_script = f"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+const cfg = JSON.parse(fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8"));
+const geoSrc = fs.readFileSync({json.dumps(str(STATIC_DIR / "core" / "geo_calibration.js"))}, "utf8");
+const gpsSrc = fs.readFileSync({json.dumps(str(STATIC_DIR / "gps_nav.js"))}, "utf8");
+
+const elements = {{
+  gpsFollowBar: {{ classList: {{ add() {{}}, remove() {{}} }} }},
+  gpsFollowText: {{ textContent: "" }},
+  btnGpsQuickBought: {{ style: {{}}, dataset: {{}}, addEventListener() {{}} }},
+  btnGpsSimulate: {{ classList: {{ add() {{}}, remove() {{}} }}, addEventListener() {{}} }},
+}};
+const dispatched = [];
+const sandbox = {{
+  console,
+  Math,
+  Number,
+  CustomEvent: function(type, init) {{ this.type = type; this.detail = init && init.detail; }},
+  dispatchEvent(ev) {{ dispatched.push(ev); }},
+  setInterval() {{ return 1; }},
+  clearInterval() {{}},
+  document: {{
+    readyState: "complete",
+    getElementById(id) {{ return elements[id] || null; }},
+    createElementNS() {{ return {{ setAttribute() {{}}, appendChild() {{}} }}; }},
+  }},
+}};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+sandbox.__COMIKET_UI__ = {{
+  config: cfg,
+  mapId: "e123",
+  route: {{
+    day: 1,
+    steps: [
+      {{
+        order: 1,
+        booth: {{ id: "b1", artist: "TargetCircleA", booth: "東1 ア-04ab", map_id: "e123", x: 95.8, y: 59.5, bought: false }},
+        corridor_pts: [{{ x: 85.1, y: 65.5 }}, {{ x: 94.6, y: 59.5 }}],
+      }},
+    ],
+  }},
+}};
+
+vm.runInNewContext(geoSrc, sandbox);
+vm.runInNewContext(gpsSrc, sandbox);
+
+sandbox.ComiketGpsNav.toggleSimulation();
+assert(
+  elements.gpsFollowText.textContent.includes("TargetCircleA"),
+  "Expected follow bar to show next unbought booth name, got: " + elements.gpsFollowText.textContent
+);
+assert(
+  !elements.gpsFollowText.textContent.includes("已全部打卡完成"),
+  "Follow bar must not fall back to all-done when route has unbought booths"
+);
+assert.strictEqual(dispatched.length, 1);
+assert.strictEqual(dispatched[0].type, "comiket:gps-position");
+console.log("R1_GPS_UI_OK");
+"""
+        res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"R1 GPS UI wiring test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("R1_GPS_UI_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
