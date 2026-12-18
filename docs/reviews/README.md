@@ -6,12 +6,17 @@
 1. **GitHub 远端同步（独立 Worktree）**：
    - Claude 在独立审核 worktree 中**仅修改 `docs/reviews/`** 并 `git push origin test/integration`；
    - Antigravity 提审前先推送代码到 `origin/test/integration`，每次修改评审文档前先 `git pull --rebase origin test/integration`。
-2. **单文件双写状态机**：
-   - `READY_FOR_REVIEW`：Antigravity 提审，附带 `reviewed_commit` 与 `tests_synced: true`；
-   - `CHANGES_REQUESTED`：Claude 提出带编号问题（`R1`、`R2`...）；
-   - `FIXED_READY_FOR_REVERIFY`：Antigravity 修复并同步更新对应 `specs/<feature>/testing.md` 后推送复审；
-   - `APPROVED_TERMINATE`：Claude 审查全部通过，正文写入 `<!-- TERMINATE_REVIEW_LOOP: APPROVED -->`。
-2. **代码一致性门禁（排除 `docs/reviews/`）**：
-   - `python3 scripts/agent_guard.py check-review docs/reviews/phase-<N>-review.md` 校验 `reviewed_commit` 是当前 `HEAD` 祖先，且 `reviewed_commit..HEAD` 之间**除 `docs/reviews/` 外无任何文件变更**。
-3. **主管终审与自动发布**：
-   - Claude 签发 `APPROVED_TERMINATE` 后，先核对主管意见并置 `supervisor_signoff: APPROVED`，门禁通过后合并 `main`，自动触发发布 Agent 线上部署，再由 Claude 通知主管验收。
+2. **单文件双写状态机与写权限隔离**：
+   - `READY_FOR_REVIEW`（Antigravity）：代码、Spec、`testing.md` 已同步并推至 `test/integration`；
+   - `CHANGES_REQUESTED`（Claude）：提出带编号问题（`R1`、`R2`...）；
+   - `FIXED_READY_FOR_REVERIFY`（Antigravity）：修复并同步更新对应 `specs/<feature>/testing.md` 后推送复审；
+   - `APPROVED_TERMINATE`（**仅限 Claude**）：审查全部通过，正文**独占一行**写入终止标记（标记文本为 `TERMINATE_REVIEW_LOOP: APPROVED` 包裹于 HTML 注释中；模板说明文字禁止写出完整标记以免误匹配）；
+   - `supervisor_signoff: APPROVED`（**仅限主管 jing** 或以 GitHub PR Approve 为准）：实现方严禁自签。
+3. **代码一致性门禁（排除 `docs/reviews/`，防绕过）**：
+   - `python3 scripts/agent_guard.py check-review docs/reviews/phase-<N>-review.md --target-ref HEAD`：
+     - 拒绝工作区存在未提交改动的评审单，并通过 `git show <target_ref>:<file>` 读取已提交评审单；
+     - 要求终止标记**独占一行**；
+     - 使用 `git diff --no-renames --name-only <reviewed_commit>..<target_ref>` 校验除 `docs/reviews/` 外无任何文件增删改或重命名。
+4. **主管终审、合入 `main` 与发布通知**：
+   - Claude 签发 `APPROVED_TERMINATE` 后，经主管（jing）本人核对并签发，通过 CI `main-merge-gate` 合入 `main`；
+   - 合入后自动调用发布 Agent 部署线上并回写 `release_url` / `release_revision`，由 Claude 监听 `main` 新合入并通知主管验收（附 GitHub 对比链接与线上地址）。

@@ -32,6 +32,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 PROTECTED_BRANCHES = {"main", "master"}
 REQUIRED_SPEC_FILES = ("requirements.md", "design.md", "roadmap.md", "testing.md")
 TERMINATION_MARKER = "<!-- TERMINATE_REVIEW_LOOP: APPROVED -->"
+TERMINATION_LINE_RE = re.compile(r"^<!-- TERMINATE_REVIEW_LOOP: APPROVED -->[ \t]*$", re.MULTILINE)
+MANAGED_HOOK_MARKER = "# managed-by: agent_guard.py"
 MIN_SPEC_BYTES = 40
 
 FORBIDDEN_FILE_PATTERNS = (
@@ -104,14 +106,12 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     return meta, body
 
 
-def check_branch(cwd: Path = ROOT_DIR, allow_main_env: bool = True) -> list[str]:
-    if allow_main_env and os.environ.get("ALLOW_MAIN_MERGE", "").strip() == "1":
-        return []
+def check_branch(cwd: Path = ROOT_DIR) -> list[str]:
     branch = get_current_branch(cwd=cwd)
     if branch in PROTECTED_BRANCHES:
         return [
             f"禁止直接在受保护分支 `{branch}` 上开发或提交（参见 AGENTS.md）。"
-            f"请先切到特性分支 `feat/<feature>` 或 `chore/<name>`，经 `test/integration` 审核后再合并。"
+            f"请先切到特性分支 `feat/<feature>` 或 `chore/<name>`，经 `test/integration` 审核与 PR 合并。"
         ]
     return []
 
@@ -164,7 +164,8 @@ def non_review_diff_since(reviewed_commit: str, target_ref: str = "HEAD", cwd: P
     if anc.returncode != 0:
         return False, [], f"reviewed_commit `{reviewed_commit}` 不是 `{target_ref}` 的祖先提交"
 
-    diff = _run_git(["diff", "--name-only", f"{full_sha}..{target_ref}"], cwd=cwd)
+    # --no-renames prevents bypassing the check via `git mv code.py docs/reviews/code.py`
+    diff = _run_git(["diff", "--no-renames", "--name-only", f"{full_sha}..{target_ref}"], cwd=cwd)
     changed = [line.strip().replace("\\", "/") for line in diff.stdout.splitlines() if line.strip()]
     non_review = [f for f in changed if not f.startswith("docs/reviews/")]
     if non_review:
@@ -176,17 +177,33 @@ def non_review_diff_since(reviewed_commit: str, target_ref: str = "HEAD", cwd: P
     return True, [], ""
 
 
+def _repo_rel_posix(path: Path, cwd: Path) -> str:
+    resolved = path.resolve() if path.is_absolute() else (cwd / path).resolve()
+    try:
+        return resolved.relative_to(cwd.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix().lstrip("./")
+
+
 def check_review(
     review_path: Path,
     require_supervisor: bool = False,
     target_ref: str = "HEAD",
     cwd: Path = ROOT_DIR,
 ) -> list[str]:
-    resolved = review_path if review_path.is_absolute() else (cwd / review_path)
-    if not resolved.is_file():
-        return [f"评审文档不存在：{review_path}"]
+    rel_posix = _repo_rel_posix(review_path, cwd)
 
-    text = resolved.read_text(encoding="utf-8")
+    # Reject uncommitted working-tree edits to the review file so local tampering cannot pass
+    wt_status = _run_git(["status", "--porcelain", "--", rel_posix], cwd=cwd, check=False)
+    if wt_status.returncode == 0 and wt_status.stdout.strip():
+        return [f"评审文档在工作区存在未提交改动，请先提交后再校验：{rel_posix}"]
+
+    # Read review document strictly from `target_ref` (not working tree)
+    shown = _run_git(["show", f"{target_ref}:{rel_posix}"], cwd=cwd, check=False)
+    if shown.returncode != 0:
+        return [f"评审文档在 `{target_ref}` 中不存在：{rel_posix}"]
+
+    text = shown.stdout
     meta, body = parse_frontmatter(text)
     errors: list[str] = []
 
@@ -194,8 +211,9 @@ def check_review(
     if status != "APPROVED_TERMINATE":
         errors.append(f"评审状态尚未通过终止（当前 status={status!r}，要求 'APPROVED_TERMINATE'）")
 
-    if TERMINATION_MARKER not in body:
-        errors.append(f"评审文档正文缺少终止指令标记：{TERMINATION_MARKER}")
+    # Require standalone termination directive line (prevents inline comment templates from matching)
+    if not TERMINATION_LINE_RE.search(body):
+        errors.append(f"评审文档正文缺少独占一行的终止指令标记：{TERMINATION_MARKER}")
 
     if meta.get("tests_synced") is not True:
         errors.append("评审文档未标记 tests_synced: true（需先同步对应模块的 testing.md）")
@@ -222,39 +240,50 @@ def check_review(
     return errors
 
 
-def install_hooks(cwd: Path = ROOT_DIR) -> None:
-    hooks_dir = cwd / ".git" / "hooks"
-    if not hooks_dir.is_dir():
-        raise RuntimeError(f"未找到 .git/hooks 目录：{hooks_dir}")
+def install_hooks(cwd: Path = ROOT_DIR, force: bool = False) -> Path:
+    hooks_rel = _run_git(["rev-parse", "--git-path", "hooks"], cwd=cwd).stdout.strip()
+    hooks_dir = Path(hooks_rel) if Path(hooks_rel).is_absolute() else (cwd / hooks_rel)
+    hooks_dir.mkdir(parents=True, exist_ok=True)
 
-    pre_commit = hooks_dir / "pre-commit"
-    pre_commit.write_text(
+    pre_commit_body = (
         "#!/bin/sh\n"
+        f"{MANAGED_HOOK_MARKER}\n"
         "set -e\n"
         "python3 scripts/agent_guard.py check-branch\n"
-        "python3 scripts/agent_guard.py check-privacy\n",
-        encoding="utf-8",
+        "python3 scripts/agent_guard.py check-privacy\n"
     )
-    pre_commit.chmod(pre_commit.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-    pre_push = hooks_dir / "pre-push"
-    pre_push.write_text(
+    pre_push_body = (
         "#!/bin/sh\n"
+        f"{MANAGED_HOOK_MARKER}\n"
         "set -e\n"
-        "if [ \"$ALLOW_MAIN_MERGE\" = \"1\" ]; then\n"
-        "  exit 0\n"
-        "fi\n"
         "while read local_ref local_sha remote_ref remote_sha; do\n"
         "  case \"$remote_ref\" in\n"
         "    refs/heads/main|refs/heads/master)\n"
-        "      echo \"[agent_guard] 禁止直接推送到受保护主分支 ($remote_ref)。请先通过 check-merge 后设置 ALLOW_MAIN_MERGE=1。\" >&2\n"
-        "      exit 1\n"
+        "      if [ -z \"$REVIEW_FILE\" ]; then\n"
+        "        echo \"[agent_guard] 禁止直接推送到受保护主分支 ($remote_ref)。请走 GitHub PR，或指定已签发的 REVIEW_FILE=docs/reviews/phase-N-review.md 通过 check-merge 校验。\" >&2\n"
+        "        exit 1\n"
+        "      fi\n"
+        "      python3 scripts/agent_guard.py check-merge \"$REVIEW_FILE\" --target-ref \"$local_sha\"\n"
         "      ;;\n"
         "  esac\n"
-        "done\n",
-        encoding="utf-8",
+        "done\n"
     )
-    pre_push.chmod(pre_push.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    for name, content in (("pre-commit", pre_commit_body), ("pre-push", pre_push_body)):
+        hook_path = hooks_dir / name
+        if hook_path.exists():
+            existing = hook_path.read_text(encoding="utf-8", errors="replace")
+            if MANAGED_HOOK_MARKER not in existing:
+                if not force:
+                    raise RuntimeError(
+                        f"钩子 {hook_path} 已存在且非 agent_guard 管理；如需备份并覆盖请加 --force"
+                    )
+                backup = hook_path.with_suffix(".bak")
+                backup.write_text(existing, encoding="utf-8")
+        hook_path.write_text(content, encoding="utf-8")
+        hook_path.chmod(hook_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    return hooks_dir
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -277,7 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--skip-tests", action="store_true", help="Skip running unittest suite")
     p_merge.add_argument("--target-ref", default="HEAD", help="Git ref to verify (default: HEAD)")
 
-    sub.add_parser("install-hooks", help="Install local git pre-commit and pre-push hooks")
+    p_hooks = sub.add_parser("install-hooks", help="Install local git pre-commit and pre-push hooks")
+    p_hooks.add_argument("--force", action="store_true", help="Backup and overwrite existing unmanaged hooks")
 
     args = parser.parse_args(argv)
     errors: list[str] = []
@@ -302,8 +332,12 @@ def main(argv: list[str] | None = None) -> int:
             if test_res.returncode != 0:
                 errors.append("单元测试未通过，拒绝合并至 main")
     elif args.cmd == "install-hooks":
-        install_hooks()
-        print("[agent_guard] OK: installed pre-commit and pre-push hooks in .git/hooks/")
+        try:
+            hooks_dir = install_hooks(force=args.force)
+        except RuntimeError as exc:
+            print(f"[agent_guard] FAILED: {exc}", file=sys.stderr)
+            return 1
+        print(f"[agent_guard] OK: installed pre-commit and pre-push hooks in {hooks_dir}")
         return 0
 
     if errors:

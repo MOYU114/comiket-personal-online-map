@@ -15,12 +15,12 @@ flowchart TD
     SubmitReview --> ClaudeReview{"6. Claude 监听并审查\n对照代码 + Spec + testing.md"}
     ClaudeReview -->|"发现问题: status=CHANGES_REQUESTED"| AutoFix["7. Antigravity 监听并自主修复\n逐条修复 + 补测 + 更新 testing.md\n写入修复回复 + status=FIXED_READY_FOR_REVERIFY\n推送至 origin/test/integration"]
     AutoFix -->|"上限 5 轮防死循环"| ClaudeReview
-    ClaudeReview -->|"全部通过: status=APPROVED_TERMINATE\n+ <!-- TERMINATE_REVIEW_LOOP: APPROVED -->"| GuardCheck["8. agent_guard.py 门禁校验\n仅比较代码变更(排除 docs/reviews/)\n校验 Spec 四件套 + 隐私红线 + 测试全绿"]
-    GuardCheck --> Supervisor{"9. 主管(用户)终审核对\n呈报 Spec + testing.md + Claude 评审记录"}
+    ClaudeReview -->|"全部通过: status=APPROVED_TERMINATE\n+ 独占一行终止标记"| GuardCheck["8. agent_guard.py 门禁校验\n--no-renames 仅比较代码变更(排除 docs/reviews/)\ngit show 读取 target_ref 评审单 + Spec + 隐私 + 单测"]
+    GuardCheck --> Supervisor{"9. 主管(jing)终审核对\n呈报 Spec + testing.md + Claude 评审记录"}
     Supervisor -->|"有补充意见"| AutoFix
-    Supervisor -->|"批准: supervisor_signoff=APPROVED"| MergeMain["10. 合并 test/integration → main\n(严禁跳过门禁直接操作 main)"]
-    MergeMain --> ReleaseAgent["11. 自动调度发布 Agent + CI/CD\nCloud Run 线上部署 / Docker / Android APK 发布\n回写 Release 版本号与地址"]
-    ReleaseAgent --> NotifyUser["12. Claude 通知主管验收\n通知用户查看最新线上版本与发布产物"]
+    Supervisor -->|"jing 亲自签发 supervisor_signoff=APPROVED\n或 GitHub PR Approve"| MergeMain["10. 通过 PR / 门禁合并 test/integration → main\n(配合 GitHub main 分支保护 + CI main-merge-gate)"]
+    MergeMain --> ReleaseAgent["11. 自动调度发布 Agent + CI/CD\nCloud Run 线上部署 / Docker / Android APK\n将 release_revision & release_url 回写评审单"]
+    ReleaseAgent --> NotifyUser["12. Claude 监听 main 合入并通知主管\n附 GitHub 对比链接与线上 release_url 验收"]
 ```
 
 ---
@@ -102,15 +102,21 @@ updated_at: 2026-12-18T20:20:00+08:00
 | `READY_FOR_REVIEW` | Antigravity | 代码、Spec、`testing.md` 已同步并推至 `test/integration`，等待 Claude 首轮审查 |
 | `CHANGES_REQUESTED` | Claude | 存在需修改意见（编号 `R1`, `R2`...），触发 Antigravity 监听后自主修复 |
 | `FIXED_READY_FOR_REVERIFY` | Antigravity | 已逐条修复、补测、更新 `testing.md` 与修复回复区，推至 `test/integration` 等 Claude 复审 |
-| `APPROVED_TERMINATE` | Claude | 审查全部通过；必须同时在正文包含终止指令 `<!-- TERMINATE_REVIEW_LOOP: APPROVED -->` |
+| `APPROVED_TERMINATE` | **仅限 Claude** | 审查全部通过；必须同时在正文**独占一行**写入终止指令（格式：`<!-- TERMINATE_REVIEW_LOOP: APPROVED -->`，说明注释中禁止内嵌完整标记以免误匹配） |
 
-### 4.3 `reviewed_commit` 代码一致性校验规则（关键协议修正）
+> **角色写权限硬隔离（严禁越权自签）**：
+> - `status: APPROVED_TERMINATE` 与独占一行终止标记**只能由 Claude（reviewer）写入**；实现方（Antigravity）任何情况下严禁自行写入。
+> - `supervisor_signoff: APPROVED` **只能由主管（jing）本人修改**（或以 GitHub PR 上 jing 本人的 PR Approve 审批记录为准）；实现方（Antigravity）严禁代替主管自行修改 `supervisor_signoff`。
+
+### 4.3 `reviewed_commit` 代码一致性校验规则（关键门禁语义）
 > **为什么必须排除 `docs/reviews/`**：Claude 提交评审意见与 `APPROVED_TERMINATE` 到 `docs/reviews/phase-N-review.md` 时，Git `HEAD` 会前进一步。若直接比较 `reviewed_commit == HEAD` 会导致永远校验失败。
 
-- **正确门禁语义**（由 `scripts/agent_guard.py check-review` 强制执行）：
-  1. `reviewed_commit` 必须是当前 `HEAD` 的祖先提交（`git merge-base --is-ancestor <reviewed_commit> HEAD`）；
-  2. 执行 `git diff --name-only <reviewed_commit>..HEAD`，过滤掉 `docs/reviews/` 目录下的全部变更后，**剩余非评审文件列表必须为空**；
-  3. 只要 `docs/reviews/` 之外有任何代码、配置、脚本或 Spec 文件在 `reviewed_commit` 之后被改动，门禁立即报错拦截，要求重新提审！
+- **严格门禁语义**（由 `scripts/agent_guard.py check-review` 与 CI `main-merge-gate` 共同强制执行）：
+  1. 拒绝工作区存在未提交改动的评审单，并严格通过 `git show <target_ref>:<review_file>` 读取已提交版本（防止未提交的本地篡改绕过）；
+  2. 校验正文存在**独占一行**的终止标记（`^<!-- TERMINATE_REVIEW_LOOP: APPROVED -->\s*$`）；
+  3. `reviewed_commit` 必须是 `<target_ref>` 的祖先提交（`git merge-base --is-ancestor`）；
+  4. 执行 `git diff --no-renames --name-only <reviewed_commit>..<target_ref>`（显式关闭重命名检测，防止 `git mv code.py docs/reviews/` 绕过），过滤掉 `docs/reviews/` 前缀后，**剩余非评审文件列表必须为空**；
+  5. 推荐在 GitHub 仓库开启 `main` 分支保护（必须走 PR、必须通过 `verify` 与 `main-merge-gate` CI 校验、禁止强推）。
 
 ### 4.4 同步方式、监听、防死循环与主管终审
 1. **GitHub 远端同步约定（独立 Worktree 零冲突）**：
@@ -118,11 +124,11 @@ updated_at: 2026-12-18T20:20:00+08:00
    - Antigravity 每次代码/测试完成后必须先 `git push origin test/integration`；
    - Antigravity 每次读取或更新评审文档前，必须先执行 `git pull --rebase origin test/integration`，杜绝合并冲突。
 2. **监听方式**：使用 Antigravity 内置定时调度（`schedule`）定期 `git fetch origin` 检查 `origin/test/integration` 上 `docs/reviews/phase-<N>-review.md` 的状态变更，禁止空转 `sleep` 轮询。
-3. **轮次上限**：单 Phase 最多自动往返 **5 轮**；超限或存在架构分歧时立即暂停并上报主管（用户）仲裁。
-4. **主管终审与发布通知**：
-   - 收到 Claude 的 `APPROVED_TERMINATE` 后，先向主管汇报 Spec、测试结果与 Claude 终审记录，核对主管意见；
-   - 主管批准后将 `supervisor_signoff` 置为 `APPROVED`，执行 `python3 scripts/agent_guard.py check-merge docs/reviews/phase-<N>-review.md` 通过后合并至 `main`；
-   - 合并 `main` 后**立即调用发布 Agent** 完成线上部署（Cloud Run / 多端产物构建），并将 `release_revision` 与 `release_url` 回写至 `docs/reviews/phase-<N>-review.md`（或 release 记录），由 **Claude 通知主管查看验收**。
+3. **轮次上限**：单 Phase 最多自动往返 **5 轮**；超限或存在架构分歧时立即暂停并上报主管（jing）仲裁。
+4. **主管终审、合入 `main` 与发布通知**：
+   - 收到 Claude 的 `APPROVED_TERMINATE` 后，先向主管（jing）汇报 Spec、测试结果与 Claude 终审记录，核对主管意见；
+   - 由主管本人签发 `supervisor_signoff: APPROVED`（或在 GitHub PR 上点击 Approve），并通过 `ci-release.yml` 的 `main-merge-gate`（与本地 `check-merge`）门禁校验后合入 `main`；
+   - 合入 `main` 后**立即调用发布 Agent** 完成线上部署（Cloud Run / 多端产物构建），并将 `release_revision` 与 `release_url` 回写至 `docs/reviews/phase-<N>-review.md`，由 **Claude 监听 `main` 新合入并通知主管查看（附 GitHub 对比链接与 `release_url`）**。
 
 ---
 

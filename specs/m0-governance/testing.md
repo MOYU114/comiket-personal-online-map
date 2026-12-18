@@ -21,3 +21,7 @@
   4. `python3 -m unittest discover -s tests -v` → **Ran 29 tests in 4.216s — OK**（含 5 项新增 `TestAgentGuard` 单元测试 + 24 项原有业务与安全回归测试）
   5. `node --check static/app.js` → `OK`
   6. `python3 scripts/agent_guard.py install-hooks` → 已安装本地 `.git/hooks/{pre-commit,pre-push}` 防直推 `main`/`master` 钩子。
+- **第 2 轮（响应 Claude R1–R8 全部意见）· `2026-12-18 20:27 +08:00`**：
+  1. `python3 scripts/agent_guard.py install-hooks --force` → 通过 `git rev-parse --git-path hooks` 安装受管钩子（含 `# managed-by: agent_guard.py` 标记与未受管钩子保护）
+  2. `python3 -m unittest discover -s tests -v` → **Ran 33 tests in 4.497s — OK**（新增 4 项反例回归测试：`test_r1_inline_template_comment_termination_marker_rejected`、`test_r2_git_mv_into_docs_reviews_cannot_bypass_code_diff`、`test_r3_uncommitted_working_tree_review_tampering_rejected`、`test_r6_install_hooks_works_in_worktree_and_protects_existing_hooks`）
+  3. `node --check static/app.js` → `OK`
