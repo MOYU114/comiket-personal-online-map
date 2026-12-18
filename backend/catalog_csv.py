@@ -8,7 +8,14 @@ from datetime import date
 
 from .config import load_event_config
 from .coords import load_booth_cells, resolve_booth_coords, to_half_width
-from .db import CSV_FIELDS, parse_links, sanitize_http_url, unsanitize_csv_cell
+from .db import (
+    CSV_FIELDS,
+    _parse_heat_override,
+    _parse_popularity_preset,
+    parse_links,
+    sanitize_http_url,
+    unsanitize_csv_cell,
+)
 
 HEADER = ['Header', 'ComicMarketCD-ROMCatalog']
 DEFAULT_COLORS = {str(index): 'B' for index in range(10)}
@@ -70,7 +77,7 @@ def _day(value, config):
 
 
 def _preview(kind, name='', mismatch=False):
-    return dict(format=kind, rows=[], event_name=name, event_mismatch=mismatch, colors=[], column_map={})
+    return dict(format=kind, rows=[], event_name=name, event_mismatch=mismatch, colors=[], column_map={}, warnings=[])
 
 
 def _place(row, config, cell=None, half=''):
@@ -171,6 +178,24 @@ def parse_generic(text, column_map=None, event_config=None):
         row['artist'] = row['artist'] or row['circle']
         row['day'] = _day(row.get('day', '1'), config)
         row['priority'] = DEFAULT_COLORS.get(row['priority'], row['priority'].upper())
+        row_warnings = []
+        if row.get('heat_override') not in (None, ''):
+            raw_ho = row['heat_override']
+            try:
+                row['heat_override'] = _parse_heat_override(raw_ho, strict=True)
+            except ValueError:
+                row['heat_override'] = None
+                row_warnings.append(f'第 {line} 行手动热度分「{raw_ho}」无效，已按空值处理')
+        if row.get('popularity_preset') not in (None, ''):
+            raw_pp = row['popularity_preset']
+            try:
+                row['popularity_preset'] = _parse_popularity_preset(raw_pp, strict=True)
+            except ValueError:
+                row['popularity_preset'] = None
+                row_warnings.append(f'第 {line} 行热度档位「{raw_pp}」无效，已按空值处理')
+        if row_warnings:
+            row['warnings'] = row_warnings
+            result['warnings'].extend(row_warnings)
         _place(row, config)
         result['rows'].append(row)
     return result
@@ -197,6 +222,10 @@ def confirmed_rows(rows):
         row['artist'] = row.get('artist') or row.get('circle', '')
         if any(not isinstance(row.get(key, ''), str) for key in ('artist', 'circle', 'booth', 'handle')):
             raise ValueError('请检查导入行的名称和展位')
+        if 'heat_override' in row:
+            row['heat_override'] = _parse_heat_override(row['heat_override'], strict=False)
+        if 'popularity_preset' in row:
+            row['popularity_preset'] = _parse_popularity_preset(row['popularity_preset'], strict=False)
         resolved = resolve_booth_coords(row['booth']) if row.get('booth') else None
         if resolved and resolved['exact']:
             row.update({key: resolved[key] for key in ('booth', 'hall', 'map_id', 'x', 'y', 'ax', 'ay')})

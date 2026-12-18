@@ -2270,8 +2270,10 @@ function renderCsvPreview() {
       const entry = table.insertRow();
       const status = entry.insertCell();
       function updateStatus() {
-        status.textContent = `${row.source_line} · ${!row.day ? '日期对不上' : row.map_id ? '成功' : '展位没找到'}`;
-        status.className = !row.day || !row.map_id ? 'csv-warning' : '';
+        const base = !row.day ? '日期对不上' : row.map_id ? '成功' : '展位没找到';
+        const warnText = Array.isArray(row.warnings) && row.warnings.length ? `（${row.warnings.join('；')}）` : '';
+        status.textContent = `${row.source_line} · ${base}${warnText}`;
+        status.className = !row.day || !row.map_id || warnText ? 'csv-warning' : '';
       }
       updateStatus();
       for (const key of Object.keys(labels)) {
