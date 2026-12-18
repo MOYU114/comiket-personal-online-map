@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/mobile.css" />
+  <link rel="stylesheet" href="/gps_nav.css" />
 </head>
 <body>
 
@@ -105,6 +106,14 @@
         <label class="inline-chk"><input type="checkbox" id="chkShowRoute" checked /> 显示动线</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowUnselected" checked /> 显示未选</label>
         <button class="btn btn-sm btn-success" id="btnAnimate">▶ 演示路线</button>
+        <button type="button" class="gps-toggle-btn" id="btnGpsToggle" aria-pressed="false">📍 GPS 定位：关</button>
+        <button type="button" class="gps-sim-btn" id="btnGpsSimulate" title="在非场馆环境模拟蓝点沿路线行走">🧪 模拟走馆</button>
+      </div>
+    </div>
+    <div class="gps-follow-bar" id="gpsFollowBar" role="status" aria-live="polite">
+      <span class="gps-follow-info" id="gpsFollowText"></span>
+      <div class="gps-follow-actions">
+        <button type="button" class="btn btn-sm btn-success" id="btnGpsQuickBought" style="display:none;">✓ 打卡已买</button>
       </div>
     </div>
 
@@ -549,7 +558,9 @@
 
 <div class="toast" id="toast"></div>
 <script src="/core/map_viewport.js"></script>
+<script src="/core/geo_calibration.js"></script>
 <script src="/app.js"></script>
 <script src="/mobile.js"></script>
+<script src="/gps_nav.js"></script>
 </body>
 </html>
