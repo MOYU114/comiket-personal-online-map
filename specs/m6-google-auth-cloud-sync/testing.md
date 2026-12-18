@@ -28,3 +28,6 @@
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m1-mobile-ui specs/m2-vector-map specs/m6-google-auth-cloud-sync` → **OK**
   - `python3 -m unittest discover -s tests -v` → **54 / 54 PASS**（`9.540s`，M0 门禁 + M1 移动端 + M2 矢量地图 + M6 Batch 1–3 全量绿灯）
   - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js` → **OK**
+- **Round 2 评审修复复测（`fix/m6-review` → `test/integration`）· `2026-12-18 21:20 +08:00`**：
+  - 修复 Claude 第 1 轮评审 **R1**（`static/app.js` 全部 9 类摊位写操作：新增/保存、删除、patch、自定义调序、重置排序、热度刷新有更新时、壁摊批量设 S、清空当日、CSV 导入均触发 2.5s 防抖 `scheduleFrontendAutoSync()`，避免删除/清空后被 `merge` 回弹）、**R2**（去掉 `expires_in` 的 300s 人工下限）、**R3**（`backend/db.py` 新增 `_parse_day` 兼容 `1日目`/`Day 2` 并跳过单行不可解析异常行，`pull_user_sheet` 返回 `skipped_rows` 并在前端提示）、**R4**（对齐 Google Picker 官方 CSP 域清单：`script-src`/`style-src` 放行 `https://www.gstatic.com`，`frame-src` 放行 `https://drive.google.com`，`connect-src` 放行 `https://apis.google.com` 与 `https://www.googleapis.com`，保持 `script-src` 零 `'unsafe-inline'`；注：真实浏览器配置 `GOOGLE_PICKER_API_KEY` 的实点验收待 Cloud Run 配置 Key 后补充，当前未配 Key 时优雅降级为一键建表）。
+  - 全量复测：`python3 -m unittest discover -s tests -v` → **55 / 55 PASS**；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → **OK**。
