@@ -185,6 +185,41 @@ const centerY = fvb.y + fvb.h / 2;
 assert(Math.abs(centerX - (0.851 * 1800)) < 1e-6, "focusPoint X not centered");
 assert(Math.abs(centerY - (0.690 * 1270)) < 1e-6, "focusPoint Y not centered");
 
+// 6. Portrait mobile stage (375x640, letterboxed by preserveAspectRatio="xMidYMid meet")
+const portraitVp = vp.createViewport();
+const portraitStage = {{
+  getBoundingClientRect() {{ return {{ width: 375, height: 640 }}; }},
+}};
+portraitVp.init(fakeSvg, portraitStage, fakeViewport);
+portraitVp.resetZoom();
+// At scale=1 on 375x640, k = 375 / 1800 = 5/24 -> dragging vertically -100px moves vb.y by +480.0
+const pBeforePan = portraitVp.getViewBox();
+portraitVp.panByPx(0, -100);
+const pAfterPan = portraitVp.getViewBox();
+assert(Math.abs((pAfterPan.y - pBeforePan.y) - 480.0) < 0.01, "portrait vertical pan mismatch: " + (pAfterPan.y - pBeforePan.y));
+assert(Math.abs(pAfterPan.x - pBeforePan.x) < 1e-6, "portrait vertical pan must not shift X");
+
+// Zoom anchor invariance on portrait 375x640 stage (including letterbox vertical offset)
+portraitVp.resetZoom();
+const anchorBefore = portraitVp.screenToWorld(120, 260);
+portraitVp.zoomAround(2.0, 120, 260);
+const anchorAfter = portraitVp.screenToWorld(120, 260);
+assert(Math.abs(anchorAfter.x - anchorBefore.x) < 1e-4, "portrait zoom X anchor drifted");
+assert(Math.abs(anchorAfter.y - anchorBefore.y) < 1e-4, "portrait zoom Y anchor drifted");
+
+// Also verify ultra-wide letterboxed stage (1600x635, horizontal letterboxing)
+const wideVp = vp.createViewport();
+const wideStage = {{
+  getBoundingClientRect() {{ return {{ width: 1600, height: 635 }}; }},
+}};
+wideVp.init(fakeSvg, wideStage, fakeViewport);
+wideVp.resetZoom();
+const wBefore = wideVp.screenToWorld(500, 200);
+wideVp.zoomAround(3.0, 500, 200);
+const wAfter = wideVp.screenToWorld(500, 200);
+assert(Math.abs(wAfter.x - wBefore.x) < 1e-4, "wide letterboxed zoom X anchor drifted");
+assert(Math.abs(wAfter.y - wBefore.y) < 1e-4, "wide letterboxed zoom Y anchor drifted");
+
 console.log("OK");
 """
         res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)

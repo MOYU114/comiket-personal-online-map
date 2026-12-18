@@ -27,3 +27,8 @@ python3 scripts/agent_guard.py check-branch \
 - `agent_guard.py check-spec specs/m1-mobile-ui`: `[agent_guard] OK (check-spec)`
 - `python3 -m unittest discover -s tests -v`: **Ran 33 tests in 6.013s — OK**（含新增 `tests/test_mobile_ui.py` 4 组测试：PWA 与静态资源安全头校验、`index.html` 移动元标签与结构校验、严格 CSP 零内联事件校验、`mobile.js` 语法与 Node 多点触控手势引擎单测 `GESTURE_TESTS_OK`）
 - `node --check static/app.js && node --check static/mobile.js`: 退出码 `0`（无语法错误）
+
+## 3. Round 2 评审修复复测记录（分支 `fix/phase-1-review` → `test/integration`）
+- 修复 Claude 第 1 轮评审 **R2**（`static/app.js` 鼠标拖拽指针监听忽略 `pointerType === "touch"`，防止触屏笔记本/平板上从 `.map-pin` 起手拖拽被 `mobile.js` 截断后导致 `dragState.activePointers` 泄漏）与 **R3**（`static/mobile.js` Bottom Sheet「标记已买」按钮补齐 `catch (err)` 并通过 `window.showToast` 反馈失败原因）。
+- `tests/test_mobile_ui.py` 新增 `test_touch_pointer_isolation_and_bought_error_toast` 回归用例。
+- 全量复测：`python3 -m unittest discover -s tests -v` → **44 / 44 PASS**（`7.628s`）；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → 退出码 `0`。

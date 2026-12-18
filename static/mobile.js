@@ -517,6 +517,10 @@
           if (typeof window.openBoothPopover === "function") {
             window.openBoothPopover(booth.id);
           }
+        } catch (err) {
+          if (typeof window.showToast === "function") {
+            window.showToast("更新已买状态失败：" + (err && err.message ? err.message : "网络错误"));
+          }
         } finally {
           btn.disabled = false;
         }

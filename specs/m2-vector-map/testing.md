@@ -35,3 +35,8 @@
   node --check static/core/map_viewport.js
   ```
 - 测试结果：**35/35 全部通过**（既有 29 项 + `tests/test_vector_map.py` 新增 6 项，含纯矢量 XML/SVG 完整性校验、坐标对齐回归、SVG 去位图净化单测、Node.js `MapViewport` `viewBox` 锚点缩放/12×限幅/平移/聚焦/LOD 单测、零 CSS `transform: scale()` & 严格 CSP 校验、HTTP `image/svg+xml` + Gzip 实测）。
+
+## 4. Round 2 评审修复复测记录（分支 `fix/phase-1-review` → `test/integration`）
+- 修复 Claude 第 1 轮评审 **R1**（`static/core/map_viewport.js` 新增 `_meetMetrics(viewW, viewH)`，按 SVG 默认 `preserveAspectRatio="xMidYMid meet"` 计算实际缩放 `k = Math.min(rect.width / viewW, rect.height / viewH)` 与上下/左右留白偏移 `offsetX/offsetY`，修正 `screenToWorld`、`panByPx`、`zoomAround` 在手机竖屏及超宽屏下的坐标与平移换算）。
+- `tests/test_vector_map.py` 补齐 `375×640` 竖屏舞台（竖向拖动 `-100px` 精确移动 `vb.y +480.0`，误差 `< 0.01`；围绕 `(120, 260)` 缩放 `2.0×` 锚点世界坐标漂移 `< 1e-4`）及 `1600×635` 横向留白舞台锚点单测。
+- 全量复测：`python3 -m unittest discover -s tests -v` → **44 / 44 PASS**（`7.628s`）；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → 退出码 `0`。

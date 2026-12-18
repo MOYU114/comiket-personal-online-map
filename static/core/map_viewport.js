@@ -58,13 +58,19 @@
       return { x: vb.x, y: vb.y, w: vb.w, h: vb.h };
     }
 
-    function screenToWorld(clientRelX, clientRelY) {
+    function _meetMetrics(viewW, viewH) {
       const rect = _stageRect();
-      const u = clientRelX / rect.width;
-      const v = clientRelY / rect.height;
+      const k = Math.min(rect.width / viewW, rect.height / viewH);
+      const offsetX = (rect.width - viewW * k) / 2;
+      const offsetY = (rect.height - viewH * k) / 2;
+      return { rect, k, offsetX, offsetY };
+    }
+
+    function screenToWorld(clientRelX, clientRelY) {
+      const { k, offsetX, offsetY } = _meetMetrics(vb.w, vb.h);
       return {
-        x: vb.x + u * vb.w,
-        y: vb.y + v * vb.h,
+        x: vb.x + (clientRelX - offsetX) / k,
+        y: vb.y + (clientRelY - offsetY) / k,
       };
     }
 
@@ -130,22 +136,21 @@
 
     function zoomAround(factor, clientRelX, clientRelY) {
       if (!Number.isFinite(factor) || factor <= 0) return getViewBox();
-      const rect = _stageRect();
-      const relX = Number.isFinite(clientRelX) ? clientRelX : rect.width / 2;
-      const relY = Number.isFinite(clientRelY) ? clientRelY : rect.height / 2;
-      const u = relX / rect.width;
-      const v = relY / rect.height;
+      const before = _meetMetrics(vb.w, vb.h);
+      const relX = Number.isFinite(clientRelX) ? clientRelX : before.rect.width / 2;
+      const relY = Number.isFinite(clientRelY) ? clientRelY : before.rect.height / 2;
 
-      const wx = vb.x + u * vb.w;
-      const wy = vb.y + v * vb.h;
+      const wx = vb.x + (relX - before.offsetX) / before.k;
+      const wy = vb.y + (relY - before.offsetY) / before.k;
 
       const curScale = getScale();
       const nextScale = clamp(curScale * factor, MIN_SCALE, MAX_SCALE);
       const nw = BASE_W / nextScale;
       const nh = BASE_H / nextScale;
+      const after = _meetMetrics(nw, nh);
 
-      vb.x = wx - u * nw;
-      vb.y = wy - v * nh;
+      vb.x = wx - (relX - after.offsetX) / after.k;
+      vb.y = wy - (relY - after.offsetY) / after.k;
       vb.w = nw;
       vb.h = nh;
       _clampViewBox();
@@ -154,9 +159,9 @@
 
     function panByPx(dxPx, dyPx) {
       if (!Number.isFinite(dxPx) || !Number.isFinite(dyPx)) return getViewBox();
-      const rect = _stageRect();
-      vb.x -= (dxPx / rect.width) * vb.w;
-      vb.y -= (dyPx / rect.height) * vb.h;
+      const { k } = _meetMetrics(vb.w, vb.h);
+      vb.x -= dxPx / k;
+      vb.y -= dyPx / k;
       _clampViewBox();
       return apply();
     }

@@ -216,6 +216,26 @@ console.log("GESTURE_TESTS_OK");
         self.assertEqual(res.returncode, 0, f"Gesture unit tests failed: {res.stderr}\n{res.stdout}")
         self.assertIn("GESTURE_TESTS_OK", res.stdout)
 
+    def test_touch_pointer_isolation_and_bought_error_toast(self) -> None:
+        # R2 regression: app.js mouse pointer handlers ignore touch pointers so mobile.js
+        # touch capture/stopImmediatePropagation never leaks activePointers on touchscreen laptops.
+        app_js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn(
+            'mapStageWrap.addEventListener("pointerdown", (e) => {\n  if (e.pointerType === "touch") return;',
+            app_js,
+        )
+        self.assertIn(
+            'function endPointerDrag(e) {\n  if (e.pointerType === "touch") return;',
+            app_js,
+        )
+
+        # R3 regression: mobile.js Bottom Sheet bought toggle catches patchBooth failures and shows toast.
+        mobile_js = (STATIC_DIR / "mobile.js").read_text(encoding="utf-8")
+        self.assertIn("await window.patchBooth(booth.id, { bought: !booth.bought });", mobile_js)
+        self.assertIn("catch (err)", mobile_js)
+        self.assertIn("更新已买状态失败：", mobile_js)
+        self.assertIn("window.showToast(", mobile_js)
+
 
 if __name__ == "__main__":
     unittest.main()
