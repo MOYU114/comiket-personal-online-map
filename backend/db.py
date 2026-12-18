@@ -366,10 +366,11 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "notes": str(raw.get("notes", "")).strip(),
         "memo": str(raw.get("memo", "")).strip(),
         "links": links,
-        "x": round(x, 1),
-        "y": round(y, 1),
-        "ax": round(ax, 1),
-        "ay": round(ay, 1),
+        "x": round(x, 2),
+        "y": round(y, 2),
+        "ax": round(ax, 2),
+        "ay": round(ay, 2),
+        "exact": bool(resolved["exact"]) if resolved else False,
         "is_custom": _parse_bool(raw.get("is_custom", False)),
     }
 
@@ -383,6 +384,13 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
     auto_tier = resolved["booth_tier"] if resolved else ("wall" if bool(row["is_wall"]) else "island")
     effective_tier = booth_tier or auto_tier
     is_double_space = bool(resolved["is_double_space"]) if resolved else booth_str.lower().endswith("ab")
+    coord_exact = bool(resolved["exact"]) if resolved else False
+    # Upgrade coordinates dynamically when exact CAD cell lookup succeeds (so legacy DB rows snap cleanly)
+    use_resolved_xy = bool(resolved and resolved.get("exact") and resolved.get("map_id") != "w3")
+    x_val = resolved["x"] if use_resolved_xy else row["x"]
+    y_val = resolved["y"] if use_resolved_xy else row["y"]
+    ax_val = resolved["ax"] if use_resolved_xy else row["ax"]
+    ay_val = resolved["ay"] if use_resolved_xy else row["ay"]
     return {
         "id": row["id"],
         "day": row["day"],
@@ -414,10 +422,11 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
         "notes": row["notes"],
         "memo": row["memo"],
         "links": parse_links(row["links_json"]),
-        "x": row["x"],
-        "y": row["y"],
-        "ax": row["ax"],
-        "ay": row["ay"],
+        "x": x_val,
+        "y": y_val,
+        "ax": ax_val,
+        "ay": ay_val,
+        "exact": coord_exact,
         "is_custom": bool(row["is_custom"]),
     }
 

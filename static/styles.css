@@ -327,6 +327,7 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
 .tag-menu { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
 .tag-day { background: #f1f5f9; color: #334155; }
 .tag-custom { background: #ede9fe; color: #6d28d9; border: 1px solid #ddd6fe; }
+.tag-est { background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; font-weight: 700; }
 
 .route-warnings { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
 .route-warnings:empty { display: none; }
