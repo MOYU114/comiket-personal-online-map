@@ -261,6 +261,8 @@ def init_db(db_path: Path | None = None) -> None:
                 conn.execute("UPDATE users SET email_verified = 1 WHERE google_sub IS NOT NULL AND google_sub != ''")
 
             settings_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_settings)").fetchall()}
+            if "catalog_color_map" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN catalog_color_map TEXT NOT NULL DEFAULT '{}'")
             if "sheet_verified" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verified INTEGER NOT NULL DEFAULT 0")
             if "sheet_verify_code" not in settings_cols:
@@ -287,6 +289,17 @@ def init_db(db_path: Path | None = None) -> None:
                 "DELETE FROM sessions WHERE expires_at <= ? OR length(token) != 64 OR token GLOB '*[^0-9a-f]*'",
                 (_utcnow(),),
             )
+
+
+def catalog_colors(user_id, mapping=None, db_path=None):
+    get_user_settings(user_id, db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        if mapping is not None:
+            conn.execute('UPDATE user_settings SET catalog_color_map=? WHERE user_id=?', (json.dumps(mapping), user_id))
+        return json.loads(conn.execute('SELECT catalog_color_map FROM user_settings WHERE user_id=?', (user_id,)).fetchone()[0])
+
+
+SOCIAL_FIELDS = ('followers', 'post_likes', 'post_retweets', 'post_bookmarks')
 
 
 def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -344,10 +357,10 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "id": bid,
         "user_id": user_id,
         "day": _parse_day(raw.get("day"), 1) or 1,
-        "priority": prio,
+        "priority": "NONE" if map_id == "pending" else prio,
         "bought": _parse_bool(raw.get("bought", False)),
         "route_order": _parse_int(raw.get("route_order"), 0),
-        "artist": str(raw.get("artist", "")).strip(),
+        "artist": str(raw.get("artist") or raw.get("circle") or "").strip(),
         "handle": handle,
         "circle": str(raw.get("circle", "")).strip() or "（未填社团）",
         "hall": hall,
@@ -363,10 +376,7 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "characters": str(raw.get("characters", "")).strip() or "待补充",
         "budget": _parse_int(raw.get("budget"), 0),
         "budget_confirmed": _parse_bool(raw.get("budget_confirmed", False)),
-        "followers": _parse_int(raw.get("followers"), 0),
-        "post_likes": _parse_int(raw.get("post_likes"), 0),
-        "post_retweets": _parse_int(raw.get("post_retweets"), 0),
-        "post_bookmarks": _parse_int(raw.get("post_bookmarks"), 0),
+        **{key: None if raw.get(key, 0) in (None, '') else _parse_int(raw.get(key), 0) for key in SOCIAL_FIELDS},
         "venue_only": _parse_bool(raw.get("venue_only", False)),
         "queue_mins_override": min(180, _parse_int(raw.get("queue_mins_override"), 0)),
         "notes": str(raw.get("notes", "")).strip(),
@@ -428,10 +438,7 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
         "characters": row["characters"],
         "budget": row["budget"],
         "budget_confirmed": bool(row["budget_confirmed"]),
-        "followers": int(row["followers"]) if "followers" in keys else 0,
-        "post_likes": int(row["post_likes"]) if "post_likes" in keys else 0,
-        "post_retweets": int(row["post_retweets"]) if "post_retweets" in keys else 0,
-        "post_bookmarks": int(row["post_bookmarks"]) if "post_bookmarks" in keys else 0,
+        **{key: None if row[key] == -1 else int(row[key]) for key in SOCIAL_FIELDS},
         "venue_only": bool(row["venue_only"]) if "venue_only" in keys else False,
         "queue_mins_override": int(row["queue_mins_override"]) if "queue_mins_override" in keys else 0,
         "notes": row["notes"],
@@ -486,7 +493,7 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             nb["hall"], nb["map_id"], nb["booth"], nb["booth_tier"], int(nb["is_wall"]), int(nb["is_r18"]),
             int(nb["menu_ready"]), nb["genre"], nb["characters"],
             nb["budget"], int(nb["budget_confirmed"]),
-            nb["followers"], nb["post_likes"], nb["post_retweets"], nb["post_bookmarks"],
+            *(-1 if nb[key] is None else nb[key] for key in SOCIAL_FIELDS),
             int(nb["venue_only"]), nb["queue_mins_override"],
             nb["notes"], nb["memo"],
             json.dumps(nb["links"], ensure_ascii=False),
@@ -562,6 +569,13 @@ def upsert_user_booth(
             existing_row = conn.execute(
                 "SELECT * FROM booths WHERE user_id = ? AND lower(handle) = lower(?) AND day = ? LIMIT 1",
                 (user_id, handle, day),
+            ).fetchone()
+        elif not force_new and booth_str:
+            circle = str(payload.get('circle') or '').strip()
+            existing_row = conn.execute(
+                "SELECT * FROM booths WHERE user_id=? AND day=? AND booth=? AND handle='' "
+                "AND lower(circle)=lower(?) AND (? != '' OR lower(artist)=lower(?)) LIMIT 1",
+                (user_id, day, payload['booth'], circle or '（未填社团）', circle, str(payload.get('artist', '')).strip()),
             ).fetchone()
 
         if existing_row is not None:
@@ -646,6 +660,13 @@ def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_pat
     return list_user_booths(user_id, db_path=db_path)
 
 
+def _circle_identity(row):
+    circle = str(row.get('circle') or '').strip()
+    if not row.get('handle') and circle and circle != '（未填社团）':
+        return 'circle:' + circle.lower()
+    return 'artist:' + str(row.get('artist') or '').strip().lower()
+
+
 def merge_user_booths(
     user_id: str,
     raw_rows: list[dict[str, Any]],
@@ -657,7 +678,7 @@ def merge_user_booths(
     Match priority within user_id:
       1. Exact `id` match
       2. `(lower(handle), day)` match when handle is non-empty
-      3. `(lower(artist), lower(booth), day)` fallback (covers booths without @handle)
+      3. Circle (artist if absent), booth and day for entries without a handle
     Conflict policy:
       - Remote non-empty fields update the matched booth
       - Links are deduplicated union (new remote links prepended)
@@ -679,7 +700,7 @@ def merge_user_booths(
             d = int(b.get("day") or 1)
             if h:
                 by_handle_day[(h, d)] = b
-            ak = (b.get("artist") or "").strip().lower()
+            ak = _circle_identity(b)
             bk = (b.get("booth") or "").strip().lower()
             if ak or bk:
                 by_artist_booth_day[(ak, bk, d)] = b
@@ -705,8 +726,10 @@ def merge_user_booths(
                 raw_handle = raw_handle[1:]
             if raw_handle and not raw_handle.startswith("@"):
                 raw_handle = f"@{raw_handle}"
-            raw_artist = str(raw.get("artist") or "").strip()
+            raw_artist = _circle_identity(raw)
             raw_booth = str(raw.get("booth") or "").strip()
+            if not raw_handle and raw_booth:
+                raw_booth = (resolve_booth_coords(raw_booth) or {}).get('booth', raw_booth)
 
             matched = None
             if raw_id and raw_id in by_id:
@@ -805,10 +828,7 @@ def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[l
             "menu_ready": "true" if b["menu_ready"] else "false",
             "genre": str(b["genre"]), "characters": str(b["characters"]),
             "budget": str(b["budget"]), "budget_confirmed": "true" if b["budget_confirmed"] else "false",
-            "followers": str(b.get("followers", 0)),
-            "post_likes": str(b.get("post_likes", 0)),
-            "post_retweets": str(b.get("post_retweets", 0)),
-            "post_bookmarks": str(b.get("post_bookmarks", 0)),
+            **{key: '' if b[key] is None else str(b[key]) for key in SOCIAL_FIELDS},
             "venue_only": "true" if b.get("venue_only") else "false",
             "queue_mins_override": str(b.get("queue_mins_override", 0)),
             "notes": str(b["notes"]), "memo": str(b["memo"]),
