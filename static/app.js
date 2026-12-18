@@ -990,7 +990,7 @@ function renderList() {
 
   if (rows.length === 0) {
     const emptyMsg = ui.booths.length === 0
-      ? `你的参展清单还是空的，点击顶部「➕ 从 X 链接添加」或「📤 导入 CSV」即可开始规划！`
+      ? `你的参展清单还是空的，点击顶部「➕ 添加摊位」或「📤 导入 CSV」即可开始规划！`
       : `没有符合当前筛选条件的摊位`;
     container.innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);font-size:13px;">${emptyMsg}</div>`;
     return;
