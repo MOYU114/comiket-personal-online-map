@@ -1279,6 +1279,7 @@ function openBoothPopover(id) {
 function focusBooth(id) {
   const b = ui.booths.find(x => x.id === id);
   if (!b) return;
+  if (b.map_id === 'pending') return openXModalForEdit(id);
   ui.selectedBoothId = id;
   if (b.map_id === "w3") {
     ui.mapId = "overview";
@@ -1782,9 +1783,9 @@ document.getElementById("btnReparseRaw").onclick = async () => {
 });
 
 document.getElementById("btnSaveXArtist").onclick = async () => {
-  const artist = document.getElementById("xfArtist").value.trim();
+  const artist = document.getElementById("xfArtist").value.trim() || document.getElementById("xfCircle").value.trim();
   const booth = document.getElementById("xfBooth").value.trim();
-  if (!artist || !booth) { alert("请填写画师名称与展位号"); return; }
+  if (!artist || !booth) { alert("请填写画师或社团名称与展位号"); return; }
 
   const url = document.getElementById("xfUrl").value.trim();
   const linkLabel = document.getElementById("xfLinkLabel").value.trim() || "宣传推文";
@@ -1978,6 +1979,7 @@ function updateCsvImportButtons() {
 
 function resetCsvImportSelection() {
   pendingCsvImport = null;
+  document.getElementById('csvPreview').replaceChildren();
   const summaryEl = document.getElementById("csvImportSummary");
   if (summaryEl) summaryEl.textContent = CSV_DEFAULT_SUMMARY;
   setCsvStatus("");
@@ -2070,11 +2072,13 @@ async function loadSelectedCsvFiles(fileList, fromDirectory) {
     let totalRows = 0;
     let totalSize = 0;
     for (const file of csvFiles) {
-      const csvText = await file.text();
+      const csvText = ComiketCatalog.decode(await file.arrayBuffer());
       if (!csvText.trim()) continue;
-      const nonEmptyLines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
-      const estRows = Math.max(0, nonEmptyLines.length - 1);
+      const preview = await previewCsv(csvText);
+      const estRows = preview.rows.length;
+      if (!estRows) throw new Error('未找到可导入的 CSV 数据行');
       parsedFiles.push({
+        preview,
         name: file.webkitRelativePath || file.name,
         shortName: file.name,
         csvText,
@@ -2097,6 +2101,7 @@ async function loadSelectedCsvFiles(fileList, fromDirectory) {
       totalRows,
       totalSize,
     };
+    renderCsvPreview();
 
     const summaryEl = document.getElementById("csvImportSummary");
     if (parsedFiles.length === 1) {
@@ -2170,6 +2175,104 @@ if (csvDirInputEl) {
   });
 }
 
+function previewCsv(text, columns) {
+  return api('/api/booths/import-preview', { method: 'POST', body: JSON.stringify({ csv_text: text, column_map: columns }) });
+}
+
+function renderCsvPreview() {
+  const container = document.getElementById('csvPreview');
+  container.replaceChildren();
+  const labels = { artist: '画师', circle: '社团', day: '日期', booth: '展位', priority: '优先级', notes: '备注', memo: '备忘', links: '链接' };
+  function select(options, value, change) {
+    const input = document.createElement('select');
+    for (const [key, title] of Object.entries(options)) input.add(new Option(title, key, false, key === String(value)));
+    input.onchange = () => change(input.value);
+    return input;
+  }
+  const priorities = { S: 'S', A: 'A', B: 'B', C: 'C' };
+  for (const file of pendingCsvImport.files) {
+    const preview = file.preview;
+    const title = document.createElement('strong');
+    const types = { planner: '本网站格式', generic: '通用表格', comiket_checklist: 'Comiket Web カタログ 收藏导出' };
+    title.textContent = [file.shortName, `已识别为：${types[preview.format]}`, preview.event_name, preview.event_mismatch ? `⚠ 届次不一致，当前 ${ui.config.event_code}` : ''].filter(Boolean).join(' · ');
+    if (preview.event_mismatch) title.className = 'csv-warning';
+    container.append(title);
+    if (preview.format === 'generic') {
+      const columns = { ...preview.column_map };
+      for (const [name, field] of Object.entries(columns)) {
+        const label = document.createElement('label');
+        label.textContent = name;
+        label.append(select({ '': '忽略', ...labels, ...(field ? { [field]: labels[field] || field } : {}) }, field, value => { columns[name] = value; }));
+        container.append(label);
+      }
+      const apply = document.createElement('button');
+      apply.textContent = '应用列映射并重读此文件';
+      apply.className = 'btn btn-sm';
+      apply.onclick = async () => {
+        try {
+          file.preview = await previewCsv(file.csvText, columns);
+          if (pendingCsvImport) renderCsvPreview();
+        } catch (error) { setCsvStatus(error.message, 'err'); }
+      };
+      container.append(apply);
+    }
+    for (const color of preview.colors) {
+      const label = document.createElement('label');
+      label.textContent = `${color.number} ${color.description}`;
+      label.append(select(priorities, preview.color_map[color.number], value => {
+        for (const item of pendingCsvImport.files) {
+          item.preview.color_map[color.number] = value;
+          for (const row of item.preview.rows) if (row.color === color.number) row.priority = value;
+        }
+        renderCsvPreview();
+      }));
+      container.append(label);
+    }
+    const scroll = document.createElement('div');
+    const table = document.createElement('table');
+    const header = table.insertRow();
+    for (const text of ['行 / 状态', ...Object.values(labels)]) header.insertCell().textContent = text;
+    for (const row of preview.rows) {
+      const entry = table.insertRow();
+      const status = entry.insertCell();
+      function updateStatus() {
+        status.textContent = `${row.source_line} · ${!row.day ? '日期对不上' : row.map_id ? '成功' : '展位没找到'}`;
+        status.className = !row.day || !row.map_id ? 'csv-warning' : '';
+      }
+      updateStatus();
+      for (const key of Object.keys(labels)) {
+        const cell = entry.insertCell();
+        if (key === 'priority') {
+          cell.append(select({ ...priorities, NONE: '不去' }, row.priority, value => { row.priority = value; }));
+        } else if (key === 'day') {
+          const days = Object.fromEntries(ui.config.days.map(day => [day.day, day.label]));
+          cell.append(select({ ...days, '': '请选择' }, row.day || '', value => { row.day = Number(value); updateStatus(); }));
+        } else {
+          const input = document.createElement(key === 'notes' || key === 'memo' ? 'textarea' : 'input');
+          input.value = key === 'links' && Array.isArray(row.links) ? row.links.map(link => `${link.label}|${link.url}`).join(';') : row[key] || '';
+          input.oninput = () => {
+            row[key] = input.value;
+            if (key === 'booth') {
+              for (const field of ['x', 'y', 'ax', 'ay', 'hall', 'map_id']) delete row[field];
+              updateStatus();
+            }
+          };
+          if (key === 'booth') input.onchange = async () => {
+            const booth = row.booth;
+            try {
+              const { resolved } = await api('/api/coords/resolve', { method: 'POST', body: JSON.stringify({ booth }) });
+              if (booth === row.booth && resolved?.exact) { row.map_id = resolved.map_id; updateStatus(); }
+            } catch (error) { setCsvStatus(error.message, 'err'); }
+          };
+          cell.append(input);
+        }
+      }
+    }
+    scroll.append(table);
+    container.append(scroll);
+  }
+}
+
 async function executeCsvImport(replace) {
   if (!pendingCsvImport || !pendingCsvImport.files || pendingCsvImport.files.length === 0) return;
   if (replace && !confirm("覆盖导入将清空当前账号已有的全部摊位并替换为所选 CSV 内容，确定继续吗？")) return;
@@ -2180,6 +2283,9 @@ async function executeCsvImport(replace) {
   const files = pendingCsvImport.files;
   let lastRes = null;
   try {
+    if (files.some(file => file.preview.rows.some(row => !row.day || !(row.artist || row.circle || row.booth)))) {
+      throw new Error('请先修正日期或应用列映射');
+    }
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const stepReplace = i === 0 ? replace : false;
@@ -2190,7 +2296,7 @@ async function executeCsvImport(replace) {
       );
       lastRes = await api("/api/booths/import-csv", {
         method: "POST",
-        body: JSON.stringify({ csv_text: f.csvText, replace: stepReplace }),
+        body: JSON.stringify({ rows: f.preview.rows, color_map: f.preview.colors.length ? f.preview.color_map : undefined, replace: stepReplace }),
       });
     }
     ui.booths = (lastRes && lastRes.booths) || [];
