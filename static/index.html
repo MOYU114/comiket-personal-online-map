@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/mobile.css" />
   <link rel="stylesheet" href="/gps_nav.css" />
+  <link rel="stylesheet" href="/realtime_reroute.css" />
 </head>
 <body>
 
@@ -108,12 +109,21 @@
         <button class="btn btn-sm btn-success" id="btnAnimate">▶ 演示路线</button>
         <button type="button" class="gps-toggle-btn" id="btnGpsToggle" aria-pressed="false">📍 GPS 定位：关</button>
         <button type="button" class="gps-sim-btn" id="btnGpsSimulate" title="在非场馆环境模拟蓝点沿路线行走">🧪 模拟走馆</button>
+        <button type="button" class="reroute-toggle-btn" id="btnRerouteToggle" aria-pressed="false">⚡ 实时重算(Beta)：关</button>
       </div>
     </div>
     <div class="gps-follow-bar" id="gpsFollowBar" role="status" aria-live="polite">
       <span class="gps-follow-info" id="gpsFollowText"></span>
       <div class="gps-follow-actions">
         <button type="button" class="btn btn-sm btn-success" id="btnGpsQuickBought" style="display:none;">✓ 打卡已买</button>
+      </div>
+    </div>
+    <div class="reroute-banner" id="rerouteBanner" role="status" aria-live="polite">
+      <span id="rerouteBannerText"></span>
+      <div class="reroute-banner-actions">
+        <button type="button" class="btn btn-sm btn-primary" id="btnRerouteAccept">✅ 采纳新路线</button>
+        <button type="button" class="btn btn-sm" id="btnRerouteDismiss">保持原路线</button>
+        <button type="button" class="btn btn-sm btn-danger" id="btnRerouteRestore" style="display:none;">↩️ 一键还原原路线</button>
       </div>
     </div>
 
@@ -611,8 +621,10 @@
 <script src="/core/router.js"></script>
 <script src="/core/data_provider.js"></script>
 <script src="/core/geo_calibration.js"></script>
+<script src="/core/realtime_reroute.js"></script>
 <script src="/app.js"></script>
 <script src="/mobile.js"></script>
 <script src="/gps_nav.js"></script>
+<script src="/realtime_reroute_ui.js"></script>
 </body>
 </html>

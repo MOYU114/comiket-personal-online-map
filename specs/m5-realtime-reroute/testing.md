@@ -3,9 +3,10 @@
 ## 1. 测试用例清单
 | 编号 | 场景 | 验收要点 | 状态 |
 | :--- | :--- | :--- | :--- |
-| T5-1 | 动态起点剩余算路 | 已买摊位被自动剔除，以当前坐标+当前时间计算剩余最优路径 | 待测 |
-| T5-2 | 防抖与收益阈值 | 收益低于阈值时不打扰；高频 GPS 推送不触发重复重算风暴 | 待测 |
-| T5-3 | 非破坏性还原 | 采纳新路线后点击「还原原路线」100% 恢复原顺序 | 待测 |
+| T5-1 | 非破坏性双模式切换与一键还原 | 默认静态模式关闭重算；进入实时模式自动保留 `originalRouteSnapshot`；采纳动态建议后点击「一键还原」瞬时恢复原路线，绝不篡改已保存 `route_order` | ✅ 通过 |
+| T5-2 | 偏离检测与收益门限 | 偏离节省 `< 60m` 且 `< 3 分钟` 时抑制弹窗防抖动；偏离节省 `>= 60m` 时准确弹出建议横幅；后端 `plan_route(start_override, start_min_override, exclude_bought=True)` 跳过已买摊位并就近重排 | ✅ 通过 |
+| T5-3 | 120 点轨迹压测与 30s 节流 | 90 秒内连续注入 120 个 GPS 点，30s 节流器有效拦截 `>= 115` 次抖动重算（总计算次数 `<= 5`），严格 CSP 零内联 `onclick=`，`node --check` 通过 | ✅ 通过 |
 
-## 2. 实测记录
-- 待 Phase 4 开发完成后补充。
+## 2. 实测记录（分支 `feat/m5-realtime-reroute` · `2026-12-18 21:29 +08:00`）
+- 执行命令：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m5-realtime-reroute && python3 -m unittest discover -s tests -v && node --check static/core/realtime_reroute.js && node --check static/realtime_reroute_ui.js`
+- 结果：**47 / 47 PASS**（含新增 `tests/test_m5_realtime_reroute.py`）。
