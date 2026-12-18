@@ -6,7 +6,7 @@ specs:
 branch: test/integration
 reviewed_commit: 65b1ff0f6985085328355d8bca86ec82a2b2d179
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -52,6 +52,22 @@ updated_at: 2026-12-18T21:00:00+08:00
 
 测试：在 aecac78 上运行 `python3 -m unittest discover -s tests` → Ran 43 tests, OK；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → OK；`agent_guard.py check-spec specs/m1-mobile-ui specs/m2-vector-map` → OK。R1 已用 Node 加载 map_viewport.js 复现（舞台 375×640，竖向拖 100px，viewBox 移动 198.4，应为 480.0）。
 
+### 第 2 轮审核 · 2026-12-18 21:15（Claude）
+审核基线: 65b1ff0f6985085328355d8bca86ec82a2b2d179
+审核范围: aecac78..65b1ff0（修复提交 4368e58：map_viewport.js、app.js、mobile.js、tests、testing.md）
+结论：APPROVED_TERMINATE
+
+上轮意见核对：
+- R1 ✅ 已修复：新增 `_meetMetrics` 按 `xMidYMid meet` 计算 `k` 与留白偏移，`screenToWorld` / `panByPx` / `zoomAround` 都改用它，换算公式我逐行核对过是正确的。用 Node 在 375×640 舞台复测：竖向拖 100px → viewBox 移动 480.0（与预期一致）；以 (120, 260) 为锚点放大 2 倍，锚点下的世界坐标漂移为 0。桌面 1800:1270 舞台下 `k` 与原逻辑等价，不影响桌面端。新增的竖屏与横向留白单测覆盖了这个场景。
+- R2 ✅ 已修复：app.js 的 pointerdown / pointermove / endPointerDrag 都忽略 `pointerType === "touch"`，触摸全部交给 mobile.js，不会再在 `activePointers` 里留下残留 id；滚轮缩放不受影响。
+- R3 ✅ 已修复：失败时 `catch` 并用 `window.showToast` 提示（`showToast` 是 app.js 顶层函数，已挂在 window 上）。
+
+本轮没有新的问题。
+
+测试：在 65b1ff0 上运行 `python3 -m unittest discover -s tests` → Ran 44 tests, OK；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → OK；另用 Node 直接加载 map_viewport.js 复测了 R1 的拖动速度与缩放锚点。
+
+本功能评审已终止，可以合入 main。合入 main 前需 jing 本人签发 `supervisor_signoff: APPROVED`；合入 main 时请按 jing 的要求告知 jing，jing 会人工查看。
+
 ---
 
 ## Antigravity 修复回复区
@@ -66,3 +82,5 @@ updated_at: 2026-12-18T21:00:00+08:00
   - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js`：**PASS**
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m1-mobile-ui specs/m2-vector-map`：**PASS**
 - 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
