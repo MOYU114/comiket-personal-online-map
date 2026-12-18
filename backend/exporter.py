@@ -1,4 +1,4 @@
-"""Export synced Obsidian Markdown checklist + planned routes from data/booths.csv."""
+"""Export synced Obsidian Markdown checklist + planned routes from SQLite booths."""
 from __future__ import annotations
 
 import argparse
@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_event_config
+from .db import get_conn, init_db, list_user_booths
 from .router import plan_route
-from .storage import load_booths
 
 
 def generate_markdown(
@@ -16,9 +16,17 @@ def generate_markdown(
     entries_by_day: dict[int, str] | None = None,
     mode: str = "strict",
     config: dict[str, Any] | None = None,
+    user_id: str | None = None,
+    db_path: Path | None = None,
 ) -> str:
     cfg = config or load_event_config()
-    items = booths if booths is not None else load_booths()
+    if booths is not None:
+        items = booths
+    elif user_id is not None:
+        items = list_user_booths(user_id, db_path=db_path)
+    else:
+        items = []
+
     entries = entries_by_day or {int(k): v for k, v in cfg["default_entries"].items()}
 
     selected_all = [b for b in items if b["priority"] != "NONE"]
@@ -43,7 +51,7 @@ def generate_markdown(
         f"# {cfg['event_name']} 关注画师参展清单 & 路线规划",
         "",
         f"> 已选 **{len(selected_all)}** 摊次 ｜ 预估总预算：**¥{total_budget:,}**（约 ¥{round(total_budget * cny_rate):,} RMB）",
-        f"> 数据源：`data/booths.csv`（由 Comiket Planner Python 后端自动导出）",
+        "> 数据源：Comiket Planner SQLite 个人清单（自动导出）",
         "",
     ]
 
@@ -106,13 +114,29 @@ def generate_markdown(
     return "\n".join(lines) + "\n"
 
 
+def _resolve_cli_user_id(user_query: str | None, db_path: Path | None = None) -> str | None:
+    init_db(db_path)
+    with get_conn(db_path) as conn:
+        if user_query:
+            row = conn.execute(
+                "SELECT id FROM users WHERE id = ? OR lower(email) = lower(?) LIMIT 1",
+                (user_query, user_query),
+            ).fetchone()
+            return row["id"] if row else None
+        row = conn.execute("SELECT id FROM users ORDER BY created_at ASC LIMIT 1").fetchone()
+        return row["id"] if row else None
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export Comiket CSV checklist to synced Obsidian Markdown.")
+    parser = argparse.ArgumentParser(description="Export Comiket SQLite checklist to synced Obsidian Markdown.")
+    parser.add_argument("--user", help="User email or ID (defaults to first user in SQLite DB)")
+    parser.add_argument("--db", type=Path, help="Optional SQLite DB path")
     parser.add_argument("--out", type=Path, help="Output Markdown file path (prints to stdout if omitted)")
-    parser.add_argument("--mode", default="strict", choices=["strict", "smart", "shortest"])
+    parser.add_argument("--mode", default="strict", choices=["strict", "smart", "shortest", "custom"])
     args = parser.parse_args()
 
-    md = generate_markdown(mode=args.mode)
+    uid = _resolve_cli_user_id(args.user, db_path=args.db)
+    md = generate_markdown(user_id=uid, mode=args.mode, db_path=args.db)
     if args.out:
         args.out.write_text(md, encoding="utf-8")
         print(f"Exported Markdown to {args.out}")

@@ -13,7 +13,7 @@
     <span class="brand-badge" id="eventBadge">C109</span>
     <div>
       <h1 id="eventTitle">Comiket 参展助手 & 官方地图路径规划</h1>
-      <small id="eventSub">数据存储：data/booths.csv · Python 走廊寻路引擎</small>
+      <small id="eventSub">SQLite 独立用户数据 · 走廊寻路引擎</small>
     </div>
   </div>
 
@@ -24,7 +24,15 @@
     <button class="btn btn-primary" id="btnExportMd">📋 导出 Obsidian MD</button>
     <button class="btn" id="btnCloudSync">☁️ 云盘同步</button>
     <a class="btn" href="/api/export/csv" download="booths.csv">📥 导出 CSV</a>
-    <button class="btn" id="btnReloadCsv" title="如在 Excel/Numbers 中修改了 data/booths.csv，点此重新加载">🔄 重载表格</button>
+    <button class="btn" id="btnImportCsv" title="导入 CSV 文件到当前账号（支持合并或覆盖）">📤 导入 CSV</button>
+    <input type="file" id="csvFileInput" accept=".csv,text/csv" style="display:none;" />
+    <div class="user-area" id="userArea" style="display:none;">
+      <div class="user-badge" id="userBadge">
+        <span class="user-initial" id="userAvatarWrap">U</span>
+        <span class="user-name" id="userName"></span>
+      </div>
+      <button class="btn btn-sm btn-logout" id="btnLogout" title="退出登录">退出</button>
+    </div>
   </div>
 </header>
 
@@ -34,7 +42,7 @@
     <div class="kpi-val"><span id="kpiSelected">0</span><span class="kpi-sub">/ <span id="kpiTotal">0</span> 摊</span></div>
   </div>
   <div class="kpi">
-    <div class="kpi-label">优先级分布（实时写回 CSV）</div>
+    <div class="kpi-label">优先级分布（实时保存）</div>
     <div class="prio-pills-inline" id="kpiPrios"></div>
   </div>
   <div class="kpi">
@@ -262,7 +270,87 @@
       </div>
       <div style="display:flex;gap:8px;">
         <button class="btn" id="xModalCancel">取消</button>
-        <button class="btn btn-success" id="btnSaveXArtist">✅ 写入 CSV 并规划路线</button>
+        <button class="btn btn-success" id="btnSaveXArtist">✅ 保存并规划路线</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Per-User Cloud Sync -->
+<div class="modal-backdrop" id="cloudModalBackdrop">
+  <div class="modal" style="width:min(600px, 100%);">
+    <div class="modal-head">
+      <span>☁️ 云盘同步 · 个人 Google Sheets</span>
+      <button class="pop-close" id="cloudModalClose">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="cloud-status-card">
+        <div class="cloud-status-row">
+          <span class="cloud-status-label">数据库持久化</span>
+          <span class="cloud-badge local" id="cloudGcsBadge">本地 SQLite</span>
+        </div>
+        <div class="cloud-status-row">
+          <span class="cloud-status-label">最近同步</span>
+          <span class="cloud-status-val" id="cloudLastSync">尚未同步</span>
+        </div>
+        <div class="cloud-status-row" id="cloudSheetLinkRow" style="display:none;">
+          <span class="cloud-status-label">绑定表格</span>
+          <a id="cloudSheetLink" href="#" target="_blank" rel="noopener">打开我的 Google Sheets ↗</a>
+        </div>
+        <div class="cloud-error-box" id="cloudLastError" style="display:none;"></div>
+      </div>
+
+      <div class="form-grid" style="margin-top:12px;">
+        <div class="form-field full">
+          <label for="cloudSheetId">我的 Google Sheet ID（或直接粘贴表格链接）</label>
+          <input type="text" id="cloudSheetId" placeholder="例：1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms" />
+        </div>
+        <div class="form-field">
+          <label for="cloudSheetTab">Sheet Tab 工作表名</label>
+          <input type="text" id="cloudSheetTab" value="booths" placeholder="booths" />
+        </div>
+        <div class="form-field" style="justify-content:flex-end;">
+          <label class="inline-chk" style="margin-bottom:7px;font-size:12.5px;color:var(--text);">
+            <input type="checkbox" id="cloudAutoSync" /> AUTO_SYNC（每次编辑自动推送）
+          </label>
+        </div>
+      </div>
+
+      <div class="x-status" id="cloudActionStatus" style="margin-top:10px;margin-bottom:0;"></div>
+      <p class="cloud-help-note">提示：每位用户独立绑定自己的 Google Sheets 表格。若部署在 Google Cloud Run，请将该表格共享给服务账号邮箱（编辑权限）即可免密钥同步。</p>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
+      <button class="btn btn-primary" id="btnCloudSave">💾 保存配置</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn" id="btnCloudPush">⬆️ 推送到我的表格</button>
+        <button class="btn btn-success" id="btnCloudPull">⬇️ 从我的表格拉取</button>
+        <button class="btn" id="cloudModalCancel">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: CSV Import Confirmation -->
+<div class="modal-backdrop" id="csvModalBackdrop">
+  <div class="modal" style="width:min(480px, 100%);">
+    <div class="modal-head">
+      <span>📤 导入 CSV 到当前账号</span>
+      <button class="pop-close" id="csvModalClose">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="csv-summary-box" id="csvImportSummary"></div>
+      <p style="margin:10px 0 0;font-size:12.5px;color:var(--muted);line-height:1.55;">
+        请选择导入方式：<br />
+        • <strong>合并追加</strong>：保留现有摊位，仅新增或更新 CSV 中的条目。<br />
+        • <strong>覆盖导入</strong>：清空当前账号已有摊位，完全替换为 CSV 内容。
+      </p>
+      <div class="x-status" id="csvImportStatus" style="margin-top:10px;margin-bottom:0;"></div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
+      <button class="btn" id="csvModalCancel">取消</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-primary" id="btnCsvMerge">➕ 合并追加</button>
+        <button class="btn btn-danger" id="btnCsvReplace">♻️ 覆盖现有清单</button>
       </div>
     </div>
   </div>
@@ -280,6 +368,49 @@
       <textarea id="modalTextarea"></textarea>
     </div>
     <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<!-- Auth Overlay: Login / Register -->
+<div class="auth-overlay" id="authOverlay" aria-modal="true" role="dialog">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <span class="brand-badge auth-badge" id="authEventBadge">C109</span>
+      <div>
+        <h2 id="authEventTitle">Comiket Planner</h2>
+        <p class="auth-subtitle">SQLite 独立用户数据 · 走廊寻路引擎</p>
+      </div>
+    </div>
+
+    <div class="auth-tabs" id="authTabs">
+      <button type="button" class="auth-tab active" data-auth-tab="login" id="tabLogin">登录</button>
+      <button type="button" class="auth-tab" data-auth-tab="register" id="tabRegister">邮箱注册</button>
+    </div>
+
+    <div class="auth-error" id="authError"></div>
+
+    <form id="authForm" class="auth-form" novalidate>
+      <div class="auth-field" id="authNameField" style="display:none;">
+        <label for="authDisplayName">显示名称（可选）</label>
+        <input type="text" id="authDisplayName" placeholder="例：参展小助手（留空则使用邮箱前缀）" autocomplete="name" />
+      </div>
+      <div class="auth-field">
+        <label for="authEmail">邮箱地址</label>
+        <input type="email" id="authEmail" placeholder="name@example.com" autocomplete="email" required />
+      </div>
+      <div class="auth-field">
+        <label for="authPassword">密码</label>
+        <input type="password" id="authPassword" placeholder="请输入密码（注册至少 6 位）" autocomplete="current-password" required />
+      </div>
+      <button type="submit" class="btn btn-primary auth-submit" id="btnAuthSubmit">登录</button>
+    </form>
+
+    <div class="auth-divider"><span>或</span></div>
+
+    <div class="auth-google-section" id="googleAuthSection">
+      <div class="google-btn-wrap" id="googleBtnWrap" style="display:none;"></div>
+      <p class="auth-google-hint" id="googleHint">管理员配置 GOOGLE_OAUTH_CLIENT_ID 后即可启用 Google 一键登录（当前可直接用 Gmail 或任意邮箱注册登录）</p>
+    </div>
   </div>
 </div>
 

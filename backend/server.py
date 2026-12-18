@@ -1,71 +1,138 @@
-"""Stdlib ThreadingHTTPServer REST API + static file server for Comiket Planner."""
+"""Stdlib ThreadingHTTPServer REST API + static file server for Comiket Planner (SQLite Multi-User)."""
 from __future__ import annotations
 
-import base64
-import hmac
 import json
 import mimetypes
-import os
+import re
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .cloud_sync import get_sync_status, pull_all, push_all, schedule_auto_push, sync_on_startup
-from .config import BOOTHS_CSV_PATH, STATIC_DIR, load_event_config
+from .auth import (
+    SESSION_COOKIE,
+    SESSION_DAYS,
+    delete_session,
+    get_user_by_session,
+    login_email_user,
+    login_or_register_google_user,
+    register_email_user,
+)
+from .cloud_sync import (
+    get_user_cloud_status,
+    is_gcs_configured,
+    pull_db_from_gcs,
+    pull_user_sheet,
+    push_db_to_gcs,
+    push_user_sheet,
+    schedule_gcs_backup,
+    schedule_user_sheet_push,
+)
+from .config import DB_PATH, STATIC_DIR, load_event_config
 from .coords import resolve_booth_coords
+from .db import (
+    batch_update_user_booths,
+    delete_user_booth,
+    export_user_booths_csv,
+    import_csv_text_for_user,
+    init_db,
+    list_user_booths,
+    patch_user_booth,
+    save_user_route_order,
+    save_user_settings,
+    upsert_user_booth,
+)
 from .exporter import generate_markdown
 from .router import plan_route
-from .storage import batch_update, delete_booth, load_booths, patch_booth, save_route_order, upsert_booth
 from .x_fetcher import fetch_and_parse_x_url, parse_comiket_metadata
 
+SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
 
-def _check_basic_auth(auth_header: str | None) -> bool:
-    """Optional HTTP Basic Auth enabled whenever APP_PASSWORD env var is non-empty."""
-    expected_pw = os.environ.get("APP_PASSWORD", "").strip()
-    if not expected_pw:
-        return True
-    expected_user = os.environ.get("APP_USERNAME", "admin").strip() or "admin"
-    if not auth_header or not auth_header.startswith("Basic "):
-        return False
-    try:
-        decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
-        user, pw = decoded.split(":", 1)
-    except Exception:
-        return False
-    return hmac.compare_digest(user, expected_user) and hmac.compare_digest(pw, expected_pw)
+
+def _normalize_sheet_id(raw: str) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    m = SHEET_URL_RE.search(val)
+    return m.group(1) if m else val
+
+
+def _schedule_user_sync(user_id: str) -> None:
+    schedule_gcs_backup()
+    schedule_user_sheet_push(user_id)
 
 
 class ComiketRequestHandler(BaseHTTPRequestHandler):
-    server_version = "ComiketPlanner/1.1"
+    server_version = "ComiketPlanner/2.0"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         print(f"[{self.log_date_time_string()}] {self.address_string()} - {fmt % args}")
 
-    def _require_auth(self, path: str) -> bool:
-        if path == "/healthz":
-            return True
-        if _check_basic_auth(self.headers.get("Authorization")):
-            return True
-        self.send_response(HTTPStatus.UNAUTHORIZED)
-        self.send_header("WWW-Authenticate", 'Basic realm="Comiket Planner"')
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        body = json.dumps({"error": "Authentication required"}).encode("utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-        return False
+    def _is_https(self) -> bool:
+        proto = self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+        return proto == "https"
 
-    def _send_json(self, data: Any, status: int = HTTPStatus.OK) -> None:
+    def _session_cookie_header(self, token: str, max_age: int = SESSION_DAYS * 86400) -> str:
+        parts = [
+            f"{SESSION_COOKIE}={token}",
+            "HttpOnly",
+            "Path=/",
+            "SameSite=Lax",
+            f"Max-Age={max_age}",
+        ]
+        if self._is_https():
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _clear_session_cookie_header(self) -> str:
+        return self._session_cookie_header("", max_age=0)
+
+    def _get_session_token(self) -> str | None:
+        raw_cookie = self.headers.get("Cookie")
+        if not raw_cookie:
+            return None
+        jar = SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+        except Exception:
+            return None
+        morsel = jar.get(SESSION_COOKIE)
+        return morsel.value if morsel and morsel.value else None
+
+    def _current_user(self) -> dict[str, Any] | None:
+        return get_user_by_session(self._get_session_token())
+
+    def _require_user(self) -> dict[str, Any] | None:
+        user = self._current_user()
+        if user is None:
+            self._send_json({"error": "Authentication required"}, HTTPStatus.UNAUTHORIZED)
+            return None
+        return user
+
+    def _send_json(
+        self,
+        data: Any,
+        status: int = HTTPStatus.OK,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or []):
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_bytes(self, data: bytes, content_type: str, filename: str | None = None, cache: str = "no-cache") -> None:
+    def _send_bytes(
+        self,
+        data: bytes,
+        content_type: str,
+        filename: str | None = None,
+        cache: str = "no-cache",
+    ) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -80,7 +147,15 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if length <= 0:
             return {}
         raw = self.rfile.read(length).decode("utf-8")
-        return json.loads(raw) if raw else {}
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("无效的 JSON 请求体") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON 请求体必须是对象")
+        return parsed
 
     def _serve_static(self, rel_path: str) -> None:
         clean = rel_path.lstrip("/") or "index.html"
@@ -101,31 +176,46 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = parse_qs(parsed.query)
 
-        if not self._require_auth(path):
-            return
-
         try:
-            if path == "/healthz":
-                self._send_json({"status": "ok", "booths": len(load_booths()), "cloud": get_sync_status()})
+            # --- Public endpoints ---
+            if path in ("/healthz", "/api/health"):
+                self._send_json({"status": "ok", "gcs_configured": is_gcs_configured()})
                 return
 
             if path == "/api/config":
                 self._send_json(load_event_config())
                 return
 
-            if path == "/api/cloud/status":
-                self._send_json(get_sync_status())
+            if path == "/api/auth/me":
+                cfg = load_event_config()
+                user = self._current_user()
+                self._send_json({
+                    "authenticated": user is not None,
+                    "user": user,
+                    "google_client_id": cfg["google_client_id"],
+                    "allow_registration": cfg["allow_registration"],
+                })
                 return
 
+            if not path.startswith("/api/"):
+                self._serve_static(path)
+                return
+
+            # --- Authenticated per-user endpoints ---
+            user = self._require_user()
+            if user is None:
+                return
+            uid = user["id"]
+
             if path == "/api/booths":
-                self._send_json({"booths": load_booths()})
+                self._send_json({"booths": list_user_booths(uid)})
                 return
 
             if path == "/api/route":
                 day = int((qs.get("day") or ["1"])[0])
                 entry_id = (qs.get("entry") or [None])[0]
                 mode = (qs.get("mode") or ["strict"])[0]
-                booths = load_booths()
+                booths = list_user_booths(uid)
                 route = plan_route(booths, day=day, entry_id=entry_id, mode=mode)
                 self._send_json(route)
                 return
@@ -137,19 +227,29 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     val = (qs.get(f"entry_{d}") or [None])[0]
                     if val:
                         entries[d] = val
-                md = generate_markdown(entries_by_day=entries or None, mode=mode)
+                md = generate_markdown(booths=list_user_booths(uid), entries_by_day=entries or None, mode=mode)
                 if (qs.get("download") or ["0"])[0] == "1":
-                    self._send_bytes(md.encode("utf-8"), "text/markdown; charset=utf-8", filename="comiket_checklist.md")
+                    self._send_bytes(
+                        md.encode("utf-8"),
+                        "text/markdown; charset=utf-8",
+                        filename="comiket_checklist.md",
+                    )
                 else:
                     self._send_json({"markdown": md})
                 return
 
             if path == "/api/export/csv":
-                data = BOOTHS_CSV_PATH.read_bytes() if BOOTHS_CSV_PATH.exists() else b""
+                data = export_user_booths_csv(uid)
                 self._send_bytes(data, "text/csv; charset=utf-8", filename="booths.csv")
                 return
 
-            self._serve_static(path)
+            if path == "/api/cloud/status":
+                self._send_json(get_user_cloud_status(uid))
+                return
+
+            self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
@@ -157,18 +257,70 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if not self._require_auth(path):
-            return
-
         try:
             body = self._read_json_body()
 
+            # --- Public auth endpoints ---
+            if path == "/api/auth/register":
+                user, token = register_email_user(
+                    email=str(body.get("email", "")),
+                    password=str(body.get("password", "")),
+                    display_name=str(body.get("display_name", "")),
+                )
+                schedule_gcs_backup()
+                self._send_json(
+                    {"user": user},
+                    HTTPStatus.CREATED,
+                    extra_headers=[("Set-Cookie", self._session_cookie_header(token))],
+                )
+                return
+
+            if path == "/api/auth/login":
+                user, token = login_email_user(
+                    email=str(body.get("email", "")),
+                    password=str(body.get("password", "")),
+                )
+                schedule_gcs_backup()
+                self._send_json(
+                    {"user": user},
+                    HTTPStatus.OK,
+                    extra_headers=[("Set-Cookie", self._session_cookie_header(token))],
+                )
+                return
+
+            if path == "/api/auth/google":
+                credential = str(body.get("credential") or body.get("id_token") or "").strip()
+                user, token = login_or_register_google_user(credential)
+                schedule_gcs_backup()
+                self._send_json(
+                    {"user": user},
+                    HTTPStatus.OK,
+                    extra_headers=[("Set-Cookie", self._session_cookie_header(token))],
+                )
+                return
+
+            if path == "/api/auth/logout":
+                delete_session(self._get_session_token())
+                schedule_gcs_backup()
+                self._send_json(
+                    {"ok": True},
+                    HTTPStatus.OK,
+                    extra_headers=[("Set-Cookie", self._clear_session_cookie_header())],
+                )
+                return
+
+            # --- Authenticated per-user endpoints ---
+            user = self._require_user()
+            if user is None:
+                return
+            uid = user["id"]
+
             if path == "/api/booths":
                 force_new = bool(body.pop("force_new", False))
-                booth, updated = upsert_booth(body, force_new=force_new)
-                schedule_auto_push()
+                booth, updated = upsert_user_booth(uid, body, force_new=force_new)
+                _schedule_user_sync(uid)
                 self._send_json(
-                    {"booth": booth, "updated": updated, "booths": load_booths()},
+                    {"booth": booth, "updated": updated, "booths": list_user_booths(uid)},
                     HTTPStatus.CREATED if not updated else HTTPStatus.OK,
                 )
                 return
@@ -176,17 +328,28 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/booths/batch":
                 action = str(body.get("action", ""))
                 day = int(body.get("day", 0))
-                booths = batch_update(action, day)
-                schedule_auto_push()
+                booths = batch_update_user_booths(uid, action, day)
+                _schedule_user_sync(uid)
                 self._send_json({"booths": booths})
+                return
+
+            if path == "/api/booths/import-csv":
+                csv_text = str(body.get("csv_text", ""))
+                if not csv_text.strip():
+                    raise ValueError("CSV 内容不能为空")
+                raw_replace = body.get("replace", True)
+                replace = raw_replace if isinstance(raw_replace, bool) else str(raw_replace).strip().lower() not in ("0", "false", "no")
+                booths = import_csv_text_for_user(uid, csv_text, replace=replace)
+                _schedule_user_sync(uid)
+                self._send_json({"booths": booths, "count": len(booths)})
                 return
 
             if path == "/api/route/order":
                 day = int(body.get("day", 1))
                 ordered_ids = [str(x) for x in (body.get("ordered_ids") or [])]
                 entry_id = body.get("entry")
-                booths = save_route_order(day, ordered_ids)
-                schedule_auto_push()
+                booths = save_user_route_order(uid, day, ordered_ids)
+                _schedule_user_sync(uid)
                 route = plan_route(booths, day=day, entry_id=entry_id, mode="custom")
                 self._send_json({"booths": booths, "route": route})
                 return
@@ -211,42 +374,85 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": True, "meta": meta})
                 return
 
+            if path == "/api/cloud/settings":
+                settings_in: dict[str, Any] = {}
+                if "google_sheet_id" in body:
+                    settings_in["google_sheet_id"] = _normalize_sheet_id(str(body.get("google_sheet_id", "")))
+                if "google_sheet_tab" in body:
+                    settings_in["google_sheet_tab"] = str(body.get("google_sheet_tab", "")).strip() or "booths"
+                if "auto_sync_sheet" in body:
+                    settings_in["auto_sync_sheet"] = body.get("auto_sync_sheet")
+                save_user_settings(uid, settings_in)
+                schedule_gcs_backup()
+                self._send_json(get_user_cloud_status(uid))
+                return
+
             if path == "/api/cloud/push":
-                res = push_all()
-                self._send_json({**res, "status": get_sync_status()})
+                res = push_user_sheet(uid)
+                if is_gcs_configured():
+                    push_db_to_gcs()
+                self._send_json({
+                    "ok": True,
+                    "synced_at": res["synced_at"],
+                    "result": res,
+                    "status": get_user_cloud_status(uid),
+                })
                 return
 
             if path == "/api/cloud/pull":
-                res = pull_all()
-                self._send_json({**res, "status": get_sync_status()})
+                res = pull_user_sheet(uid)
+                schedule_gcs_backup()
+                self._send_json({
+                    "ok": True,
+                    "synced_at": res["synced_at"],
+                    "result": {k: v for k, v in res.items() if k != "booths"},
+                    "booths": res["booths"],
+                    "status": get_user_cloud_status(uid),
+                })
                 return
 
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
-            code = HTTPStatus.BAD_GATEWAY if path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull") else HTTPStatus.INTERNAL_SERVER_ERROR
+            code = (
+                HTTPStatus.BAD_GATEWAY
+                if path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull")
+                else HTTPStatus.INTERNAL_SERVER_ERROR
+            )
             self._send_json({"error": str(exc)}, code)
 
     def do_PATCH(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if not self._require_auth(path):
+        user = self._require_user()
+        if user is None:
             return
+        uid = user["id"]
 
         try:
             if path.startswith("/api/booths/"):
                 booth_id = unquote(path[len("/api/booths/") :]).strip("/")
                 body = self._read_json_body()
-                updated = patch_booth(booth_id, body)
+                if isinstance(body.get("new_link"), dict):
+                    lnk = body.pop("new_link")
+                    if lnk.get("url"):
+                        existing = next((b for b in list_user_booths(uid) if b["id"] == booth_id), None)
+                        if existing is not None:
+                            cur_links = list(existing.get("links") or [])
+                            if not any(x.get("url") == lnk["url"] for x in cur_links):
+                                body["links"] = [lnk, *cur_links]
+                updated = patch_user_booth(uid, booth_id, body)
                 if not updated:
                     self._send_json({"error": "Booth not found"}, HTTPStatus.NOT_FOUND)
                     return
-                schedule_auto_push()
-                self._send_json({"booth": updated, "booths": load_booths()})
+                _schedule_user_sync(uid)
+                self._send_json({"booth": updated, "booths": list_user_booths(uid)})
                 return
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
@@ -254,18 +460,20 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if not self._require_auth(path):
+        user = self._require_user()
+        if user is None:
             return
+        uid = user["id"]
 
         try:
             if path.startswith("/api/booths/"):
                 booth_id = unquote(path[len("/api/booths/") :]).strip("/")
-                ok = delete_booth(booth_id)
+                ok = delete_user_booth(uid, booth_id)
                 if not ok:
                     self._send_json({"error": "Booth not found"}, HTTPStatus.NOT_FOUND)
                     return
-                schedule_auto_push()
-                self._send_json({"deleted": booth_id, "booths": load_booths()})
+                _schedule_user_sync(uid)
+                self._send_json({"deleted": booth_id, "booths": list_user_booths(uid)})
                 return
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
@@ -273,11 +481,18 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8780) -> ThreadingHTTPServer:
-    sync_on_startup()
+    # Pull SQLite DB from GCS BEFORE opening/initializing SQLite
+    if is_gcs_configured():
+        try:
+            res = pull_db_from_gcs()
+            print(f"[cloud_sync] GCS startup pull: {res}")
+        except Exception as exc:
+            print(f"[cloud_sync] GCS startup pull failed ({exc}); using local SQLite")
+
+    init_db()
     server = ThreadingHTTPServer((host, port), ComiketRequestHandler)
     print(f"Comiket Planner running at http://{host}:{port}")
-    print(f"Data table: {BOOTHS_CSV_PATH}")
-    st = get_sync_status()
-    if st["configured"]:
-        print(f"Cloud sync enabled: targets={st['targets']}, auto_sync={st['auto_sync']}")
+    print(f"SQLite DB: {DB_PATH}")
+    if is_gcs_configured():
+        print("[cloud_sync] GCS SQLite persistence enabled")
     return server

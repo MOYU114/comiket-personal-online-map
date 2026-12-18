@@ -1,0 +1,538 @@
+"""SQLite multi-user persistence layer for Comiket Planner (replaces CSV primary storage)."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .config import DB_PATH, EXAMPLE_CSV_PATH
+from .coords import resolve_booth_coords
+
+CSV_FIELDS = [
+    "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
+    "hall", "map_id", "booth", "is_wall", "is_r18", "menu_ready",
+    "genre", "characters", "budget", "budget_confirmed",
+    "notes", "memo", "links", "x", "y", "ax", "ay", "is_custom",
+]
+
+_DB_LOCK = threading.RLock()
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return val != 0
+    return str(val).strip().lower() in ("1", "true", "yes", "y", "是", "✓")
+
+
+def _parse_float(val: Any, default: float | None = None) -> float | None:
+    s = str(val).strip() if val is not None else ""
+    if not s:
+        return default
+    try:
+        return float(s)
+    except ValueError:
+        return default
+
+
+def parse_links(raw: Any) -> list[dict[str, str]]:
+    if isinstance(raw, list):
+        return [
+            {"label": str(item.get("label", "宣传推文")), "url": str(item.get("url", "")).strip()}
+            for item in raw
+            if isinstance(item, dict) and str(item.get("url", "")).strip()
+        ]
+    s = str(raw or "").strip()
+    if not s:
+        return []
+    if s.startswith("["):
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, list):
+                return parse_links(parsed)
+        except Exception:
+            pass
+    out = []
+    for part in s.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        if "|" in part:
+            label, url = part.split("|", 1)
+            out.append({"label": label.strip() or "宣传推文", "url": url.strip()})
+        else:
+            out.append({"label": "宣传推文", "url": part})
+    return out
+
+
+def serialize_links(links: list[dict[str, str]]) -> str:
+    return " ; ".join(
+        f"{item.get('label', '宣传推文')}|{item.get('url', '').strip()}"
+        for item in (links or [])
+        if item.get("url", "").strip()
+    )
+
+
+def get_conn(db_path: Path | None = None) -> sqlite3.Connection:
+    path = Path(db_path or DB_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+def init_db(db_path: Path | None = None) -> None:
+    with _DB_LOCK:
+        with get_conn(db_path) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    email TEXT NOT NULL UNIQUE,
+                    display_name TEXT NOT NULL DEFAULT '',
+                    password_hash TEXT NOT NULL DEFAULT '',
+                    auth_provider TEXT NOT NULL DEFAULT 'email',
+                    google_sub TEXT UNIQUE,
+                    avatar_url TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+                CREATE TABLE IF NOT EXISTS user_settings (
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    google_sheet_id TEXT NOT NULL DEFAULT '',
+                    google_sheet_tab TEXT NOT NULL DEFAULT 'booths',
+                    auto_sync_sheet INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS booths (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    day INTEGER NOT NULL DEFAULT 1,
+                    priority TEXT NOT NULL DEFAULT 'A',
+                    bought INTEGER NOT NULL DEFAULT 0,
+                    route_order INTEGER NOT NULL DEFAULT 0,
+                    artist TEXT NOT NULL DEFAULT '',
+                    handle TEXT NOT NULL DEFAULT '',
+                    circle TEXT NOT NULL DEFAULT '',
+                    hall TEXT NOT NULL DEFAULT '東1',
+                    map_id TEXT NOT NULL DEFAULT 'e123',
+                    booth TEXT NOT NULL DEFAULT '',
+                    is_wall INTEGER NOT NULL DEFAULT 0,
+                    is_r18 INTEGER NOT NULL DEFAULT 0,
+                    menu_ready INTEGER NOT NULL DEFAULT 0,
+                    genre TEXT NOT NULL DEFAULT '二次创作',
+                    characters TEXT NOT NULL DEFAULT '待补充',
+                    budget INTEGER NOT NULL DEFAULT 2000,
+                    budget_confirmed INTEGER NOT NULL DEFAULT 0,
+                    notes TEXT NOT NULL DEFAULT '',
+                    memo TEXT NOT NULL DEFAULT '',
+                    links_json TEXT NOT NULL DEFAULT '[]',
+                    x REAL NOT NULL DEFAULT 50.0,
+                    y REAL NOT NULL DEFAULT 50.0,
+                    ax REAL NOT NULL DEFAULT 50.0,
+                    ay REAL NOT NULL DEFAULT 50.0,
+                    is_custom INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_booths_user_day ON booths(user_id, day);
+                """
+            )
+
+
+def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
+    booth_str = str(raw.get("booth", "")).strip()
+    resolved = resolve_booth_coords(booth_str) if booth_str else None
+
+    x = _parse_float(raw.get("x"))
+    y = _parse_float(raw.get("y"))
+    ax = _parse_float(raw.get("ax"))
+    ay = _parse_float(raw.get("ay"))
+
+    if (x is None or y is None) and resolved:
+        x, y, ax, ay = resolved["x"], resolved["y"], resolved["ax"], resolved["ay"]
+    if x is None:
+        x = 50.0
+    if y is None:
+        y = 50.0
+    if ax is None:
+        ax = x
+    if ay is None:
+        ay = y
+
+    hall = str(raw.get("hall", "")).strip() or (resolved["hall"] if resolved else "東1")
+    map_id = str(raw.get("map_id", "")).strip() or (resolved["map_id"] if resolved else "w3")
+    prio = str(raw.get("priority", "A")).strip().upper()
+    if prio not in ("S", "A", "B", "C", "NONE"):
+        prio = "A"
+
+    handle = str(raw.get("handle", "")).strip()
+    if handle and not handle.startswith("@"):
+        handle = f"@{handle}"
+
+    links = parse_links(raw.get("links") if "links" in raw else raw.get("links_json"))
+    bid = str(raw.get("id") or f"b_{uuid.uuid4().hex[:12]}").strip()
+
+    return {
+        "id": bid,
+        "user_id": user_id,
+        "day": int(raw.get("day") or 1),
+        "priority": prio,
+        "bought": _parse_bool(raw.get("bought", False)),
+        "route_order": max(0, int(float(raw.get("route_order") or 0))),
+        "artist": str(raw.get("artist", "")).strip(),
+        "handle": handle,
+        "circle": str(raw.get("circle", "")).strip() or "（未填社团）",
+        "hall": hall,
+        "map_id": map_id,
+        "booth": resolved["booth"] if (resolved and not raw.get("keep_raw_booth")) else booth_str,
+        "is_wall": _parse_bool(raw.get("is_wall", resolved["is_wall"] if resolved else False)),
+        "is_r18": _parse_bool(raw.get("is_r18", False)),
+        "menu_ready": _parse_bool(raw.get("menu_ready", False)),
+        "genre": str(raw.get("genre", "")).strip() or "二次创作",
+        "characters": str(raw.get("characters", "")).strip() or "待补充",
+        "budget": max(0, int(float(raw.get("budget") or 0))),
+        "budget_confirmed": _parse_bool(raw.get("budget_confirmed", False)),
+        "notes": str(raw.get("notes", "")).strip(),
+        "memo": str(raw.get("memo", "")).strip(),
+        "links": links,
+        "x": round(x, 1),
+        "y": round(y, 1),
+        "ax": round(ax, 1),
+        "ay": round(ay, 1),
+        "is_custom": _parse_bool(raw.get("is_custom", False)),
+    }
+
+
+def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "day": row["day"],
+        "priority": row["priority"],
+        "bought": bool(row["bought"]),
+        "route_order": row["route_order"],
+        "artist": row["artist"],
+        "handle": row["handle"],
+        "circle": row["circle"],
+        "hall": row["hall"],
+        "map_id": row["map_id"],
+        "booth": row["booth"],
+        "is_wall": bool(row["is_wall"]),
+        "is_r18": bool(row["is_r18"]),
+        "menu_ready": bool(row["menu_ready"]),
+        "genre": row["genre"],
+        "characters": row["characters"],
+        "budget": row["budget"],
+        "budget_confirmed": bool(row["budget_confirmed"]),
+        "notes": row["notes"],
+        "memo": row["memo"],
+        "links": parse_links(row["links_json"]),
+        "x": row["x"],
+        "y": row["y"],
+        "ax": row["ax"],
+        "ay": row["ay"],
+        "is_custom": bool(row["is_custom"]),
+    }
+
+
+def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO booths (
+            id, user_id, day, priority, bought, route_order, artist, handle, circle,
+            hall, map_id, booth, is_wall, is_r18, menu_ready, genre, characters,
+            budget, budget_confirmed, notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
+        ON CONFLICT(id) DO UPDATE SET
+            day=excluded.day, priority=excluded.priority, bought=excluded.bought,
+            route_order=excluded.route_order, artist=excluded.artist, handle=excluded.handle,
+            circle=excluded.circle, hall=excluded.hall, map_id=excluded.map_id,
+            booth=excluded.booth, is_wall=excluded.is_wall, is_r18=excluded.is_r18,
+            menu_ready=excluded.menu_ready, genre=excluded.genre, characters=excluded.characters,
+            budget=excluded.budget, budget_confirmed=excluded.budget_confirmed,
+            notes=excluded.notes, memo=excluded.memo, links_json=excluded.links_json,
+            x=excluded.x, y=excluded.y, ax=excluded.ax, ay=excluded.ay,
+            is_custom=excluded.is_custom, updated_at=excluded.updated_at
+        WHERE booths.user_id = excluded.user_id
+        """,
+        (
+            nb["id"], nb["user_id"], nb["day"], nb["priority"], int(nb["bought"]),
+            nb["route_order"], nb["artist"], nb["handle"], nb["circle"],
+            nb["hall"], nb["map_id"], nb["booth"], int(nb["is_wall"]), int(nb["is_r18"]),
+            int(nb["menu_ready"]), nb["genre"], nb["characters"],
+            nb["budget"], int(nb["budget_confirmed"]), nb["notes"], nb["memo"],
+            json.dumps(nb["links"], ensure_ascii=False),
+            nb["x"], nb["y"], nb["ax"], nb["ay"], int(nb["is_custom"]), _utcnow(),
+        ),
+    )
+
+
+def list_user_booths(user_id: str, db_path: Path | None = None) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM booths WHERE user_id = ? ORDER BY day ASC, id ASC",
+            (user_id,),
+        ).fetchall()
+        return [_row_to_booth(r) for r in rows]
+
+
+def replace_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Replace all booths belonging to user_id with the provided list (e.g. Sheets pull / CSV import)."""
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute("DELETE FROM booths WHERE user_id = ?", (user_id,))
+        used_ids: set[str] = set()
+        for idx, row in enumerate(raw_rows):
+            if not (row.get("artist") or row.get("booth")):
+                continue
+            # Scope IDs per user so two users importing the same CSV never collide on PRIMARY KEY
+            base_id = str(row.get("id") or f"b_{idx + 1}").strip()
+            scoped_id = base_id if base_id.startswith(f"{user_id[:8]}_") else f"{user_id[:8]}_{base_id}"
+            while scoped_id in used_ids:
+                scoped_id = f"{user_id[:8]}_{uuid.uuid4().hex[:8]}"
+            used_ids.add(scoped_id)
+            nb = normalize_booth_dict({**row, "id": scoped_id}, user_id)
+            _insert_or_replace_booth(conn, nb)
+    return list_user_booths(user_id, db_path=db_path)
+
+
+def upsert_user_booth(
+    user_id: str,
+    payload: dict[str, Any],
+    force_new: bool = False,
+    db_path: Path | None = None,
+) -> tuple[dict[str, Any], bool]:
+    init_db(db_path)
+    booth_str = str(payload.get("booth", "")).strip()
+    resolved = resolve_booth_coords(booth_str) if booth_str else None
+    if resolved:
+        payload = {
+            **payload,
+            "hall": resolved["hall"],
+            "map_id": resolved["map_id"],
+            "booth": resolved["booth"],
+            "x": resolved["x"],
+            "y": resolved["y"],
+            "ax": resolved["ax"],
+            "ay": resolved["ay"],
+        }
+
+    handle = str(payload.get("handle", "")).strip()
+    if handle and not handle.startswith("@"):
+        handle = f"@{handle}"
+    day = int(payload.get("day") or 1)
+
+    with _DB_LOCK, get_conn(db_path) as conn:
+        existing_row = None
+        if payload.get("id"):
+            existing_row = conn.execute(
+                "SELECT * FROM booths WHERE id = ? AND user_id = ?",
+                (str(payload["id"]), user_id),
+            ).fetchone()
+        elif handle and not force_new:
+            existing_row = conn.execute(
+                "SELECT * FROM booths WHERE user_id = ? AND lower(handle) = lower(?) AND day = ? LIMIT 1",
+                (user_id, handle, day),
+            ).fetchone()
+
+        if existing_row is not None:
+            existing = _row_to_booth(existing_row)
+            merged_links = list(existing["links"])
+            for lnk in parse_links(payload.get("links")):
+                if lnk["url"] and not any(x["url"] == lnk["url"] for x in merged_links):
+                    merged_links.insert(0, lnk)
+            nb = normalize_booth_dict(
+                {**existing, **payload, "id": existing["id"], "links": merged_links, "is_custom": existing["is_custom"]},
+                user_id,
+            )
+            _insert_or_replace_booth(conn, nb)
+            return {k: v for k, v in nb.items() if k != "user_id"}, True
+
+        new_id = f"{user_id[:8]}_c_{int(time.time() * 1000)}_{uuid.uuid4().hex[:4]}"
+        nb = normalize_booth_dict({**payload, "id": new_id, "is_custom": True}, user_id)
+        _insert_or_replace_booth(conn, nb)
+        return {k: v for k, v in nb.items() if k != "user_id"}, False
+
+
+def patch_user_booth(
+    user_id: str,
+    booth_id: str,
+    patch: dict[str, Any],
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM booths WHERE id = ? AND user_id = ?", (booth_id, user_id)).fetchone()
+        if row is None:
+            return None
+        current = _row_to_booth(row)
+        merged = {**current, **patch, "id": booth_id}
+        if "booth" in patch and patch["booth"] != current["booth"]:
+            res = resolve_booth_coords(str(patch["booth"]))
+            if res:
+                merged.update({
+                    "hall": res["hall"], "map_id": res["map_id"], "booth": res["booth"],
+                    "x": res["x"], "y": res["y"], "ax": res["ax"], "ay": res["ay"],
+                })
+        nb = normalize_booth_dict(merged, user_id)
+        _insert_or_replace_booth(conn, nb)
+        return {k: v for k, v in nb.items() if k != "user_id"}
+
+
+def delete_user_booth(user_id: str, booth_id: str, db_path: Path | None = None) -> bool:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM booths WHERE id = ? AND user_id = ?", (booth_id, user_id))
+        return cur.rowcount > 0
+
+
+def batch_update_user_booths(user_id: str, action: str, day: int, db_path: Path | None = None) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        params: list[Any] = [_utcnow(), user_id]
+        day_clause = ""
+        if day != 0:
+            day_clause = " AND day = ?"
+            params.append(day)
+
+        if action == "wall_to_s":
+            conn.execute(f"UPDATE booths SET priority = 'S', updated_at = ? WHERE user_id = ? AND is_wall = 1{day_clause}", params)
+        elif action == "clear_day":
+            conn.execute(f"UPDATE booths SET priority = 'NONE', route_order = 0, updated_at = ? WHERE user_id = ?{day_clause}", params)
+        elif action == "reset_order":
+            conn.execute(f"UPDATE booths SET route_order = 0, updated_at = ? WHERE user_id = ?{day_clause}", params)
+    return list_user_booths(user_id, db_path=db_path)
+
+
+def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_path: Path | None = None) -> list[dict[str, Any]]:
+    init_db(db_path)
+    now = _utcnow()
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute("UPDATE booths SET route_order = 0, updated_at = ? WHERE user_id = ? AND day = ?", (now, user_id, day))
+        for idx, bid in enumerate(ordered_ids, start=1):
+            conn.execute(
+                "UPDATE booths SET route_order = ?, updated_at = ? WHERE id = ? AND user_id = ? AND day = ?",
+                (idx, now, bid, user_id, day),
+            )
+    return list_user_booths(user_id, db_path=db_path)
+
+
+def import_csv_text_for_user(user_id: str, csv_text: str, replace: bool = True, db_path: Path | None = None) -> list[dict[str, Any]]:
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    rows = [r for r in reader if r.get("artist") or r.get("booth")]
+    if replace:
+        return replace_user_booths(user_id, rows, db_path=db_path)
+    for row in rows:
+        upsert_user_booth(user_id, row, force_new=False, db_path=db_path)
+    return list_user_booths(user_id, db_path=db_path)
+
+
+def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
+    booths = list_user_booths(user_id, db_path=db_path)
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=CSV_FIELDS)
+    writer.writeheader()
+    for b in booths:
+        writer.writerow({
+            "id": b["id"], "day": b["day"], "priority": b["priority"],
+            "bought": "true" if b["bought"] else "false",
+            "route_order": b["route_order"],
+            "artist": b["artist"], "handle": b["handle"], "circle": b["circle"],
+            "hall": b["hall"], "map_id": b["map_id"], "booth": b["booth"],
+            "is_wall": "true" if b["is_wall"] else "false",
+            "is_r18": "true" if b["is_r18"] else "false",
+            "menu_ready": "true" if b["menu_ready"] else "false",
+            "genre": b["genre"], "characters": b["characters"],
+            "budget": b["budget"], "budget_confirmed": "true" if b["budget_confirmed"] else "false",
+            "notes": b["notes"], "memo": b["memo"],
+            "links": serialize_links(b["links"]),
+            "x": b["x"], "y": b["y"], "ax": b["ax"], "ay": b["ay"],
+            "is_custom": "true" if b["is_custom"] else "false",
+        })
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def seed_example_booths_for_user(user_id: str, db_path: Path | None = None) -> list[dict[str, Any]]:
+    if not EXAMPLE_CSV_PATH.exists():
+        return []
+    return import_csv_text_for_user(user_id, EXAMPLE_CSV_PATH.read_text(encoding="utf-8-sig"), replace=True, db_path=db_path)
+
+
+def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, Any]:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return {"google_sheet_id": "", "google_sheet_tab": "booths", "auto_sync_sheet": False}
+        return {
+            "google_sheet_id": row["google_sheet_id"],
+            "google_sheet_tab": row["google_sheet_tab"] or "booths",
+            "auto_sync_sheet": bool(row["auto_sync_sheet"]),
+        }
+
+
+def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    init_db(db_path)
+    cur = get_user_settings(user_id, db_path=db_path)
+    sheet_id = str(settings.get("google_sheet_id", cur["google_sheet_id"])).strip()
+    sheet_tab = str(settings.get("google_sheet_tab", cur["google_sheet_tab"])).strip() or "booths"
+    auto_sync = _parse_bool(settings.get("auto_sync_sheet", cur["auto_sync_sheet"]))
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                google_sheet_id=excluded.google_sheet_id,
+                google_sheet_tab=excluded.google_sheet_tab,
+                auto_sync_sheet=excluded.auto_sync_sheet,
+                updated_at=excluded.updated_at
+            """,
+            (user_id, sheet_id, sheet_tab, int(auto_sync), _utcnow()),
+        )
+    return {"google_sheet_id": sheet_id, "google_sheet_tab": sheet_tab, "auto_sync_sheet": auto_sync}
+
+
+def snapshot_sqlite_bytes(db_path: Path | None = None) -> bytes:
+    """Create a consistent SQLite backup snapshot safe for uploading to Cloud Storage."""
+    src_path = Path(db_path or DB_PATH)
+    init_db(src_path)
+    tmp_path = src_path.with_suffix(".snapshot.db")
+    with _DB_LOCK:
+        src = sqlite3.connect(str(src_path))
+        dst = sqlite3.connect(str(tmp_path))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        data = tmp_path.read_bytes()
+        tmp_path.unlink(missing_ok=True)
+        return data

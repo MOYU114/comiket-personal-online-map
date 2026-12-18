@@ -4,6 +4,10 @@
 *.sa.json
 credentials*.json
 data/booths.csv
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.snapshot.db
 __pycache__
 *.pyc
 tests

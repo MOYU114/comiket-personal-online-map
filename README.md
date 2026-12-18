@@ -1,27 +1,29 @@
 # Comiket Planner 🗺️
 
-一个**数据 / Python 计算引擎 / 前端展示层完全解耦**的 Comic Market（コミケ）参展清单、官方地图可视化与自动路径规划工具。
+一个**多用户数据隔离 / Python 走廊寻路引擎 / 前端展示层解耦**的 Comic Market（コミケ）参展清单、官方地图可视化与自动路径规划工具。
 
-纯 Python 3 标准库驱动（**零第三方依赖**），所有参展画师数据以标准 CSV 表格存储，支持从 X（Twitter）链接一键抓取解析摊位并自动落点东京国际展示场官方配置图。
+基于 **Python 3 标准库 + SQLite**（本地运行**零第三方依赖**），支持邮箱密码与 **Google 一键登录**，每位用户拥有完全独立的参展摊位表、自定义动线和个人 Google Sheets 同步配置，并支持从 X（Twitter）链接一键抓取解析摊位并落点东京国际展示场官方配置图。
 
 ---
 
 ## 核心特性
 
-- **表格化数据存储（`data/booths.csv`）**：采用 UTF-8 BOM 编码，可直接用 Excel / Apple Numbers / VS Code 编辑，网页端每一次优先级切换、勾选、已买标记或新增摊位都会实时写回 CSV。
+- **多用户 SQLite 独立存储（`data/comiket.db`）**：
+  - 支持 **邮箱 + 密码注册登录**（PBKDF2-SHA256 强哈希 + HttpOnly Session Cookie）以及 **Google Sign-In**（`GOOGLE_OAUTH_CLIENT_ID`）。
+  - 严格按 `user_id` 隔离每位用户的摊位、路线顺序与云盘同步配置，互不可见、互不干扰。
+  - 支持随时 **导入 CSV（覆盖或合并）** 与 **导出个人 CSV**，无缝兼容 Excel / Apple Numbers。
 - **官方场馆地图可视化（`static/maps/`）**：内置官方配置图（東1–3、東7、西1–2）与全场总览矢量图，支持滚轮缩放（最大 `6.5x`）、拖拽平移、**动线与图钉随缩放倍率自适应反向缩放**（高倍放大不遮挡桌号）以及一键显隐动线。
 - **Python 走廊级自动路径规划（`backend/router.py`）**：
   - 按当日场馆入口出发，基于真实主通道与岛间通道网格运行 **Dijkstra 最短路 + 最近邻 + 2-opt TSP** 优化，路线贴合真实走廊不穿墙。
-  - 支持 3 种策略：`严格优先级 (S→A→B→C)`、`智能顺路 (优先级+45m内顺手扫隔壁)`、`最短步行距离`。
+  - 支持 4 种策略：`严格优先级 (S→A→B→C)`、`智能顺路 (优先级+45m内顺手扫隔壁)`、`最短步行距离` 以及 **手动拖拽自定义顺序 (`custom`)**。
   - 自动计算馆内步行米数、跨馆移动通道与预估耗时，支持动画演示逛展动线。
 - **X (Twitter) 链接一键添加 / 更新（`backend/x_fetcher.py`）**：
   - 粘贴任意推文或画师主页链接（`@handle` / `x.com/.../status/...`），Python 后端自动抓取正文、昵称与「お品書き」配图，自动识别日程、展位号、壁摊、R18、社团名与价格，并通过 `backend/coords.py` 自动匹配全馆精确坐标。
   - 同账号同日程自动去重合并更新，方便后续画师放出最终菜单时一键追更。
 - **Obsidian Markdown 一键同步导出（`backend/exporter.py`）**：支持网页导出或命令行导出带原生复选框 `- [ ]` 与路线序号的 Markdown 清单。
-- **Docker + Google Cloud Run 托管 & 云盘双向同步（`backend/cloud_sync.py`）**：
-  - 开箱即用的 `Dockerfile`、`docker-compose.yml`、`cloudbuild.yaml` 与 `deploy/cloudrun.sh`（默认东京区域 `asia-northeast1`）。
-  - 支持将 `data/booths.csv` 双向同步至 **Google Drive** 或在线 **Google Sheets**，在 Cloud Run 上可直接利用 GCP Metadata Server **免静态密钥自动认证**，启动拉取、每次修改自动推云盘。
-  - 支持 `APP_PASSWORD` 环境变量一键开启 HTTP Basic Auth 密码保护。
+- **Docker + Google Cloud Run 托管 & GCS 持久化 + 个人 Google Sheets 同步（`backend/cloud_sync.py`）**：
+  - **GCS SQLite 快照持久化**：配置 `GCS_BUCKET` 后，容器启动时自动从 GCS 拉取 `comiket.db`，任意数据变更后防抖自动备份快照回 GCS，解决 Cloud Run 无状态重启问题。
+  - **每用户独立 Google Sheets 双向同步**：每位用户可在网页「☁️ 云盘同步」中绑定自己的 `Google Sheet ID`、工作表名与自动同步开关。
 
 ---
 
@@ -31,33 +33,35 @@
 comiket-planner/
 ├── app.py                  # 启动入口（python3 app.py --open）
 ├── backend/
-│   ├── config.py           # 读取 event_config.json 与优先级配置
+│   ├── config.py           # 读取 event_config.json、DB_PATH 与认证配置
+│   ├── db.py               # SQLite 多用户持久化层（users / sessions / booths / user_settings）
+│   ├── auth.py             # 邮箱密码与 Google ID Token 认证 + Session 管理
+│   ├── cloud_sync.py       # GCS SQLite 快照持久化 + 每用户 Google Sheets 双向同步
 │   ├── coords.py           # 东京国际展示场全馆摊位号 -> 地图坐标解析引擎
-│   ├── storage.py          # data/booths.csv 线程安全读写层（缺坐标自动补齐）
 │   ├── router.py           # Dijkstra 走廊寻路 + 2-opt TSP 优先级路线规划
 │   ├── x_fetcher.py        # 服务端 X 推文/主页抓取与日文 Comiket 信息提取
 │   ├── exporter.py         # Obsidian Markdown 同步导出器（支持 CLI）
-│   └── server.py           # 零依赖 REST API + 静态资源服务
+│   └── server.py           # 零依赖 REST API（Cookie 鉴权）+ 静态资源服务
 ├── data/
-│   ├── booths.example.csv  # 匿名示例模板（首次启动若无 booths.csv 会自动复制生成）
-│   ├── booths.csv          # 个人参展表（已加入 .gitignore，不会上传到 GitHub）
+│   ├── booths.example.csv  # 新用户匿名示例模板
+│   ├── comiket.db          # SQLite 数据库（已加入 .gitignore，不会上传到 GitHub）
 │   └── event_config.json   # 届次日程、入口坐标、通道网格与跨馆耗时配置
 ├── static/
-│   ├── index.html          # 纯展示层 HTML（不含业务数据与寻路算法）
+│   ├── index.html          # 前端页面（含登录/注册浮层与云盘配置弹窗）
 │   ├── styles.css          # 样式与缩放自适应 SVG 变量
-│   ├── app.js              # 轻量前端交互层，所有运算走 /api/*
+│   ├── app.js              # 前端交互层，所有运算与数据隔离走 /api/*
 │   └── maps/               # 分离存放的官方展馆配置图 PNG
 ├── scripts/
 │   └── fetch_maps.py       # 跨届复用脚本：一键拉取官方 B4 地图 PDF 并转 PNG
 └── tests/
-    └── test_planner.py     # 后端单元测试
+    └── test_planner.py     # 后端与多用户隔离单元测试
 ```
 
 ---
 
 ## 快速开始
 
-需要 **Python 3.10+**，无需安装任何第三方依赖：
+需要 **Python 3.10+**，本地运行无需安装任何第三方依赖：
 
 ```bash
 git clone https://github.com/MOYU114/comiket-personal-online-map.git
@@ -65,12 +69,12 @@ cd comiket-personal-online-map
 python3 app.py --port 8780 --open
 ```
 
-浏览器打开 `http://127.0.0.1:8780` 即可使用。
+浏览器打开 `http://127.0.0.1:8780`，注册一个账号即可开始规划。
 
 ### 命令行导出 Obsidian Markdown
 
 ```bash
-python3 -m backend.exporter --mode strict --out ./C109_checklist.md
+python3 -m backend.exporter --user you@example.com --mode strict --out ./C109_checklist.md
 ```
 
 ### 运行单元测试
@@ -81,33 +85,34 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-## Docker & Google Cloud Run 在线部署 + 云盘同步
+## Docker & Google Cloud Run 在线部署 + GCS 持久化
 
 ### 1. Docker Compose（VPS / NAS / 本地容器）
 
 ```bash
 cp .env.example .env
-# 可在 .env 中设置 APP_PASSWORD（在线访问密码）与 Google Drive / Sheets ID
+# 可在 .env 中配置 GOOGLE_OAUTH_CLIENT_ID、OWNER_EMAIL、GCS_BUCKET 等
 docker compose up -d --build
 ```
 
-容器默认挂载 `./data:/app/data`，所有网页勾选改动都会直接持久化到宿主机 CSV。
+容器默认挂载 `./data:/app/data`，所有用户数据与摊位修改均持久化到宿主机 SQLite（`data/comiket.db`）。
 
-### 2. Google Cloud Run 无服务器托管 + Google Drive / Sheets 自动同步（推荐）
+### 2. Google Cloud Run 无服务器托管 + GCS SQLite 持久化（推荐）
 
-Cloud Run 容器文件系统在缩容后会重置，开启 `AUTO_SYNC_CLOUD=true` 后容器会在**启动时自动从云盘拉取最新表格**，且**每次勾选/新增自动推送回云盘**：
+Cloud Run 容器文件系统在缩容后会重置，只需创建一个私有 GCS Bucket 并配置 `GCS_BUCKET`，容器即可在**启动前自动拉取 `comiket.db`**，并在**每次数据变动后防抖同步快照回 GCS**（免静态密钥，直接使用 GCP Metadata Server）：
 
-1. 在你的 Google 云盘新建一个 `booths.csv`（或新建一个 Google Sheets 表格并建名为 `booths` 的工作表），记下 URL 中的 `FILE_ID` 或 `SHEET_ID`。
-2. 在 Google Cloud 项目中启用 **Cloud Run API**、**Google Drive API** 和 **Google Sheets API**，把上述云盘文件/表格「共享 → 编辑者」授权给你的 Cloud Run 服务账号邮箱（免静态 JSON 密钥！）。
-3. 一键部署到东京节点（`asia-northeast1`，紧邻东京国际展示场）：
+1. 在 GCP 创建私有存储桶（例如 `my-comiket-planner-db`），授予 Cloud Run Service Account 该存储桶的 **Storage Object Admin** 权限。
+2. （可选）在 Google Cloud Console 创建 OAuth 2.0 Web Client ID，将 Cloud Run 域名加入 Authorized JavaScript origins，并设置 `GOOGLE_OAUTH_CLIENT_ID` 开启 **Google 一键登录**。
+3. （可选）设置 `OWNER_EMAIL`（以及 `GOOGLE_SHEET_ID`），站长首次用该邮箱注册时会自动拉取自己的表格；其他访客则自动获得匿名示例清单。
+4. 一键部署到东京节点（`asia-northeast1`，紧邻东京国际展示场）：
    ```bash
-   APP_PASSWORD="你的访问密码" \
-   GOOGLE_SHEET_ID="你的_GOOGLE_SHEET_ID" \
-   GOOGLE_DRIVE_FILE_ID="你的_DRIVE_CSV_FILE_ID" \
-   AUTO_SYNC_CLOUD=true \
+   GCS_BUCKET="my-comiket-planner-db" \
+   OWNER_EMAIL="you@example.com" \
+   GOOGLE_OAUTH_CLIENT_ID="xxx.apps.googleusercontent.com" \
+   ALLOW_REGISTRATION=true \
    ./deploy/cloudrun.sh <你的_GCP_PROJECT_ID> asia-northeast1
    ```
-4. 部署完成后即可在手机/电脑浏览器随时访问 HTTPS 链接，也可以点顶部 **「☁️ 云盘同步」** 手动推送或拉取你在 Google Sheets 里改过的表格！
+5. 部署完成后，每位登录用户均可点击顶部 **「☁️ 云盘同步」** 绑定自己的 Google Sheet ID（将表格共享编辑权限给 Cloud Run Service Account 即可双向同步）。
 
 ---
 
@@ -118,25 +123,44 @@ Cloud Run 容器文件系统在缩容后会重置，开启 `AUTO_SYNC_CLOUD=true
    python3 scripts/fetch_maps.py --event C110
    ```
 2. 修改 `data/event_config.json` 中的 `event_code`、`event_name`、`days` 日期配置。
-3. 复制 `data/booths.example.csv` 覆盖 `data/booths.csv`（或直接用 Excel 填入 `day`、`artist`、`booth` 等列，留空 `x, y, ax, ay` 即可由 Python 自动解析坐标）。
+3. 通过网页顶部 **「📤 导入 CSV」** 导入新一届摊位表（留空 `x, y, ax, ay` 会由 Python 自动解析坐标）。
 
 ---
 
 ## REST API 概览
 
+### 公开接口（无需登录）
+
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| `GET` | `/api/config` | 获取届次配置、入口列表与优先级定义 |
-| `GET` | `/api/booths` | 从 `data/booths.csv` 读取最新摊位表 |
-| `POST` | `/api/booths` | 新增或按 `@handle + day` 合并更新摊位并写回 CSV |
+| `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
+| `GET` | `/api/config` | 获取届次配置、入口列表、优先级定义与登录能力配置 |
+| `GET` | `/api/auth/me` | 查询当前登录态与用户信息 |
+| `POST` | `/api/auth/register` | 邮箱注册并下发 HttpOnly Session Cookie |
+| `POST` | `/api/auth/login` | 邮箱密码登录并下发 Session Cookie |
+| `POST` | `/api/auth/google` | 验证 Google ID Token 登录或自动注册 |
+| `POST` | `/api/auth/logout` | 注销当前 Session 并清除 Cookie |
+
+### 个人数据接口（需登录 Cookie，按 `user_id` 严格隔离）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/booths` | 读取当前用户的全部摊位 |
+| `POST` | `/api/booths` | 新增或按 `@handle + day` 合并更新摊位 |
 | `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
-| `DELETE` | `/api/booths/<id>` | 从 CSV 删除指定摊位 |
-| `POST` | `/api/booths/batch` | 批量操作（如 `wall_to_s`、`clear_day`） |
+| `DELETE` | `/api/booths/<id>` | 删除当前用户的指定摊位 |
+| `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`） |
+| `POST` | `/api/booths/import-csv` | 导入 CSV 文本（支持覆盖或合并） |
 | `GET` | `/api/route` | 计算走廊贴合路径（参数：`day`, `entry`, `mode`） |
+| `POST` | `/api/route/order` | 保存用户自定义路线顺序并返回重算后的路线 |
 | `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与官方图精确坐标 |
 | `POST` | `/api/x/parse` | 服务端抓取 X URL 或从文本提取 Comiket 摊位信息 |
-| `GET` | `/api/export/markdown` | 导出同步后的 Obsidian Markdown |
-| `GET` | `/api/export/csv` | 下载当前 `data/booths.csv` |
+| `GET` | `/api/export/markdown` | 导出当前用户的 Obsidian Markdown 清单 |
+| `GET` | `/api/export/csv` | 下载当前用户的 CSV 表格 |
+| `GET` | `/api/cloud/status` | 获取 GCS 持久化状态与当前用户的 Google Sheets 配置 |
+| `POST` | `/api/cloud/settings` | 保存当前用户的 Google Sheet ID / Tab / 自动同步设置 |
+| `POST` | `/api/cloud/push` | 推送当前用户清单到个人 Google Sheet（并触发 GCS 快照） |
+| `POST` | `/api/cloud/pull` | 从个人 Google Sheet 拉取覆盖当前用户清单 |
 
 ---
 

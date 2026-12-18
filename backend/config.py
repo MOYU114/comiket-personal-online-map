@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,9 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 STATIC_DIR = ROOT_DIR / "static"
 CONFIG_PATH = DATA_DIR / "event_config.json"
-BOOTHS_CSV_PATH = DATA_DIR / "booths.csv"
+DB_PATH = Path(os.environ.get("DB_PATH") or (DATA_DIR / "comiket.db"))
+EXAMPLE_CSV_PATH = DATA_DIR / "booths.example.csv"
+LEGACY_CSV_PATH = DATA_DIR / "booths.csv"
 
 PRIO_META: dict[str, dict[str, Any]] = {
     "S":    {"label": "S 必去", "rank": 1, "color": "#e11d48", "bg": "#fff1f2"},
@@ -24,4 +27,6 @@ def load_event_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         cfg = json.load(f)
     cfg["prio_meta"] = PRIO_META
+    cfg["google_client_id"] = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    cfg["allow_registration"] = os.environ.get("ALLOW_REGISTRATION", "true").strip().lower() not in ("0", "false", "no")
     return cfg

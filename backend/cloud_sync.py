@@ -1,11 +1,17 @@
-"""Google Drive & Google Sheets bidirectional sync for data/booths.csv.
+"""Cloud persistence & per-user Google Sheets sync for Comiket Planner.
 
-Supports three authentication paths (checked in order):
+Two independent sync layers:
+1. GCS SQLite Snapshot Persistence (`GCS_BUCKET`, object `GCS_DB_OBJECT` default `comiket.db`):
+   - `pull_db_from_gcs()` on startup BEFORE SQLite opens (ignores 404 on first boot).
+   - `push_db_to_gcs()` / debounced `schedule_gcs_backup()` (~1.5s) using `snapshot_sqlite_bytes()`.
+2. Per-User Google Sheets Bidirectional Sync:
+   - Reads each user's `google_sheet_id`, `google_sheet_tab`, `auto_sync_sheet` from `user_settings`.
+   - `pull_user_sheet`, `push_user_sheet`, `get_user_cloud_status`, `schedule_user_sheet_push`.
+
+Supports three Google auth paths (checked in order):
 1. GOOGLE_ACCESS_TOKEN (direct OAuth2 Bearer token, handy for local tests)
-2. GOOGLE_SERVICE_ACCOUNT_JSON (file path or raw JSON) / GOOGLE_APPLICATION_CREDENTIALS
-   (requires `google-auth`, installed automatically in Docker via requirements-cloud.txt)
-3. Google Cloud Run / GCE Metadata Server (zero static keys — just share the Drive file
-   or Google Sheet with your Cloud Run Service Account email!)
+2. GOOGLE_SERVICE_ACCOUNT_JSON (file path or inline JSON) / GOOGLE_APPLICATION_CREDENTIALS
+3. GCP Metadata Server (automatic on Google Cloud Run / GCE — zero static keys!)
 """
 from __future__ import annotations
 
@@ -21,69 +27,59 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import BOOTHS_CSV_PATH
-from .storage import CSV_FIELDS, load_booths, save_booths
+from .config import DB_PATH
+from .db import (
+    CSV_FIELDS,
+    export_user_booths_csv,
+    get_user_settings,
+    replace_user_booths,
+    snapshot_sqlite_bytes,
+)
 
 SCOPES = [
-    "https://www.googleapis.com/auth/drive.file",
-    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/devstorage.read_write",
     "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive.file",
 ]
 
 _STATE_LOCK = threading.Lock()
-_SYNC_STATE: dict[str, Any] = {
-    "last_sync_at": None,
-    "last_action": None,
+_USER_SYNC_STATE: dict[str, dict[str, Any]] = {}
+_GCS_STATE: dict[str, Any] = {
+    "last_backup_at": None,
+    "last_pull_at": None,
     "last_error": None,
-    "in_progress": False,
 }
 
-
-def _env_bool(name: str, default: bool = False) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in ("1", "true", "yes", "on")
+_TIMER_LOCK = threading.Lock()
+_GCS_TIMER: threading.Timer | None = None
+_GCS_PENDING_DB_PATH: Path | None = None
+_USER_SHEET_TIMERS: dict[str, threading.Timer] = {}
 
 
-def get_cloud_config() -> dict[str, Any]:
-    drive_file_id = os.environ.get("GOOGLE_DRIVE_FILE_ID", "").strip()
-    drive_folder_id = os.environ.get("GOOGLE_DRIVE_FOLDER_ID", "").strip()
-    sheet_id = os.environ.get("GOOGLE_SHEET_ID", "").strip()
-    sheet_tab = os.environ.get("GOOGLE_SHEET_TAB", "booths").strip() or "booths"
-    auto_sync = _env_bool("AUTO_SYNC_CLOUD", False)
+class CloudAPIError(RuntimeError):
+    """Raised when a Google HTTP API returns an error status."""
 
-    targets = []
-    if drive_file_id or drive_folder_id:
-        targets.append("gdrive")
-    if sheet_id:
-        targets.append("gsheets")
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def get_gcs_config() -> dict[str, Any]:
+    bucket = os.environ.get("GCS_BUCKET", "").strip()
+    obj = os.environ.get("GCS_DB_OBJECT", "comiket.db").strip() or "comiket.db"
     return {
-        "configured": bool(targets),
-        "targets": targets,
-        "drive_file_id": drive_file_id,
-        "drive_folder_id": drive_folder_id,
-        "sheet_id": sheet_id,
-        "sheet_tab": sheet_tab,
-        "auto_sync": auto_sync,
+        "configured": bool(bucket),
+        "bucket": bucket,
+        "object": obj,
     }
 
 
-def get_sync_status() -> dict[str, Any]:
-    cfg = get_cloud_config()
-    with _STATE_LOCK:
-        st = dict(_SYNC_STATE)
-    return {
-        "configured": cfg["configured"],
-        "targets": cfg["targets"],
-        "auto_sync": cfg["auto_sync"],
-        "drive_configured": "gdrive" in cfg["targets"],
-        "sheets_configured": "gsheets" in cfg["targets"],
-        "sheet_url": f"https://docs.google.com/spreadsheets/d/{cfg['sheet_id']}/edit" if cfg["sheet_id"] else None,
-        "drive_url": f"https://drive.google.com/file/d/{cfg['drive_file_id']}/view" if cfg["drive_file_id"] else None,
-        **st,
-    }
+def is_gcs_configured() -> bool:
+    return get_gcs_config()["configured"]
 
 
 def _get_access_token() -> str:
@@ -125,13 +121,19 @@ def _get_access_token() -> str:
                 return data["access_token"]
     except Exception as exc:
         raise RuntimeError(
-            "未检测到 Google 凭证：请设置 GOOGLE_SERVICE_ACCOUNT_JSON / GOOGLE_ACCESS_TOKEN，或在 Google Cloud Run 中绑定有 Drive/Sheets 权限的 Service Account。"
+            "未检测到 Google 凭证：请设置 GOOGLE_SERVICE_ACCOUNT_JSON / GOOGLE_ACCESS_TOKEN，或在 Google Cloud Run 中绑定有对应权限的 Service Account。"
         ) from exc
 
     raise RuntimeError("无法获取 Google OAuth2 Access Token")
 
 
-def _api_request(url: str, method: str = "GET", body: bytes | None = None, content_type: str = "application/json", token: str = "") -> bytes:
+def _api_request(
+    url: str,
+    method: str = "GET",
+    body: bytes | None = None,
+    content_type: str = "application/json",
+    token: str = "",
+) -> bytes:
     headers = {"Authorization": f"Bearer {token}"}
     if body is not None:
         headers["Content-Type"] = content_type
@@ -141,183 +143,302 @@ def _api_request(url: str, method: str = "GET", body: bytes | None = None, conte
             return resp.read()
     except urllib.error.HTTPError as err:
         detail = err.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"Google API {err.code}: {detail}") from err
+        raise CloudAPIError(f"Google API {err.code}: {detail}", status_code=err.code) from err
 
 
-def push_to_drive(csv_path: Path = BOOTHS_CSV_PATH, token: str | None = None) -> dict[str, Any]:
-    cfg = get_cloud_config()
-    tok = token or _get_access_token()
-    csv_bytes = csv_path.read_bytes()
-
-    file_id = cfg["drive_file_id"]
-    if file_id:
-        url = f"https://www.googleapis.com/upload/drive/v3/files/{urllib.parse.quote(file_id)}?uploadType=media"
-        raw = _api_request(url, method="PATCH", body=csv_bytes, content_type="text/csv; charset=utf-8", token=tok)
-        info = json.loads(raw.decode("utf-8"))
-        return {"target": "gdrive", "file_id": info.get("id", file_id), "bytes": len(csv_bytes)}
-
-    folder_id = cfg["drive_folder_id"]
-    if not folder_id:
-        raise RuntimeError("请配置 GOOGLE_DRIVE_FILE_ID 或 GOOGLE_DRIVE_FOLDER_ID")
-
-    # Multipart upload to create a new booths.csv inside folder_id
-    boundary = "comiket_planner_boundary_7f9a"
-    meta = json.dumps({"name": csv_path.name, "parents": [folder_id], "mimeType": "text/csv"}).encode("utf-8")
-    payload = (
-        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode("utf-8")
-        + meta
-        + f"\r\n--{boundary}\r\nContent-Type: text/csv; charset=UTF-8\r\n\r\n".encode("utf-8")
-        + csv_bytes
-        + f"\r\n--{boundary}--\r\n".encode("utf-8")
-    )
-    url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart"
-    raw = _api_request(url, method="POST", body=payload, content_type=f"multipart/related; boundary={boundary}", token=tok)
-    info = json.loads(raw.decode("utf-8"))
-    new_id = info.get("id", "")
-    if new_id:
-        os.environ["GOOGLE_DRIVE_FILE_ID"] = new_id
-    return {"target": "gdrive", "file_id": new_id, "created": True, "bytes": len(csv_bytes)}
+# ==============================================================================
+# 1. GCS SQLite Snapshot Persistence
+# ==============================================================================
 
 
-def pull_from_drive(csv_path: Path = BOOTHS_CSV_PATH, token: str | None = None) -> dict[str, Any]:
-    cfg = get_cloud_config()
-    file_id = cfg["drive_file_id"]
-    if not file_id:
-        raise RuntimeError("请配置 GOOGLE_DRIVE_FILE_ID 才能从 Google Drive 拉取")
-    tok = token or _get_access_token()
-    url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?alt=media"
-    raw = _api_request(url, method="GET", token=tok)
-    text = raw.decode("utf-8-sig")
-    reader = csv.DictReader(io.StringIO(text))
-    rows = [r for r in reader if r.get("artist") or r.get("booth")]
-    if not rows:
-        raise RuntimeError("Google Drive 文件为空或格式不是有效的 booths.csv")
-    save_booths(rows, csv_path=csv_path)
-    return {"target": "gdrive", "file_id": file_id, "rows": len(rows)}
-
-
-def push_to_sheets(csv_path: Path = BOOTHS_CSV_PATH, token: str | None = None) -> dict[str, Any]:
-    cfg = get_cloud_config()
-    sheet_id = cfg["sheet_id"]
-    if not sheet_id:
-        raise RuntimeError("请配置 GOOGLE_SHEET_ID")
-    tok = token or _get_access_token()
-    tab = cfg["sheet_tab"]
-
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
-        values = list(csv.reader(f))
-    if not values:
-        values = [CSV_FIELDS]
-
-    # Clear existing range first to remove stale trailing rows
-    rng = urllib.parse.quote(f"{tab}!A1:AZ1000")
-    clear_url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}/values/{rng}:clear"
-    _api_request(clear_url, method="POST", body=b"{}", token=tok)
-
-    upd_rng = urllib.parse.quote(f"{tab}!A1")
-    upd_url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}/values/{upd_rng}?valueInputOption=USER_ENTERED"
-    body = json.dumps({"range": f"{tab}!A1", "majorDimension": "ROWS", "values": values}, ensure_ascii=False).encode("utf-8")
-    _api_request(upd_url, method="PUT", body=body, token=tok)
-    return {"target": "gsheets", "sheet_id": sheet_id, "tab": tab, "rows": max(0, len(values) - 1)}
-
-
-def pull_from_sheets(csv_path: Path = BOOTHS_CSV_PATH, token: str | None = None) -> dict[str, Any]:
-    cfg = get_cloud_config()
-    sheet_id = cfg["sheet_id"]
-    if not sheet_id:
-        raise RuntimeError("请配置 GOOGLE_SHEET_ID")
-    tok = token or _get_access_token()
-    tab = cfg["sheet_tab"]
-
-    rng = urllib.parse.quote(f"{tab}!A1:AZ1000")
-    url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}/values/{rng}"
-    raw = _api_request(url, method="GET", token=tok)
-    data = json.loads(raw.decode("utf-8"))
-    values = data.get("values") or []
-    if len(values) < 2:
-        raise RuntimeError(f"Google Sheet ({tab}) 中没有数据行")
-
-    headers = [h.strip() for h in values[0]]
-    rows = []
-    for row in values[1:]:
-        item = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
-        if item.get("artist") or item.get("booth"):
-            rows.append(item)
-    save_booths(rows, csv_path=csv_path)
-    return {"target": "gsheets", "sheet_id": sheet_id, "tab": tab, "rows": len(rows)}
-
-
-def push_all(csv_path: Path = BOOTHS_CSV_PATH) -> dict[str, Any]:
-    cfg = get_cloud_config()
-    if not cfg["configured"]:
-        raise RuntimeError("尚未配置云盘同步环境变量（GOOGLE_DRIVE_FILE_ID 或 GOOGLE_SHEET_ID）")
-    with _STATE_LOCK:
-        _SYNC_STATE["in_progress"] = True
-    try:
-        tok = _get_access_token()
-        results = []
-        if "gdrive" in cfg["targets"]:
-            results.append(push_to_drive(csv_path=csv_path, token=tok))
-        if "gsheets" in cfg["targets"]:
-            results.append(push_to_sheets(csv_path=csv_path, token=tok))
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with _STATE_LOCK:
-            _SYNC_STATE.update({"last_sync_at": now, "last_action": "push", "last_error": None, "in_progress": False})
-        return {"ok": True, "synced_at": now, "results": results}
-    except Exception as exc:
-        with _STATE_LOCK:
-            _SYNC_STATE.update({"last_error": str(exc), "in_progress": False})
-        raise
-
-
-def pull_all(csv_path: Path = BOOTHS_CSV_PATH) -> dict[str, Any]:
-    cfg = get_cloud_config()
-    if not cfg["configured"]:
-        raise RuntimeError("尚未配置云盘同步环境变量（GOOGLE_DRIVE_FILE_ID 或 GOOGLE_SHEET_ID）")
-    with _STATE_LOCK:
-        _SYNC_STATE["in_progress"] = True
-    try:
-        tok = _get_access_token()
-        # Prefer Google Sheets if configured (supports direct spreadsheet editing), else Google Drive CSV
-        if "gsheets" in cfg["targets"]:
-            res = pull_from_sheets(csv_path=csv_path, token=tok)
-        else:
-            res = pull_from_drive(csv_path=csv_path, token=tok)
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with _STATE_LOCK:
-            _SYNC_STATE.update({"last_sync_at": now, "last_action": "pull", "last_error": None, "in_progress": False})
-        return {"ok": True, "synced_at": now, "result": res, "booths": load_booths(csv_path=csv_path)}
-    except Exception as exc:
-        with _STATE_LOCK:
-            _SYNC_STATE.update({"last_error": str(exc), "in_progress": False})
-        raise
-
-
-def schedule_auto_push(csv_path: Path = BOOTHS_CSV_PATH) -> None:
-    cfg = get_cloud_config()
-    if not (cfg["configured"] and cfg["auto_sync"]):
-        return
-
-    def _worker() -> None:
-        try:
-            push_all(csv_path=csv_path)
-        except Exception as exc:
-            print(f"[cloud_sync] Auto-push failed: {exc}")
-
-    threading.Thread(target=_worker, daemon=True).start()
-
-
-def sync_on_startup(csv_path: Path = BOOTHS_CSV_PATH) -> None:
-    """Pull latest booths from Google Sheets/Drive on boot when auto-sync is enabled
-    OR when no local booths.csv exists yet (e.g. fresh stateless Cloud Run container).
+def pull_db_from_gcs(db_path: Path | None = None, token: str | None = None) -> dict[str, Any]:
+    """Download the SQLite database from GCS BEFORE opening SQLite.
+    Ignores 404 cleanly on first boot.
     """
-    cfg = get_cloud_config()
+    cfg = get_gcs_config()
     if not cfg["configured"]:
-        return
-    if not cfg["auto_sync"] and csv_path.exists():
-        return
+        return {"ok": True, "skipped": True, "reason": "GCS_BUCKET not configured"}
+
+    target = Path(db_path or DB_PATH)
+    bucket = cfg["bucket"]
+    obj_name = cfg["object"]
+    tok = token or _get_access_token()
+
+    url = (
+        f"https://storage.googleapis.com/storage/v1/b/"
+        f"{urllib.parse.quote(bucket, safe='')}/o/{urllib.parse.quote(obj_name, safe='')}?alt=media"
+    )
     try:
-        res = pull_all(csv_path=csv_path)
-        print(f"[cloud_sync] Startup pull succeeded: {res['result']}")
+        raw = _api_request(url, method="GET", token=tok)
+    except CloudAPIError as exc:
+        if exc.status_code == 404:
+            return {"ok": True, "skipped": True, "reason": "not_found", "bucket": bucket, "object": obj_name}
+        with _STATE_LOCK:
+            _GCS_STATE["last_error"] = str(exc)
+        raise
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"ok": True, "skipped": True, "reason": "not_found", "bucket": bucket, "object": obj_name}
+        with _STATE_LOCK:
+            _GCS_STATE["last_error"] = str(exc)
+        raise
+
+    if not raw:
+        return {"ok": True, "skipped": True, "reason": "empty", "bucket": bucket, "object": obj_name}
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_suffix(".gcs.tmp")
+    tmp_path.write_bytes(raw)
+    # Remove any stale WAL/SHM sidecar files before replacing the DB file
+    Path(f"{target}-wal").unlink(missing_ok=True)
+    Path(f"{target}-shm").unlink(missing_ok=True)
+    tmp_path.replace(target)
+
+    now = _utcnow()
+    with _STATE_LOCK:
+        _GCS_STATE.update({"last_pull_at": now, "last_error": None})
+    return {"ok": True, "skipped": False, "bucket": bucket, "object": obj_name, "bytes": len(raw), "synced_at": now}
+
+
+def push_db_to_gcs(db_path: Path | None = None, token: str | None = None) -> dict[str, Any]:
+    """Snapshot the live SQLite DB via sqlite3.backup and upload to GCS."""
+    cfg = get_gcs_config()
+    if not cfg["configured"]:
+        return {"ok": True, "skipped": True, "reason": "GCS_BUCKET not configured"}
+
+    bucket = cfg["bucket"]
+    obj_name = cfg["object"]
+    tok = token or _get_access_token()
+    data = snapshot_sqlite_bytes(db_path)
+
+    url = (
+        f"https://storage.googleapis.com/upload/storage/v1/b/"
+        f"{urllib.parse.quote(bucket, safe='')}/o"
+        f"?uploadType=media&name={urllib.parse.quote(obj_name, safe='')}"
+    )
+    try:
+        _api_request(url, method="POST", body=data, content_type="application/octet-stream", token=tok)
     except Exception as exc:
-        print(f"[cloud_sync] Startup pull skipped ({exc}); falling back to local/example {csv_path.name}")
+        with _STATE_LOCK:
+            _GCS_STATE["last_error"] = str(exc)
+        raise
+
+    now = _utcnow()
+    with _STATE_LOCK:
+        _GCS_STATE.update({"last_backup_at": now, "last_error": None})
+    return {"ok": True, "skipped": False, "bucket": bucket, "object": obj_name, "bytes": len(data), "synced_at": now}
+
+
+def schedule_gcs_backup(db_path: Path | None = None, delay: float = 1.5) -> None:
+    """Debounced background GCS upload so rapid edits don't spam uploads."""
+    global _GCS_TIMER, _GCS_PENDING_DB_PATH
+    if not is_gcs_configured():
+        return
+
+    with _TIMER_LOCK:
+        if _GCS_TIMER is not None:
+            _GCS_TIMER.cancel()
+        _GCS_PENDING_DB_PATH = db_path
+
+        def _worker() -> None:
+            global _GCS_TIMER
+            with _TIMER_LOCK:
+                _GCS_TIMER = None
+            try:
+                push_db_to_gcs(db_path=db_path)
+            except Exception as exc:
+                print(f"[cloud_sync] GCS auto-backup failed: {exc}")
+
+        timer = threading.Timer(delay, _worker)
+        timer.daemon = True
+        _GCS_TIMER = timer
+        timer.start()
+
+
+def flush_gcs_backup() -> None:
+    """Synchronously flush any pending debounced GCS backup (used on graceful shutdown)."""
+    global _GCS_TIMER
+    pending_path: Path | None = None
+    had_pending = False
+    with _TIMER_LOCK:
+        if _GCS_TIMER is not None:
+            _GCS_TIMER.cancel()
+            _GCS_TIMER = None
+            pending_path = _GCS_PENDING_DB_PATH
+            had_pending = True
+    if had_pending and is_gcs_configured():
+        try:
+            push_db_to_gcs(db_path=pending_path)
+        except Exception as exc:
+            print(f"[cloud_sync] GCS shutdown flush failed: {exc}")
+
+
+# ==============================================================================
+# 2. Per-User Google Sheets Bidirectional Sync
+# ==============================================================================
+
+
+def _get_user_state(user_id: str) -> dict[str, Any]:
+    with _STATE_LOCK:
+        st = _USER_SYNC_STATE.get(user_id)
+        if st is None:
+            return {"last_sync_at": None, "last_action": None, "last_error": None, "in_progress": False}
+        return dict(st)
+
+
+def _update_user_state(user_id: str, **kwargs: Any) -> None:
+    with _STATE_LOCK:
+        st = _USER_SYNC_STATE.setdefault(
+            user_id,
+            {"last_sync_at": None, "last_action": None, "last_error": None, "in_progress": False},
+        )
+        st.update(kwargs)
+
+
+def get_user_cloud_status(user_id: str, db_path: Path | None = None) -> dict[str, Any]:
+    settings = get_user_settings(user_id, db_path=db_path)
+    sheet_id = settings["google_sheet_id"]
+    sheet_tab = settings["google_sheet_tab"] or "booths"
+    auto_sync = bool(settings["auto_sync_sheet"])
+    st = _get_user_state(user_id)
+    with _STATE_LOCK:
+        gcs_st = dict(_GCS_STATE)
+    return {
+        "gcs_configured": is_gcs_configured(),
+        "gcs_last_backup_at": gcs_st["last_backup_at"],
+        "gcs_last_error": gcs_st["last_error"],
+        "sheets_configured": bool(sheet_id),
+        "google_sheet_id": sheet_id,
+        "google_sheet_tab": sheet_tab,
+        "auto_sync_sheet": auto_sync,
+        "sheet_url": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id else None,
+        "last_sync_at": st["last_sync_at"],
+        "last_action": st["last_action"],
+        "last_error": st["last_error"],
+        "in_progress": st["in_progress"],
+    }
+
+
+def push_user_sheet(
+    user_id: str,
+    db_path: Path | None = None,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Push a single user's booths from SQLite to their configured Google Sheet (A1:AZ1000)."""
+    settings = get_user_settings(user_id, db_path=db_path)
+    sheet_id = settings["google_sheet_id"]
+    tab = settings["google_sheet_tab"] or "booths"
+    if not sheet_id:
+        raise ValueError("请先在云盘同步设置中填写您的 Google Sheet ID")
+
+    _update_user_state(user_id, in_progress=True)
+    try:
+        tok = token or _get_access_token()
+        csv_bytes = export_user_booths_csv(user_id, db_path=db_path)
+        values = list(csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig"))))
+        if not values:
+            values = [CSV_FIELDS]
+
+        rng = urllib.parse.quote(f"{tab}!A1:AZ1000")
+        clear_url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}/values/{rng}:clear"
+        _api_request(clear_url, method="POST", body=b"{}", token=tok)
+
+        upd_rng = urllib.parse.quote(f"{tab}!A1")
+        upd_url = (
+            f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}"
+            f"/values/{upd_rng}?valueInputOption=USER_ENTERED"
+        )
+        body = json.dumps(
+            {"range": f"{tab}!A1", "majorDimension": "ROWS", "values": values},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        _api_request(upd_url, method="PUT", body=body, token=tok)
+
+        now = _utcnow()
+        _update_user_state(user_id, last_sync_at=now, last_action="push", last_error=None, in_progress=False)
+        return {
+            "ok": True,
+            "synced_at": now,
+            "target": "gsheets",
+            "sheet_id": sheet_id,
+            "tab": tab,
+            "rows": max(0, len(values) - 1),
+        }
+    except Exception as exc:
+        _update_user_state(user_id, last_error=str(exc), in_progress=False)
+        raise
+
+
+def pull_user_sheet(
+    user_id: str,
+    db_path: Path | None = None,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Pull rows from the user's configured Google Sheet (A1:AZ1000) into SQLite."""
+    settings = get_user_settings(user_id, db_path=db_path)
+    sheet_id = settings["google_sheet_id"]
+    tab = settings["google_sheet_tab"] or "booths"
+    if not sheet_id:
+        raise ValueError("请先在云盘同步设置中填写您的 Google Sheet ID")
+
+    _update_user_state(user_id, in_progress=True)
+    try:
+        tok = token or _get_access_token()
+        rng = urllib.parse.quote(f"{tab}!A1:AZ1000")
+        url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}/values/{rng}"
+        raw = _api_request(url, method="GET", token=tok)
+        data = json.loads(raw.decode("utf-8"))
+        values = data.get("values") or []
+        if len(values) < 2:
+            raise RuntimeError(f"Google Sheet ({tab}) 中没有数据行")
+
+        headers = [h.strip() for h in values[0]]
+        rows: list[dict[str, Any]] = []
+        for row in values[1:]:
+            item = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
+            if item.get("artist") or item.get("booth"):
+                rows.append(item)
+
+        if not rows:
+            raise RuntimeError(f"Google Sheet ({tab}) 中没有有效的摊位记录")
+
+        booths = replace_user_booths(user_id, rows, db_path=db_path)
+        now = _utcnow()
+        _update_user_state(user_id, last_sync_at=now, last_action="pull", last_error=None, in_progress=False)
+        return {
+            "ok": True,
+            "synced_at": now,
+            "target": "gsheets",
+            "sheet_id": sheet_id,
+            "tab": tab,
+            "rows": len(rows),
+            "booths": booths,
+        }
+    except Exception as exc:
+        _update_user_state(user_id, last_error=str(exc), in_progress=False)
+        raise
+
+
+def schedule_user_sheet_push(user_id: str, db_path: Path | None = None, delay: float = 1.5) -> None:
+    """Debounced per-user Google Sheets push when auto_sync_sheet is enabled."""
+    settings = get_user_settings(user_id, db_path=db_path)
+    if not (settings["google_sheet_id"] and settings["auto_sync_sheet"]):
+        return
+
+    with _TIMER_LOCK:
+        existing = _USER_SHEET_TIMERS.get(user_id)
+        if existing is not None:
+            existing.cancel()
+
+        def _worker() -> None:
+            with _TIMER_LOCK:
+                _USER_SHEET_TIMERS.pop(user_id, None)
+            try:
+                push_user_sheet(user_id, db_path=db_path)
+            except Exception as exc:
+                print(f"[cloud_sync] Auto sheet push failed for {user_id[:8]}: {exc}")
+
+        timer = threading.Timer(delay, _worker)
+        timer.daemon = True
+        _USER_SHEET_TIMERS[user_id] = timer
+        timer.start()

@@ -1,10 +1,14 @@
 /**
  * Thin presentation controller for Comiket Planner.
- * All data persistence (CSV), coordinate resolution, Dijkstra route planning,
- * X URL fetching/parsing, and Markdown export are executed by the Python backend.
+ * All data persistence (multi-user SQLite + per-user Sheets/GCS), coordinate resolution,
+ * Dijkstra route planning, X URL fetching/parsing, and Markdown export are executed by the Python backend.
  */
 const ui = {
   config: null,
+  user: null,
+  authConfig: { google_client_id: "", allow_registration: true },
+  authTab: "login",
+  cloudStatus: null,
   booths: [],
   route: null,
   day: 1,
@@ -37,12 +41,27 @@ const OVERVIEW_ANCHORS = {
 };
 
 // ========== API HELPERS ==========
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 async function api(url, opts = {}) {
+  const { skipAuthRedirect, ...fetchOpts } = opts;
   const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
-    ...opts,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...(fetchOpts.headers || {}) },
+    ...fetchOpts,
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !skipAuthRedirect) {
+    handleUnauthorized();
+    throw new Error(data.error || "请先登录后继续");
+  }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -146,7 +165,22 @@ document.getElementById("btnZoomOut").onclick = () => {
 document.getElementById("btnZoomFit").onclick = resetZoom;
 
 // ========== DATA SYNC WITH PYTHON BACKEND ==========
+function applyConfig(cfg) {
+  ui.config = cfg;
+  for (const [k, v] of Object.entries(cfg.default_entries || {})) {
+    if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
+  }
+  document.getElementById("eventBadge").textContent = cfg.event_code || "C109";
+  document.getElementById("eventTitle").textContent = `${cfg.event_name || "Comiket"} 参展助手 & 路径规划`;
+  document.getElementById("eventSub").textContent = `${cfg.venue ? cfg.venue + " · " : ""}SQLite 独立用户数据 · 走廊寻路引擎`;
+  const authBadge = document.getElementById("authEventBadge");
+  const authTitle = document.getElementById("authEventTitle");
+  if (authBadge) authBadge.textContent = cfg.event_code || "C109";
+  if (authTitle) authTitle.textContent = `${cfg.event_name || "Comiket"} Planner`;
+}
+
 async function refreshRouteAndRender() {
+  if (!ui.config) return;
   const effDay = ui.day === 0 ? 1 : ui.day;
   const entry = ui.entryByDay[effDay] || ui.config.default_entries[String(effDay)] || "e1_galleria";
   const qs = new URLSearchParams({ day: String(effDay), entry, mode: ui.routeMode });
@@ -154,25 +188,29 @@ async function refreshRouteAndRender() {
   renderAll();
 }
 
-async function reloadFromServer() {
-  const [cfg, boothsRes] = await Promise.all([api("/api/config"), api("/api/booths")]);
-  ui.config = cfg;
-  ui.booths = boothsRes.booths;
+async function loadUserData() {
+  if (!ui.config) {
+    const cfg = await api("/api/config", { skipAuthRedirect: true });
+    applyConfig(cfg);
+  }
+  const boothsRes = await api("/api/booths");
+  ui.booths = boothsRes.booths || [];
+  ui.lastPrioById = {};
   for (const b of ui.booths) {
     if (b.priority !== "NONE") ui.lastPrioById[b.id] = b.priority;
   }
-  for (const [k, v] of Object.entries(cfg.default_entries || {})) {
-    if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
-  }
-  document.getElementById("eventBadge").textContent = cfg.event_code;
-  document.getElementById("eventTitle").textContent = `${cfg.event_name} 参展助手 & 路径规划`;
-  document.getElementById("eventSub").textContent = `${cfg.account || ""} · ${cfg.venue} · 数据表：data/booths.csv`;
   const effDay = ui.day === 0 ? 1 : ui.day;
   if (ui.booths.some(b => b.day === effDay && b.route_order > 0)) {
     ui.routeMode = "custom";
   }
   buildDayTabs();
   await refreshRouteAndRender();
+}
+
+async function reloadFromServer() {
+  const cfg = await api("/api/config", { skipAuthRedirect: true });
+  applyConfig(cfg);
+  await loadUserData();
 }
 
 async function applyCustomOrder(orderedIds) {
@@ -668,7 +706,10 @@ function renderList() {
   });
 
   if (rows.length === 0) {
-    container.innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);font-size:13px;">没有符合当前筛选条件的摊位</div>`;
+    const emptyMsg = ui.booths.length === 0
+      ? `你的参展清单还是空的，点击顶部「➕ 从 X 链接添加」或「📤 导入 CSV」即可开始规划！`
+      : `没有符合当前筛选条件的摊位`;
+    container.innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);font-size:13px;">${emptyMsg}</div>`;
     return;
   }
 
@@ -762,7 +803,7 @@ function renderList() {
             <div><strong>社团：</strong>${b.circle} ｜ <strong>领域+角色：</strong>${b.genre}（${b.characters}）</div>
             <div style="color:#475569;margin-top:2px;"><strong>备注：</strong>${b.notes}</div>
           </div>
-          <input type="text" class="memo-input" data-id="${b.id}" value="${(b.memo || "").replace(/"/g, "&quot;")}" placeholder="个人备忘（失焦或回车后自动写回 CSV）..." />
+          <input type="text" class="memo-input" data-id="${b.id}" value="${(b.memo || "").replace(/"/g, "&quot;")}" placeholder="个人备忘（失焦或回车后自动保存）..." />
           <div class="card-footer">
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${b.links.map(l => `<a href="${l.url}" target="_blank" rel="noopener">🔗 ${l.label}</a>`).join("")}
@@ -959,7 +1000,7 @@ async function updateCoordAndDupPreview() {
   const saveBtn = document.getElementById("btnSaveXArtist");
   if (xEditId) {
     dupBanner.classList.remove("show");
-    saveBtn.textContent = "✅ 保存修改到 CSV";
+    saveBtn.textContent = "✅ 保存修改";
     return;
   }
   const h = document.getElementById("xfHandle").value.trim().toLowerCase();
@@ -968,10 +1009,10 @@ async function updateCoordAndDupPreview() {
   if (existing) {
     document.getElementById("xDupText").textContent = `🔄 清单中已有「${existing.artist} (${existing.day}日目 ${existing.booth})」，保存将自动更新并追加新推文链接。`;
     dupBanner.classList.add("show");
-    saveBtn.textContent = document.getElementById("xForceNew").checked ? "✅ 作为新摊位写入 CSV" : "✅ 更新已有画师并刷新路线";
+    saveBtn.textContent = document.getElementById("xForceNew").checked ? "✅ 作为新摊位保存" : "✅ 更新已有画师并刷新路线";
   } else {
     dupBanner.classList.remove("show");
-    saveBtn.textContent = "✅ 写入 CSV 并规划路线";
+    saveBtn.textContent = "✅ 保存并规划路线";
   }
 }
 
@@ -1148,20 +1189,20 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     closeXModal();
     await refreshRouteAndRender();
     focusBooth(saved.id);
-    showToast(res.updated ? `已更新「${saved.artist}」并写回 data/booths.csv` : `已新增「${saved.artist} · ${saved.booth}」并写入 data/booths.csv`);
+    showToast(res.updated ? `已更新「${saved.artist}」并刷新规划路线` : `已新增「${saved.artist} · ${saved.booth}」并加入清单`);
   } catch (err) {
     alert("保存失败：" + err.message);
   }
 };
 
 document.getElementById("btnDeleteBooth").onclick = async () => {
-  if (!xEditId || !confirm("确定从 data/booths.csv 删除这个摊位吗？")) return;
+  if (!xEditId || !confirm("确定删除这个摊位吗？")) return;
   const res = await api(`/api/booths/${encodeURIComponent(xEditId)}`, { method: "DELETE" });
   ui.booths = res.booths;
   if (ui.selectedBoothId === xEditId) ui.selectedBoothId = null;
   closeXModal();
   await refreshRouteAndRender();
-  showToast("已从 data/booths.csv 删除该摊位");
+  showToast("已删除该摊位");
 };
 
 document.querySelectorAll(".map-tab").forEach(btn => {
@@ -1214,71 +1255,255 @@ document.getElementById("btnBatchWallS").onclick = async () => {
   const res = await api("/api/booths/batch", { method: "POST", body: JSON.stringify({ action: "wall_to_s", day: ui.day }) });
   ui.booths = res.booths;
   await refreshRouteAndRender();
-  showToast("已将当前视图的全部壁摊设为 S 必去并写回 CSV");
+  showToast("已将当前视图的全部壁摊设为 S 必去并保存");
 };
 
 document.getElementById("btnBatchClear").onclick = async () => {
   const res = await api("/api/booths/batch", { method: "POST", body: JSON.stringify({ action: "clear_day", day: ui.day }) });
   ui.booths = res.booths;
   await refreshRouteAndRender();
-  showToast("已清空当前视图勾选并写回 CSV");
+  showToast("已清空当前视图勾选并保存");
 };
 
-document.getElementById("btnReloadCsv").onclick = async () => {
-  await reloadFromServer();
-  showToast("已重新加载 data/booths.csv");
+// ========== CSV IMPORT ==========
+let pendingCsvImport = null;
+
+function setCsvStatus(msg, cls = "") {
+  const el = document.getElementById("csvImportStatus");
+  if (!msg) { el.className = "x-status"; el.textContent = ""; return; }
+  el.className = `x-status show ${cls}`;
+  el.textContent = msg;
+}
+
+function closeCsvModal() {
+  document.getElementById("csvModalBackdrop").classList.remove("open");
+  pendingCsvImport = null;
+  setCsvStatus("");
+}
+
+document.getElementById("btnImportCsv").onclick = () => {
+  const inp = document.getElementById("csvFileInput");
+  inp.value = "";
+  inp.click();
 };
+
+document.getElementById("csvFileInput").addEventListener("change", async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    const csvText = await file.text();
+    const nonEmptyLines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
+    const estRows = Math.max(0, nonEmptyLines.length - 1);
+    pendingCsvImport = { fileName: file.name, csvText };
+    document.getElementById("csvImportSummary").textContent =
+      `已选择文件：${file.name}（约 ${estRows} 条摊位记录，${(file.size / 1024).toFixed(1)} KB）`;
+    setCsvStatus("");
+    document.getElementById("csvModalBackdrop").classList.add("open");
+  } catch (err) {
+    showToast("读取 CSV 文件失败：" + err.message);
+  }
+});
+
+async function executeCsvImport(replace) {
+  if (!pendingCsvImport) return;
+  if (replace && !confirm("覆盖导入将清空当前账号已有的全部摊位并替换为 CSV 内容，确定继续吗？")) return;
+  const mergeBtn = document.getElementById("btnCsvMerge");
+  const replaceBtn = document.getElementById("btnCsvReplace");
+  mergeBtn.disabled = true;
+  replaceBtn.disabled = true;
+  setCsvStatus("正在导入 CSV 并解析展位坐标...");
+  try {
+    const res = await api("/api/booths/import-csv", {
+      method: "POST",
+      body: JSON.stringify({ csv_text: pendingCsvImport.csvText, replace }),
+    });
+    ui.booths = res.booths || [];
+    for (const b of ui.booths) {
+      if (b.priority !== "NONE") ui.lastPrioById[b.id] = b.priority;
+    }
+    closeCsvModal();
+    await refreshRouteAndRender();
+    showToast(`✅ CSV 导入成功（${replace ? "覆盖" : "合并"} ${res.count ?? ui.booths.length} 条）`);
+  } catch (err) {
+    setCsvStatus("导入失败：" + err.message, "err");
+  } finally {
+    mergeBtn.disabled = false;
+    replaceBtn.disabled = false;
+  }
+}
+
+document.getElementById("btnCsvMerge").onclick = () => executeCsvImport(false);
+document.getElementById("btnCsvReplace").onclick = () => executeCsvImport(true);
+document.getElementById("csvModalClose").onclick = closeCsvModal;
+document.getElementById("csvModalCancel").onclick = closeCsvModal;
+document.getElementById("csvModalBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "csvModalBackdrop") closeCsvModal();
+});
+
+// ========== PER-USER CLOUD SYNC MODAL ==========
+function normalizeSheetId(raw) {
+  const val = (raw || "").trim();
+  const m = val.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : val;
+}
+
+function setCloudStatusMsg(msg, cls = "") {
+  const el = document.getElementById("cloudActionStatus");
+  if (!msg) { el.className = "x-status"; el.textContent = ""; return; }
+  el.className = `x-status show ${cls}`;
+  el.textContent = msg;
+}
+
+function renderCloudModal(st) {
+  ui.cloudStatus = st || {};
+  const badge = document.getElementById("cloudGcsBadge");
+  if (st.gcs_configured) {
+    badge.className = "cloud-badge ok";
+    badge.textContent = "✅ 已启用 GCS 持久化";
+  } else {
+    badge.className = "cloud-badge local";
+    badge.textContent = "本地 SQLite";
+  }
+
+  document.getElementById("cloudLastSync").textContent =
+    (st.last_sync_at || "尚未同步") + (st.last_action ? ` (${st.last_action})` : "");
+
+  const linkRow = document.getElementById("cloudSheetLinkRow");
+  const linkEl = document.getElementById("cloudSheetLink");
+  if (st.sheet_url) {
+    linkEl.href = st.sheet_url;
+    linkRow.style.display = "flex";
+  } else {
+    linkRow.style.display = "none";
+  }
+
+  const errBox = document.getElementById("cloudLastError");
+  if (st.last_error) {
+    errBox.textContent = `最近错误：${st.last_error}`;
+    errBox.style.display = "block";
+  } else {
+    errBox.style.display = "none";
+  }
+
+  document.getElementById("cloudSheetId").value = st.google_sheet_id || "";
+  document.getElementById("cloudSheetTab").value = st.google_sheet_tab || "booths";
+  document.getElementById("cloudAutoSync").checked = !!st.auto_sync_sheet;
+}
+
+function closeCloudModal() {
+  document.getElementById("cloudModalBackdrop").classList.remove("open");
+  setCloudStatusMsg("");
+}
+
+function readCloudFormPayload() {
+  return {
+    google_sheet_id: normalizeSheetId(document.getElementById("cloudSheetId").value),
+    google_sheet_tab: document.getElementById("cloudSheetTab").value.trim() || "booths",
+    auto_sync_sheet: document.getElementById("cloudAutoSync").checked,
+  };
+}
+
+function isCloudFormDirty() {
+  const st = ui.cloudStatus || {};
+  const form = readCloudFormPayload();
+  return (
+    form.google_sheet_id !== (st.google_sheet_id || "") ||
+    form.google_sheet_tab !== (st.google_sheet_tab || "booths") ||
+    form.auto_sync_sheet !== !!st.auto_sync_sheet
+  );
+}
+
+async function saveCloudSettings(silentToast = false) {
+  const payload = readCloudFormPayload();
+  const res = await api("/api/cloud/settings", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  const nextStatus = res.status || res;
+  renderCloudModal(nextStatus);
+  if (!silentToast) {
+    setCloudStatusMsg("✅ 已保存云盘同步配置", "ok");
+    showToast("✅ 已保存云盘同步配置");
+  }
+  return nextStatus;
+}
 
 document.getElementById("btnCloudSync").onclick = async () => {
-  const st = await api("/api/cloud/status");
-  const lines = [
-    `云盘同步状态：${st.configured ? "✅ 已配置" : "⚪ 未配置（仅本地 data/booths.csv）"}`,
-    `同步目标：${st.targets.length ? st.targets.join(", ") : "无"}`,
-    `自动同步（AUTO_SYNC_CLOUD）：${st.auto_sync ? "已开启（每次勾选自动推云盘）" : "手动触发"}`,
-    `最近同步时间：${st.last_sync_at || "尚未同步"}${st.last_action ? ` (${st.last_action})` : ""}`,
-    st.sheet_url ? `Google Sheets 链接：${st.sheet_url}` : "",
-    st.drive_url ? `Google Drive CSV 链接：${st.drive_url}` : "",
-    st.last_error ? `最近错误：${st.last_error}` : "",
-    "",
-    "--- 配置说明（Docker / Google Cloud Run 环境变量）---",
-    "GOOGLE_DRIVE_FILE_ID=<你的 Google Drive booths.csv 文件 ID>",
-    "GOOGLE_SHEET_ID=<你的 Google Sheets 表格 ID（可选，推荐）>",
-    "GOOGLE_SHEET_TAB=booths",
-    "AUTO_SYNC_CLOUD=true",
-    "在 Google Cloud Run 中只需把云盘文件/表格共享给服务账号邮箱即可免密钥自动同步！",
-  ].filter(Boolean).join("\n");
-
-  document.getElementById("modalTitle").textContent = "☁️ Google Drive / Google Sheets 云盘同步";
-  document.getElementById("modalDesc").textContent = "支持将 data/booths.csv 双向同步至 Google Drive 或在线 Google Sheets 表格，便于 Cloud Run 无状态托管与手机跨端编辑。";
-  document.getElementById("modalTextarea").value = lines;
-  const foot = document.getElementById("modalFoot");
-  foot.innerHTML = "";
-  const addBtn = (label, cls, fn) => {
-    const b = document.createElement("button");
-    b.className = `btn ${cls}`; b.textContent = label; b.onclick = fn;
-    foot.appendChild(b);
-  };
-  if (st.configured) {
-    addBtn("⬆️ 立即推送到云盘", "btn-primary", async () => {
-      try {
-        const res = await api("/api/cloud/push", { method: "POST" });
-        showToast(`✅ 已推送到云盘 (${res.synced_at})`);
-        document.getElementById("modalBackdrop").classList.remove("open");
-      } catch (err) { alert("推送失败：" + err.message); }
-    });
-    addBtn("⬇️ 从云盘拉取覆盖本地", "btn-success", async () => {
-      try {
-        const res = await api("/api/cloud/pull", { method: "POST" });
-        ui.booths = res.booths;
-        await refreshRouteAndRender();
-        showToast(`✅ 已从云盘拉取最新表格 (${res.synced_at})`);
-        document.getElementById("modalBackdrop").classList.remove("open");
-      } catch (err) { alert("拉取失败：" + err.message); }
-    });
+  try {
+    setCloudStatusMsg("");
+    const st = await api("/api/cloud/status");
+    renderCloudModal(st);
+    document.getElementById("cloudModalBackdrop").classList.add("open");
+  } catch (err) {
+    showToast("获取云盘状态失败：" + err.message);
   }
-  addBtn("关闭", "", () => document.getElementById("modalBackdrop").classList.remove("open"));
-  document.getElementById("modalBackdrop").classList.add("open");
 };
+
+document.getElementById("btnCloudSave").onclick = async () => {
+  const btn = document.getElementById("btnCloudSave");
+  btn.disabled = true;
+  setCloudStatusMsg("正在保存配置...");
+  try {
+    await saveCloudSettings(false);
+  } catch (err) {
+    setCloudStatusMsg("保存失败：" + err.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById("btnCloudPush").onclick = async () => {
+  const form = readCloudFormPayload();
+  if (!form.google_sheet_id) {
+    setCloudStatusMsg("请先填写你的 Google Sheet ID 并保存配置", "warn");
+    return;
+  }
+  const btn = document.getElementById("btnCloudPush");
+  btn.disabled = true;
+  setCloudStatusMsg("正在推送到你的 Google Sheets...");
+  try {
+    if (isCloudFormDirty()) await saveCloudSettings(true);
+    const res = await api("/api/cloud/push", { method: "POST" });
+    if (res.status) renderCloudModal(res.status);
+    setCloudStatusMsg(`✅ 已成功推送到我的表格 (${res.synced_at || "刚刚"})`, "ok");
+    showToast(`✅ 已推送到我的表格 (${res.synced_at || "刚刚"})`);
+  } catch (err) {
+    setCloudStatusMsg("推送失败：" + err.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById("btnCloudPull").onclick = async () => {
+  const form = readCloudFormPayload();
+  if (!form.google_sheet_id) {
+    setCloudStatusMsg("请先填写你的 Google Sheet ID 并保存配置", "warn");
+    return;
+  }
+  if (!confirm("从我的 Google Sheets 拉取将覆盖当前账号的本地摊位数据，确定继续吗？")) return;
+  const btn = document.getElementById("btnCloudPull");
+  btn.disabled = true;
+  setCloudStatusMsg("正在从你的 Google Sheets 拉取最新表格...");
+  try {
+    if (isCloudFormDirty()) await saveCloudSettings(true);
+    const res = await api("/api/cloud/pull", { method: "POST" });
+    if (res.booths) ui.booths = res.booths;
+    if (res.status) renderCloudModal(res.status);
+    await refreshRouteAndRender();
+    setCloudStatusMsg(`✅ 已从我的表格拉取最新数据 (${res.synced_at || "刚刚"})`, "ok");
+    showToast(`✅ 已从我的表格拉取最新数据 (${res.synced_at || "刚刚"})`);
+  } catch (err) {
+    setCloudStatusMsg("拉取失败：" + err.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById("cloudModalClose").onclick = closeCloudModal;
+document.getElementById("cloudModalCancel").onclick = closeCloudModal;
+document.getElementById("cloudModalBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "cloudModalBackdrop") closeCloudModal();
+});
 
 document.getElementById("btnExportMd").onclick = async () => {
   const qs = new URLSearchParams({ mode: ui.routeMode });
@@ -1286,7 +1511,7 @@ document.getElementById("btnExportMd").onclick = async () => {
   const { markdown } = await api(`/api/export/markdown?${qs.toString()}`);
 
   document.getElementById("modalTitle").textContent = "📋 导出同步后的 Obsidian Markdown";
-  document.getElementById("modalDesc").textContent = "由 Python 后端直接从 data/booths.csv 与当前规划路线生成，可直接复制或下载。";
+  document.getElementById("modalDesc").textContent = "由 Python 后端直接从当前账号的摊位数据与规划路线生成，可直接复制或下载。";
   document.getElementById("modalTextarea").value = markdown;
   const foot = document.getElementById("modalFoot");
   foot.innerHTML = "";
@@ -1306,5 +1531,355 @@ document.getElementById("modalBackdrop").addEventListener("click", (e) => {
   if (e.target.id === "modalBackdrop") document.getElementById("modalBackdrop").classList.remove("open");
 });
 
-// Boot
-reloadFromServer().catch(err => showToast("初始化失败：" + err.message));
+// ========== MULTI-USER AUTHENTICATION & GOOGLE SIGN-IN ==========
+let gsiScriptLoading = false;
+let gsiInitializedClientId = "";
+
+function showAuthError(msg) {
+  const el = document.getElementById("authError");
+  if (!msg) {
+    el.textContent = "";
+    el.classList.remove("show");
+    return;
+  }
+  el.textContent = msg;
+  el.classList.add("show");
+}
+
+function setAuthTab(tab) {
+  const allowReg = ui.authConfig.allow_registration !== false;
+  const nextTab = tab === "register" && allowReg ? "register" : "login";
+  ui.authTab = nextTab;
+
+  const tabsWrap = document.getElementById("authTabs");
+  const tabRegBtn = document.getElementById("tabRegister");
+  tabRegBtn.style.display = allowReg ? "" : "none";
+  tabsWrap.classList.toggle("single-tab", !allowReg);
+
+  document.querySelectorAll(".auth-tab").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.authTab === nextTab);
+  });
+
+  const nameField = document.getElementById("authNameField");
+  const pwdInput = document.getElementById("authPassword");
+  const submitBtn = document.getElementById("btnAuthSubmit");
+  if (nextTab === "register") {
+    nameField.style.display = "flex";
+    pwdInput.setAttribute("autocomplete", "new-password");
+    pwdInput.placeholder = "请设置密码（至少 6 位）";
+    submitBtn.textContent = "注册并登录";
+  } else {
+    nameField.style.display = "none";
+    pwdInput.setAttribute("autocomplete", "current-password");
+    pwdInput.placeholder = "请输入密码";
+    submitBtn.textContent = "登录";
+  }
+  showAuthError("");
+}
+
+function renderGoogleButton(clientId) {
+  const wrap = document.getElementById("googleBtnWrap");
+  const hint = document.getElementById("googleHint");
+  if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+
+  if (gsiInitializedClientId !== clientId) {
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: handleGoogleCredential,
+    });
+    gsiInitializedClientId = clientId;
+  }
+
+  wrap.innerHTML = "";
+  wrap.style.display = "flex";
+  hint.style.display = "none";
+  window.google.accounts.id.renderButton(wrap, {
+    theme: "outline",
+    size: "large",
+    shape: "rectangular",
+    text: "continue_with",
+    width: Math.min(368, Math.max(240, wrap.clientWidth || 340)),
+  });
+}
+
+function setupGoogleSignIn() {
+  const clientId = (ui.authConfig.google_client_id || "").trim();
+  const wrap = document.getElementById("googleBtnWrap");
+  const hint = document.getElementById("googleHint");
+
+  if (!clientId) {
+    wrap.style.display = "none";
+    wrap.innerHTML = "";
+    hint.textContent = "管理员配置 GOOGLE_OAUTH_CLIENT_ID 后即可启用 Google 一键登录（当前可直接用 Gmail 或任意邮箱注册登录）";
+    hint.style.display = "block";
+    return;
+  }
+
+  if (window.google && window.google.accounts && window.google.accounts.id) {
+    renderGoogleButton(clientId);
+    return;
+  }
+
+  wrap.style.display = "none";
+  hint.textContent = "正在加载 Google 一键登录组件...";
+  hint.style.display = "block";
+
+  if (gsiScriptLoading) return;
+  gsiScriptLoading = true;
+
+  const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+  if (existing) {
+    existing.addEventListener("load", () => { gsiScriptLoading = false; renderGoogleButton(clientId); }, { once: true });
+    return;
+  }
+
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.defer = true;
+  script.onload = () => {
+    gsiScriptLoading = false;
+    renderGoogleButton(clientId);
+  };
+  script.onerror = () => {
+    gsiScriptLoading = false;
+    hint.textContent = "Google 登录脚本加载失败（可能受网络环境影响），请使用上方邮箱登录。";
+    hint.style.display = "block";
+  };
+  document.head.appendChild(script);
+}
+
+async function handleGoogleCredential(response) {
+  if (!response || !response.credential) {
+    showAuthError("未获取到 Google 登录凭证，请重试");
+    return;
+  }
+  showAuthError("");
+  let res;
+  try {
+    res = await api("/api/auth/google", {
+      method: "POST",
+      skipAuthRedirect: true,
+      body: JSON.stringify({ credential: response.credential }),
+    });
+  } catch (err) {
+    showAuthError("Google 登录失败：" + err.message);
+    return;
+  }
+  try {
+    await onAuthSuccess(res.user);
+  } catch (err) {
+    showToast("加载数据失败：" + err.message);
+  }
+}
+
+function renderUserArea() {
+  const area = document.getElementById("userArea");
+  const badge = document.getElementById("userBadge");
+  const nameEl = document.getElementById("userName");
+  const avatarWrap = document.getElementById("userAvatarWrap");
+
+  if (!ui.user) {
+    area.style.display = "none";
+    return;
+  }
+
+  const label = ui.user.display_name || ui.user.email || "用户";
+  const initial = label.trim().charAt(0).toUpperCase() || "U";
+  nameEl.textContent = label;
+  badge.title = ui.user.email ? `${label} (${ui.user.email})` : label;
+
+  const oldImg = badge.querySelector(".user-avatar");
+  if (oldImg) oldImg.remove();
+
+  if (ui.user.avatar_url) {
+    const img = document.createElement("img");
+    img.className = "user-avatar";
+    img.src = ui.user.avatar_url;
+    img.alt = label;
+    img.referrerPolicy = "no-referrer";
+    img.onerror = () => {
+      img.remove();
+      avatarWrap.textContent = initial;
+      avatarWrap.style.display = "inline-flex";
+    };
+    avatarWrap.style.display = "none";
+    badge.insertBefore(img, nameEl);
+  } else {
+    avatarWrap.textContent = initial;
+    avatarWrap.style.display = "inline-flex";
+  }
+
+  area.style.display = "inline-flex";
+}
+
+function closeAllModalsAndPopovers() {
+  document.getElementById("mapPopover").classList.remove("open");
+  document.getElementById("xModalBackdrop").classList.remove("open");
+  document.getElementById("modalBackdrop").classList.remove("open");
+  document.getElementById("cloudModalBackdrop").classList.remove("open");
+  document.getElementById("csvModalBackdrop").classList.remove("open");
+  pendingCsvImport = null;
+}
+
+function clearSessionState() {
+  ui.user = null;
+  ui.booths = [];
+  ui.route = null;
+  ui.selectedBoothId = null;
+  ui.lastPrioById = {};
+  ui.cloudStatus = null;
+  ui.routeMode = "strict";
+  closeAllModalsAndPopovers();
+  renderUserArea();
+
+  document.getElementById("kpiSelected").textContent = "0";
+  document.getElementById("kpiTotal").textContent = "0";
+  document.getElementById("kpiPrios").innerHTML = "";
+  document.getElementById("kpiBudget").textContent = "0";
+  document.getElementById("kpiCny").textContent = "≈ ¥0";
+  document.getElementById("kpiAllBudget").textContent = "0";
+  document.getElementById("kpiBought").textContent = "0";
+  document.getElementById("itineraryStats").innerHTML = "";
+  document.getElementById("itineraryList").innerHTML = "";
+  document.getElementById("listContainer").innerHTML = "";
+  document.getElementById("mapSvg").innerHTML = "";
+}
+
+function openAuthOverlay(noticeMsg = "") {
+  const overlay = document.getElementById("authOverlay");
+  overlay.classList.add("open");
+  document.body.classList.add("auth-locked");
+  document.getElementById("authPassword").value = "";
+  setAuthTab(ui.authTab);
+  if (noticeMsg) showAuthError(noticeMsg);
+  setupGoogleSignIn();
+  setTimeout(() => document.getElementById("authEmail").focus(), 40);
+}
+
+function closeAuthOverlay() {
+  document.getElementById("authOverlay").classList.remove("open");
+  document.body.classList.remove("auth-locked");
+  showAuthError("");
+}
+
+function handleUnauthorized() {
+  const overlay = document.getElementById("authOverlay");
+  const alreadyOpen = overlay.classList.contains("open");
+  clearSessionState();
+  if (!alreadyOpen) {
+    openAuthOverlay("登录状态已过期，请重新登录");
+  }
+}
+
+async function onAuthSuccess(user) {
+  ui.user = user;
+  closeAuthOverlay();
+  renderUserArea();
+  ui.day = 1;
+  ui.mapId = "e123";
+  ui.selectedBoothId = null;
+  ui.routeMode = "strict";
+  resetZoom();
+  await loadUserData();
+  showToast(`欢迎，${user.display_name || user.email}`);
+}
+
+document.querySelectorAll(".auth-tab").forEach(btn => {
+  btn.addEventListener("click", () => setAuthTab(btn.dataset.authTab));
+});
+
+["authEmail", "authPassword", "authDisplayName"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => showAuthError(""));
+});
+
+document.getElementById("authForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = document.getElementById("authEmail").value.trim();
+  const password = document.getElementById("authPassword").value;
+  const displayName = document.getElementById("authDisplayName").value.trim();
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    showAuthError("请输入有效的邮箱地址");
+    document.getElementById("authEmail").focus();
+    return;
+  }
+  if (!password) {
+    showAuthError("请输入密码");
+    document.getElementById("authPassword").focus();
+    return;
+  }
+  if (ui.authTab === "register" && password.length < 6) {
+    showAuthError("密码长度至少需要 6 位");
+    document.getElementById("authPassword").focus();
+    return;
+  }
+
+  const submitBtn = document.getElementById("btnAuthSubmit");
+  const origText = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = ui.authTab === "register" ? "注册中..." : "登录中...";
+  showAuthError("");
+
+  let res;
+  try {
+    const endpoint = ui.authTab === "register" ? "/api/auth/register" : "/api/auth/login";
+    const body = ui.authTab === "register"
+      ? { email, password, display_name: displayName }
+      : { email, password };
+    res = await api(endpoint, {
+      method: "POST",
+      skipAuthRedirect: true,
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    showAuthError(err.message || (ui.authTab === "register" ? "注册失败，请检查输入" : "邮箱或密码错误"));
+    submitBtn.disabled = false;
+    submitBtn.textContent = origText;
+    return;
+  }
+
+  try {
+    await onAuthSuccess(res.user);
+  } catch (err) {
+    showToast("加载数据失败：" + err.message);
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = origText;
+  }
+});
+
+document.getElementById("btnLogout").onclick = async () => {
+  try {
+    await api("/api/auth/logout", { method: "POST", skipAuthRedirect: true });
+  } catch {}
+  clearSessionState();
+  ui.authTab = "login";
+  openAuthOverlay();
+  showToast("已退出登录");
+};
+
+// ========== BOOT ==========
+async function boot() {
+  const [cfg, me] = await Promise.all([
+    api("/api/config", { skipAuthRedirect: true }),
+    api("/api/auth/me", { skipAuthRedirect: true }),
+  ]);
+  applyConfig(cfg);
+  ui.authConfig = {
+    google_client_id: (me && me.google_client_id !== undefined) ? me.google_client_id : (cfg.google_client_id || ""),
+    allow_registration: (me && me.allow_registration !== undefined) ? me.allow_registration : (cfg.allow_registration !== false),
+  };
+
+  if (me && me.authenticated && me.user) {
+    ui.user = me.user;
+    closeAuthOverlay();
+    renderUserArea();
+    await loadUserData();
+  } else {
+    clearSessionState();
+    openAuthOverlay();
+  }
+}
+
+boot().catch(err => showToast("初始化失败：" + err.message));

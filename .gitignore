@@ -9,6 +9,10 @@ venv/
 credentials*.json
 service-account*.json
 data/booths.csv
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.snapshot.db
 *.csv.tmp
 .pytest_cache/
 .idea/

@@ -1,7 +1,8 @@
-"""Unit tests for Comiket Planner backend modules."""
+"""Unit and integration tests for Comiket Planner multi-user SQLite backend."""
 from __future__ import annotations
 
-import base64
+import csv
+import io
 import json
 import os
 import tempfile
@@ -9,13 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import cloud_sync
-from backend.config import DATA_DIR, load_event_config
+from backend import auth, cloud_sync, db
+from backend.config import EXAMPLE_CSV_PATH, load_event_config
 from backend.coords import resolve_booth_coords
 from backend.exporter import generate_markdown
 from backend.router import plan_route
-from backend.server import _check_basic_auth
-from backend.storage import delete_booth, load_booths, patch_booth, save_booths, save_route_order, upsert_booth
 from backend.x_fetcher import parse_comiket_metadata, parse_x_url
 
 
@@ -53,87 +52,294 @@ class TestCoords(unittest.TestCase):
         self.assertEqual(corp["map_id"], "w3")
 
 
-class TestStorageAndRouter(unittest.TestCase):
-    def test_csv_roundtrip_and_auto_coords(self) -> None:
+class TestAuthAndSessions(unittest.TestCase):
+    def test_password_hashing_and_verification(self) -> None:
+        h1 = auth.hash_password("hunter2pass")
+        h2 = auth.hash_password("hunter2pass")
+        self.assertTrue(h1.startswith("pbkdf2_sha256$"))
+        self.assertNotEqual(h1, h2)  # random salt per hash
+        self.assertTrue(auth.verify_password("hunter2pass", h1))
+        self.assertFalse(auth.verify_password("wrongpass", h1))
+        self.assertFalse(auth.verify_password("hunter2pass", "invalid_hash"))
+        self.assertFalse(auth.verify_password("hunter2pass", ""))
+
+    def test_register_login_duplicate_wrong_password_and_logout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            csv_path = Path(tmp) / "booths.csv"
-            saved, updated = upsert_booth(
+            db_path = Path(tmp) / "test.db"
+            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
+                # Invalid email & short password
+                with self.assertRaises(ValueError):
+                    auth.register_email_user("not-an-email", "secret123", db_path=db_path)
+                with self.assertRaises(ValueError):
+                    auth.register_email_user("alice@example.com", "123", db_path=db_path)
+
+                # Valid registration
+                user, token = auth.register_email_user(
+                    "Alice@Example.com",
+                    "secret123",
+                    display_name="Alice Tester",
+                    db_path=db_path,
+                )
+                self.assertEqual(user["email"], "alice@example.com")
+                self.assertEqual(user["display_name"], "Alice Tester")
+                self.assertEqual(user["auth_provider"], "email")
+                self.assertTrue(len(token) >= 32)
+
+                # Duplicate email rejected (case-insensitive)
+                with self.assertRaises(ValueError):
+                    auth.register_email_user("ALICE@example.com", "anotherpass", db_path=db_path)
+
+                # Session lookup works
+                resolved = auth.get_user_by_session(token, db_path=db_path)
+                self.assertIsNotNone(resolved)
+                self.assertEqual(resolved["id"], user["id"])
+                self.assertIsNone(auth.get_user_by_session("nonexistent_token", db_path=db_path))
+                self.assertIsNone(auth.get_user_by_session(None, db_path=db_path))
+
+                # Login with correct password works
+                logged_in, token2 = auth.login_email_user("alice@example.com", "secret123", db_path=db_path)
+                self.assertEqual(logged_in["id"], user["id"])
+                self.assertNotEqual(token, token2)
+                self.assertIsNotNone(auth.get_user_by_session(token2, db_path=db_path))
+
+                # Wrong password and unknown email rejected
+                with self.assertRaises(ValueError):
+                    auth.login_email_user("alice@example.com", "wrong_password", db_path=db_path)
+                with self.assertRaises(ValueError):
+                    auth.login_email_user("nobody@example.com", "secret123", db_path=db_path)
+
+                # Logout invalidates only that session token
+                auth.delete_session(token, db_path=db_path)
+                self.assertIsNone(auth.get_user_by_session(token, db_path=db_path))
+                self.assertIsNotNone(auth.get_user_by_session(token2, db_path=db_path))
+
+    def test_registration_toggle_and_mocked_google_signin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "google.db"
+            with mock.patch.dict(os.environ, {"ALLOW_REGISTRATION": "false", "OWNER_EMAIL": ""}, clear=False):
+                with self.assertRaises(ValueError):
+                    auth.register_email_user("blocked@example.com", "secret123", db_path=db_path)
+
+            fake_info = {
+                "sub": "google-sub-12345",
+                "email": "carol@example.com",
+                "name": "Carol",
+                "picture": "https://example.com/avatar.png",
+            }
+            with mock.patch.dict(os.environ, {"ALLOW_REGISTRATION": "true", "OWNER_EMAIL": ""}, clear=False):
+                with mock.patch.object(auth, "verify_google_id_token", return_value=fake_info):
+                    u1, tok1 = auth.login_or_register_google_user("fake_id_token", db_path=db_path)
+                    self.assertEqual(u1["email"], "carol@example.com")
+                    self.assertEqual(u1["auth_provider"], "google")
+                    self.assertEqual(auth.get_user_by_session(tok1, db_path=db_path)["id"], u1["id"])
+
+                    # Second Google sign-in reuses existing user
+                    u2, _ = auth.login_or_register_google_user("fake_id_token", db_path=db_path)
+                    self.assertEqual(u2["id"], u1["id"])
+
+
+class TestMultiUserIsolationAndCSV(unittest.TestCase):
+    def test_strict_multi_user_booth_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "isolation.db"
+            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
+                alice, _ = auth.register_email_user("alice@example.com", "alicepass1", db_path=db_path)
+                bob, _ = auth.register_email_user("bob@example.com", "bobpass123", db_path=db_path)
+
+            # Clear seeded examples for deterministic isolation assertions
+            db.replace_user_booths(alice["id"], [], db_path=db_path)
+            db.replace_user_booths(bob["id"], [], db_path=db_path)
+
+            # Alice adds two booths and merges a duplicate handle+day
+            a1, updated1 = db.upsert_user_booth(
+                alice["id"],
                 {
                     "day": 1,
-                    "artist": "Test Artist",
-                    "handle": "test_artist",
-                    "circle": "Test Circle",
+                    "artist": "Alice Target One",
+                    "handle": "sample_artist_one",
+                    "circle": "Sample Circle A",
                     "booth": "東1 カ-15a",
                     "priority": "S",
-                    "budget": 2500,
-                    "links": [{"label": "告知", "url": "https://x.com/test_artist/status/1"}],
+                    "budget": 3000,
+                    "links": [{"label": "告知", "url": "https://x.com/sample_artist_one/status/1"}],
                 },
-                csv_path=csv_path,
+                db_path=db_path,
             )
-            self.assertFalse(updated)
-            self.assertEqual(saved["handle"], "@test_artist")
-            self.assertEqual(saved["map_id"], "e123")
-            self.assertGreater(saved["x"], 80.0)
+            self.assertFalse(updated1)
+            self.assertEqual(a1["handle"], "@sample_artist_one")
+            self.assertEqual(a1["map_id"], "e123")
 
-            # Merge update by same handle + day
-            saved2, updated2 = upsert_booth(
+            a1_merged, updated_merge = db.upsert_user_booth(
+                alice["id"],
                 {
                     "day": 1,
-                    "artist": "Test Artist",
-                    "handle": "@test_artist",
+                    "artist": "Alice Target One",
+                    "handle": "@sample_artist_one",
                     "booth": "東1 カ-15a",
                     "priority": "A",
-                    "links": [{"label": "お品書き", "url": "https://x.com/test_artist/status/2"}],
+                    "links": [{"label": "お品書き", "url": "https://x.com/sample_artist_one/status/2"}],
                 },
-                csv_path=csv_path,
+                db_path=db_path,
             )
-            self.assertTrue(updated2)
-            self.assertEqual(saved2["id"], saved["id"])
-            self.assertEqual(len(saved2["links"]), 2)
+            self.assertTrue(updated_merge)
+            self.assertEqual(a1_merged["id"], a1["id"])
+            self.assertEqual(len(a1_merged["links"]), 2)
 
-            # Patch bought status
-            patched = patch_booth(saved["id"], {"bought": True, "memo": "优先买限定"}, csv_path=csv_path)
+            a2, _ = db.upsert_user_booth(
+                alice["id"],
+                {
+                    "day": 1,
+                    "artist": "Alice Target Two",
+                    "handle": "@sample_artist_two",
+                    "booth": "東2 ス-27ab",
+                    "priority": "B",
+                    "budget": 2000,
+                },
+                force_new=True,
+                db_path=db_path,
+            )
+
+            # Alice patches and reorders her booths
+            patched = db.patch_user_booth(alice["id"], a1["id"], {"bought": True, "memo": "Limited set"}, db_path=db_path)
             self.assertIsNotNone(patched)
             self.assertTrue(patched["bought"])
-            self.assertEqual(patched["memo"], "优先买限定")
+            self.assertEqual(patched["memo"], "Limited set")
 
-            # Delete
-            self.assertTrue(delete_booth(saved["id"], csv_path=csv_path))
-            self.assertEqual(load_booths(csv_path=csv_path), [])
+            reordered = db.save_user_route_order(alice["id"], 1, [a2["id"], a1["id"]], db_path=db_path)
+            order_map = {b["id"]: b["route_order"] for b in reordered}
+            self.assertEqual(order_map[a2["id"]], 1)
+            self.assertEqual(order_map[a1["id"]], 2)
 
-    def test_route_planning_strict_priority(self) -> None:
-        booths = load_booths(csv_path=DATA_DIR / "booths.example.csv")
-        cfg = load_event_config()
-        route = plan_route(booths, day=1, entry_id="e1_galleria", mode="strict", config=cfg)
-        self.assertGreater(len(route["steps"]), 0)
-        self.assertGreater(route["total_meters"], 0)
-        # Verify priorities are non-decreasing (S <= A <= B <= C)
-        ranks = [cfg["prio_meta"][s["booth"]["priority"]]["rank"] for s in route["steps"]]
-        self.assertEqual(ranks, sorted(ranks))
-        # Same-map legs must have corridor polylines
-        for s in route["steps"]:
-            if not s["cross_hall"]:
-                self.assertIsNotNone(s["corridor_pts"])
-                self.assertGreaterEqual(len(s["corridor_pts"]), 2)
+            # Bob CANNOT see Alice's booths
+            self.assertEqual(db.list_user_booths(bob["id"], db_path=db_path), [])
 
-    def test_custom_route_order_persistence_and_planning(self) -> None:
+            # Bob CANNOT patch Alice's booth
+            self.assertIsNone(db.patch_user_booth(bob["id"], a1["id"], {"memo": "Hacked"}, db_path=db_path))
+
+            # Bob CANNOT delete Alice's booth
+            self.assertFalse(db.delete_user_booth(bob["id"], a1["id"], db_path=db_path))
+
+            # Bob's batch updates and route ordering CANNOT affect Alice's booths
+            db.batch_update_user_booths(bob["id"], "clear_day", 1, db_path=db_path)
+            db.save_user_route_order(bob["id"], 1, [a1["id"]], db_path=db_path)
+
+            alice_booths = {b["id"]: b for b in db.list_user_booths(alice["id"], db_path=db_path)}
+            self.assertEqual(len(alice_booths), 2)
+            self.assertEqual(alice_booths[a1["id"]]["memo"], "Limited set")
+            self.assertEqual(alice_booths[a1["id"]]["priority"], "A")
+            self.assertEqual(alice_booths[a1["id"]]["route_order"], 2)
+
+            # Alice can delete her own booth
+            self.assertTrue(db.delete_user_booth(alice["id"], a1["id"], db_path=db_path))
+            self.assertEqual(len(db.list_user_booths(alice["id"], db_path=db_path)), 1)
+
+    def test_csv_import_export_per_user_without_id_collision(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            csv_path = Path(tmp) / "booths.csv"
-            a, _ = upsert_booth({"day": 1, "artist": "A", "booth": "東1 ア-04ab", "priority": "S"}, force_new=True, csv_path=csv_path)
-            b, _ = upsert_booth({"day": 1, "artist": "B", "booth": "東1 ア-17ab", "priority": "B"}, force_new=True, csv_path=csv_path)
-            c, _ = upsert_booth({"day": 1, "artist": "C", "booth": "東2 ス-27ab", "priority": "A"}, force_new=True, csv_path=csv_path)
+            db_path = Path(tmp) / "csv_test.db"
+            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
+                alice, _ = auth.register_email_user("alice@example.com", "alicepass1", db_path=db_path)
+                bob, _ = auth.register_email_user("bob@example.com", "bobpass123", db_path=db_path)
 
-            # Force custom order: C -> B -> A (ignoring priority)
-            booths = save_route_order(1, [c["id"], b["id"], a["id"]], csv_path=csv_path)
-            route = plan_route(booths, day=1, entry_id="e1_galleria", mode="custom")
-            self.assertEqual([s["booth_id"] for s in route["steps"]], [c["id"], b["id"], a["id"]])
-            self.assertGreater(route["total_meters"], 0)
+            csv_sample = (
+                "id,day,priority,bought,route_order,artist,handle,circle,hall,map_id,booth,is_wall,is_r18,menu_ready,"
+                "genre,characters,budget,budget_confirmed,notes,memo,links,x,y,ax,ay,is_custom\n"
+                "row_1,1,S,false,0,Sample One,@sample_one,Circle One,東1,e123,東1 ア-04ab,true,false,true,"
+                "Original,Char A,3000,true,Artbook,Buy early,告知|https://x.com/sample_one/status/10,95.8,20.0,95.8,20.0,false\n"
+                "row_2,2,A,true,0,Sample Two,@sample_two,Circle Two,西1,w12,西1 ひ-04a,false,false,false,"
+                "Fanart,Char B,1500,false,Goods,,告知|https://x.com/sample_two/status/20,40.0,50.0,40.0,50.0,false\n"
+            )
 
-    def test_markdown_export(self) -> None:
-        booths = load_booths(csv_path=DATA_DIR / "booths.example.csv")
-        md = generate_markdown(booths=booths)
-        self.assertIn("# Comic Market 109", md)
-        self.assertIn("全量同步总表", md)
+            # Both Alice and Bob import the exact same CSV with identical row IDs -> no PK collision
+            alice_rows = db.import_csv_text_for_user(alice["id"], csv_sample, replace=True, db_path=db_path)
+            bob_rows = db.import_csv_text_for_user(bob["id"], csv_sample, replace=True, db_path=db_path)
+            self.assertEqual(len(alice_rows), 2)
+            self.assertEqual(len(bob_rows), 2)
+            self.assertNotEqual(alice_rows[0]["id"], bob_rows[0]["id"])
+
+            # Merge import adds a 3rd booth to Alice without touching Bob
+            merge_csv = (
+                "day,priority,artist,handle,booth,budget\n"
+                "1,B,Sample Three,@sample_three,東2 ス-27ab,2500\n"
+            )
+            merged = db.import_csv_text_for_user(alice["id"], merge_csv, replace=False, db_path=db_path)
+            self.assertEqual(len(merged), 3)
+            self.assertEqual(len(db.list_user_booths(bob["id"], db_path=db_path)), 2)
+
+            # Export CSV for Alice contains only Alice's 3 booths
+            exported_bytes = db.export_user_booths_csv(alice["id"], db_path=db_path)
+            parsed = list(csv.DictReader(io.StringIO(exported_bytes.decode("utf-8-sig"))))
+            self.assertEqual(len(parsed), 3)
+            self.assertEqual({r["artist"] for r in parsed}, {"Sample One", "Sample Two", "Sample Three"})
+
+
+class TestRouterAndExporter(unittest.TestCase):
+    def test_route_planning_strict_and_custom_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "route.db"
+            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
+                user, _ = auth.register_email_user("planner@example.com", "planner123", db_path=db_path)
+
+            # Seeded from anonymous booths.example.csv
+            booths = db.list_user_booths(user["id"], db_path=db_path)
+            if not booths and EXAMPLE_CSV_PATH.exists():
+                booths = db.seed_example_booths_for_user(user["id"], db_path=db_path)
+
+            cfg = load_event_config()
+            strict_route = plan_route(booths, day=1, entry_id="e1_galleria", mode="strict", config=cfg)
+            self.assertGreater(len(strict_route["steps"]), 0)
+            self.assertGreater(strict_route["total_meters"], 0)
+            ranks = [cfg["prio_meta"][s["booth"]["priority"]]["rank"] for s in strict_route["steps"]]
+            self.assertEqual(ranks, sorted(ranks))
+            for step in strict_route["steps"]:
+                if not step["cross_hall"]:
+                    self.assertIsNotNone(step["corridor_pts"])
+                    self.assertGreaterEqual(len(step["corridor_pts"]), 2)
+
+            # Custom order test with fresh booths
+            db.replace_user_booths(user["id"], [], db_path=db_path)
+            a, _ = db.upsert_user_booth(
+                user["id"], {"day": 1, "artist": "Artist A", "booth": "東1 ア-04ab", "priority": "S"}, force_new=True, db_path=db_path
+            )
+            b, _ = db.upsert_user_booth(
+                user["id"], {"day": 1, "artist": "Artist B", "booth": "東1 ア-17ab", "priority": "B"}, force_new=True, db_path=db_path
+            )
+            c, _ = db.upsert_user_booth(
+                user["id"], {"day": 1, "artist": "Artist C", "booth": "東2 ス-27ab", "priority": "A"}, force_new=True, db_path=db_path
+            )
+
+            ordered_booths = db.save_user_route_order(user["id"], 1, [c["id"], b["id"], a["id"]], db_path=db_path)
+            custom_route = plan_route(ordered_booths, day=1, entry_id="e1_galleria", mode="custom", config=cfg)
+            self.assertEqual([s["booth_id"] for s in custom_route["steps"]], [c["id"], b["id"], a["id"]])
+            self.assertGreater(custom_route["total_meters"], 0)
+
+    def test_markdown_export_from_booths_and_user_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "export.db"
+            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
+                user, _ = auth.register_email_user("exporter@example.com", "export123", db_path=db_path)
+
+            db.replace_user_booths(user["id"], [], db_path=db_path)
+            db.upsert_user_booth(
+                user["id"],
+                {
+                    "day": 1,
+                    "artist": "Export Artist",
+                    "handle": "@export_artist",
+                    "circle": "Export Circle",
+                    "booth": "東1 ア-04ab",
+                    "priority": "S",
+                    "budget": 4000,
+                },
+                db_path=db_path,
+            )
+
+            md_by_uid = generate_markdown(user_id=user["id"], db_path=db_path)
+            self.assertIn("# Comic Market 109", md_by_uid)
+            self.assertIn("Export Artist", md_by_uid)
+            self.assertIn("全量同步总表", md_by_uid)
+
+            md_by_list = generate_markdown(booths=db.list_user_booths(user["id"], db_path=db_path))
+            self.assertEqual(md_by_uid, md_by_list)
 
 
 class TestXParser(unittest.TestCase):
@@ -157,66 +363,138 @@ class TestXParser(unittest.TestCase):
         self.assertIn("蔚蓝档案", meta["genre"])
 
 
-class TestCloudSyncAndAuth(unittest.TestCase):
-    def test_basic_auth_toggle(self) -> None:
-        with mock.patch.dict(os.environ, {"APP_PASSWORD": ""}, clear=False):
-            self.assertTrue(_check_basic_auth(None))
-
-        with mock.patch.dict(os.environ, {"APP_USERNAME": "demo_user", "APP_PASSWORD": "secret123"}, clear=False):
-            self.assertFalse(_check_basic_auth(None))
-            bad = "Basic " + base64.b64encode(b"demo_user:wrong").decode()
-            good = "Basic " + base64.b64encode(b"demo_user:secret123").decode()
-            self.assertFalse(_check_basic_auth(bad))
-            self.assertTrue(_check_basic_auth(good))
-
-    def test_cloud_sync_status_and_mocked_sheets_roundtrip(self) -> None:
+class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
+    def test_gcs_sqlite_snapshot_push_and_pull_including_404(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            csv_path = Path(tmp) / "booths.csv"
-            upsert_booth(
-                {"day": 1, "artist": "CloudArtist", "handle": "@cloud_a", "booth": "東1 ア-04ab", "priority": "S", "budget": 3000},
-                csv_path=csv_path,
+            src_db = Path(tmp) / "src.db"
+            dst_db = Path(tmp) / "restored.db"
+
+            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
+                alice, _ = auth.register_email_user("gcs_alice@example.com", "secret123", db_path=src_db)
+            db.replace_user_booths(alice["id"], [], db_path=src_db)
+            db.upsert_user_booth(
+                alice["id"],
+                {"day": 1, "artist": "GCS Artist", "handle": "@gcs_artist", "booth": "東1 ア-04ab", "priority": "S", "budget": 3500},
+                db_path=src_db,
             )
 
+            gcs_store: dict[str, bytes] = {}
+
+            def fake_gcs_api(url: str, method: str = "GET", body: bytes | None = None, content_type: str = "", token: str = "") -> bytes:
+                if "upload/storage/v1/b/test-cmk-bucket/o" in url and method == "POST":
+                    gcs_store["comiket.db"] = body or b""
+                    return b'{"name":"comiket.db"}'
+                if "storage/v1/b/test-cmk-bucket/o/comiket.db" in url and method == "GET":
+                    if "comiket.db" not in gcs_store:
+                        raise cloud_sync.CloudAPIError("Not Found", status_code=404)
+                    return gcs_store["comiket.db"]
+                return b"{}"
+
             env = {
-                "GOOGLE_DRIVE_FILE_ID": "drive_file_123",
-                "GOOGLE_SHEET_ID": "sheet_abc_456",
-                "GOOGLE_SHEET_TAB": "booths",
-                "AUTO_SYNC_CLOUD": "true",
-                "GOOGLE_ACCESS_TOKEN": "fake_tok",
+                "GCS_BUCKET": "test-cmk-bucket",
+                "GCS_DB_OBJECT": "comiket.db",
+                "GOOGLE_ACCESS_TOKEN": "fake_gcs_token",
             }
             with mock.patch.dict(os.environ, env, clear=False):
-                st = cloud_sync.get_sync_status()
-                self.assertTrue(st["configured"])
-                self.assertEqual(st["targets"], ["gdrive", "gsheets"])
-                self.assertTrue(st["auto_sync"])
+                with mock.patch.object(cloud_sync, "_api_request", side_effect=fake_gcs_api):
+                    # First boot 404 is ignored cleanly
+                    first_pull = cloud_sync.pull_db_from_gcs(db_path=dst_db)
+                    self.assertTrue(first_pull["ok"])
+                    self.assertTrue(first_pull["skipped"])
+                    self.assertEqual(first_pull["reason"], "not_found")
+                    self.assertFalse(dst_db.exists())
 
-                captured = {}
-
-                def fake_api(url: str, method: str = "GET", body: bytes | None = None, content_type: str = "", token: str = "") -> bytes:
-                    if "upload/drive/v3" in url:
-                        captured["drive_csv"] = body
-                        return json.dumps({"id": "drive_file_123"}).encode("utf-8")
-                    if ":clear" in url:
-                        return b"{}"
-                    if "spreadsheets/sheet_abc_456/values/" in url and method == "PUT":
-                        captured["sheet_payload"] = json.loads(body.decode("utf-8"))
-                        return b"{}"
-                    if "spreadsheets/sheet_abc_456/values/" in url and method == "GET":
-                        return json.dumps({"values": captured["sheet_payload"]["values"]}).encode("utf-8")
-                    return b"{}"
-
-                with mock.patch.object(cloud_sync, "_api_request", side_effect=fake_api):
-                    push_res = cloud_sync.push_all(csv_path=csv_path)
+                    # Push live SQLite snapshot to GCS
+                    push_res = cloud_sync.push_db_to_gcs(db_path=src_db)
                     self.assertTrue(push_res["ok"])
-                    self.assertIn("drive_csv", captured)
-                    self.assertEqual(len(captured["sheet_payload"]["values"]), 2)
+                    self.assertFalse(push_res["skipped"])
+                    self.assertGreater(push_res["bytes"], 0)
+                    self.assertIn("comiket.db", gcs_store)
 
-                    # Wipe local file and pull back from mocked Google Sheets
-                    csv_path.unlink()
-                    pull_res = cloud_sync.pull_all(csv_path=csv_path)
+                    # Pull snapshot into a clean path and verify user + booth survived intact
+                    pull_res = cloud_sync.pull_db_from_gcs(db_path=dst_db)
+                    self.assertTrue(pull_res["ok"])
+                    self.assertFalse(pull_res["skipped"])
+                    self.assertTrue(dst_db.exists())
+
+                    restored_booths = db.list_user_booths(alice["id"], db_path=dst_db)
+                    self.assertEqual(len(restored_booths), 1)
+                    self.assertEqual(restored_booths[0]["artist"], "GCS Artist")
+
+    def test_per_user_google_sheets_sync_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "sheets.db"
+            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
+                alice, _ = auth.register_email_user("sheets_a@example.com", "secret123", db_path=db_path)
+                bob, _ = auth.register_email_user("sheets_b@example.com", "secret123", db_path=db_path)
+
+            db.replace_user_booths(alice["id"], [], db_path=db_path)
+            db.replace_user_booths(bob["id"], [], db_path=db_path)
+            db.upsert_user_booth(
+                alice["id"],
+                {"day": 1, "artist": "Alice Sheet Artist", "handle": "@alice_s", "booth": "東1 ア-04ab", "priority": "S", "budget": 3000},
+                db_path=db_path,
+            )
+            db.upsert_user_booth(
+                bob["id"],
+                {"day": 2, "artist": "Bob Sheet Artist", "handle": "@bob_s", "booth": "西1 ひ-04a", "priority": "A", "budget": 1500},
+                db_path=db_path,
+            )
+
+            db.save_user_settings(
+                alice["id"],
+                {"google_sheet_id": "sheet_alice_123", "google_sheet_tab": "booths", "auto_sync_sheet": True},
+                db_path=db_path,
+            )
+
+            # Bob has no sheet configured -> pushing raises ValueError
+            bob_status = cloud_sync.get_user_cloud_status(bob["id"], db_path=db_path)
+            self.assertFalse(bob_status["sheets_configured"])
+            with self.assertRaises(ValueError):
+                cloud_sync.push_user_sheet(bob["id"], db_path=db_path)
+
+            sheets_store: dict[str, list[list[str]]] = {}
+
+            def fake_sheets_api(url: str, method: str = "GET", body: bytes | None = None, content_type: str = "", token: str = "") -> bytes:
+                if ":clear" in url and method == "POST":
+                    return b"{}"
+                if "spreadsheets/sheet_alice_123/values/" in url and method == "PUT":
+                    payload = json.loads((body or b"{}").decode("utf-8"))
+                    sheets_store["sheet_alice_123"] = payload["values"]
+                    return b"{}"
+                if "spreadsheets/sheet_alice_123/values/" in url and method == "GET":
+                    return json.dumps({"values": sheets_store.get("sheet_alice_123", [])}).encode("utf-8")
+                return b"{}"
+
+            env = {"GOOGLE_ACCESS_TOKEN": "fake_sheets_tok", "GCS_BUCKET": ""}
+            with mock.patch.dict(os.environ, env, clear=False):
+                alice_status = cloud_sync.get_user_cloud_status(alice["id"], db_path=db_path)
+                self.assertTrue(alice_status["sheets_configured"])
+                self.assertTrue(alice_status["auto_sync_sheet"])
+                self.assertEqual(alice_status["google_sheet_id"], "sheet_alice_123")
+                self.assertIn("sheet_alice_123", alice_status["sheet_url"])
+
+                with mock.patch.object(cloud_sync, "_api_request", side_effect=fake_sheets_api):
+                    push_res = cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
+                    self.assertTrue(push_res["ok"])
+                    self.assertEqual(push_res["rows"], 1)
+                    # Only Alice's booth was exported (header + 1 row), never Bob's
+                    self.assertEqual(len(sheets_store["sheet_alice_123"]), 2)
+                    self.assertNotIn("Bob Sheet Artist", json.dumps(sheets_store["sheet_alice_123"]))
+
+                    # Wipe Alice's local booths and pull back from Alice's sheet
+                    db.replace_user_booths(alice["id"], [], db_path=db_path)
+                    self.assertEqual(db.list_user_booths(alice["id"], db_path=db_path), [])
+
+                    pull_res = cloud_sync.pull_user_sheet(alice["id"], db_path=db_path)
                     self.assertTrue(pull_res["ok"])
                     self.assertEqual(len(pull_res["booths"]), 1)
-                    self.assertEqual(pull_res["booths"][0]["artist"], "CloudArtist")
+                    self.assertEqual(pull_res["booths"][0]["artist"], "Alice Sheet Artist")
+
+                    # Bob's data remains untouched
+                    bob_booths = db.list_user_booths(bob["id"], db_path=db_path)
+                    self.assertEqual(len(bob_booths), 1)
+                    self.assertEqual(bob_booths[0]["artist"], "Bob Sheet Artist")
 
 
 if __name__ == "__main__":
