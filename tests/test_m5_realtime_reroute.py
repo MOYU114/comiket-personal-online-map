@@ -149,6 +149,105 @@ console.log("REROUTE_M5_OK");
         self.assertIsNone(re.search(r"\bonclick\s*=", html, re.IGNORECASE))
         self.assertIsNone(re.search(r'\bonclick\s*=\s*["\']', ui_js, re.IGNORECASE))
 
+    def test_r2_and_r5_contiguous_corridors_mode_ticket_and_external_route_sync(self) -> None:
+        """Regressions R2 & R5: accepted reroute rebuilds contiguous corridors, respects routeMode/ticketType, and clears banner on refresh."""
+        node_script = f"""
+const assert = require("assert");
+const fs = require("fs");
+const coords = require({json.dumps(str(STATIC_DIR / "core" / "coords.js"))});
+const router = require({json.dumps(str(STATIC_DIR / "core" / "router.js"))});
+const rr = require({json.dumps(str(STATIC_DIR / "core" / "realtime_reroute.js"))});
+const cfg = JSON.parse(fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8"));
+
+function mkBooth(id, artist, rawBooth, priority, bought, routeOrder) {{
+  const c = coords.resolveBoothCoords(rawBooth, cfg);
+  return {{
+    id, day: 1, priority, bought, route_order: routeOrder,
+    artist, handle: "@" + id, circle: "C",
+    hall: c.hall, map_id: c.map_id, booth: c.booth,
+    is_wall: c.is_wall, booth_tier: "", is_double_space: c.is_double_space,
+    x: c.x, y: c.y, ax: c.ax, ay: c.ay,
+  }};
+}}
+
+const b1 = mkBooth("b1", "BoughtStart", "東2 ス-27ab", "S", true, 1);
+const b2 = mkBooth("b2", "FarEastWall", "東1 ア-04ab", "A", false, 2);
+const b3 = mkBooth("b3", "NearWestWall", "東3 ア-78ab", "A", false, 3);
+const origRoute = router.planRoute([b1, b2, b3], {{
+  day: 1, entryId: "e1_galleria", mode: "custom", ticketType: "pm", config: cfg,
+}});
+
+// Spy routerImpl to verify R5 forwards user's routeMode & ticketType (NOT hardcoded smart/early)
+const observedCalls = [];
+const spyRouter = {{
+  planRoute(booths, opts) {{
+    observedCalls.push({{ mode: opts.mode, ticketType: opts.ticketType, entryId: opts.entryId }});
+    return router.planRoute(booths, opts);
+  }},
+}};
+
+const ctrl = rr.createRerouteController({{
+  throttleMs: 30000,
+  minSavedMeters: 60,
+  minSavedMins: 3,
+  routerImpl: spyRouter,
+}});
+ctrl.enable(origRoute);
+
+// User is standing right next to b3 (東3 ア-78ab) while original order visits b2 (東1 ア-04ab) first
+const evalRes = ctrl.evaluate({{
+  pos: {{ map_id: "e123", x: b3.x, y: b3.y, ax: b3.ax, ay: b3.ay }},
+  currentRoute: origRoute,
+  config: cfg,
+  routeMode: "strict",
+  ticketType: "pm",
+  nowMs: 100000,
+}});
+assert.strictEqual(evalRes.triggered, true, "Expected reroute suggestion near b3");
+assert.strictEqual(evalRes.suggestion.next_booth.id, "b3");
+
+// R5 check: first planRoute call used user's routeMode='strict' and ticketType='pm'
+assert(observedCalls.length >= 2, "Expected candidate optimization + route rebuild calls");
+assert.strictEqual(observedCalls[0].mode, "strict");
+assert.strictEqual(observedCalls[0].ticketType, "pm");
+assert.strictEqual(observedCalls[1].mode, "custom");
+assert.strictEqual(observedCalls[1].ticketType, "pm");
+
+// R2 check: accepted route has fresh contiguous corridor_pts connecting step[i].booth -> step[i+1].corridor_pts[0]
+const accepted = ctrl.acceptSuggestion();
+assert.strictEqual(accepted.steps.length, 3);
+assert.strictEqual(accepted.steps[0].booth.id, "b1");
+assert.strictEqual(accepted.steps[1].booth.id, "b3");
+assert.strictEqual(accepted.steps[2].booth.id, "b2");
+// Original route_order values were NOT mutated
+assert.strictEqual(accepted.steps[1].booth.route_order, 3);
+assert.strictEqual(accepted.steps[2].booth.route_order, 2);
+
+for (let i = 0; i < accepted.steps.length; i++) {{
+  const step = accepted.steps[i];
+  assert(Array.isArray(step.corridor_pts) && step.corridor_pts.length >= 2, "Step must have fresh corridor_pts");
+  const endPt = step.corridor_pts[step.corridor_pts.length - 1];
+  assert(Math.abs(endPt.x - step.booth.x) < 0.05 && Math.abs(endPt.y - step.booth.y) < 0.05,
+    "Step corridor must end at its own booth");
+  if (i > 0) {{
+    const prevBooth = accepted.steps[i - 1].booth;
+    const startPt = step.corridor_pts[0];
+    assert(Math.abs(startPt.x - prevBooth.x) < 0.05 && Math.abs(startPt.y - prevBooth.y) < 0.05,
+      "Adjacent corridor must start at previous step's booth (contiguous)");
+  }}
+}}
+
+// R2 banner sync check: when refreshRouteAndRender replaces ui.route, syncExternalRoute clears dynamic state
+assert.strictEqual(ctrl.state.usingDynamicRoute, true);
+ctrl.syncExternalRoute(origRoute);
+assert.strictEqual(ctrl.state.usingDynamicRoute, false);
+assert.strictEqual(ctrl.state.pendingSuggestion, null);
+console.log("R2_R5_REROUTE_OK");
+"""
+        res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"R2/R5 reroute regression failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("R2_R5_REROUTE_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,7 @@ const ui = {
   showRoute: true,
   selectedBoothId: null,
 };
+window.__COMIKET_UI__ = ui;
 
 const simState = {
   ctrl: null,
@@ -267,6 +268,7 @@ async function refreshRouteAndRender() {
   const entry = ui.entryByDay[effDay] || ui.config.default_entries[String(effDay)] || "e1_galleria";
   const qs = new URLSearchParams({ day: String(effDay), entry, mode: ui.routeMode, ticket: ui.ticketType });
   ui.route = await api(`/api/route?${qs.toString()}`);
+  window.dispatchEvent(new CustomEvent("comiket:route-refreshed", { detail: { route: ui.route } }));
   renderAll();
 }
 
@@ -305,6 +307,7 @@ async function applyCustomOrder(orderedIds) {
   });
   ui.booths = res.booths;
   ui.route = res.route;
+  window.dispatchEvent(new CustomEvent("comiket:route-refreshed", { detail: { route: ui.route } }));
   renderAll();
   scheduleFrontendAutoSync();
   showToast("已更新自定义路径并重算走廊路线");

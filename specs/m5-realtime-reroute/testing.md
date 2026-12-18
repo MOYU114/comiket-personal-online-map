@@ -13,3 +13,8 @@
 
 - **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
   - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，含 `tests/test_m5_realtime_reroute.py` 与严格 CSP 回归）。
+- **Phase 2 Round 1 评审修复（`fix/phase-2-review` · R1 + R2 + R5）· `2026-12-18 22:41 +08:00`**：
+  - **R1**：`static/app.js` 暴露 `window.__COMIKET_UI__ = ui;` 使实时重算开关与 GPS 位置事件正确接入当前路线；
+  - **R2**：`static/core/realtime_reroute.js` 新增 `buildCandidateRoute()`，采纳建议时基于临时 `route_order` 副本调用 `ComiketRouter.planRoute(..., mode: "custom")` 重建完整连续的 `corridor_pts` 与 `leg_meters`（不篡改原摊位 `route_order`）；`static/app.js` 在 `refreshRouteAndRender()` / `applyCustomOrder()` 派发 `comiket:route-refreshed`，`realtime_reroute_ui.js` 监听后调用 `ctrl.syncExternalRoute()` 同步清除过期动态横幅；
+  - **R5**：`realtime_reroute_ui.js` 传入 `ui.routeMode` 与 `ui.ticketType`，`computeCandidateOrder` / `buildCandidateRoute` 不再硬编码 `smart` / `early`；
+  - 新增 `test_r2_and_r5_contiguous_corridors_mode_ticket_and_external_route_sync` 断言相邻步走廊首尾相接、`strict`/`pm` 透传及外部刷新同步；全量 **78 / 78 PASS**。

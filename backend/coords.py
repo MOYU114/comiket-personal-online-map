@@ -56,15 +56,15 @@ def _in_ranges(num: int, ranges: list[list[int]] | None) -> bool:
 
 @lru_cache(maxsize=8)
 def load_booth_cells(event_code: str = "C109") -> dict[str, dict[str, Any]]:
-    """Load and cache the official booth cell table for `event_code` (empty dict if missing)."""
+    """Load and cache the official booth cell table for `event_code` (empty dict if missing).
+
+    Does NOT silently fall back to C109 for other events (e.g. C110) so uncalibrated
+    future events cleanly degrade to estimated coordinates (`exact: False`).
+    """
     code = (event_code or "C109").strip().upper()
     path = DATA_DIR / f"booth_cells_{code}.json"
     if not path.is_file():
-        # Fall back to C109 table if a custom event config does not have its own table yet
-        fallback = DATA_DIR / "booth_cells_C109.json"
-        if not fallback.is_file():
-            return {}
-        path = fallback
+        return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         cells = payload.get("cells")

@@ -13,3 +13,7 @@
 
 - **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
   - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，含 `tests/test_m4_gps_nav.py` 与严格 CSP 回归）。
+- **Phase 2 Round 1 评审修复（`fix/phase-2-review` · R1）· `2026-12-18 22:41 +08:00`**：
+  - **R1**：`static/app.js` 显式暴露 `window.__COMIKET_UI__ = ui;`，修复 `gps_nav.js` 与 `realtime_reroute_ui.js` 读取 `getUi()` 返回 `null` 的问题；
+  - 新增 `test_r1_app_js_exposes_comiket_ui_and_gps_simulation_reads_live_route`，在真实 DOM/VM 沙箱中加载 `geo_calibration.js` + `gps_nav.js` 触发 `toggleSimulation()`，验证跟随条正确显示下一未买摊位名（`TargetCircleA`）与距离且沿 `corridor_pts` 派发 `comiket:gps-position`，不再误报「今日规划摊位已全部打卡完成」。
+  - 全量验证：`python3 -m unittest discover -s tests -v` → **78 / 78 PASS**。

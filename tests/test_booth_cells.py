@@ -132,6 +132,38 @@ class TestOfficialBoothCells(unittest.TestCase):
         chk = subprocess.run(["node", "--check", str(ROOT / "static" / "app.js")], capture_output=True, text=True)
         self.assertEqual(chk.returncode, 0, chk.stderr)
 
+    def test_r4_non_c109_event_without_table_degrades_to_estimated_exact_false(self) -> None:
+        """Regression R4: unknown event_code (e.g. C110) must NOT silently apply C109 cells with exact=True."""
+        cfg_c110 = json.loads((ROOT / "data" / "event_config.json").read_text(encoding="utf-8"))
+        cfg_c110["event_code"] = "C110"
+
+        # Python backend
+        self.assertEqual(load_booth_cells("C110"), {})
+        py_res = resolve_booth_coords("東2 ス-27ab", config=cfg_c110)
+        self.assertIsNotNone(py_res)
+        self.assertFalse(py_res["exact"], "C110 without booth_cells_C110.json must degrade to exact=False")
+        self.assertIn("估算位置", py_res["note"])
+
+        # JS isomorphic engine (both Node fs path and custom-cells event guard)
+        node_script = f"""
+const assert = require("assert");
+const coords = require({json.dumps(str(ROOT / "static" / "core" / "coords.js"))});
+const cfgC110 = {json.dumps(cfg_c110)};
+const jsRes = coords.resolveBoothCoords("東2 ス-27ab", cfgC110);
+assert.strictEqual(jsRes.exact, false, "JS C110 without cell table must degrade to exact=false");
+assert(jsRes.note.includes("估算位置"));
+
+// Even if C109 cells were explicitly loaded via setBoothCells, C110 request must NOT reuse C109 cells
+coords.setBoothCells({{ event_code: "C109", cells: {{ "e123|ス|27": {{ hall: "東2", block: "ス", number: 27, a: [66.59, 31.35], b: [66.59, 31.35], ab: [66.59, 31.35] }} }} }});
+const jsRes2 = coords.resolveBoothCoords("東2 ス-27ab", cfgC110);
+assert.strictEqual(jsRes2.exact, false, "Loaded C109 cells must not leak into C110 event");
+coords.setBoothCells(null);
+console.log("R4_EVENT_ISOLATION_OK");
+"""
+        res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"R4 JS event isolation test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("R4_EVENT_ISOLATION_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

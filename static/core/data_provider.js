@@ -332,10 +332,11 @@
     const req =
       apiFetch ||
       (async (url, opts = {}) => {
+        const { headers, ...restOpts } = opts;
         const res = await fetch(url, {
           credentials: "same-origin",
-          headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
-          ...opts,
+          ...restOpts,
+          headers: { "Content-Type": "application/json", ...(headers || {}) },
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -393,7 +394,28 @@
   // =========================================================================
   function createAndroidSqliteProvider({ driver, config = null, cloudTransport = null, dbName = "comiket_offline" } = {}) {
     let resolvedConfig = config;
+    let boothCellsLoadedFor = null;
     let initialized = false;
+
+    async function loadBoothCellsForEvent(cfg) {
+      const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
+      if (boothCellsLoadedFor === eventCode) return;
+      if (typeof fetch !== "function" || !coordsMod || typeof coordsMod.setBoothCells !== "function") {
+        return;
+      }
+      try {
+        const res = await fetch(`./data/booth_cells_${eventCode}.json`);
+        if (res && res.ok) {
+          const parsed = await res.json();
+          coordsMod.setBoothCells(parsed, eventCode);
+          if (root) root.__COMIKET_BOOTH_CELLS__ = parsed;
+          boothCellsLoadedFor = eventCode;
+          return;
+        }
+      } catch (_) {}
+      coordsMod.setBoothCells(null);
+      boothCellsLoadedFor = eventCode;
+    }
 
     async function ensureInit() {
       if (initialized) return;
@@ -405,6 +427,12 @@
       const curVer = await _getMeta("sync_version");
       if (curVer === null) {
         await _setMeta("sync_version", "0");
+      }
+      try {
+        const cfg = await loadConfig();
+        await loadBoothCellsForEvent(cfg);
+      } catch (_) {
+        // Allow SQLite init even when event_config.json is provided later
       }
       initialized = true;
     }
@@ -501,12 +529,16 @@
     }
 
     async function loadConfig() {
-      if (resolvedConfig) return resolvedConfig;
+      if (resolvedConfig) {
+        await loadBoothCellsForEvent(resolvedConfig);
+        return resolvedConfig;
+      }
       if (typeof fetch === "function") {
         const res = await fetch("./data/event_config.json");
         if (res.ok) {
           resolvedConfig = await res.json();
           if (root) root.__COMIKET_CONFIG__ = resolvedConfig;
+          await loadBoothCellsForEvent(resolvedConfig);
           return resolvedConfig;
         }
       }

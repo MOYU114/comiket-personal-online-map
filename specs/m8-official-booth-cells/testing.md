@@ -29,3 +29,6 @@
 - **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
   - `python3 scripts/verify_booth_cells.py` → **PASS (errors=0, 4,701 格)**
   - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，Python `coords.py` 与 M3 `static/core/coords.js` 精确半格查表 100% 对齐）。
+- **Phase 2 Round 1 评审修复（`fix/phase-2-review` · R4）· `2026-12-18 22:41 +08:00`**：
+  - **R4**：移除 `backend/coords.py` 与 `static/core/coords.js` 找不到对应届次格表时静默回退 `booth_cells_C109.json` 的行为；非 C109 届次（如 `C110`）缺表时返回空表并清晰降级为估算坐标（`exact: false`）；同时为 `setBoothCells` 增加 `event_code` 隔离；
+  - 新增 `test_r4_non_c109_event_without_table_degrades_to_estimated_exact_false` 双端回归通过，全量 **78 / 78 PASS**。

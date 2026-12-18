@@ -214,9 +214,100 @@ function createNodeSqliteDriver(filePath) {{
         self.assertIn("@capacitor/android", pkg["dependencies"])
 
         ci_yaml = (ROOT / ".github" / "workflows" / "ci-release.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", ci_yaml)
         self.assertIn("android-apk:", ci_yaml)
         self.assertIn("mobile/scripts/setup-android.sh", ci_yaml)
         self.assertIn("comiket-planner-android-apk", ci_yaml)
+        # R6: mobile/package-lock.json must exist to pin Capacitor dependencies for npm ci
+        lock_path = ROOT / "mobile" / "package-lock.json"
+        self.assertTrue(lock_path.is_file(), "mobile/package-lock.json must be committed for reproducible CI APK builds")
+        lock_json = json.loads(lock_path.read_text(encoding="utf-8"))
+        self.assertIn("packages", lock_json)
+
+    def test_r3_offline_browser_branch_loads_m8_booth_cells_without_node_fs(self) -> None:
+        """Regression R3: browser/Capacitor offline init() must fetch booth_cells_C109.json and yield exact:true coords."""
+        cells_path = ROOT / "data" / "booth_cells_C109.json"
+        node_script = f"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+const cfgText = fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8");
+const cellsText = fs.readFileSync({json.dumps(str(cells_path))}, "utf8");
+const coordsSrc = fs.readFileSync({json.dumps(str(STATIC_DIR / "core" / "coords.js"))}, "utf8");
+const routerSrc = fs.readFileSync({json.dumps(str(STATIC_DIR / "core" / "router.js"))}, "utf8");
+const dpSrc = fs.readFileSync({json.dumps(str(STATIC_DIR / "core" / "data_provider.js"))}, "utf8");
+
+const fetchedUrls = [];
+const sandbox = {{
+  console,
+  Math,
+  Number,
+  Date,
+  URLSearchParams,
+  fetch: async (url) => {{
+    fetchedUrls.push(url);
+    if (url === "./data/event_config.json") return {{ ok: true, async json() {{ return JSON.parse(cfgText); }} }};
+    if (url === "./data/booth_cells_C109.json") return {{ ok: true, async json() {{ return JSON.parse(cellsText); }} }};
+    return {{ ok: false, status: 404, async json() {{ return {{}}; }} }};
+  }},
+}};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+
+// Run WITHOUT require / __dirname / module to strictly exercise the Browser/Capacitor branch
+vm.runInNewContext(coordsSrc, sandbox);
+vm.runInNewContext(routerSrc, sandbox);
+vm.runInNewContext(dpSrc, sandbox);
+
+(async () => {{
+  // Before init(), browser sandbox has no cells -> degrades to estimated exact:false
+  const beforeCfg = JSON.parse(cfgText);
+  const before = sandbox.ComiketCoords.resolveBoothCoords("東2 ス-27ab", beforeCfg);
+  assert.strictEqual(before.exact, false, "Before init(), browser branch should not have cells loaded");
+
+  const mem = new Map();
+  const fakeDriver = {{
+    async open() {{}},
+    async execute() {{}},
+    async run(sql, params = []) {{
+      if (sql.includes("INSERT INTO sync_meta")) mem.set(params[0], params[1]);
+    }},
+    async query(sql, params = []) {{
+      if (sql.includes("FROM sync_meta")) {{
+        return mem.has(params[0]) ? [{{ value: mem.get(params[0]) }}] : [];
+      }}
+      return [];
+    }},
+  }};
+
+  const provider = sandbox.ComiketDataProvider.createAndroidSqliteProvider({{ driver: fakeDriver }});
+  await provider.init();
+
+  assert(fetchedUrls.includes("./data/booth_cells_C109.json"), "init() must fetch ./data/booth_cells_C109.json");
+  const after = sandbox.ComiketCoords.resolveBoothCoords("東2 ス-27ab", beforeCfg);
+  assert.strictEqual(after.exact, true, "After init(), offline browser branch must resolve exact:true");
+  assert.strictEqual(after.x, 66.59);
+  assert.strictEqual(after.y, 31.35);
+
+  // Also verify WebApiProvider preserves Content-Type when custom headers are passed
+  let webCall = null;
+  sandbox.fetch = async (url, opts) => {{
+    webCall = {{ url, opts }};
+    return {{ ok: true, status: 200, async json() {{ return {{ ok: true }}; }} }};
+  }};
+  const webP = sandbox.ComiketDataProvider.createWebApiProvider();
+  await webP.loadConfig();
+  assert.strictEqual(webCall.opts.headers["Content-Type"], "application/json");
+  console.log("R3_OFFLINE_CELLS_OK");
+}})().catch((err) => {{
+  console.error(err);
+  process.exit(1);
+}});
+"""
+        res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"R3 offline browser cells test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("R3_OFFLINE_CELLS_OK", res.stdout)
 
 
 if __name__ == "__main__":

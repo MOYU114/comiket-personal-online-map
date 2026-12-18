@@ -16,40 +16,49 @@
 
   const _cellsCache = {};
   let _customCells = null;
+  let _customCellsEvent = null;
 
-  function setBoothCells(cellsObj) {
+  function setBoothCells(cellsObj, eventCode) {
     if (cellsObj && typeof cellsObj === "object") {
       _customCells = cellsObj.cells && typeof cellsObj.cells === "object" ? cellsObj.cells : cellsObj;
+      const inferred = eventCode || cellsObj.event_code || cellsObj.event || null;
+      _customCellsEvent = inferred ? String(inferred).trim().toUpperCase() : null;
     } else {
       _customCells = null;
+      _customCellsEvent = null;
     }
   }
 
   function loadBoothCells(eventCode) {
-    if (_customCells) return _customCells;
+    const code = String(eventCode || "C109").trim().toUpperCase();
+    if (_customCells) {
+      if (!_customCellsEvent || _customCellsEvent === code) return _customCells;
+      return {};
+    }
     if (root && root.__COMIKET_BOOTH_CELLS__) {
       const g = root.__COMIKET_BOOTH_CELLS__;
-      return g.cells && typeof g.cells === "object" ? g.cells : g;
+      const gEvent = g.event_code || g.event ? String(g.event_code || g.event).trim().toUpperCase() : null;
+      if (!gEvent || gEvent === code) {
+        return g.cells && typeof g.cells === "object" ? g.cells : g;
+      }
+      return {};
     }
-    const code = String(eventCode || "C109").trim().toUpperCase();
-    if (_cellsCache[code]) return _cellsCache[code];
+    if (Object.prototype.hasOwnProperty.call(_cellsCache, code)) return _cellsCache[code];
 
-    // In Node.js environment, load data/booth_cells_<EVENT>.json directly (mirroring backend/coords.py)
+    // In Node.js environment, load data/booth_cells_<EVENT>.json strictly matching `eventCode` (no C109 silent fallback)
     if (typeof require === "function" && typeof __dirname === "string") {
       try {
         const fs = require("fs");
         const path = require("path");
         const dataDir = path.resolve(__dirname, "..", "..", "data");
-        let filePath = path.join(dataDir, `booth_cells_${code}.json`);
-        if (!fs.existsSync(filePath)) {
-          filePath = path.join(dataDir, "booth_cells_C109.json");
-        }
+        const filePath = path.join(dataDir, `booth_cells_${code}.json`);
         if (fs.existsSync(filePath)) {
           const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
           const cells = parsed && typeof parsed.cells === "object" ? parsed.cells : {};
           _cellsCache[code] = cells;
           return cells;
         }
+        _cellsCache[code] = {};
       } catch (_) {}
     }
     return {};

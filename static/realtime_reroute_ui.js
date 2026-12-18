@@ -99,9 +99,19 @@
         pos: ev.detail,
         currentRoute: appUi.route,
         config: appUi.config,
+        routeMode: appUi.routeMode,
+        ticketType: appUi.ticketType,
         nowMs: Date.now(),
         reason: "gps",
       });
+      syncUi();
+    });
+
+    root.addEventListener("comiket:route-refreshed", (ev) => {
+      const nextRoute = ev && ev.detail ? ev.detail.route : null;
+      if (typeof ctrl.syncExternalRoute === "function") {
+        ctrl.syncExternalRoute(nextRoute);
+      }
       syncUi();
     });
 

@@ -27,3 +27,7 @@
 - **集成回归（`test/integration` 合并 archive + M8 + M9 + M3 + M4 + M5）· `2026-12-18 22:22 +08:00`**：
   - 升级 `static/core/coords.js` 对齐 M8 `data/booth_cells_C109.json` 精确查表与 `pyRound` IEEE-754 精确舍入，同步 `scripts/sync_mobile_assets.py` 与 `tests/fixtures/golden_vectors.json`；
   - `python3 -m unittest discover -s tests -v` → **74 / 74 PASS**（`11.033s`，Python/JS 24 组坐标 + 6 组路线场景 100% 零漂移对齐）。
+- **Phase 2 Round 1 评审修复（`fix/phase-2-review` · R3 + R6）· `2026-12-18 22:41 +08:00`**：
+  - **R3**：`AndroidSqliteProvider.init()` 与 `loadConfig()` 在浏览器/Capacitor 离线环境自动 `fetch("./data/booth_cells_<EVENT>.json")` 并注册至 `ComiketCoords.setBoothCells(parsed, eventCode)`；新增脱离 Node `fs` 的纯浏览器 VM 回归测试 `test_r3_offline_browser_branch_loads_m8_booth_cells_without_node_fs`（验证 `東2 ス-27ab` 离线解析为 `exact: true, 66.59, 31.35`）；同步修复 `createWebApiProvider` 的 `...opts` 覆盖 `headers` 顺序。
+  - **R6**：提交 `mobile/package-lock.json` 锁定 Capacitor 依赖供 `npm ci` 复现构建，并在 `.github/workflows/ci-release.yml` 补全 `on.workflow_dispatch`（注：本地 `gh` 未登录 GitHub 账号，待推送后可在 GitHub Actions 页面触发一次 `workflow_dispatch` 补录线上 APK 构建链接）。
+  - 全量验证：`python3 -m unittest discover -s tests -v` → **78 / 78 PASS**。
