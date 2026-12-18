@@ -7,12 +7,12 @@ reviewed_commit: 39cbd4ca668c168f2b4c14d0ed54ae887db5031c
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: claude-thread
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T01:30:00+08:00
+updated_at: 2026-12-19T01:19:29+08:00
 ---
 
 # Phase Worktree-Location 评审单（worktree 统一存放 + 合入后自动清理，纯文档）
@@ -54,5 +54,8 @@ jing 反馈各 Agent 建的 worktree 散落在 `~/Documents` 下且合入后没�
 - **合入后要做的**：如果希望自动清理真正生效，需要按协调那边给的办法给 python3 开“完全磁盘访问权限”，或手动跑清理脚本。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 01:19（看板按钮）
+jing 于 2026-12-19 01:19 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
