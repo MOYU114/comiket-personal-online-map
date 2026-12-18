@@ -20,7 +20,21 @@ from .db import _DB_LOCK, get_conn, init_db, list_user_booths, save_user_setting
 SESSION_COOKIE = "cmk_session"
 SESSION_DAYS = 30
 PBKDF2_ITERATIONS = 200_000
+MIN_PASSWORD_LEN = 8
+MAX_PASSWORD_LEN = 128
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _hash_session_token(token: str) -> str:
+    """Store only SHA-256 hex digest of session tokens in SQLite so DB backups cannot hijack sessions."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _validate_new_password(password: str, label: str = "密码") -> None:
+    if len(password or "") < MIN_PASSWORD_LEN:
+        raise ValueError(f"{label}长度至少需要 {MIN_PASSWORD_LEN} 位")
+    if len(password or "") > MAX_PASSWORD_LEN:
+        raise ValueError(f"{label}长度不能超过 {MAX_PASSWORD_LEN} 位")
 
 
 def _utcnow() -> datetime:
@@ -80,6 +94,7 @@ def _user_dict(row: Any) -> dict[str, Any]:
         "auth_provider": row["auth_provider"],
         "avatar_url": row["avatar_url"],
         "has_password": bool(row["password_hash"]),
+        "email_verified": bool(row["email_verified"]) if "email_verified" in row.keys() else bool(row["google_sub"]),
         "created_at": row["created_at"],
     }
 
@@ -92,12 +107,13 @@ def _onboard_new_user(user: dict[str, Any], db_path: Path | None = None) -> None
 def create_session(user_id: str, db_path: Path | None = None) -> str:
     init_db(db_path)
     token = secrets.token_urlsafe(32)
+    token_hash = _hash_session_token(token)
     now = _utcnow()
     expires = now + timedelta(days=SESSION_DAYS)
     with _DB_LOCK, get_conn(db_path) as conn:
         conn.execute(
             "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-            (token, user_id, expires.isoformat(timespec="seconds"), now.isoformat(timespec="seconds")),
+            (token_hash, user_id, expires.isoformat(timespec="seconds"), now.isoformat(timespec="seconds")),
         )
     return token
 
@@ -106,6 +122,7 @@ def get_user_by_session(token: str | None, db_path: Path | None = None) -> dict[
     if not token:
         return None
     init_db(db_path)
+    token_hash = _hash_session_token(token)
     now_iso = _utcnow().isoformat(timespec="seconds")
     with _DB_LOCK, get_conn(db_path) as conn:
         row = conn.execute(
@@ -114,7 +131,7 @@ def get_user_by_session(token: str | None, db_path: Path | None = None) -> dict[
             JOIN users u ON u.id = s.user_id
             WHERE s.token = ? AND s.expires_at > ?
             """,
-            (token, now_iso),
+            (token_hash, now_iso),
         ).fetchone()
         return _user_dict(row) if row else None
 
@@ -123,8 +140,9 @@ def delete_session(token: str | None, db_path: Path | None = None) -> None:
     if not token:
         return
     init_db(db_path)
+    token_hash = _hash_session_token(token)
     with _DB_LOCK, get_conn(db_path) as conn:
-        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token_hash,))
 
 
 def register_email_user(
@@ -137,27 +155,25 @@ def register_email_user(
         raise ValueError("当前站点已关闭新用户注册")
 
     norm_email = (email or "").strip().lower()
-    if not EMAIL_RE.match(norm_email):
+    if not EMAIL_RE.match(norm_email) or len(norm_email) > 254:
         raise ValueError("请输入有效的邮箱地址")
-    if len(password or "") < 6:
-        raise ValueError("密码长度至少需要 6 位")
+    _validate_new_password(password, "密码")
 
     init_db(db_path)
     uid = uuid.uuid4().hex
-    name = (display_name or "").strip() or norm_email.split("@")[0]
+    name = (display_name or "").strip()[:64] or norm_email.split("@")[0]
     pw_hash = hash_password(password)
     now_iso = _utcnow().isoformat(timespec="seconds")
 
     with _DB_LOCK, get_conn(db_path) as conn:
         exists = _find_user_by_email(conn, norm_email)
         if exists:
-            if not exists["password_hash"] and exists["auth_provider"] == "google":
-                raise ValueError("该 Gmail 已通过 Google 快捷登录创建，请点下方 Google 登录（登录后可在右上角「🔑 密码」设置邮箱密码，共享同一份数据）")
-            raise ValueError("该邮箱已被注册，请直接登录")
+            # Generic message prevents enumerating email-registered vs Google-only accounts
+            raise ValueError("该邮箱无法完成注册，请直接登录或使用 Google 快捷登录")
         conn.execute(
             """
-            INSERT INTO users (id, email, display_name, password_hash, auth_provider, created_at)
-            VALUES (?, ?, ?, ?, 'email', ?)
+            INSERT INTO users (id, email, display_name, password_hash, auth_provider, email_verified, created_at)
+            VALUES (?, ?, ?, ?, 'email', 0, ?)
             """,
             (uid, norm_email, name, pw_hash, now_iso),
         )
@@ -171,16 +187,13 @@ def register_email_user(
 
 def login_email_user(email: str, password: str, db_path: Path | None = None) -> tuple[dict[str, Any], str]:
     norm_email = (email or "").strip().lower()
-    if not norm_email or not password:
-        raise ValueError("请输入邮箱和密码")
+    if not norm_email or not password or len(password) > MAX_PASSWORD_LEN:
+        raise ValueError("邮箱或密码错误")
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
         row = _find_user_by_email(conn, norm_email)
-    if not row:
-        raise ValueError("邮箱或密码错误")
-    if not row["password_hash"]:
-        raise ValueError("该账号目前仅绑定了 Google 登录，请先点击 Google 登录并在右上角「🔑 密码」设置邮箱密码")
-    if not verify_password(password, row["password_hash"]):
+    # Unified error prevents user enumeration (unknown vs wrong password vs Google-only)
+    if not row or not row["password_hash"] or not verify_password(password, row["password_hash"]):
         raise ValueError("邮箱或密码错误")
     user = _user_dict(row)
     token = create_session(user["id"], db_path=db_path)
@@ -191,11 +204,13 @@ def set_or_change_password(
     user_id: str,
     new_password: str,
     current_password: str = "",
+    keep_session_token: str | None = None,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     """Allow a Google-only user to set an email login password, or an existing user to change password."""
-    if len(new_password or "") < 6:
-        raise ValueError("新密码长度至少需要 6 位")
+    _validate_new_password(new_password, "新密码")
+    if len(current_password or "") > MAX_PASSWORD_LEN:
+        raise ValueError("当前密码不正确")
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -208,6 +223,11 @@ def set_or_change_password(
                 raise ValueError("当前密码不正确")
         new_hash = hash_password(new_password)
         conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_id))
+        if keep_session_token:
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                (user_id, _hash_session_token(keep_session_token)),
+            )
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         return _user_dict(updated)
 
@@ -249,15 +269,50 @@ def login_or_register_google_user(id_token: str, db_path: Path | None = None) ->
     info = verify_google_id_token(id_token)
     init_db(db_path)
     created = False
+    password_reset_for_security = False
     with _DB_LOCK, get_conn(db_path) as conn:
         row = conn.execute("SELECT * FROM users WHERE google_sub = ? LIMIT 1", (info["sub"],)).fetchone()
+        matched_by_email = False
         if not row:
             row = _find_user_by_email(conn, info["email"])
+            matched_by_email = row is not None
         if row:
-            conn.execute(
-                "UPDATE users SET google_sub = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url), display_name = COALESCE(NULLIF(display_name, ''), ?) WHERE id = ?",
-                (info["sub"], info["picture"], info["name"], row["id"]),
-            )
+            was_unverified = matched_by_email and not row["google_sub"] and not bool(row["email_verified"])
+            if was_unverified:
+                # Prevent pre-registration hijack: revoke unverified password, kill all old sessions,
+                # and clear any unverified cloud sync settings before binding verified Google identity.
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET email = ?,
+                        google_sub = ?,
+                        auth_provider = 'google',
+                        email_verified = 1,
+                        password_hash = '',
+                        avatar_url = COALESCE(NULLIF(?, ''), avatar_url),
+                        display_name = ?
+                    WHERE id = ?
+                    """,
+                    (info["email"], info["sub"], info["picture"], info["name"], row["id"]),
+                )
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+                conn.execute(
+                    "UPDATE user_settings SET google_sheet_id = '', auto_sync_sheet = 0, sheet_verified = 0 WHERE user_id = ?",
+                    (row["id"],),
+                )
+                password_reset_for_security = True
+            else:
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET google_sub = ?,
+                        email_verified = 1,
+                        avatar_url = COALESCE(NULLIF(?, ''), avatar_url),
+                        display_name = COALESCE(NULLIF(display_name, ''), ?)
+                    WHERE id = ?
+                    """,
+                    (info["sub"], info["picture"], info["name"], row["id"]),
+                )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
             user = _user_dict(row)
         else:
@@ -266,8 +321,8 @@ def login_or_register_google_user(id_token: str, db_path: Path | None = None) ->
             uid = uuid.uuid4().hex
             conn.execute(
                 """
-                INSERT INTO users (id, email, display_name, password_hash, auth_provider, google_sub, avatar_url, created_at)
-                VALUES (?, ?, ?, '', 'google', ?, ?, ?)
+                INSERT INTO users (id, email, display_name, password_hash, auth_provider, google_sub, avatar_url, email_verified, created_at)
+                VALUES (?, ?, ?, '', 'google', ?, ?, 1, ?)
                 """,
                 (uid, info["email"], info["name"], info["sub"], info["picture"], _utcnow().isoformat(timespec="seconds")),
             )
@@ -277,5 +332,7 @@ def login_or_register_google_user(id_token: str, db_path: Path | None = None) ->
 
     if created:
         _onboard_new_user(user, db_path=db_path)
+    if password_reset_for_security:
+        user["password_reset_for_security"] = True
     token = create_session(user["id"], db_path=db_path)
     return user, token

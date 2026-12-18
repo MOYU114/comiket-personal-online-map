@@ -2,20 +2,24 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import http.client
 import io
 import json
 import os
 import tempfile
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, cloud_sync, db
+from backend import auth, cloud_sync, db, server as srv
 from backend.config import EXAMPLE_CSV_PATH, load_event_config
 from backend.coords import resolve_booth_coords
 from backend.exporter import generate_markdown
 from backend.router import plan_route
-from backend.server import parse_cookie_value
+from backend.server import ComiketRequestHandler, parse_cookie_value
 from backend.x_fetcher import parse_comiket_metadata, parse_x_url
 
 
@@ -59,32 +63,52 @@ class TestAuthAndSessions(unittest.TestCase):
         self.assertEqual(parse_cookie_value(raw, "cmk_session"), "MY_REAL_TOKEN")
         self.assertIsNone(parse_cookie_value('g_state={"i_l":0}', "cmk_session"))
 
-    def test_gmail_matching_and_password_set_change(self) -> None:
+    def test_gmail_matching_prehijack_mitigation_and_password_set_change(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "gmail.db"
-            # 1) Register via email using dotted googlemail variant
-            u1, _ = auth.register_email_user("sample.user@googlemail.com", "initpass", db_path=db_path)
+            # 1) Pre-register unverified email account (simulating pre-registration hijack attempt)
+            u1, old_tok = auth.register_email_user("sample.user@googlemail.com", "initpass1", db_path=db_path)
             self.assertTrue(u1["has_password"])
-            db.upsert_user_booth(u1["id"], {"day": 1, "artist": "SharedArtist", "booth": "東1 ア-04ab", "priority": "S"}, db_path=db_path)
+            self.assertFalse(u1["email_verified"])
+            db.save_user_settings(u1["id"], {"google_sheet_id": "attacker_sheet_123456"}, db_path=db_path)
 
-            # 2) Sign in via Google using canonical Gmail address -> MUST match exact same user & data!
+            # 2) Victim signs in via Google -> matches canonical Gmail, BUT revokes unverified password,
+            # kills attacker's session, and clears unverified sheet binding!
             fake_g = {"sub": "sub-gmail-1", "email": "sampleuser@gmail.com", "name": "Sample", "picture": ""}
             with mock.patch.object(auth, "verify_google_id_token", return_value=fake_g):
-                u2, _ = auth.login_or_register_google_user("fake-jwt", db_path=db_path)
+                u2, g_tok = auth.login_or_register_google_user("fake-jwt", db_path=db_path)
             self.assertEqual(u2["id"], u1["id"])
-            booths = db.list_user_booths(u2["id"], db_path=db_path)
-            self.assertTrue(any(b["artist"] == "SharedArtist" for b in booths))
+            self.assertTrue(u2["email_verified"])
+            self.assertFalse(u2["has_password"])
+            self.assertTrue(u2.get("password_reset_for_security"))
+            self.assertIsNone(auth.get_user_by_session(old_tok, db_path=db_path))
+            self.assertIsNotNone(auth.get_user_by_session(g_tok, db_path=db_path))
+            self.assertEqual(db.get_user_settings(u2["id"], db_path=db_path)["google_sheet_id"], "")
+            with self.assertRaises(ValueError):
+                auth.login_email_user("sampleuser@gmail.com", "initpass1", db_path=db_path)
 
-            # 3) Change password (wrong current rejected, right current succeeds)
+            # 3) Verified Google user sets a new password -> both Google & email+password now work
+            u2_pw = auth.set_or_change_password(u2["id"], "verifiedpass1", keep_session_token=g_tok, db_path=db_path)
+            self.assertTrue(u2_pw["has_password"])
+            # Subsequent Google login on an already-verified account MUST keep the user's password
+            with mock.patch.object(auth, "verify_google_id_token", return_value=fake_g):
+                u2_again, _ = auth.login_or_register_google_user("fake-jwt", db_path=db_path)
+            self.assertTrue(u2_again["has_password"])
+            self.assertFalse(u2_again.get("password_reset_for_security", False))
+
+            # 4) Change password (wrong current rejected, right current succeeds & revokes other sessions)
+            _, other_tok = auth.login_email_user("sampleuser@gmail.com", "verifiedpass1", db_path=db_path)
             with self.assertRaises(ValueError):
-                auth.set_or_change_password(u1["id"], "newpass123", current_password="wrong", db_path=db_path)
-            auth.set_or_change_password(u1["id"], "newpass123", current_password="initpass", db_path=db_path)
+                auth.set_or_change_password(u1["id"], "newpass1234", current_password="wrong", db_path=db_path)
+            auth.set_or_change_password(u1["id"], "newpass1234", current_password="verifiedpass1", keep_session_token=g_tok, db_path=db_path)
+            self.assertIsNone(auth.get_user_by_session(other_tok, db_path=db_path))
+            self.assertIsNotNone(auth.get_user_by_session(g_tok, db_path=db_path))
             with self.assertRaises(ValueError):
-                auth.login_email_user("sampleuser@gmail.com", "initpass", db_path=db_path)
-            u3, _ = auth.login_email_user("sampleuser@gmail.com", "newpass123", db_path=db_path)
+                auth.login_email_user("sampleuser@gmail.com", "verifiedpass1", db_path=db_path)
+            u3, _ = auth.login_email_user("sampleuser@gmail.com", "newpass1234", db_path=db_path)
             self.assertEqual(u3["id"], u1["id"])
 
-            # 4) Google-first user sets password -> can then log in via email+password into same account!
+            # 5) Google-first user sets password -> can then log in via email+password into same account!
             fake_g2 = {"sub": "sub-gmail-2", "email": "googlefirst@gmail.com", "name": "GFirst", "picture": ""}
             with mock.patch.object(auth, "verify_google_id_token", return_value=fake_g2):
                 gf, _ = auth.login_or_register_google_user("fake-jwt-2", db_path=db_path)
@@ -93,6 +117,41 @@ class TestAuthAndSessions(unittest.TestCase):
             self.assertTrue(gf_upd["has_password"])
             gf_email, _ = auth.login_email_user("google.first@gmail.com", "brandnew99", db_path=db_path)
             self.assertEqual(gf_email["id"], gf["id"])
+
+    def test_session_tokens_are_hashed_and_no_user_enumeration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "hash_enum.db"
+            u1, raw_tok = auth.register_email_user("u1@example.com", "strongpass1", db_path=db_path)
+            # Verify raw token is NEVER stored in SQLite; only SHA-256 hash is stored
+            with db.get_conn(db_path) as conn:
+                stored_tokens = [r["token"] for r in conn.execute("SELECT token FROM sessions").fetchall()]
+            self.assertNotIn(raw_tok, stored_tokens)
+            self.assertIn(hashlib.sha256(raw_tok.encode("utf-8")).hexdigest(), stored_tokens)
+
+            # Create a Google-only user
+            fake_g = {"sub": "sub-enum-1", "email": "gonly@gmail.com", "name": "GOnly", "picture": ""}
+            with mock.patch.object(auth, "verify_google_id_token", return_value=fake_g):
+                auth.login_or_register_google_user("fake-jwt", db_path=db_path)
+
+            # Login errors MUST be identical for unknown user, wrong password, and Google-only user
+            errs = []
+            for email, pw in [
+                ("nonexistent@example.com", "strongpass1"),
+                ("u1@example.com", "wrongpass123"),
+                ("gonly@gmail.com", "anypass1234"),
+            ]:
+                with self.assertRaises(ValueError) as ctx:
+                    auth.login_email_user(email, pw, db_path=db_path)
+                errs.append(str(ctx.exception))
+            self.assertEqual(len(set(errs)), 1)
+
+            # Registration duplicate errors MUST be identical for email-registered vs Google-only
+            reg_errs = []
+            for email in ("u1@example.com", "gonly@gmail.com"):
+                with self.assertRaises(ValueError) as ctx:
+                    auth.register_email_user(email, "anotherpass1", db_path=db_path)
+                reg_errs.append(str(ctx.exception))
+            self.assertEqual(len(set(reg_errs)), 1)
 
     def test_password_hashing_and_verification(self) -> None:
         h1 = auth.hash_password("hunter2pass")
@@ -491,15 +550,25 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
             # Bob has no sheet configured -> pushing raises ValueError
             bob_status = cloud_sync.get_user_cloud_status(bob["id"], db_path=db_path)
             self.assertFalse(bob_status["sheets_configured"])
+            self.assertNotIn("gcs_last_error", bob_status)
             with self.assertRaises(ValueError):
                 cloud_sync.push_user_sheet(bob["id"], db_path=db_path)
 
+            # Bob CANNOT bind Alice's already-claimed Sheet ID (confused-deputy prevention)
+            with self.assertRaises(ValueError):
+                db.save_user_settings(bob["id"], {"google_sheet_id": "sheet_alice_123"}, db_path=db_path)
+
             sheets_store: dict[str, list[list[str]]] = {}
+            sheet_titles: dict[str, str] = {"sheet_alice_123": "Alice C109 Sheet (Unverified)"}
+            last_put_url: list[str] = []
 
             def fake_sheets_api(url: str, method: str = "GET", body: bytes | None = None, content_type: str = "", token: str = "") -> bytes:
+                if "fields=properties.title" in url and method == "GET":
+                    return json.dumps({"properties": {"title": sheet_titles["sheet_alice_123"]}, "sheets": [{"properties": {"title": "booths"}}]}).encode("utf-8")
                 if ":clear" in url and method == "POST":
                     return b"{}"
                 if "spreadsheets/sheet_alice_123/values/" in url and method == "PUT":
+                    last_put_url.append(url)
                     payload = json.loads((body or b"{}").decode("utf-8"))
                     sheets_store["sheet_alice_123"] = payload["values"]
                     return b"{}"
@@ -512,16 +581,30 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
                 alice_status = cloud_sync.get_user_cloud_status(alice["id"], db_path=db_path)
                 self.assertTrue(alice_status["sheets_configured"])
                 self.assertTrue(alice_status["auto_sync_sheet"])
+                self.assertFalse(alice_status["sheet_verified"])
                 self.assertEqual(alice_status["google_sheet_id"], "sheet_alice_123")
                 self.assertIn("sheet_alice_123", alice_status["sheet_url"])
+                self.assertNotIn("gcs_last_error", alice_status)
 
                 with mock.patch.object(cloud_sync, "_api_request", side_effect=fake_sheets_api):
+                    # First push WITHOUT verification code in Sheet title MUST fail!
+                    with self.assertRaises(ValueError):
+                        cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
+
+                    # Once Alice adds her unique verify code to Sheet title, verification succeeds!
+                    sheet_titles["sheet_alice_123"] = f"Alice C109 Sheet {alice_status['sheet_verify_code']}"
                     push_res = cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
                     self.assertTrue(push_res["ok"])
                     self.assertEqual(push_res["rows"], 1)
+                    # Must use valueInputOption=RAW (prevents Sheets formula injection)
+                    self.assertTrue(any("valueInputOption=RAW" in u for u in last_put_url))
                     # Only Alice's booth was exported (header + 1 row), never Bob's
                     self.assertEqual(len(sheets_store["sheet_alice_123"]), 2)
                     self.assertNotIn("Bob Sheet Artist", json.dumps(sheets_store["sheet_alice_123"]))
+
+                    # Even after removing verify code from title, verified status persists
+                    sheet_titles["sheet_alice_123"] = "Alice C109 Sheet"
+                    self.assertTrue(cloud_sync.get_user_cloud_status(alice["id"], db_path=db_path)["sheet_verified"])
 
                     # Wipe Alice's local booths and pull back from Alice's sheet
                     db.replace_user_booths(alice["id"], [], db_path=db_path)
@@ -536,6 +619,134 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
                     bob_booths = db.list_user_booths(bob["id"], db_path=db_path)
                     self.assertEqual(len(bob_booths), 1)
                     self.assertEqual(bob_booths[0]["artist"], "Bob Sheet Artist")
+
+
+class TestSecurityHardening(unittest.TestCase):
+    def test_link_url_sanitization_and_csv_formula_escaping(self) -> None:
+        links = db.parse_links([
+            {"label": "XSS", "url": "javascript:alert(1)"},
+            {"label": "Data", "url": "data:text/html,<script>alert(1)</script>"},
+            {"label": "Valid", "url": "https://x.com/artist/status/123"},
+        ])
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0]["url"], "https://x.com/artist/status/123")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "formula.db"
+            u, _ = auth.register_email_user("csvsec@example.com", "strongpass1", db_path=db_path)
+            db.replace_user_booths(u["id"], [], db_path=db_path)
+            db.upsert_user_booth(
+                u["id"],
+                {
+                    "day": 1,
+                    "artist": "=HYPERLINK(\"http://evil\",\"click\")",
+                    "handle": "@formula_artist",
+                    "booth": "東1 ア-04ab",
+                    "notes": "+SUM(1,2)",
+                },
+                db_path=db_path,
+            )
+            exported = db.export_user_booths_csv(u["id"], db_path=db_path).decode("utf-8-sig")
+            parsed = list(csv.DictReader(io.StringIO(exported)))
+            self.assertEqual(len(parsed), 1)
+            self.assertTrue(parsed[0]["artist"].startswith("'="))
+            self.assertTrue(parsed[0]["notes"].startswith("'+"))
+            self.assertTrue(parsed[0]["handle"].startswith("'@"))
+
+    def test_http_security_headers_csrf_limits_and_get_password_404(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "http_sec.db"
+            srv.reset_rate_limits()
+            with mock.patch.object(db, "DB_PATH", db_path), mock.patch.object(srv, "DB_PATH", db_path):
+                db.init_db(db_path)
+                httpd = ThreadingHTTPServer(("127.0.0.1", 0), ComiketRequestHandler)
+                port = httpd.server_address[1]
+                t = threading.Thread(target=httpd.serve_forever, daemon=True)
+                t.start()
+                try:
+                    # 1. Security headers & strict CSP (no unsafe-inline in script-src)
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request("GET", "/api/health")
+                    resp = conn.getresponse()
+                    resp.read()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.getheader("X-Content-Type-Options"), "nosniff")
+                    self.assertEqual(resp.getheader("X-Frame-Options"), "DENY")
+                    csp = resp.getheader("Content-Security-Policy") or ""
+                    self.assertIn("script-src 'self' https://accounts.google.com/gsi/client;", csp)
+                    self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
+                    conn.close()
+
+                    # 2. Cross-origin POST rejected with 403
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request(
+                        "POST",
+                        "/api/auth/login",
+                        body=b'{"email":"a@b.com","password":"password123"}',
+                        headers={
+                            "Host": f"127.0.0.1:{port}",
+                            "Origin": "https://evil.example",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    resp = conn.getresponse()
+                    resp.read()
+                    self.assertEqual(resp.status, 403)
+                    conn.close()
+
+                    # 3. Non-JSON Content-Type rejected with 415
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request(
+                        "POST",
+                        "/api/auth/login",
+                        body=b"email=a@b.com",
+                        headers={"Content-Type": "text/plain"},
+                    )
+                    resp = conn.getresponse()
+                    resp.read()
+                    self.assertEqual(resp.status, 415)
+                    conn.close()
+
+                    # 4. Oversized Content-Length rejected with 413 without OOM
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.putrequest("POST", "/api/auth/login")
+                    conn.putheader("Host", f"127.0.0.1:{port}")
+                    conn.putheader("Content-Type", "application/json")
+                    conn.putheader("Content-Length", str(srv.MAX_AUTH_BODY_BYTES + 100))
+                    conn.endheaders()
+                    resp = conn.getresponse()
+                    resp.read()
+                    self.assertEqual(resp.status, 413)
+                    conn.close()
+
+                    # 5. GET /api/auth/password returns 404 (not 500) for authenticated user
+                    _, tok = auth.register_email_user("httpuser@example.com", "strongpass1", db_path=db_path)
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request("GET", "/api/auth/password", headers={"Cookie": f"cmk_session={tok}"})
+                    resp = conn.getresponse()
+                    resp.read()
+                    self.assertEqual(resp.status, 404)
+                    conn.close()
+
+                    # 6. Rate limiting triggers 429 on rapid auth attempts
+                    srv.reset_rate_limits()
+                    statuses = []
+                    for _ in range(srv.AUTH_RATE_LIMIT[0] + 2):
+                        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        conn.request(
+                            "POST",
+                            "/api/auth/login",
+                            body=b'{"email":"no@example.com","password":"wrongpassword"}',
+                            headers={"Content-Type": "application/json"},
+                        )
+                        resp = conn.getresponse()
+                        resp.read()
+                        statuses.append(resp.status)
+                        conn.close()
+                    self.assertIn(429, statuses)
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
 
 
 if __name__ == "__main__":

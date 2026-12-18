@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
+import threading
+import time
+from collections import deque
 from http import HTTPStatus
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -21,6 +23,7 @@ from .auth import (
     set_or_change_password,
 )
 from .cloud_sync import (
+    CloudAPIError,
     get_user_cloud_status,
     is_gcs_configured,
     pull_db_from_gcs,
@@ -49,6 +52,69 @@ from .router import plan_route
 from .x_fetcher import fetch_and_parse_x_url, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
+MAX_BODY_BYTES = 2 * 1024 * 1024        # 2 MiB max request body (protects 256Mi container)
+MAX_AUTH_BODY_BYTES = 64 * 1024         # 64 KiB max body for auth endpoints
+AUTH_RATE_LIMIT = (10, 60.0)            # 10 requests / 60s per IP on auth endpoints
+EXTERNAL_RATE_LIMIT = (20, 60.0)        # 20 requests / 60s per IP on X fetch & Sheets sync
+
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' https://accounts.google.com/gsi/client; "
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; "
+    "frame-src https://accounts.google.com/gsi/; "
+    "connect-src 'self' https://accounts.google.com/gsi/; "
+    "img-src 'self' data: https:; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+
+
+class PayloadTooLargeError(Exception):
+    """Raised when Content-Length exceeds the configured limit."""
+
+
+class UnsupportedMediaTypeError(Exception):
+    """Raised when a JSON endpoint receives a non-JSON Content-Type."""
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter with bounded key count."""
+
+    def __init__(self, max_keys: int = 4096) -> None:
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+        self._max_keys = max_keys
+
+    def check(self, key: str, limit: int, window_sec: float) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - window_sec
+        with self._lock:
+            if len(self._buckets) > self._max_keys:
+                stale = [k for k, q in self._buckets.items() if not q or q[-1] <= cutoff]
+                for k in stale:
+                    del self._buckets[k]
+                if len(self._buckets) > self._max_keys:
+                    self._buckets.clear()
+            q = self._buckets.setdefault(key, deque())
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                retry_after = max(1, int(window_sec - (now - q[0])) + 1)
+                return False, retry_after
+            q.append(now)
+            return True, 0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._buckets.clear()
+
+
+_RATE_LIMITER = SlidingWindowRateLimiter()
+
+
+def reset_rate_limits() -> None:
+    _RATE_LIMITER.reset()
 
 
 def _normalize_sheet_id(raw: str) -> str:
@@ -85,6 +151,50 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
     def _is_https(self) -> bool:
         proto = self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
         return proto == "https"
+
+    def _client_ip(self) -> str:
+        xff = (self.headers.get("X-Forwarded-For") or "").strip()
+        if xff:
+            first = xff.split(",")[0].strip()
+            if first:
+                return first
+        return str(self.client_address[0]) if self.client_address else "unknown"
+
+    def _check_rate_limit(self, bucket: str, limit: int, window_sec: float) -> bool:
+        allowed, retry_after = _RATE_LIMITER.check(f"{bucket}:{self._client_ip()}", limit, window_sec)
+        if not allowed:
+            self._send_json(
+                {"error": f"请求过于频繁，请 {retry_after} 秒后再试"},
+                HTTPStatus.TOO_MANY_REQUESTS,
+                extra_headers=[("Retry-After", str(retry_after))],
+            )
+            return False
+        return True
+
+    def _check_same_origin(self) -> bool:
+        """Defense-in-depth CSRF check on state-changing requests via Origin header."""
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        try:
+            origin_host = urlparse(origin).netloc.lower()
+        except Exception:
+            origin_host = ""
+        expected_host = (
+            self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+        ).split(",")[0].strip().lower()
+        if not origin_host or not expected_host or origin_host != expected_host:
+            self._send_json({"error": "禁止跨站请求（Origin 校验失败）"}, HTTPStatus.FORBIDDEN)
+            return False
+        return True
+
+    def _send_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+        self.send_header("Content-Security-Policy", CSP_POLICY)
 
     def _session_cookie_header(self, token: str, max_age: int = SESSION_DAYS * 86400) -> str:
         parts = [
@@ -128,6 +238,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
     ) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        self._send_security_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -144,6 +255,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         cache: str = "no-cache",
     ) -> None:
         self.send_response(HTTPStatus.OK)
+        self._send_security_headers()
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
@@ -152,10 +264,21 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json_body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        if length <= 0:
+    def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict[str, Any]:
+        raw_len = (self.headers.get("Content-Length") or "0").strip()
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise ValueError("无效的 Content-Length 请求头") from exc
+        if length < 0:
+            raise ValueError("无效的 Content-Length 请求头")
+        if length > max_bytes:
+            raise PayloadTooLargeError(f"请求体超过大小限制（最大 {max_bytes // 1024} KB）")
+        if length == 0:
             return {}
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if "application/json" not in ctype:
+            raise UnsupportedMediaTypeError("Content-Type 必须为 application/json")
         raw = self.rfile.read(length).decode("utf-8")
         if not raw:
             return {}
@@ -217,16 +340,6 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
             uid = user["id"]
 
-            if path == "/api/auth/password":
-                updated_user = set_or_change_password(
-                    user_id=uid,
-                    new_password=str(body.get("new_password", "")),
-                    current_password=str(body.get("current_password", "")),
-                )
-                schedule_gcs_backup()
-                self._send_json({"ok": True, "user": updated_user})
-                return
-
             if path == "/api/booths":
                 self._send_json({"booths": list_user_booths(uid)})
                 return
@@ -271,14 +384,27 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
-            self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            print(f"[server] GET {path} error: {exc}")
+            self._send_json({"error": "服务器内部错误"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
 
+        if not self._check_same_origin():
+            return
+
         try:
-            body = self._read_json_body()
+            if path in ("/api/auth/register", "/api/auth/login", "/api/auth/google", "/api/auth/password"):
+                if not self._check_rate_limit(f"auth:{path}", *AUTH_RATE_LIMIT):
+                    return
+                body = self._read_json_body(max_bytes=MAX_AUTH_BODY_BYTES)
+            elif path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull"):
+                if not self._check_rate_limit(f"ext:{path}", *EXTERNAL_RATE_LIMIT):
+                    return
+                body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
+            else:
+                body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
 
             # --- Public auth endpoints ---
             if path == "/api/auth/register":
@@ -340,6 +466,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     user_id=uid,
                     new_password=str(body.get("new_password", "")),
                     current_password=str(body.get("current_password", "")),
+                    keep_session_token=self._get_session_token(),
                 )
                 schedule_gcs_backup()
                 self._send_json({"ok": True, "user": updated_user})
@@ -442,19 +569,27 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except PayloadTooLargeError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        except UnsupportedMediaTypeError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except CloudAPIError as exc:
+            self._send_json({"error": exc.user_message}, HTTPStatus.BAD_GATEWAY)
         except Exception as exc:
-            code = (
-                HTTPStatus.BAD_GATEWAY
-                if path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull")
-                else HTTPStatus.INTERNAL_SERVER_ERROR
-            )
-            self._send_json({"error": str(exc)}, code)
+            print(f"[server] POST {path} error: {exc}")
+            if path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull"):
+                self._send_json({"error": "上游服务请求失败，请稍后重试"}, HTTPStatus.BAD_GATEWAY)
+            else:
+                self._send_json({"error": "服务器内部错误"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_PATCH(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if not self._check_same_origin():
+            return
 
         user = self._require_user()
         if user is None:
@@ -481,14 +616,22 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"booth": updated, "booths": list_user_booths(uid)})
                 return
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except PayloadTooLargeError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        except UnsupportedMediaTypeError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
-            self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            print(f"[server] PATCH {path} error: {exc}")
+            self._send_json({"error": "服务器内部错误"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if not self._check_same_origin():
+            return
 
         user = self._require_user()
         if user is None:
@@ -507,7 +650,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            print(f"[server] DELETE {path} error: {exc}")
+            self._send_json({"error": "服务器内部错误"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8780) -> ThreadingHTTPServer:

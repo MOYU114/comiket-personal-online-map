@@ -296,9 +296,21 @@
         </div>
         <div class="cloud-status-row" id="cloudSheetLinkRow" style="display:none;">
           <span class="cloud-status-label">绑定表格</span>
-          <a id="cloudSheetLink" href="#" target="_blank" rel="noopener">打开我的 Google Sheets ↗</a>
+          <a id="cloudSheetLink" href="#" target="_blank" rel="noopener noreferrer">打开我的 Google Sheets ↗</a>
+        </div>
+        <div class="cloud-status-row" id="cloudVerifyRow" style="display:none;">
+          <span class="cloud-status-label">表格归属验证</span>
+          <span id="cloudVerifyBadge" class="cloud-badge local">待验证</span>
         </div>
         <div class="cloud-error-box" id="cloudLastError" style="display:none;"></div>
+      </div>
+
+      <div id="cloudVerifyBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;font-size:12px;color:#92400e;line-height:1.55;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>🔒 <strong>首次绑定安全验证</strong>：专属验证码 <code id="cloudVerifyCode" style="background:#fef3c7;padding:2px 6px;border-radius:4px;font-weight:700;"></code></span>
+          <button type="button" class="btn btn-sm" id="btnCopyVerifyCode">复制验证码</button>
+        </div>
+        <div style="margin-top:4px;">请将该验证码临时加入 Google Sheet 文档标题（或新建同名工作表），完成首次推送/拉取验证后即可删掉，防止他人冒用 Sheet ID。</div>
       </div>
 
       <div class="form-grid" style="margin-top:12px;">
@@ -373,8 +385,8 @@
           <input type="password" id="pwdCurrent" autocomplete="current-password" placeholder="请输入当前密码" />
         </div>
         <div class="form-field">
-          <label for="pwdNew">新密码（至少 6 位）</label>
-          <input type="password" id="pwdNew" autocomplete="new-password" placeholder="请输入新密码" />
+          <label for="pwdNew">新密码（至少 8 位）</label>
+          <input type="password" id="pwdNew" autocomplete="new-password" placeholder="请输入新密码（至少 8 位）" />
         </div>
         <div class="form-field">
           <label for="pwdConfirm">确认新密码</label>
@@ -433,7 +445,7 @@
       </div>
       <div class="auth-field">
         <label for="authPassword">密码</label>
-        <input type="password" id="authPassword" placeholder="请输入密码（注册至少 6 位）" autocomplete="current-password" required />
+        <input type="password" id="authPassword" placeholder="请输入密码（注册至少 8 位）" autocomplete="current-password" required />
       </div>
       <button type="submit" class="btn btn-primary auth-submit" id="btnAuthSubmit">登录</button>
     </form>

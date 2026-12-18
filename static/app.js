@@ -40,7 +40,7 @@ const OVERVIEW_ANCHORS = {
   w3:   { top: { x: 1470, y: 310 }, bot: { x: 1470, y: 520 } },
 };
 
-// ========== API HELPERS ==========
+// ========== API & SANITIZATION HELPERS ==========
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -48,6 +48,28 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function safeHttpUrl(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    if (u.protocol === "http:" || u.protocol === "https:") return u.href;
+  } catch {}
+  return "";
+}
+
+function renderSafeLinks(links, prefix = "", suffix = "", wrapDiv = false) {
+  return (links || [])
+    .map(l => {
+      const href = safeHttpUrl(l && l.url);
+      if (!href) return "";
+      const a = `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${prefix}${escapeHtml(l.label || "链接")}${suffix}</a>`;
+      return wrapDiv ? `<div>${a}</div>` : a;
+    })
+    .filter(Boolean)
+    .join("");
 }
 
 async function api(url, opts = {}) {
@@ -249,7 +271,7 @@ function visibleDayBooths() {
 function buildDayTabs() {
   const wrap = document.getElementById("dayTabs");
   wrap.innerHTML = [
-    ...ui.config.days.map(d => `<button class="day-tab" data-day="${d.day}">${d.label}<span class="cnt" id="cntDay${d.day}">0</span></button>`),
+    ...ui.config.days.map(d => `<button class="day-tab" data-day="${Number(d.day)}">${escapeHtml(d.label)}<span class="cnt" id="cntDay${Number(d.day)}">0</span></button>`),
     `<button class="day-tab" data-day="0">全部日程<span class="cnt" id="cntDay0">0</span></button>`,
   ].join("");
   wrap.querySelectorAll(".day-tab").forEach(btn => {
@@ -315,7 +337,7 @@ function renderTopAndKpis() {
   const entrySelect = document.getElementById("entrySelect");
   const validEntries = Object.values(ui.config.entrances).filter(e => e.days.includes(effDay));
   entrySelect.innerHTML = validEntries.map(e =>
-    `<option value="${e.id}" ${ui.entryByDay[effDay] === e.id ? "selected" : ""}>${e.label}</option>`
+    `<option value="${escapeHtml(e.id)}" ${ui.entryByDay[effDay] === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`
   ).join("");
   document.getElementById("modeSelect").value = ui.routeMode;
   document.getElementById("btnResetOrder").style.display = ui.routeMode === "custom" ? "inline-flex" : "none";
@@ -349,7 +371,7 @@ function renderMap() {
         <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.28" />
       </filter>
     </defs>
-    <image href="${mapCfg.image}" x="0" y="0" width="${W}" height="${H}" opacity="0.96" />
+    <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" opacity="0.96" />
   `;
 
   let animPathPts = [];
@@ -416,12 +438,12 @@ function renderMap() {
 
     if (!isSelected) {
       html += `
-        <g class="map-pin" data-id="${b.id}" style="cursor:pointer;" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+        <g class="map-pin" data-id="${escapeHtml(b.id)}" style="cursor:pointer;" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
           <g class="pin-anchor-scale">
             <circle r="${isFocused ? 14 : 9.5}" fill="#ffffff" stroke="#64748b" stroke-width="2.5" opacity="0.88" />
             <circle r="3.5" fill="#64748b" />
           </g>
-          <title>${b.artist} (${b.booth}) — 点击选中</title>
+          <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)}) — 点击选中</title>
         </g>
       `;
       continue;
@@ -434,19 +456,19 @@ function renderMap() {
     const labelW = Math.max(100, labelText.length * 10 + 18);
 
     html += `
-      <g class="map-pin" data-id="${b.id}" style="cursor:pointer;">
-        <line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${meta.color}" opacity="0.65" class="pin-leader" />
+      <g class="map-pin" data-id="${escapeHtml(b.id)}" style="cursor:pointer;">
+        <line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${escapeHtml(meta.color)}" opacity="0.65" class="pin-leader" />
         <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})" filter="url(#pinShadow)">
           <g class="pin-anchor-scale">
-            <rect x="${(-labelW / 2).toFixed(1)}" y="-12" width="${labelW.toFixed(1)}" height="23" rx="6" fill="${b.bought ? "#ecfdf5" : "#ffffff"}" fill-opacity="0.94" stroke="${isFocused ? "#0f172a" : meta.color}" stroke-width="${isFocused ? 2.5 : 1.8}" />
-            <text x="0" y="4" text-anchor="middle" fill="#0f172a" font-size="12.5" font-weight="700">${b.bought ? "✓ " : ""}${labelText}</text>
+            <rect x="${(-labelW / 2).toFixed(1)}" y="-12" width="${labelW.toFixed(1)}" height="23" rx="6" fill="${b.bought ? "#ecfdf5" : "#ffffff"}" fill-opacity="0.94" stroke="${isFocused ? "#0f172a" : escapeHtml(meta.color)}" stroke-width="${isFocused ? 2.5 : 1.8}" />
+            <text x="0" y="4" text-anchor="middle" fill="#0f172a" font-size="12.5" font-weight="700">${b.bought ? "✓ " : ""}${escapeHtml(labelText)}</text>
           </g>
         </g>
         <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})" filter="url(#pinShadow)">
           <g class="pin-anchor-scale">
-            ${isFocused ? `<circle r="21" fill="none" stroke="${meta.color}" stroke-width="3.2" opacity="0.45" />` : ""}
-            <circle r="${b.is_wall ? 15 : 13.5}" fill="${b.bought ? "#059669" : meta.color}" stroke="#ffffff" stroke-width="2.6" />
-            <text x="0" y="4.8" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">${ord || b.priority}</text>
+            ${isFocused ? `<circle r="21" fill="none" stroke="${escapeHtml(meta.color)}" stroke-width="3.2" opacity="0.45" />` : ""}
+            <circle r="${b.is_wall ? 15 : 13.5}" fill="${b.bought ? "#059669" : escapeHtml(meta.color)}" stroke="#ffffff" stroke-width="2.6" />
+            <text x="0" y="4.8" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">${escapeHtml(ord || b.priority)}</text>
           </g>
         </g>
       </g>
@@ -481,8 +503,8 @@ function renderOverviewMap(svg, route) {
       </filter>
     </defs>
     <rect width="${W}" height="${H}" fill="#f1f5f9" />
-    <text x="60" y="80" font-size="34" font-weight="800" fill="#0f172a">${ui.config.venue} ${ui.config.event_code} 全场动线总览</text>
-    <text x="60" y="118" font-size="18" fill="#64748b">点击任意展馆块可进入该馆官方详细平面图 · 当前显示：${dayLabel}</text>
+    <text x="60" y="80" font-size="34" font-weight="800" fill="#0f172a">${escapeHtml(ui.config.venue)} ${escapeHtml(ui.config.event_code)} 全场动线总览</text>
+    <text x="60" y="118" font-size="18" fill="#64748b">点击任意展馆块可进入该馆官方详细平面图 · 当前显示：${escapeHtml(dayLabel)}</text>
 
     <path d="M 560 895 L 760 895" stroke="#cbd5e1" stroke-width="26" stroke-linecap="round" />
     <text x="660" y="870" text-anchor="middle" font-size="15" font-weight="700" fill="#475569">东联络通道 (~7分)</text>
@@ -516,9 +538,9 @@ function renderOverviewMap(svg, route) {
       const b = zSel[i];
       const yy = z.y + 108 + i * 28;
       html += `
-        <rect x="${z.x + 24}" y="${yy - 16}" width="24" height="20" rx="5" fill="${prioMeta(b.priority).color}" />
-        <text x="${z.x + 36}" y="${yy - 1}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${b.priority}</text>
-        <text x="${z.x + 56}" y="${yy}" font-size="15" font-weight="600" fill="#1e293b">${b.artist} · ${b.booth}</text>
+        <rect x="${z.x + 24}" y="${yy - 16}" width="24" height="20" rx="5" fill="${escapeHtml(prioMeta(b.priority).color)}" />
+        <text x="${z.x + 36}" y="${yy - 1}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${escapeHtml(b.priority)}</text>
+        <text x="${z.x + 56}" y="${yy}" font-size="15" font-weight="600" fill="#1e293b">${escapeHtml(b.artist)} · ${escapeHtml(b.booth)}</text>
       `;
     }
     if (zSel.length > maxList) {
@@ -585,41 +607,45 @@ function renderItinerary() {
     <span>耗时：<strong>约 ${route.total_mins} 分钟</strong>${route.transfers > 0 ? `（跨馆 ${route.transfers} 次）` : "（同馆直达）"}</span>
   `;
 
-  let html = `<div class="route-start">🚪 起点：${route.entry.label}</div>`;
+  let html = `<div class="route-start">🚪 起点：${escapeHtml(route.entry.label)}</div>`;
   const totalSteps = route.steps.length;
   for (let i = 0; i < totalSteps; i++) {
     const s = route.steps[i];
     const b = s.booth;
     const m = prioMeta(b.priority);
     if (s.cross_hall) {
-      html += `<div class="route-transfer">🚶 跨馆移动：${s.via}（约 ${s.leg_meters}m / ${s.leg_mins}分钟）</div>`;
+      html += `<div class="route-transfer">🚶 跨馆移动：${escapeHtml(s.via)}（约 ${Number(s.leg_meters)}m / ${Number(s.leg_mins)}分钟）</div>`;
     }
     html += `
-      <div class="route-step ${b.bought ? "bought" : ""}" data-id="${b.id}" data-idx="${i}" draggable="true">
+      <div class="route-step ${b.bought ? "bought" : ""}" data-id="${escapeHtml(b.id)}" data-idx="${i}" draggable="true">
         <span class="drag-handle" title="按住拖拽调整顺序">⋮⋮</span>
-        <span class="step-num" style="background:${b.bought ? "#059669" : m.color}">${s.order}</span>
+        <span class="step-num" style="background:${b.bought ? "#059669" : escapeHtml(m.color)}">${Number(s.order)}</span>
         <div style="flex:1;min-width:0;">
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-            <span class="rs-name" style="font-weight:700;">${b.artist}</span>
-            <span class="booth-code">${b.booth}</span>
-            <span class="mini-pill" style="background:${m.bg};color:${m.color};">${b.priority}</span>
+            <span class="rs-name" style="font-weight:700;">${escapeHtml(b.artist)}</span>
+            <span class="booth-code">${escapeHtml(b.booth)}</span>
+            <span class="mini-pill" style="background:${escapeHtml(m.bg)};color:${escapeHtml(m.color)};">${escapeHtml(b.priority)}</span>
             ${b.is_wall ? '<span class="tag tag-wall">壁</span>' : ""}
           </div>
           <div style="font-size:11px;color:var(--muted);margin-top:2px;">
-            ${b.characters} · 距上站约 ${s.leg_meters}m · 预算 ¥${b.budget.toLocaleString()}
+            ${escapeHtml(b.characters)} · 距上站约 ${Number(s.leg_meters)}m · 预算 ¥${Number(b.budget || 0).toLocaleString()}
           </div>
         </div>
-        <div class="move-btns" onclick="event.stopPropagation()">
+        <div class="move-btns">
           <button class="move-btn" data-move="up" data-idx="${i}" ${i === 0 ? "disabled" : ""} title="前移一位">↑</button>
           <button class="move-btn" data-move="down" data-idx="${i}" ${i === totalSteps - 1 ? "disabled" : ""} title="后移一位">↓</button>
         </div>
-        <label class="inline-chk" style="font-size:11px;color:var(--muted);" onclick="event.stopPropagation()">
-          <input type="checkbox" class="chk-bought" data-id="${b.id}" ${b.bought ? "checked" : ""} /> 已买
+        <label class="inline-chk route-bought-lbl" style="font-size:11px;color:var(--muted);">
+          <input type="checkbox" class="chk-bought" data-id="${escapeHtml(b.id)}" ${b.bought ? "checked" : ""} /> 已买
         </label>
       </div>
     `;
   }
   list.innerHTML = html;
+
+  list.querySelectorAll(".move-btns, .route-bought-lbl").forEach(el => {
+    el.addEventListener("click", (e) => e.stopPropagation());
+  });
 
   let dragFromIdx = null;
   const currentIds = () => (ui.route?.steps || []).map(x => x.booth_id);
@@ -714,9 +740,9 @@ function renderList() {
   }
 
   const prioButtons = (id, cur) => `
-    <div class="prio-seg" data-id="${id}">
+    <div class="prio-seg" data-id="${escapeHtml(id)}">
       ${["S", "A", "B", "C", "NONE"].map(p =>
-        `<button class="prio-btn ${cur === p ? "active-" + p : ""}" data-prio="${p}" title="${prioMeta(p).label}">${p === "NONE" ? "×" : p}</button>`
+        `<button class="prio-btn ${cur === p ? "active-" + p : ""}" data-prio="${p}" title="${escapeHtml(prioMeta(p).label)}">${p === "NONE" ? "×" : p}</button>`
       ).join("")}
     </div>
   `;
@@ -731,37 +757,38 @@ function renderList() {
           ${rows.map(b => {
             const isSel = b.priority !== "NONE";
             const ord = orderMap.get(b.id);
+            const safeId = escapeHtml(b.id);
             return `
-              <tr class="${ui.selectedBoothId === b.id ? "selected-row" : ""} ${!isSel ? "dimmed" : ""}" data-id="${b.id}">
-                <td><input type="checkbox" class="row-chk" data-id="${b.id}" ${isSel ? "checked" : ""} /></td>
+              <tr class="${ui.selectedBoothId === b.id ? "selected-row" : ""} ${!isSel ? "dimmed" : ""}" data-id="${safeId}">
+                <td><input type="checkbox" class="row-chk" data-id="${safeId}" ${isSel ? "checked" : ""} /></td>
                 <td>${prioButtons(b.id, b.priority)}</td>
                 <td>
                   <div style="font-weight:700;display:flex;align-items:center;gap:4px;">
-                    <span>${ord ? `<span style="color:var(--primary);">#${ord}</span> ` : ""}${b.artist}</span>
+                    <span>${ord ? `<span style="color:var(--primary);">#${Number(ord)}</span> ` : ""}${escapeHtml(b.artist)}</span>
                     ${b.is_custom ? '<span class="tag tag-custom">新增</span>' : ""}
-                    <button class="mini-icon-btn" data-edit="${b.id}" title="编辑此摊位">✎</button>
+                    <button class="mini-icon-btn" data-edit="${safeId}" title="编辑此摊位">✎</button>
                   </div>
-                  <div class="circle-sub">${b.circle} · ${b.handle}</div>
+                  <div class="circle-sub">${escapeHtml(b.circle)} · ${escapeHtml(b.handle)}</div>
                 </td>
                 <td style="white-space:nowrap;">
-                  <span class="booth-code" data-focus="${b.id}">${b.booth}</span>
+                  <span class="booth-code" data-focus="${safeId}">${escapeHtml(b.booth)}</span>
                   <div>
-                    <span class="tag tag-day">${b.day}日目</span>
+                    <span class="tag tag-day">${Number(b.day)}日目</span>
                     ${b.is_wall ? '<span class="tag tag-wall">壁</span>' : ""}
                     ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
                   </div>
                 </td>
                 <td>
-                  <div style="font-weight:600;">${b.genre}</div>
-                  <div class="circle-sub">${b.characters}</div>
-                  <div class="circle-sub" style="margin-top:2px;color:#475569;">${b.notes}</div>
+                  <div style="font-weight:600;">${escapeHtml(b.genre)}</div>
+                  <div class="circle-sub">${escapeHtml(b.characters)}</div>
+                  <div class="circle-sub" style="margin-top:2px;color:#475569;">${escapeHtml(b.notes)}</div>
                 </td>
                 <td>
-                  <input type="number" step="500" min="0" class="budget-input" data-id="${b.id}" value="${b.budget}" />
+                  <input type="number" step="500" min="0" class="budget-input" data-id="${safeId}" value="${Number(b.budget || 0)}" />
                   <div class="circle-sub">${b.budget_confirmed ? "✅确认" : "预估"}</div>
                 </td>
                 <td style="white-space:nowrap;">
-                  ${b.links.map(l => `<div><a href="${l.url}" target="_blank" rel="noopener">${l.label} ↗</a></div>`).join("")}
+                  ${renderSafeLinks(b.links, "", " ↗", true)}
                 </td>
               </tr>
             `;
@@ -773,24 +800,25 @@ function renderList() {
     container.innerHTML = `<div class="card-list">` + rows.map(b => {
       const isSel = b.priority !== "NONE";
       const ord = orderMap.get(b.id);
+      const safeId = escapeHtml(b.id);
       return `
-        <div class="booth-card ${ui.selectedBoothId === b.id ? "selected-row" : ""} ${!isSel ? "dimmed" : ""}" data-id="${b.id}">
+        <div class="booth-card ${ui.selectedBoothId === b.id ? "selected-row" : ""} ${!isSel ? "dimmed" : ""}" data-id="${safeId}">
           <div class="card-top">
             <div class="card-left">
               <div class="chk-wrap">
-                <input type="checkbox" class="row-chk" data-id="${b.id}" ${isSel ? "checked" : ""} />
+                <input type="checkbox" class="row-chk" data-id="${safeId}" ${isSel ? "checked" : ""} />
               </div>
               <div>
                 <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
-                  ${ord ? `<span class="mini-pill" style="background:${prioMeta(b.priority).color};color:#fff;">#${ord}</span>` : ""}
-                  <span class="artist-name">${b.artist}</span>
-                  <span class="circle-sub">${b.handle}</span>
+                  ${ord ? `<span class="mini-pill" style="background:${escapeHtml(prioMeta(b.priority).color)};color:#fff;">#${Number(ord)}</span>` : ""}
+                  <span class="artist-name">${escapeHtml(b.artist)}</span>
+                  <span class="circle-sub">${escapeHtml(b.handle)}</span>
                   ${b.is_custom ? '<span class="tag tag-custom">✨新增</span>' : ""}
-                  <button class="mini-icon-btn" data-edit="${b.id}" title="编辑此摊位">✎</button>
+                  <button class="mini-icon-btn" data-edit="${safeId}" title="编辑此摊位">✎</button>
                 </div>
                 <div style="margin-top:3px;">
-                  <span class="booth-code" data-focus="${b.id}">📍 ${b.booth}</span>
-                  <span class="tag tag-day">${b.day}日目</span>
+                  <span class="booth-code" data-focus="${safeId}">📍 ${escapeHtml(b.booth)}</span>
+                  <span class="tag tag-day">${Number(b.day)}日目</span>
                   ${b.is_wall ? '<span class="tag tag-wall">壁摊</span>' : ""}
                   ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
                   ${b.menu_ready ? '<span class="tag tag-menu">已出菜单</span>' : ""}
@@ -800,17 +828,17 @@ function renderList() {
             ${prioButtons(b.id, b.priority)}
           </div>
           <div class="card-meta">
-            <div><strong>社团：</strong>${b.circle} ｜ <strong>领域+角色：</strong>${b.genre}（${b.characters}）</div>
-            <div style="color:#475569;margin-top:2px;"><strong>备注：</strong>${b.notes}</div>
+            <div><strong>社团：</strong>${escapeHtml(b.circle)} ｜ <strong>领域+角色：</strong>${escapeHtml(b.genre)}（${escapeHtml(b.characters)}）</div>
+            <div style="color:#475569;margin-top:2px;"><strong>备注：</strong>${escapeHtml(b.notes)}</div>
           </div>
-          <input type="text" class="memo-input" data-id="${b.id}" value="${(b.memo || "").replace(/"/g, "&quot;")}" placeholder="个人备忘（失焦或回车后自动保存）..." />
+          <input type="text" class="memo-input" data-id="${safeId}" value="${escapeHtml(b.memo || "")}" placeholder="个人备忘（失焦或回车后自动保存）..." />
           <div class="card-footer">
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              ${b.links.map(l => `<a href="${l.url}" target="_blank" rel="noopener">🔗 ${l.label}</a>`).join("")}
+              ${renderSafeLinks(b.links, "🔗 ", "", false)}
             </div>
             <div style="display:flex;align-items:center;gap:5px;">
               <span class="circle-sub">${b.budget_confirmed ? "确认价" : "预估"} ¥</span>
-              <input type="number" step="500" min="0" class="budget-input" data-id="${b.id}" value="${b.budget}" />
+              <input type="number" step="500" min="0" class="budget-input" data-id="${safeId}" value="${Number(b.budget || 0)}" />
             </div>
           </div>
         </div>
@@ -863,10 +891,10 @@ function openBoothPopover(id) {
   pop.innerHTML = `
     <div class="pop-head">
       <div>
-        <div style="font-weight:800;font-size:14px;">${b.artist} <span class="circle-sub">${b.handle}</span></div>
+        <div style="font-weight:800;font-size:14px;">${escapeHtml(b.artist)} <span class="circle-sub">${escapeHtml(b.handle)}</span></div>
         <div style="margin-top:2px;">
-          <span class="booth-code">${b.booth}</span>
-          <span class="tag tag-day">${b.day}日目</span>
+          <span class="booth-code">${escapeHtml(b.booth)}</span>
+          <span class="tag tag-day">${Number(b.day)}日目</span>
           ${b.is_wall ? '<span class="tag tag-wall">壁摊</span>' : ""}
           ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
         </div>
@@ -874,9 +902,9 @@ function openBoothPopover(id) {
       <button class="pop-close" id="popCloseBtn">×</button>
     </div>
     <div style="margin-top:8px;font-size:12px;line-height:1.45;color:#334155;">
-      <div><strong>社团：</strong>${b.circle}</div>
-      <div><strong>领域+角色：</strong>${b.genre}（${b.characters}）</div>
-      <div style="margin-top:3px;">${b.notes}</div>
+      <div><strong>社团：</strong>${escapeHtml(b.circle)}</div>
+      <div><strong>领域+角色：</strong>${escapeHtml(b.genre)}（${escapeHtml(b.characters)}）</div>
+      <div style="margin-top:3px;">${escapeHtml(b.notes)}</div>
     </div>
     <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
       <div class="prio-seg">
@@ -885,7 +913,7 @@ function openBoothPopover(id) {
         ).join("")}
       </div>
       <div style="display:flex;gap:8px;font-size:11.5px;align-items:center;">
-        ${b.links.map(l => `<a href="${l.url}" target="_blank" rel="noopener">${l.label} ↗</a>`).join("")}
+        ${renderSafeLinks(b.links, "", " ↗", false)}
         <button class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
       </div>
     </div>
@@ -986,7 +1014,7 @@ async function updateCoordAndDupPreview() {
     try {
       const { resolved } = await api("/api/coords/resolve", { method: "POST", body: JSON.stringify({ booth: boothStr }) });
       if (resolved) {
-        hint.innerHTML = `<span style="color:#059669;font-weight:600;">✅ ${resolved.note}：${resolved.booth} (${resolved.x}%, ${resolved.y}%)</span>`;
+        hint.innerHTML = `<span style="color:#059669;font-weight:600;">✅ ${escapeHtml(resolved.note)}：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)</span>`;
         if (resolved.is_wall) document.getElementById("xfWall").checked = true;
       } else {
         hint.innerHTML = `<span style="color:#d97706;">⚠️ 未识别标准格式（例：東1 カ-15a / 東7 G-10a / 西1 は-22b），将暂放全体总览</span>`;
@@ -1113,9 +1141,12 @@ async function fetchXViaPython() {
     document.getElementById("xRawDetails").open = true;
 
     if (res.photos && res.photos.length) {
-      const strip = document.getElementById("xMediaStrip");
-      strip.innerHTML = res.photos.map(u => `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="配图" /></a>`).join("");
-      strip.style.display = "flex";
+      const safePhotos = res.photos.map(safeHttpUrl).filter(Boolean);
+      if (safePhotos.length) {
+        const strip = document.getElementById("xMediaStrip");
+        strip.innerHTML = safePhotos.map(u => `<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(u)}" alt="配图" referrerpolicy="no-referrer" /></a>`).join("");
+        strip.style.display = "flex";
+      }
     }
     applyMetaToForm(res.meta, res.canonical_url, res.handle);
     if (res.meta.resolved) {
@@ -1370,11 +1401,31 @@ function renderCloudModal(st) {
 
   const linkRow = document.getElementById("cloudSheetLinkRow");
   const linkEl = document.getElementById("cloudSheetLink");
-  if (st.sheet_url) {
-    linkEl.href = st.sheet_url;
+  const safeSheetUrl = safeHttpUrl(st.sheet_url);
+  if (safeSheetUrl) {
+    linkEl.href = safeSheetUrl;
     linkRow.style.display = "flex";
   } else {
     linkRow.style.display = "none";
+  }
+
+  const verifyRow = document.getElementById("cloudVerifyRow");
+  const verifyBadge = document.getElementById("cloudVerifyBadge");
+  const verifyBox = document.getElementById("cloudVerifyBox");
+  const verifyCodeEl = document.getElementById("cloudVerifyCode");
+  if (verifyCodeEl) verifyCodeEl.textContent = st.sheet_verify_code || "";
+  if (st.sheets_configured) {
+    if (verifyRow) verifyRow.style.display = "flex";
+    if (st.sheet_verified) {
+      if (verifyBadge) { verifyBadge.className = "cloud-badge ok"; verifyBadge.textContent = "✅ 已验证归属"; }
+      if (verifyBox) verifyBox.style.display = "none";
+    } else {
+      if (verifyBadge) { verifyBadge.className = "cloud-badge local"; verifyBadge.textContent = "⏳ 待验证归属"; }
+      if (verifyBox) verifyBox.style.display = "block";
+    }
+  } else {
+    if (verifyRow) verifyRow.style.display = "none";
+    if (verifyBox) verifyBox.style.display = st.sheet_verify_code ? "block" : "none";
   }
 
   const errBox = document.getElementById("cloudLastError");
@@ -1501,6 +1552,11 @@ document.getElementById("btnCloudPull").onclick = async () => {
 
 document.getElementById("cloudModalClose").onclick = closeCloudModal;
 document.getElementById("cloudModalCancel").onclick = closeCloudModal;
+document.getElementById("btnCopyVerifyCode").onclick = () => {
+  const code = document.getElementById("cloudVerifyCode").textContent.trim();
+  if (!code) return;
+  navigator.clipboard.writeText(code).then(() => showToast(`已复制验证码 ${code}`)).catch(() => showToast(code));
+};
 document.getElementById("cloudModalBackdrop").addEventListener("click", (e) => {
   if (e.target.id === "cloudModalBackdrop") closeCloudModal();
 });
@@ -1566,7 +1622,7 @@ function setAuthTab(tab) {
   if (nextTab === "register") {
     nameField.style.display = "flex";
     pwdInput.setAttribute("autocomplete", "new-password");
-    pwdInput.placeholder = "请设置密码（至少 6 位）";
+    pwdInput.placeholder = "请设置密码（至少 8 位）";
     submitBtn.textContent = "注册并登录";
   } else {
     nameField.style.display = "none";
@@ -1692,10 +1748,11 @@ function renderUserArea() {
   const oldImg = badge.querySelector(".user-avatar");
   if (oldImg) oldImg.remove();
 
-  if (ui.user.avatar_url) {
+  const safeAvatar = safeHttpUrl(ui.user.avatar_url);
+  if (safeAvatar) {
     const img = document.createElement("img");
     img.className = "user-avatar";
-    img.src = ui.user.avatar_url;
+    img.src = safeAvatar;
     img.alt = label;
     img.referrerPolicy = "no-referrer";
     img.onerror = () => {
@@ -1783,7 +1840,11 @@ async function onAuthSuccess(user) {
   ui.routeMode = "strict";
   resetZoom();
   await loadUserData();
-  showToast(`欢迎，${user.display_name || user.email}`);
+  if (user.password_reset_for_security) {
+    showToast("🔒 已通过 Google 验证邮箱，原未验证密码及旧会话已出于安全自动清除");
+  } else {
+    showToast(`欢迎，${user.display_name || user.email}`);
+  }
 }
 
 document.querySelectorAll(".auth-tab").forEach(btn => {
@@ -1810,8 +1871,8 @@ document.getElementById("authForm").addEventListener("submit", async (e) => {
     document.getElementById("authPassword").focus();
     return;
   }
-  if (ui.authTab === "register" && password.length < 6) {
-    showAuthError("密码长度至少需要 6 位");
+  if (ui.authTab === "register" && password.length < 8) {
+    showAuthError("密码长度至少需要 8 位");
     document.getElementById("authPassword").focus();
     return;
   }
@@ -1903,7 +1964,7 @@ document.getElementById("btnPwdSave").onclick = async () => {
   const confirm_password = document.getElementById("pwdConfirm").value;
 
   if (hasPw && !current_password) { setPwdStatus("请输入当前密码", "err"); return; }
-  if (new_password.length < 6) { setPwdStatus("新密码长度至少需要 6 位", "err"); return; }
+  if (new_password.length < 8) { setPwdStatus("新密码长度至少需要 8 位", "err"); return; }
   if (new_password !== confirm_password) { setPwdStatus("两次输入的新密码不一致", "err"); return; }
 
   const btn = document.getElementById("btnPwdSave");

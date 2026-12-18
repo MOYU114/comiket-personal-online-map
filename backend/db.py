@@ -4,6 +4,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -11,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .config import DB_PATH, EXAMPLE_CSV_PATH
 from .coords import resolve_booth_coords
@@ -47,13 +50,49 @@ def _parse_float(val: Any, default: float | None = None) -> float | None:
         return default
 
 
+_SAFE_URL_SCHEMES = ("http", "https")
+_SHEET_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,128}$")
+_SHEET_TAB_FORBIDDEN_RE = re.compile(r"[\[\]\*\?:/\\!]")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_http_url(raw: Any) -> str:
+    """Only allow http:// or https:// URLs; reject javascript:, data:, etc."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    try:
+        parsed = urlparse(s)
+    except Exception:
+        return ""
+    if parsed.scheme.lower() not in _SAFE_URL_SCHEMES or not parsed.netloc:
+        return ""
+    return s
+
+
+def sanitize_csv_cell(val: Any) -> Any:
+    """Prevent spreadsheet formula injection when exporting CSV for Excel/Calc."""
+    if not isinstance(val, str) or not val:
+        return val
+    if val[0] in _CSV_FORMULA_PREFIXES:
+        return "'" + val
+    return val
+
+
+def generate_sheet_verify_code() -> str:
+    return "CMK-" + secrets.token_hex(4).upper()
+
+
 def parse_links(raw: Any) -> list[dict[str, str]]:
     if isinstance(raw, list):
-        return [
-            {"label": str(item.get("label", "宣传推文")), "url": str(item.get("url", "")).strip()}
-            for item in raw
-            if isinstance(item, dict) and str(item.get("url", "")).strip()
-        ]
+        out: list[dict[str, str]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            url = sanitize_http_url(item.get("url", ""))
+            if url:
+                out.append({"label": str(item.get("label", "宣传推文")).strip() or "宣传推文", "url": url})
+        return out
     s = str(raw or "").strip()
     if not s:
         return []
@@ -71,9 +110,13 @@ def parse_links(raw: Any) -> list[dict[str, str]]:
             continue
         if "|" in part:
             label, url = part.split("|", 1)
-            out.append({"label": label.strip() or "宣传推文", "url": url.strip()})
+            safe_url = sanitize_http_url(url)
+            if safe_url:
+                out.append({"label": label.strip() or "宣传推文", "url": safe_url})
         else:
-            out.append({"label": "宣传推文", "url": part})
+            safe_url = sanitize_http_url(part)
+            if safe_url:
+                out.append({"label": "宣传推文", "url": safe_url})
     return out
 
 
@@ -108,6 +151,7 @@ def init_db(db_path: Path | None = None) -> None:
                     auth_provider TEXT NOT NULL DEFAULT 'email',
                     google_sub TEXT UNIQUE,
                     avatar_url TEXT NOT NULL DEFAULT '',
+                    email_verified INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
 
@@ -124,6 +168,8 @@ def init_db(db_path: Path | None = None) -> None:
                     google_sheet_id TEXT NOT NULL DEFAULT '',
                     google_sheet_tab TEXT NOT NULL DEFAULT 'booths',
                     auto_sync_sheet INTEGER NOT NULL DEFAULT 0,
+                    sheet_verified INTEGER NOT NULL DEFAULT 0,
+                    sheet_verify_code TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL
                 );
 
@@ -160,6 +206,17 @@ def init_db(db_path: Path | None = None) -> None:
                 CREATE INDEX IF NOT EXISTS idx_booths_user_day ON booths(user_id, day);
                 """
             )
+            # Safe schema migrations for existing SQLite databases
+            user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "email_verified" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
+                conn.execute("UPDATE users SET email_verified = 1 WHERE google_sub IS NOT NULL AND google_sub != ''")
+
+            settings_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_settings)").fetchall()}
+            if "sheet_verified" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verified INTEGER NOT NULL DEFAULT 0")
+            if "sheet_verify_code" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verify_code TEXT NOT NULL DEFAULT ''")
 
 
 def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -189,6 +246,8 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         prio = "A"
 
     handle = str(raw.get("handle", "")).strip()
+    if handle.startswith("'@"):
+        handle = handle[1:]
     if handle and not handle.startswith("@"):
         handle = f"@{handle}"
 
@@ -454,6 +513,31 @@ def import_csv_text_for_user(user_id: str, csv_text: str, replace: bool = True, 
     return list_user_booths(user_id, db_path=db_path)
 
 
+def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[list[str]]:
+    """Build raw 2D string rows for Google Sheets (used with valueInputOption=RAW)."""
+    booths = list_user_booths(user_id, db_path=db_path)
+    rows: list[list[str]] = [list(CSV_FIELDS)]
+    for b in booths:
+        row_map = {
+            "id": str(b["id"]), "day": str(b["day"]), "priority": str(b["priority"]),
+            "bought": "true" if b["bought"] else "false",
+            "route_order": str(b["route_order"]),
+            "artist": str(b["artist"]), "handle": str(b["handle"]), "circle": str(b["circle"]),
+            "hall": str(b["hall"]), "map_id": str(b["map_id"]), "booth": str(b["booth"]),
+            "is_wall": "true" if b["is_wall"] else "false",
+            "is_r18": "true" if b["is_r18"] else "false",
+            "menu_ready": "true" if b["menu_ready"] else "false",
+            "genre": str(b["genre"]), "characters": str(b["characters"]),
+            "budget": str(b["budget"]), "budget_confirmed": "true" if b["budget_confirmed"] else "false",
+            "notes": str(b["notes"]), "memo": str(b["memo"]),
+            "links": serialize_links(b["links"]),
+            "x": str(b["x"]), "y": str(b["y"]), "ax": str(b["ax"]), "ay": str(b["ay"]),
+            "is_custom": "true" if b["is_custom"] else "false",
+        }
+        rows.append([row_map[f] for f in CSV_FIELDS])
+    return rows
+
+
 def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
     booths = list_user_booths(user_id, db_path=db_path)
     buf = io.StringIO()
@@ -461,18 +545,24 @@ def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
     writer.writeheader()
     for b in booths:
         writer.writerow({
-            "id": b["id"], "day": b["day"], "priority": b["priority"],
+            "id": sanitize_csv_cell(b["id"]), "day": b["day"], "priority": b["priority"],
             "bought": "true" if b["bought"] else "false",
             "route_order": b["route_order"],
-            "artist": b["artist"], "handle": b["handle"], "circle": b["circle"],
-            "hall": b["hall"], "map_id": b["map_id"], "booth": b["booth"],
+            "artist": sanitize_csv_cell(b["artist"]),
+            "handle": sanitize_csv_cell(b["handle"]),
+            "circle": sanitize_csv_cell(b["circle"]),
+            "hall": sanitize_csv_cell(b["hall"]),
+            "map_id": sanitize_csv_cell(b["map_id"]),
+            "booth": sanitize_csv_cell(b["booth"]),
             "is_wall": "true" if b["is_wall"] else "false",
             "is_r18": "true" if b["is_r18"] else "false",
             "menu_ready": "true" if b["menu_ready"] else "false",
-            "genre": b["genre"], "characters": b["characters"],
+            "genre": sanitize_csv_cell(b["genre"]),
+            "characters": sanitize_csv_cell(b["characters"]),
             "budget": b["budget"], "budget_confirmed": "true" if b["budget_confirmed"] else "false",
-            "notes": b["notes"], "memo": b["memo"],
-            "links": serialize_links(b["links"]),
+            "notes": sanitize_csv_cell(b["notes"]),
+            "memo": sanitize_csv_cell(b["memo"]),
+            "links": sanitize_csv_cell(serialize_links(b["links"])),
             "x": b["x"], "y": b["y"], "ax": b["ax"], "ay": b["ay"],
             "is_custom": "true" if b["is_custom"] else "false",
         })
@@ -490,11 +580,25 @@ def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, An
     with _DB_LOCK, get_conn(db_path) as conn:
         row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
         if not row:
-            return {"google_sheet_id": "", "google_sheet_tab": "booths", "auto_sync_sheet": False}
+            code = generate_sheet_verify_code()
+            conn.execute(
+                """
+                INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, sheet_verified, sheet_verify_code, updated_at)
+                VALUES (?, '', 'booths', 0, 0, ?, ?)
+                ON CONFLICT(user_id) DO NOTHING
+                """,
+                (user_id, code, _utcnow()),
+            )
+            row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+        code = (row["sheet_verify_code"] if row else "") or generate_sheet_verify_code()
+        if row and not row["sheet_verify_code"]:
+            conn.execute("UPDATE user_settings SET sheet_verify_code = ? WHERE user_id = ?", (code, user_id))
         return {
-            "google_sheet_id": row["google_sheet_id"],
-            "google_sheet_tab": row["google_sheet_tab"] or "booths",
-            "auto_sync_sheet": bool(row["auto_sync_sheet"]),
+            "google_sheet_id": row["google_sheet_id"] if row else "",
+            "google_sheet_tab": (row["google_sheet_tab"] if row else "") or "booths",
+            "auto_sync_sheet": bool(row["auto_sync_sheet"]) if row else False,
+            "sheet_verified": bool(row["sheet_verified"]) if row else False,
+            "sheet_verify_code": code,
         }
 
 
@@ -504,20 +608,63 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
     sheet_id = str(settings.get("google_sheet_id", cur["google_sheet_id"])).strip()
     sheet_tab = str(settings.get("google_sheet_tab", cur["google_sheet_tab"])).strip() or "booths"
     auto_sync = _parse_bool(settings.get("auto_sync_sheet", cur["auto_sync_sheet"]))
+
+    if sheet_id and not _SHEET_ID_RE.match(sheet_id):
+        raise ValueError("Google Sheet ID 格式无效")
+    if len(sheet_tab) > 64 or _SHEET_TAB_FORBIDDEN_RE.search(sheet_tab):
+        raise ValueError("Sheet Tab 工作表名包含非法字符或过长")
+
+    sheet_changed = sheet_id != cur["google_sheet_id"]
+    if sheet_id == "":
+        sheet_verified = False
+        verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
+    elif sheet_changed:
+        # Changing to a new sheet ID requires fresh ownership verification
+        sheet_verified = False
+        verify_code = generate_sheet_verify_code()
+    else:
+        sheet_verified = bool(cur["sheet_verified"])
+        verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
+
     with _DB_LOCK, get_conn(db_path) as conn:
+        if sheet_id:
+            other = conn.execute(
+                "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? LIMIT 1",
+                (sheet_id, user_id),
+            ).fetchone()
+            if other:
+                raise ValueError("该 Google Sheet 已被其他账号绑定，无法重复绑定")
+
         conn.execute(
             """
-            INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, sheet_verified, sheet_verify_code, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 google_sheet_id=excluded.google_sheet_id,
                 google_sheet_tab=excluded.google_sheet_tab,
                 auto_sync_sheet=excluded.auto_sync_sheet,
+                sheet_verified=excluded.sheet_verified,
+                sheet_verify_code=excluded.sheet_verify_code,
                 updated_at=excluded.updated_at
             """,
-            (user_id, sheet_id, sheet_tab, int(auto_sync), _utcnow()),
+            (user_id, sheet_id, sheet_tab, int(auto_sync), int(sheet_verified), verify_code, _utcnow()),
         )
-    return {"google_sheet_id": sheet_id, "google_sheet_tab": sheet_tab, "auto_sync_sheet": auto_sync}
+    return {
+        "google_sheet_id": sheet_id,
+        "google_sheet_tab": sheet_tab,
+        "auto_sync_sheet": auto_sync,
+        "sheet_verified": sheet_verified,
+        "sheet_verify_code": verify_code,
+    }
+
+
+def mark_user_sheet_verified(user_id: str, sheet_id: str, db_path: Path | None = None) -> None:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE user_settings SET sheet_verified = 1, updated_at = ? WHERE user_id = ? AND google_sheet_id = ?",
+            (_utcnow(), user_id, sheet_id),
+        )
 
 
 def snapshot_sqlite_bytes(db_path: Path | None = None) -> bytes:
