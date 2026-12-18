@@ -6,7 +6,7 @@ specs:
   - specs/m12-catalog-cell-highlight
   - specs/m11-export-map-pdf
 branch: test/integration
-reviewed_commit: 3d2702c83ef3fb59d2af781d89aa0ccfea05e0a5
+reviewed_commit: 0b28b17cae22b6c28cb2a4996fd2e20a1a269715
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
@@ -15,7 +15,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:20:00+08:00
+updated_at: 2026-12-18T23:35:00+08:00
 ---
 
 # Phase Plan-M10-M12 独立评审单（纯 Spec 规划立项：搜索自动填充热修 + M10 / M12 / M11 四件套）
@@ -85,5 +85,14 @@ updated_at: 2026-12-18T23:20:00+08:00
 - **合入后要做的**：建议让 Gemini 先做“搜索框误填”的修复（线上 bug），再按 M12 → M11 → M10 的顺序开发。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+
+### 基线同步 · 2026-12-18 23:35（Claude，应 jing 要求）
+
+审核基线: 0b28b17cae22b6c28cb2a4996fd2e20a1a269715
+
+- 原基线 `3d2702c` 基于旧 main，和最新 main（`cb016e1`）在 `specs/README.md` 上冲突（main 把 Spec 表拆成了“进行中 / 已归档”两张表，本单是在旧单表上加了 4 行）。
+- 应 jing 要求由 Claude 解决：在 `chore/plan-m10-m11-m12-specs` 上合入最新 main 生成 `0b28b17`（非强推）。解决方式：保留 main 的两表结构，Phase 2 五个模块标为“已合入 main，待归档”，再把 fix-search-autofill / M10 / M11 / M12 四行加进“进行中”表。
+- 除 `specs/README.md` 外与原审核内容逐字相同；`check-spec` 四个新 Spec OK，全量 79 个测试 OK。结论不变：APPROVED_TERMINATE，合入说明沿用上文。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
