@@ -185,7 +185,7 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
 }
 .map-stage-wrap.dragging { cursor: grabbing; }
 .map-stage-wrap:not(.dragging) { cursor: grab; }
-.map-viewport { width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
+.map-viewport { width: 100%; height: 100%; }
 .map-svg { width: 100%; height: 100%; display: block; }
 .map-floating-tools {
   position: absolute; right: 10px; top: 10px; z-index: 15;
