@@ -6,7 +6,7 @@ specs:
   - specs/m15-map-first-editing
   - specs/m16-heat-weight-settings
 branch: test/integration
-reviewed_commit: f71db1c
+reviewed_commit: f4ff7ef
 round: 1
 status: READY_FOR_REVIEW
 tests_synced: true
@@ -22,7 +22,7 @@ updated_at: 2026-12-19T01:15:00+08:00
 
 > 本单由 Claude 按 jing 2026-12-19 的拍板整理，**Claude 不自审**，由 jing 直接确认。取代 `phase-plan-m14-m16`（该单的 R1 真实账号问题已在本单修正）。
 
-## 提审范围（分支 `chore/plan-manual-import-specs` `f71db1c`，基于最新 `main`）
+## 提审范围（分支 `chore/plan-manual-import-specs` `f4ff7ef`，基于最新 `main`）
 1. **新增 M18 `m18-manual-paste-import`**（取代 `fix-x-parse-booth`）：解析规则修复 + 「添加摊位」里的粘贴识别框和识别结果卡片（P0）；安卓「分享到本网站」与 iPhone 快捷指令（P1）；链接抓取降级为可选并给出明确报错（P1）；浏览器本地图片识别（P2）。只用虚构样例。
 2. **M15**：标明地图点选添加是兜底入口（P0），与 M18 打通（认不出展位 → 去地图点）。
 3. **M16**：标明默认不依赖 X 数据，用户只需点热度档位；roadmap 补充同步 Skill 列头。
