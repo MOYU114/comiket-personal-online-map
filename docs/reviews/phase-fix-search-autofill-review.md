@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 06178ba67dceda8a55e359e8254e9a91cf2c74a0
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:45:00+08:00
+updated_at: 2026-12-19T00:15:00+08:00
 ---
 
 # Phase Fix-Search-Autofill 评审单（热修：浏览器密码管理器把登录邮箱自动填入摊位搜索框 `#searchInput`）
@@ -39,8 +39,31 @@ updated_at: 2026-12-18T23:45:00+08:00
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
 
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: 06178ba67dceda8a55e359e8254e9a91cf2c74a0
+
+结论：**APPROVED_TERMINATE**。
+
+- 基线正确：基于最新 main `01f85c4`，2 个提交，改 `static/index.html`、`app.js`、样式和新增测试。全量 82 个测试 OK。
+- 修法对症：搜索框改成 `type="search"` + `autocomplete="off"` + 1Password/LastPass 忽略属性；修改密码弹窗包进独立 `<form>`，并加了隐藏的用户名字段（`pwdUsernameTrap`），让密码管理器把账号填到那里而不是搜索框；登录/退出时清空搜索与筛选；加载后 350ms 再兜底检查一次“搜索框内容等于当前登录邮箱”就清掉（用户正在输入时不清）。
+- 空结果提示会列出当前生效的筛选（搜索词已 `escapeHtml`），“清空筛选条件”按钮用 `addEventListener` 绑定，没有内联 `onclick`，符合 CSP。
+- 非阻塞：真实浏览器密码管理器行为只能在线上实测，部署后请在已保存密码的 Chrome 里登录确认一次。
+
+#### 合入说明（给 jing）
+- **改了什么**：修好“登录后右侧清单一片空白”的问题。原因是 Chrome 的密码管理器把你的邮箱当成账号，自动填进了清单的搜索框，所有摊位都被过滤掉了。现在搜索框不会再被自动填充；万一被填了也会自动清掉；清单为空时会写明“当前搜索词是什么”，并给一个“清空筛选条件”按钮。
+- **为什么**：线上实测的 bug，清单看起来像数据丢了。
+- **影响范围**：只改了网页前端（`static/index.html`、`static/app.js`、样式）。**合入后需要重新部署**。
+- **风险**：低。只影响搜索框和修改密码弹窗，修改密码的提交逻辑没变。
+- **测试**：全量 82 个测试通过，新增的测试专门覆盖了搜索框属性、登录切换清空、空结果提示。
+- **合入后要做的**：部署后用保存过密码的 Chrome 登录一次，确认清单正常显示。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->

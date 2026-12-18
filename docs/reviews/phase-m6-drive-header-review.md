@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 1006bb0517a3e315d4e39ed246caa64900a29ddf
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:35:00+08:00
+updated_at: 2026-12-19T00:15:00+08:00
 ---
 
 # Phase M6-Drive-Header 评审单（热修：Cloud Run 上 `X-Google-Access-Token` 被 GFE 剥离导致 `DRIVE_AUTH_REQUIRED`）
@@ -43,8 +43,31 @@ updated_at: 2026-12-18T23:35:00+08:00
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
 
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: 1006bb0517a3e315d4e39ed246caa64900a29ddf
+
+结论：**APPROVED_TERMINATE**。
+
+- 基线：父提交 `cb016e1`（比最新 main `01f85c4` 早一个文档合入，二者无文件重叠，看板脚本可直接三方合并）。全量 81 个测试 OK。
+- 根因成立：Google Front End 会把外部请求里 `X-Google-` 开头的头当作保留头剥掉，所以线上 Cloud Run 收不到 `X-Google-Access-Token`，云盘授权一直失败。改为 `X-Drive-Access-Token`，后端两个头都认（旧头兜底），前端只发新头；全仓已无前端发送旧头的地方。
+- 顺带把授权徽章刷新抽成 `refreshCloudAuthBadges()`，token 失效（401 `DRIVE_AUTH_REQUIRED`）时立即把徽章改回“未授权”，逻辑与原 `renderCloudModal` 一致。
+- 同源请求，不涉及 CORS 预检；token 校验（`verify_user_drive_token` 的 sub/aud/scope）没有变化。
+
+#### 合入说明（给 jing）
+- **改了什么**：网页把 Google 云盘授权交给服务器时用的请求头，从 `X-Google-Access-Token` 改名为 `X-Drive-Access-Token`。服务器两个名字都认。
+- **为什么**：Google 的云服务入口会把所有 `X-Google-` 开头的请求头当成它自己的保留字段删掉，所以线上一直收不到你的授权，云同步、建表都会失败。本地测试发现不了，只有线上才出现。
+- **影响范围**：后端 `backend/server.py`、前端 `static/app.js`。**合入后需要重新部署**。
+- **风险**：低。授权校验的规则没变，只是换了个传递的名字；旧名字仍然兼容。
+- **测试**：全量 81 个测试通过，新增测试覆盖新旧两个头都能被读到。
+- **合入后要做的**：部署后在线上点一次“授权我的 Google 云盘”→“新建表格”→“推送”，确认能成功。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->

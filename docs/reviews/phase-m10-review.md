@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 619644a48dc330260877d473bc7d2dffb3f7bfac
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:40:00+08:00
+updated_at: 2026-12-19T00:15:00+08:00
 ---
 
 # Phase M10 评审单（AI 调研 Skill 标准化 + 统一 CSV/文件夹导入 + 「➕ 添加摊位」更名）
@@ -40,8 +40,37 @@ updated_at: 2026-12-18T23:40:00+08:00
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
 
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: 619644a48dc330260877d473bc7d2dffb3f7bfac
+
+结论：**APPROVED_TERMINATE**。
+
+- 基线正确：基于最新 main `01f85c4`。全量 86 个测试 OK。
+- `GET /api/skills/comiket-x-research` 只读固定路径的 `docs/skills/comiket-x-research/SKILL.md`，无路径参数，不存在任意文件读取；Dockerfile 已把 `docs/skills` 打进镜像。
+- `SKILL.md` 内容无真实账号/邮箱，示例全是占位；列头与 `CSV_FIELDS` 一致（有测试断言）；明确了链接白名单和防公式注入。
+- 前端支持多选 `.csv` 和选文件夹（`webkitdirectory`），只取 `.csv`、跳过 `._` 隐藏文件；多文件“覆盖”只对第一个文件覆盖、其余合并，语义正确。仍走原 `/api/booths/import-csv`，单次请求受服务端 body 上限保护。
+- **行为变化（已确认合理）**：CSV“合并追加”从逐行 upsert 改为复用云同步同款 `merge_user_booths`（按 id → handle+日 → 画师+展位+日 匹配，保留已买状态），重复导入同一份 AI 输出不会再出现重复摊位；匹配到的摊位改了展位号会重新解析坐标。
+- 非阻塞：选文件夹时建议加文件数上限（例如 20 个），避免误选大目录时卡住页面。
+
+#### 合入说明（给 jing）
+- **改了什么**：
+  - 顶部“➕ 从 X 链接添加”改名为“➕ 添加摊位”，功能不变。
+  - 网站内置一份标准的“AI 调研 Skill”说明书，可以一键下载或复制，交给你自己电脑上的 AI（Claude Code、Gemini 等）去读你的 X 关注、调研参展画师、按你的喜好分级，然后输出一份标准 CSV。
+  - “导入 CSV”现在可以一次选多个 CSV，或者直接选 AI 输出的整个文件夹。
+  - “合并追加”导入改成更聪明的合并：同一个画师重复导入会更新而不是新增一条，已买状态不会被冲掉。
+- **为什么**：X 官方接口读关注列表很贵且容易被风控，让你本地的 AI 来做调研、网站只负责导入，成本最低。
+- **影响范围**：后端新增一个只读接口、CSV 合并逻辑；前端导入弹窗和按钮文字；Dockerfile 多打包一个说明文件。**合入后需要重新部署**。
+- **风险**：中低。CSV“合并追加”的匹配规则变了（变得更不容易产生重复），这是有意的改动；“覆盖”模式不变。
+- **测试**：全量 86 个测试通过，新增测试覆盖了 Skill 下载、列头对齐、多文件导入、重复导入不重复。
+- **合入后要做的**：部署后试一次：下载 Skill 给本地 AI 跑一份 CSV，再导入看看。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
