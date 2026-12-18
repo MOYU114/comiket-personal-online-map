@@ -1,21 +1,38 @@
 """Unit and integration tests for scripts/agent_guard.py governance gatekeeper."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import agent_guard  # noqa: E402
+
+GIT_ENV_VARS_TO_STRIP = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+)
+
+
+def _clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in GIT_ENV_VARS_TO_STRIP}
 
 
 def _git(cwd: Path, *args: str) -> str:
     res = subprocess.run(
         ["git", *args],
         cwd=str(cwd),
+        env=_clean_git_env(),
         text=True,
         capture_output=True,
         check=True,
@@ -270,6 +287,71 @@ All checks look great!
             self.assertTrue((installed_dir / "pre-commit.bak").is_file())
             self.assertIn(agent_guard.MANAGED_HOOK_MARKER, (installed_dir / "pre-commit").read_text(encoding="utf-8"))
             self.assertIn(agent_guard.MANAGED_HOOK_MARKER, (installed_dir / "pre-push").read_text(encoding="utf-8"))
+
+    def test_git_dir_env_does_not_corrupt_real_repo(self) -> None:
+        """Running with GIT_DIR (as in a linked worktree pre-push hook) must not mutate the real repo."""
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            real_repo = base / "real-repo"
+            real_repo.mkdir()
+            _git(real_repo, "init", "-b", "main")
+            _git(real_repo, "config", "user.email", "real@example.com")
+            _git(real_repo, "config", "user.name", "Real Maintainer")
+            (real_repo / "README.md").write_text("real repo\n", encoding="utf-8")
+            _git(real_repo, "add", "README.md")
+            _git(real_repo, "commit", "-m", "real initial commit")
+
+            # Linked worktree mirrors the exact pre-push hook environment where Git exports GIT_DIR=.git/worktrees/<name>
+            real_wt = base / "real-wt"
+            _git(real_repo, "worktree", "add", str(real_wt), "-b", "test/integration")
+            wt_git_dir = Path(_git(real_wt, "rev-parse", "--git-dir"))
+            if not wt_git_dir.is_absolute():
+                wt_git_dir = (real_wt / wt_git_dir).resolve()
+            wt_index = wt_git_dir / "index"
+            real_config_path = real_repo / ".git" / "config"
+            real_hooks_pre_push = real_repo / ".git" / "hooks" / "pre-push"
+
+            config_before = real_config_path.read_text(encoding="utf-8")
+            index_before = wt_index.read_bytes()
+            head_before = _git(real_wt, "rev-parse", "HEAD")
+            pre_push_existed_before = real_hooks_pre_push.exists()
+
+            poisoned_env = {
+                "GIT_DIR": str(wt_git_dir),
+                "GIT_WORK_TREE": str(real_wt),
+                "GIT_INDEX_FILE": str(wt_index),
+                "GIT_OBJECT_DIRECTORY": str(real_repo / ".git" / "objects"),
+                "GIT_COMMON_DIR": str(real_repo / ".git"),
+            }
+            with mock.patch.dict(os.environ, poisoned_env, clear=False):
+                temp_repo = _init_temp_repo(base / "isolated-temp")
+                _git(temp_repo, "checkout", "-b", "feat/isolated")
+                self.assertEqual(agent_guard.check_branch(cwd=temp_repo), [])
+                self.assertEqual(agent_guard.check_privacy(cwd=temp_repo), [])
+                installed_dir = agent_guard.install_hooks(cwd=temp_repo, force=True)
+                pre_push_text = (installed_dir / "pre-push").read_text(encoding="utf-8")
+
+            # Assert real repo & linked worktree were completely untouched
+            self.assertEqual(real_config_path.read_text(encoding="utf-8"), config_before)
+            self.assertNotIn("bare = true", real_config_path.read_text(encoding="utf-8"))
+            self.assertEqual(_git(real_wt, "config", "user.name"), "Real Maintainer")
+            self.assertEqual(_git(real_wt, "rev-parse", "HEAD"), head_before)
+            self.assertEqual(_git(real_wt, "status", "--porcelain"), "")
+            self.assertEqual(wt_index.read_bytes(), index_before)
+            self.assertEqual(real_hooks_pre_push.exists(), pre_push_existed_before)
+
+            # Assert temp repo and its pre-push hook are properly isolated
+            self.assertEqual(_git(temp_repo, "rev-parse", "--abbrev-ref", "HEAD"), "feat/isolated")
+            self.assertEqual(_git(temp_repo, "config", "user.name"), "Test Agent")
+            for var in (
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_COMMON_DIR",
+            ):
+                self.assertIn(var, pre_push_text)
+            self.assertIn("unset GIT_DIR", pre_push_text)
 
     def test_real_repo_specs_and_privacy_clean(self) -> None:
         self.assertEqual(agent_guard.check_privacy(cwd=ROOT), [])

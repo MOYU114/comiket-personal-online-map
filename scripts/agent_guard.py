@@ -45,10 +45,34 @@ FORBIDDEN_FILE_PATTERNS = (
 )
 
 
+GIT_ENV_VARS_TO_STRIP = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+)
+
+
+def _clean_git_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Return an environment dict with Git repository override variables removed.
+
+    When Git executes hooks (e.g. `pre-push` inside a linked worktree), it exports
+    `GIT_DIR` (pointing at `.git/worktrees/<name>`) and related variables. Child
+    processes running in another `cwd` must strip these so Git targets `cwd` instead
+    of mutating the calling repository.
+    """
+    src = os.environ if base_env is None else base_env
+    return {k: v for k, v in src.items() if k not in GIT_ENV_VARS_TO_STRIP}
+
+
 def _run_git(args: list[str], cwd: Path = ROOT_DIR, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args],
         cwd=str(cwd),
+        env=_clean_git_env(),
         text=True,
         capture_output=True,
         check=check,
@@ -256,6 +280,7 @@ def install_hooks(cwd: Path = ROOT_DIR, force: bool = False) -> Path:
         "#!/bin/sh\n"
         f"{MANAGED_HOOK_MARKER}\n"
         "set -e\n"
+        "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX\n"
         "while read local_ref local_sha remote_ref remote_sha; do\n"
         "  case \"$remote_ref\" in\n"
         "    refs/heads/main|refs/heads/master)\n"
@@ -328,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
             test_res = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
                 cwd=str(ROOT_DIR),
+                env=_clean_git_env(),
             )
             if test_res.returncode != 0:
                 errors.append("单元测试未通过，拒绝合并至 main")
