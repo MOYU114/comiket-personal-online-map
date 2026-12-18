@@ -4,6 +4,8 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -261,6 +263,51 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
         self.assertIn("https://www.googleapis.com", srv.CSP_POLICY)
         script_src = [p for p in srv.CSP_POLICY.split(";") if p.strip().startswith("script-src")][0]
         self.assertNotIn("unsafe-inline", script_src)
+
+    def test_frontend_api_preserves_content_type_with_custom_headers(self) -> None:
+        """Regression: passing opts.headers (e.g. X-Google-Access-Token) must NOT wipe Content-Type: application/json."""
+        app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        m = re.search(r"async function api\(url,\s*opts\s*=\s*\{\}\)\s*\{.*?\n\}", app_js, re.S)
+        self.assertIsNotNone(m, "api() helper not found in static/app.js")
+        api_src = m.group(0)
+        node_script = (
+            "const calls = [];\n"
+            "const ui = { googleDriveToken: 'tok', googleDriveTokenExp: 9999999999999 };\n"
+            "function handleUnauthorized() {}\n"
+            "async function fetch(url, opts) {\n"
+            "  calls.push({ url, opts });\n"
+            "  return { ok: true, status: 200, async json() { return { ok: true }; } };\n"
+            "}\n"
+            f"{api_src}\n"
+            "(async () => {\n"
+            "  await api('/api/cloud/create-sheet', {\n"
+            "    method: 'POST',\n"
+            "    headers: { 'X-Google-Access-Token': 'drive-tok-123' },\n"
+            "    body: JSON.stringify({ title: 'Comiket', tab: 'booths' }),\n"
+            "  });\n"
+            "  await api('/api/cloud/status');\n"
+            "  await api('/api/custom', { headers: { 'Content-Type': 'text/plain', 'X-Test': '1' } });\n"
+            "  console.log(JSON.stringify(calls));\n"
+            "})().catch(err => { console.error(err); process.exit(1); });\n"
+        )
+        res = subprocess.run(["node", "-e", node_script], text=True, capture_output=True, check=True)
+        calls = json.loads(res.stdout)
+        self.assertEqual(len(calls), 3)
+
+        # 1. Drive OAuth POST preserves both Content-Type: application/json and X-Google-Access-Token
+        c0 = calls[0]
+        self.assertEqual(c0["url"], "/api/cloud/create-sheet")
+        self.assertEqual(c0["opts"]["method"], "POST")
+        self.assertEqual(c0["opts"]["credentials"], "same-origin")
+        self.assertEqual(c0["opts"]["headers"]["Content-Type"], "application/json")
+        self.assertEqual(c0["opts"]["headers"]["X-Google-Access-Token"], "drive-tok-123")
+
+        # 2. Default GET without opts.headers still sets Content-Type: application/json
+        self.assertEqual(calls[1]["opts"]["headers"]["Content-Type"], "application/json")
+
+        # 3. Explicit Content-Type override still works
+        self.assertEqual(calls[2]["opts"]["headers"]["Content-Type"], "text/plain")
+        self.assertEqual(calls[2]["opts"]["headers"]["X-Test"], "1")
 
 
 if __name__ == "__main__":
