@@ -32,3 +32,7 @@
   3. `python3 -m unittest discover -s tests -v` → **Ran 56 tests in 9.792s — OK**；
   4. 在真实 linked worktree 中显式导出 `GIT_DIR=$(git rev-parse --git-dir)` 执行 `python3 -m unittest tests/test_agent_guard.py -v` → **Ran 10 tests in 1.128s — OK**，主仓库 `.git/config` SHA-256 前后完全一致；
   5. `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**。
+- **第 4 轮治理规则更新（`fix/governance-merge-rules` 基于最新 `main` `94d5b66` → `test/integration`）· `2026-12-18 22:40 +08:00`**：
+  1. 按主管（jing）最新治理拍板与 Claude Round 1 意见（R1/R2）更新 `AGENTS.md`（§1、§2、§4）与 `docs/reviews/README.md`：明确 AG 任何情况不推 `main`/不改 `supervisor_signoff`、看板点击后由脚本合入 `reviewed_commit`、合入 `test/integration` 同次推送必带评审单、审核期合新功能另开新单不改旧单，以及 **`reviewed_commit` 必须填功能/修复分支（从最新 `main` 切出）最新提交而非 `test/integration` 合并提交**；
+  2. 将本轮 `testing.md` 更新直接提交于 `fix/governance-merge-rules` 分支（祖先仅为最新 `main` `94d5b66`，与 `phase-2` 完全解耦可独立合入 `main`）；
+  3. 独立分支自检：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**；`python3 -m unittest discover -s tests -v` → 全绿。
