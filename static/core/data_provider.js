@@ -411,7 +411,28 @@
   function createAndroidSqliteProvider({ driver, config = null, cloudTransport = null, dbName = "comiket_offline" } = {}) {
     let resolvedConfig = config;
     let boothCellsLoadedFor = null;
+    let navGraphLoadedFor = null;
     let initialized = false;
+
+    async function loadNavGraphForEvent(cfg) {
+      const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
+      if (navGraphLoadedFor === eventCode) return;
+      if (typeof fetch !== "function" || !routerMod || typeof routerMod.setNavGraph !== "function") {
+        return;
+      }
+      try {
+        const res = await fetch(`./data/nav_graph_${eventCode}.json`);
+        if (res && res.ok) {
+          const parsed = await res.json();
+          routerMod.setNavGraph(parsed, eventCode);
+          if (root) root.__COMIKET_NAV_GRAPH__ = parsed;
+          navGraphLoadedFor = eventCode;
+          return;
+        }
+      } catch (_) {}
+      routerMod.setNavGraph(null);
+      navGraphLoadedFor = eventCode;
+    }
 
     async function loadBoothCellsForEvent(cfg) {
       const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
@@ -447,6 +468,7 @@
       try {
         const cfg = await loadConfig();
         await loadBoothCellsForEvent(cfg);
+        await loadNavGraphForEvent(cfg);
       } catch (_) {
         // Allow SQLite init even when event_config.json is provided later
       }

@@ -58,7 +58,7 @@ from .db import (
 )
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
-from .router import plan_route
+from .router import load_nav_graph, plan_route
 from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -396,6 +396,19 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/config":
                 self._send_json(load_event_config())
+                return
+
+            if path == "/api/nav-graph":
+                cfg = load_event_config()
+                req_event = (qs.get("event") or [cfg.get("event_code", "C109")])[0]
+                ng = load_nav_graph(req_event)
+                if ng is None:
+                    self._send_json({"error": f"Nav graph not found for event {req_event}"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(
+                    ng,
+                    extra_headers=[("Cache-Control", "public, max-age=3600")],
+                )
                 return
 
             if path == "/api/skills/comiket-x-research":

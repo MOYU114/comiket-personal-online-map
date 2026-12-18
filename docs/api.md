@@ -8,6 +8,7 @@
 | :--- | :--- | :--- |
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
 | `GET` | `/api/config` | 届次配置、入口列表、优先级定义与登录能力配置 |
+| `GET` | `/api/nav-graph` | 当前届次（或 `?event=C109`）的官方通道导航图 JSON（供前端同构寻路与离线缓存使用） |
 | `GET` | `/api/auth/me` | 当前登录态与用户信息 |
 | `POST` | `/api/auth/register` | 邮箱注册并下发 Session Cookie |
 | `POST` | `/api/auth/login` | 邮箱密码登录 |
