@@ -74,7 +74,9 @@ comiket-planner/
 - **强制要求**：
   - 开发前完成 `requirements.md`、`design.md`、`roadmap.md`；
   - 每次向 `test/integration` 提审或修复后，必须同步更新对应模块的 `testing.md`（写明最新 commit、测试命令、通过项数与新增回归用例）；
-  - **归档机制**：功能正式合入 `main` 后，不再堆积在 `specs/` 根目录，须随后续分支迁移至 `specs/archive/<feature>/` 并更新 `specs/README.md`；`scripts/agent_guard.py check-spec` 自动兼容 `specs/<feature>` 与 `specs/archive/<feature>`，确保历史评审单与 CI 校验持续通过。
+  - **自动归档机制（看板合入触发）**：主管（jing）在看板点击「同意合入 main」时，合入脚本会**自动将评审单 frontmatter `specs:` 中列出的功能目录迁入 `specs/archive/<feature>/`** 并同步更新 `specs/README.md`，保持 `specs/` 根目录整洁。`scripts/agent_guard.py check-spec` 自动兼容 `specs/<feature>` 与 `specs/archive/<feature>`，确保历史评审单与 CI 校验持续通过。
+    - **例外 1（纯需求/设计单）**：仅新增或修改 Spec 文档、未合入实现代码的纯需求评审单**不会**自动归档；
+    - **例外 2（分期未完功能）**：若某功能跨多个 Phase/评审单分期落地、本次合入时尚未完结，必须在评审单 frontmatter 中显式填写 `spec_partial: true`，告知合入脚本暂不归档该目录。
 
 ---
 
@@ -98,6 +100,8 @@ tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
+spec_partial: false # 可选：分期未完功能填 true，阻止合入脚本自动归档 specs: 中的目录
+docs_exempt: ""     # 可选：确实无需更新架构/接口/部署文档时填写理由，由 Claude 审核
 release_revision: ""
 release_url: ""
 updated_at: 2026-12-18T20:20:00+08:00
@@ -126,7 +130,12 @@ updated_at: 2026-12-18T20:20:00+08:00
   2. 校验正文存在**独占一行**的终止标记（`^<!-- TERMINATE_REVIEW_LOOP: APPROVED -->\s*$`）；
   3. `reviewed_commit` 必须是 `<target_ref>` 的祖先提交（`git merge-base --is-ancestor`）；
   4. 执行 `git diff --no-renames --name-only <reviewed_commit>..<target_ref>`（显式关闭重命名检测，防止 `git mv code.py docs/reviews/` 绕过），过滤掉 `docs/reviews/` 前缀后，**剩余非评审文件列表必须为空**；
-  5. 推荐在 GitHub 仓库开启 `main` 分支保护（必须走 PR、必须通过 `verify` 与 `main-merge-gate` CI 校验、禁止强推）。
+  5. **看板合入文档完整性门禁**：合入 `main` 前，看板合入脚本会校验代码改动与核心文档的同步性，出现以下任一遗漏将**拒绝合入**：
+     - 新增 `backend/*.py`、`static/core/*.js` 或 `scripts/*.py` 文件，但未更新 `docs/design/architecture.md`；
+     - 新增 `/api/...` 接口路径，但未更新 `docs/api.md`；
+     - 修改依赖配置（`requirements*.txt`、`Dockerfile`、`package.json`），但未更新 `docs/deployment.md`。
+     - 若本次改动确实无需更新上述文档，须在评审单 frontmatter 中填写 `docs_exempt: <理由>`，由 Claude 在评审阶段审核确认；
+  6. 推荐在 GitHub 仓库开启 `main` 分支保护（必须走 PR、必须通过 `verify` 与 `main-merge-gate` CI 校验、禁止强推）。
 
 ### 4.4 同步方式、监听、防死循环与主管终审
 1. **GitHub 远端同步约定（独立 Worktree + 同次推送带评审单）**：
