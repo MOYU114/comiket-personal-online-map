@@ -930,7 +930,11 @@ function renderItinerary() {
             <span class="booth-code">${escapeHtml(b.booth)}</span>
             <span class="mini-pill" style="background:${escapeHtml(m.bg)};color:${escapeHtml(m.color)};">${escapeHtml(b.priority)}</span>
             ${tierPill}
-            <span class="tag tag-heat" title="热度拆解：${reasonTip}">🔥${Number(s.heat_score ?? 0)}</span>
+            ${
+              s.auto_heat_score !== undefined && s.auto_heat_score !== null
+                ? `<span class="tag tag-heat tag-heat-manual" title="手动热度 ${Number(s.heat_score)}（自动计算 ${Number(s.auto_heat_score)}）· ${reasonTip}">🔥${Number(s.heat_score)} 手动(自动${Number(s.auto_heat_score)})</span>`
+                : `<span class="tag tag-heat" title="热度拆解：${reasonTip}">🔥${Number(s.heat_score ?? 0)}</span>`
+            }
             ${s.late_risk ? `<span class="tag tag-late" title="预计到达时间偏晚，有完售/爆排风险">偏晚</span>` : ""}
           </div>
           <div style="font-size:11px;color:var(--muted);margin-top:2px;">
@@ -1248,6 +1252,7 @@ function openBoothPopover(id) {
       <div><strong>领域+角色：</strong>${escapeHtml(b.genre)}（${escapeHtml(b.characters)}）</div>
       <div style="margin-top:3px;">${escapeHtml(b.notes)}</div>
     </div>
+    <div class="booth-heat pop-heat" id="popHeatFields"></div>
     <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
       <div class="prio-seg">
         ${["S", "A", "B", "C", "NONE"].map(p =>
@@ -1272,6 +1277,16 @@ function openBoothPopover(id) {
       await patchBooth(id, { priority: btn.dataset.prio });
       openBoothPopover(id);
     });
+  });
+  mountBoothHeatControls(document.getElementById("popHeatFields"), b, {
+    onCommit: async (patch) => {
+      try {
+        await patchBooth(id, patch);
+        openBoothPopover(id);
+      } catch (err) {
+        showToast("更新热度失败：" + err.message);
+      }
+    },
   });
   renderAll();
 }
@@ -1652,6 +1667,23 @@ function resetXForm(defaultDay) {
   document.getElementById("xfQueueOverride").value = "0";
   document.getElementById("xfFollowers").value = "0";
   document.getElementById("xfPostLikes").value = "0";
+  mountBoothHeatControls(document.getElementById("xfHeatFields"), {
+    id: "",
+    day: defaultDay || ui.day || 1,
+    priority: "A",
+    booth: "",
+    booth_tier: "",
+    followers: 0,
+    post_likes: 0,
+    post_retweets: 0,
+    post_bookmarks: 0,
+    venue_only: false,
+    menu_ready: false,
+    is_r18: false,
+    is_wall: false,
+    heat_override: null,
+    popularity_preset: null,
+  }, { liveForm: true });
   document.getElementById("btnDeleteBooth").style.display = "none";
   setXStatus("");
   updateCoordAndDupPreview();
@@ -1692,6 +1724,7 @@ function openXModalForEdit(id) {
   document.getElementById("xfQueueOverride").value = String(b.queue_mins_override || 0);
   document.getElementById("xfFollowers").value = String(b.followers || 0);
   document.getElementById("xfPostLikes").value = String(b.post_likes || 0);
+  mountBoothHeatControls(document.getElementById("xfHeatFields"), b, { liveForm: true });
   document.getElementById("btnDeleteBooth").style.display = "inline-flex";
   document.getElementById("xModalBackdrop").classList.add("open");
   updateCoordAndDupPreview();
@@ -1811,6 +1844,7 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     post_likes: Math.max(0, Number(document.getElementById("xfPostLikes").value) || 0),
     post_retweets: xLastRetweets,
     post_bookmarks: xLastBookmarks,
+    ...readBoothHeatInputs(document.getElementById("xfHeatFields")),
     links: url ? [{ label: linkLabel, url }] : [],
   };
 
@@ -3296,6 +3330,464 @@ document.getElementById("pwdForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   await submitPasswordForm();
 });
+
+// ========== M16: HEAT OVERRIDE, POPULARITY PRESET & PLANNER WEIGHT SETTINGS ==========
+const PLANNER_STRATEGY_HINTS = {
+  mean: "平均值（默认）：用同一天有数据摊位的子分数平均值补齐缺失项；同天不足 3 个时扩大到全部天数，仍无数据时用中性值 50，并在热度说明中标注「估算」。",
+  median: "中位数：用同一天有数据摊位的子分数中位数补齐缺失项，抗极端值干扰；同天不足 3 个时扩大到全部天数，仍无数据时用 50。",
+  ignore: "忽略（旧算法）：跳过缺失的互动/粉丝项并按剩余权重重新归一，与旧版完全一致。",
+};
+
+const PLANNER_PARAM_GROUPS = [
+  {
+    id: "component_weights",
+    label: "热度权重",
+    items: [
+      { section: "component_weights", key: "tier", label: "摊位类型", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "risk", label: "风险加分", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "engagement", label: "推文互动", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "followers", label: "粉丝数", min: 0, max: 1, step: 0.05 },
+    ],
+  },
+  {
+    id: "tier_base",
+    label: "摊位基础分",
+    items: [
+      { section: "tier_base", key: "shutter", label: "门摊 (shutter)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "wall", label: "壁摊 (wall)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "corporate", label: "企业 (corporate)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "corner", label: "岛角 (corner)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "island", label: "岛摊 (island)", min: 0, max: 100, step: 1 },
+      { section: "root", key: "double_bonus", label: "连摊加分 (ab)", min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
+    id: "risk_points",
+    label: "风险加分",
+    items: [
+      { section: "risk_points", key: "venue_only", label: "会场限定", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "menu_ready", label: "已出菜单", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "is_r18", label: "R18", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "is_double", label: "连摊", min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
+    id: "priority_urgency",
+    label: "优先级系数",
+    items: [
+      { section: "priority_urgency", key: "S", label: "S 必去", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "A", label: "A 优先", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "B", label: "B 顺路", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "C", label: "C 备选", min: 0, max: 5, step: 0.05 },
+    ],
+  },
+];
+
+const plannerState = {
+  weights: null,
+  defaults: null,
+  draft: null,
+  activeGroup: "component_weights",
+  baselineSteps: [],
+  previewTimer: null,
+  previewSeq: 0,
+};
+
+function _cloneJson(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function _parseHeatOverrideInput(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 100) {
+    throw new Error("手动热度分必须在 0 至 100 之间");
+  }
+  return n;
+}
+
+function readBoothHeatInputs(container) {
+  if (!container) return { popularity_preset: null, heat_override: null };
+  const presetEl = container.querySelector('select[name="popularity_preset"]');
+  const overrideEl = container.querySelector('input[name="heat_override"]');
+  const preset = presetEl ? (presetEl.value.trim() || null) : null;
+  const heat_override = overrideEl ? _parseHeatOverrideInput(overrideEl.value) : null;
+  return { popularity_preset: preset, heat_override };
+}
+
+function _computeBoothHeatPreview(booth, preset, override) {
+  const step = booth && booth.id && ui.route && Array.isArray(ui.route.steps)
+    ? ui.route.steps.find(s => s.booth_id === booth.id)
+    : null;
+  const presetChanged = (preset || null) !== (booth?.popularity_preset || null);
+  let autoScore = null;
+  if (step && !presetChanged) {
+    autoScore = step.auto_heat_score !== undefined && step.auto_heat_score !== null
+      ? Number(step.auto_heat_score)
+      : Number(step.heat_score);
+  } else if (window.ComiketRouter && typeof window.ComiketRouter.computeBoothHeat === "function") {
+    try {
+      const sampleBooth = {
+        ...booth,
+        popularity_preset: preset || null,
+        heat_override: null,
+      };
+      const h = window.ComiketRouter.computeBoothHeat(
+        sampleBooth,
+        ui.ticketType || "early",
+        ui.config || null,
+        plannerState.weights || undefined
+      );
+      autoScore = Number(h.heat_score);
+    } catch (_) {}
+  }
+  return { autoScore, override };
+}
+
+function _renderBoothHeatSummary(summaryEl, booth, preset, overrideVal) {
+  if (!summaryEl) return;
+  let parsedOverride = null;
+  let invalidMsg = "";
+  const raw = String(overrideVal ?? "").trim();
+  if (raw !== "") {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      invalidMsg = "手动热度分需在 0–100 之间";
+    } else {
+      parsedOverride = n;
+    }
+  }
+  if (invalidMsg) {
+    summaryEl.innerHTML = `<span class="heat-summary-err">${escapeHtml(invalidMsg)}</span>`;
+    return;
+  }
+  const { autoScore } = _computeBoothHeatPreview(booth, preset, parsedOverride);
+  const autoText = autoScore !== null && Number.isFinite(autoScore) ? String(autoScore) : "保存后计算";
+  if (parsedOverride !== null) {
+    summaryEl.innerHTML = `<span class="heat-badge-active">当前使用：手动 ${escapeHtml(parsedOverride)}</span> <span class="heat-badge-muted">自动计算：${escapeHtml(autoText)}</span>`;
+  } else {
+    summaryEl.innerHTML = `<span class="heat-badge-active">当前使用：自动 ${escapeHtml(autoText)}</span> <span class="heat-badge-muted">手动值：未设置</span>`;
+  }
+}
+
+function mountBoothHeatControls(container, booth, { onCommit = null, liveForm = false } = {}) {
+  if (!container) return;
+  const tpl = document.getElementById("boothHeatTemplate");
+  if (!tpl) return;
+  container.innerHTML = "";
+  container.appendChild(tpl.content.cloneNode(true));
+
+  const presetEl = container.querySelector('select[name="popularity_preset"]');
+  const overrideEl = container.querySelector('input[name="heat_override"]');
+  const summaryEl = container.querySelector(".booth-heat-summary");
+  if (!presetEl || !overrideEl) return;
+
+  presetEl.value = booth?.popularity_preset || "";
+  overrideEl.value = booth?.heat_override !== null && booth?.heat_override !== undefined ? String(booth.heat_override) : "";
+
+  const currentBoothSnapshot = () => {
+    if (!liveForm) return booth;
+    return {
+      ...booth,
+      booth: document.getElementById("xfBooth")?.value.trim() || booth?.booth || "",
+      booth_tier: document.getElementById("xfTier")?.value || "",
+      is_wall: Boolean(document.getElementById("xfWall")?.checked),
+      is_r18: Boolean(document.getElementById("xfR18")?.checked),
+      menu_ready: Boolean(document.getElementById("xfMenu")?.checked),
+      venue_only: Boolean(document.getElementById("xfVenueOnly")?.checked),
+      followers: Math.max(0, Number(document.getElementById("xfFollowers")?.value) || 0),
+      post_likes: Math.max(0, Number(document.getElementById("xfPostLikes")?.value) || 0),
+    };
+  };
+
+  const refreshSummary = () => {
+    _renderBoothHeatSummary(summaryEl, currentBoothSnapshot(), presetEl.value, overrideEl.value);
+  };
+  refreshSummary();
+
+  presetEl.addEventListener("change", () => {
+    refreshSummary();
+    if (onCommit) {
+      onCommit({ popularity_preset: presetEl.value.trim() || null });
+    }
+  });
+  overrideEl.addEventListener("input", refreshSummary);
+  overrideEl.addEventListener("change", () => {
+    refreshSummary();
+    if (onCommit) {
+      try {
+        const val = _parseHeatOverrideInput(overrideEl.value);
+        onCommit({ heat_override: val });
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+}
+
+function _getDraftValue(draft, item) {
+  if (item.section === "root") return Number(draft[item.key]);
+  return Number(draft[item.section][item.key]);
+}
+
+function _setDraftValue(draft, item, val) {
+  if (item.section === "root") draft[item.key] = val;
+  else draft[item.section][item.key] = val;
+}
+
+function _renderPlannerGroups() {
+  const wrap = document.getElementById("plannerGroups");
+  if (!wrap) return;
+  wrap.innerHTML = PLANNER_PARAM_GROUPS.map(g =>
+    `<button type="button" class="planner-group-btn ${plannerState.activeGroup === g.id ? "active" : ""}" data-group="${escapeHtml(g.id)}">${escapeHtml(g.label)}</button>`
+  ).join("");
+  wrap.querySelectorAll(".planner-group-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      plannerState.activeGroup = btn.dataset.group;
+      _renderPlannerGroups();
+      _renderPlannerFields();
+    });
+  });
+}
+
+function _renderPlannerFields() {
+  const wrap = document.getElementById("plannerFields");
+  if (!wrap || !plannerState.draft || !plannerState.defaults) return;
+  const group = PLANNER_PARAM_GROUPS.find(g => g.id === plannerState.activeGroup) || PLANNER_PARAM_GROUPS[0];
+  wrap.innerHTML = group.items.map(item => {
+    const val = _getDraftValue(plannerState.draft, item);
+    const defVal = _getDraftValue(plannerState.defaults, item);
+    const keyId = `${item.section}.${item.key}`;
+    return `
+      <div class="planner-field-row" data-key="${escapeHtml(keyId)}">
+        <div class="planner-field-head">
+          <span class="planner-field-label">${escapeHtml(item.label)}</span>
+          <span class="planner-field-default">默认 ${escapeHtml(defVal)}</span>
+        </div>
+        <div class="planner-field-inputs">
+          <input type="range" class="planner-range" min="${item.min}" max="${item.max}" step="${item.step}" value="${escapeHtml(val)}" data-section="${escapeHtml(item.section)}" data-key="${escapeHtml(item.key)}" />
+          <input type="number" class="planner-num" min="${item.min}" max="${item.max}" step="${item.step}" value="${escapeHtml(val)}" data-section="${escapeHtml(item.section)}" data-key="${escapeHtml(item.key)}" />
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  wrap.querySelectorAll(".planner-field-row").forEach(row => {
+    const rangeEl = row.querySelector(".planner-range");
+    const numEl = row.querySelector(".planner-num");
+    const item = group.items.find(it => `${it.section}.${it.key}` === row.dataset.key);
+    if (!rangeEl || !numEl || !item) return;
+
+    const applyVal = (rawVal) => {
+      const n = Number(rawVal);
+      if (!Number.isFinite(n) || n < item.min || n > item.max) {
+        _setPlannerStatus(`${item.label} 需在 ${item.min}–${item.max} 之间`, "err");
+        return;
+      }
+      rangeEl.value = String(n);
+      numEl.value = String(n);
+      _setDraftValue(plannerState.draft, item, n);
+      const cw = plannerState.draft.component_weights;
+      if (!Object.values(cw).some(v => Number(v) > 0)) {
+        _setPlannerStatus("热度各项权重不能全为 0", "err");
+        document.getElementById("plannerSave").disabled = true;
+        return;
+      }
+      document.getElementById("plannerSave").disabled = false;
+      _setPlannerStatus("正在重算预览...");
+      _schedulePlannerPreview();
+    };
+
+    rangeEl.addEventListener("input", () => applyVal(rangeEl.value));
+    numEl.addEventListener("input", () => applyVal(numEl.value));
+  });
+}
+
+function _setPlannerStatus(msg, cls = "") {
+  const el = document.getElementById("plannerStatus");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.className = cls ? `planner-status-${cls}` : "";
+}
+
+function _renderPlannerComparison(previewSteps) {
+  const box = document.getElementById("plannerComparison");
+  if (!box) return;
+  const before = (plannerState.baselineSteps || []).slice(0, 10);
+  const after = (previewSteps || []).slice(0, 10);
+  if (!after.length && !before.length) {
+    box.innerHTML = `<div class="planner-preview-empty">当前日期暂无待逛摊位，无法预览排序变化。</div>`;
+    return;
+  }
+  const beforeMap = new Map();
+  before.forEach((s, i) => beforeMap.set(s.booth_id, { rank: i + 1, heat: Number(s.heat_score ?? 0) }));
+
+  box.innerHTML = after.map((s, i) => {
+    const newRank = i + 1;
+    const prev = beforeMap.get(s.booth_id);
+    let deltaHtml = `<span class="rank-delta rank-new">NEW</span>`;
+    let heatDiff = `🔥${Number(s.heat_score ?? 0)}`;
+    if (prev) {
+      const diff = prev.rank - newRank;
+      if (diff > 0) deltaHtml = `<span class="rank-delta rank-up">↑${diff}</span>`;
+      else if (diff < 0) deltaHtml = `<span class="rank-delta rank-down">↓${Math.abs(diff)}</span>`;
+      else deltaHtml = `<span class="rank-delta rank-same">—</span>`;
+      if (prev.heat !== Number(s.heat_score ?? 0)) {
+        heatDiff = `🔥${prev.heat}→${Number(s.heat_score ?? 0)}`;
+      }
+    }
+    return `
+      <div class="planner-preview-row">
+        <span class="planner-rank">#${newRank}</span>
+        ${deltaHtml}
+        <span class="planner-preview-name">${escapeHtml(s.booth?.artist || "")}</span>
+        <span class="booth-code">${escapeHtml(s.booth?.booth || "")}</span>
+        <span class="planner-preview-heat">${escapeHtml(heatDiff)}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+function _schedulePlannerPreview() {
+  clearTimeout(plannerState.previewTimer);
+  plannerState.previewTimer = setTimeout(_runPlannerPreview, 180);
+}
+
+async function _runPlannerPreview() {
+  if (!plannerState.draft) return;
+  const seq = ++plannerState.previewSeq;
+  try {
+    const res = await api("/api/settings/planner", {
+      method: "POST",
+      body: JSON.stringify({
+        weights: plannerState.draft,
+        preview: true,
+        day: ui.day || 1,
+        entry: ui.entryByDay[ui.day] || "",
+        mode: ui.routeMode || "smart",
+        ticket: ui.ticketType || "early",
+      }),
+    });
+    if (seq !== plannerState.previewSeq) return;
+    _renderPlannerComparison(res.route?.steps || []);
+    _setPlannerStatus("预览已更新（尚未保存）");
+  } catch (err) {
+    if (seq !== plannerState.previewSeq) return;
+    _setPlannerStatus(err.message || "预览失败", "err");
+  }
+}
+
+async function openPlannerDialog() {
+  const dlg = document.getElementById("plannerDialog");
+  if (!dlg) return;
+  const controls = document.getElementById("plannerControls");
+  const resetBtn = document.getElementById("plannerReset");
+  const saveBtn = document.getElementById("plannerSave");
+  const stratSel = document.getElementById("plannerStrategy");
+  const stratHint = document.getElementById("plannerStrategyHint");
+  const ctxEl = document.getElementById("plannerContext");
+
+  controls.disabled = true;
+  resetBtn.disabled = true;
+  saveBtn.disabled = true;
+  _setPlannerStatus("正在加载规划设置...");
+  if (typeof dlg.showModal === "function") dlg.showModal();
+  else dlg.setAttribute("open", "open");
+
+  try {
+    const res = await api("/api/settings/planner");
+    plannerState.weights = res.weights;
+    plannerState.defaults = res.defaults;
+    plannerState.draft = _cloneJson(res.weights);
+    plannerState.baselineSteps = (ui.route?.steps || []).slice(0, 10);
+
+    stratSel.value = plannerState.draft.missing_strategy || "mean";
+    if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+    if (ctxEl) ctxEl.textContent = `对比基准：Day ${ui.day || 1} · ${ui.routeMode === "smart" ? "实战热度优先" : ui.routeMode}`;
+
+    _renderPlannerGroups();
+    _renderPlannerFields();
+    _renderPlannerComparison(plannerState.baselineSteps);
+
+    controls.disabled = false;
+    resetBtn.disabled = false;
+    saveBtn.disabled = false;
+    _setPlannerStatus("拖动滑块或修改数值可实时预览前 10 名变化");
+  } catch (err) {
+    _setPlannerStatus("加载失败：" + err.message, "err");
+  }
+}
+
+function closePlannerDialog() {
+  const dlg = document.getElementById("plannerDialog");
+  if (!dlg) return;
+  clearTimeout(plannerState.previewTimer);
+  if (typeof dlg.close === "function" && dlg.open) dlg.close();
+  else dlg.removeAttribute("open");
+}
+
+(function bindPlannerDialogEvents() {
+  const btnOpen = document.getElementById("btnPlannerSettings");
+  const dlg = document.getElementById("plannerDialog");
+  const btnClose = document.getElementById("plannerClose");
+  const btnCancel = document.getElementById("plannerCancel");
+  const btnReset = document.getElementById("plannerReset");
+  const btnSave = document.getElementById("plannerSave");
+  const stratSel = document.getElementById("plannerStrategy");
+  const stratHint = document.getElementById("plannerStrategyHint");
+
+  if (btnOpen) btnOpen.addEventListener("click", openPlannerDialog);
+  if (btnClose) btnClose.addEventListener("click", closePlannerDialog);
+  if (btnCancel) btnCancel.addEventListener("click", closePlannerDialog);
+  if (dlg) {
+    dlg.addEventListener("click", (e) => {
+      if (e.target === dlg) closePlannerDialog();
+    });
+  }
+  if (stratSel) {
+    stratSel.addEventListener("change", () => {
+      if (!plannerState.draft) return;
+      plannerState.draft.missing_strategy = stratSel.value;
+      if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+      _setPlannerStatus("正在重算预览...");
+      _schedulePlannerPreview();
+    });
+  }
+  if (btnReset) {
+    btnReset.addEventListener("click", () => {
+      if (!plannerState.defaults) return;
+      plannerState.draft = _cloneJson(plannerState.defaults);
+      if (stratSel) stratSel.value = plannerState.draft.missing_strategy || "mean";
+      if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+      document.getElementById("plannerSave").disabled = false;
+      _renderPlannerFields();
+      _setPlannerStatus("已恢复默认参数，正在预览...");
+      _schedulePlannerPreview();
+    });
+  }
+  if (btnSave) {
+    btnSave.addEventListener("click", async () => {
+      if (!plannerState.draft) return;
+      btnSave.disabled = true;
+      _setPlannerStatus("正在保存设置...");
+      try {
+        const res = await api("/api/settings/planner", {
+          method: "POST",
+          body: JSON.stringify({ weights: plannerState.draft }),
+        });
+        plannerState.weights = res.weights;
+        closePlannerDialog();
+        await refreshRouteAndRender();
+        if (ui.selectedBoothId) openBoothPopover(ui.selectedBoothId);
+        showToast("✅ 规划设置已保存并重新计算路线");
+      } catch (err) {
+        _setPlannerStatus("保存失败：" + err.message, "err");
+        btnSave.disabled = false;
+      }
+    });
+  }
+})();
 
 // ========== BOOT ==========
 async function boot() {

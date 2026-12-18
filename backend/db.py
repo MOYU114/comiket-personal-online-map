@@ -26,9 +26,11 @@ CSV_FIELDS = [
     "followers", "post_likes", "post_retweets", "post_bookmarks",
     "venue_only", "queue_mins_override",
     "notes", "memo", "links", "x", "y", "ax", "ay", "is_custom",
+    "heat_override", "popularity_preset",
 ]
 
 VALID_BOOTH_TIERS = ("shutter", "wall", "corner", "island", "corporate")
+VALID_POPULARITY_PRESETS = ("cold", "normal", "hot", "very_hot")
 
 _DB_LOCK = threading.RLock()
 
@@ -81,6 +83,22 @@ def _parse_float(val: Any, default: float | None = None) -> float | None:
         return float(s)
     except ValueError:
         return default
+
+
+def _parse_heat_override(val: Any) -> float | None:
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return None
+    score = _parse_float(val)
+    if score is None or not 0 <= score <= 100:
+        raise ValueError("手动热度分 heat_override 必须在 0 至 100 之间")
+    return score
+
+
+def _parse_popularity_preset(val: Any) -> str | None:
+    preset = str(val).strip() if val is not None else ""
+    if preset and preset not in VALID_POPULARITY_PRESETS:
+        raise ValueError("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot")
+    return preset or None
 
 
 _SAFE_URL_SCHEMES = ("http", "https")
@@ -211,6 +229,7 @@ def init_db(db_path: Path | None = None) -> None:
                     sheet_verified INTEGER NOT NULL DEFAULT 0,
                     sheet_verify_code TEXT NOT NULL DEFAULT '',
                     sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa',
+                    planner_weights TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
                 );
 
@@ -241,6 +260,8 @@ def init_db(db_path: Path | None = None) -> None:
                     post_bookmarks INTEGER NOT NULL DEFAULT 0,
                     venue_only INTEGER NOT NULL DEFAULT 0,
                     queue_mins_override INTEGER NOT NULL DEFAULT 0,
+                    heat_override REAL,
+                    popularity_preset TEXT,
                     notes TEXT NOT NULL DEFAULT '',
                     memo TEXT NOT NULL DEFAULT '',
                     links_json TEXT NOT NULL DEFAULT '[]',
@@ -267,6 +288,8 @@ def init_db(db_path: Path | None = None) -> None:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verify_code TEXT NOT NULL DEFAULT ''")
             if "sheet_auth_mode" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa'")
+            if "planner_weights" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN planner_weights TEXT NOT NULL DEFAULT '{}'")
 
             booth_cols = {r["name"] for r in conn.execute("PRAGMA table_info(booths)").fetchall()}
             booth_migrations = [
@@ -277,6 +300,8 @@ def init_db(db_path: Path | None = None) -> None:
                 ("post_bookmarks", "INTEGER NOT NULL DEFAULT 0"),
                 ("venue_only", "INTEGER NOT NULL DEFAULT 0"),
                 ("queue_mins_override", "INTEGER NOT NULL DEFAULT 0"),
+                ("heat_override", "REAL"),
+                ("popularity_preset", "TEXT"),
             ]
             for col_name, col_def in booth_migrations:
                 if col_name not in booth_cols:
@@ -369,6 +394,8 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "post_bookmarks": _parse_int(raw.get("post_bookmarks"), 0),
         "venue_only": _parse_bool(raw.get("venue_only", False)),
         "queue_mins_override": min(180, _parse_int(raw.get("queue_mins_override"), 0)),
+        "heat_override": _parse_heat_override(raw.get("heat_override")),
+        "popularity_preset": _parse_popularity_preset(raw.get("popularity_preset")),
         "notes": str(raw.get("notes", "")).strip(),
         "memo": str(raw.get("memo", "")).strip(),
         "links": links,
@@ -434,6 +461,8 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
         "post_bookmarks": int(row["post_bookmarks"]) if "post_bookmarks" in keys else 0,
         "venue_only": bool(row["venue_only"]) if "venue_only" in keys else False,
         "queue_mins_override": int(row["queue_mins_override"]) if "queue_mins_override" in keys else 0,
+        "heat_override": row["heat_override"] if "heat_override" in keys else None,
+        "popularity_preset": row["popularity_preset"] if "popularity_preset" in keys else None,
         "notes": row["notes"],
         "memo": row["memo"],
         "links": parse_links(row["links_json"]),
@@ -457,12 +486,14 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             id, user_id, day, priority, bought, route_order, artist, handle, circle,
             hall, map_id, booth, booth_tier, is_wall, is_r18, menu_ready, genre, characters,
             budget, budget_confirmed, followers, post_likes, post_retweets, post_bookmarks,
-            venue_only, queue_mins_override, notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
+            venue_only, queue_mins_override, heat_override, popularity_preset,
+            notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
             day=excluded.day, priority=excluded.priority, bought=excluded.bought,
@@ -475,6 +506,7 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             post_likes=excluded.post_likes, post_retweets=excluded.post_retweets,
             post_bookmarks=excluded.post_bookmarks, venue_only=excluded.venue_only,
             queue_mins_override=excluded.queue_mins_override, notes=excluded.notes,
+            heat_override=excluded.heat_override, popularity_preset=excluded.popularity_preset,
             memo=excluded.memo, links_json=excluded.links_json,
             x=excluded.x, y=excluded.y, ax=excluded.ax, ay=excluded.ay,
             is_custom=excluded.is_custom, updated_at=excluded.updated_at
@@ -488,6 +520,7 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             nb["budget"], int(nb["budget_confirmed"]),
             nb["followers"], nb["post_likes"], nb["post_retweets"], nb["post_bookmarks"],
             int(nb["venue_only"]), nb["queue_mins_override"],
+            nb["heat_override"], nb["popularity_preset"],
             nb["notes"], nb["memo"],
             json.dumps(nb["links"], ensure_ascii=False),
             nb["x"], nb["y"], nb["ax"], nb["ay"], int(nb["is_custom"]), _utcnow(),
@@ -815,6 +848,8 @@ def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[l
             "links": serialize_links(b["links"]),
             "x": str(b["x"]), "y": str(b["y"]), "ax": str(b["ax"]), "ay": str(b["ay"]),
             "is_custom": "true" if b["is_custom"] else "false",
+            "heat_override": "" if b["heat_override"] is None else str(b["heat_override"]),
+            "popularity_preset": b["popularity_preset"] or "",
         }
         rows.append([row_map[f] for f in CSV_FIELDS])
     return rows
@@ -854,6 +889,8 @@ def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
             "links": sanitize_csv_cell(serialize_links(b["links"])),
             "x": b["x"], "y": b["y"], "ax": b["ax"], "ay": b["ay"],
             "is_custom": "true" if b["is_custom"] else "false",
+            "heat_override": b["heat_override"],
+            "popularity_preset": b["popularity_preset"],
         })
     return buf.getvalue().encode("utf-8-sig")
 
@@ -862,6 +899,37 @@ def seed_example_booths_for_user(user_id: str, db_path: Path | None = None) -> l
     if not EXAMPLE_CSV_PATH.exists():
         return []
     return import_csv_text_for_user(user_id, EXAMPLE_CSV_PATH.read_text(encoding="utf-8-sig"), replace=True, db_path=db_path)
+
+
+def get_planner_weights(user_id: str, db_path: Path | None = None) -> dict[str, Any]:
+    """Return the user's saved settings. The router supplies defaults for an empty dict."""
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return {}
+    try:
+        weights = json.loads(row["planner_weights"])
+    except (ValueError, TypeError):
+        return {}
+    return weights if isinstance(weights, dict) else {}
+
+
+def save_planner_weights(user_id: str, weights: dict[str, Any], db_path: Path | None = None) -> None:
+    """Replace the complete result of validate_planner_weights without touching Sheet settings."""
+    if not isinstance(weights, dict):
+        raise ValueError("规划设置必须是对象")
+    encoded = json.dumps(weights, allow_nan=False)
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO user_settings (user_id, planner_weights, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                planner_weights=excluded.planner_weights, updated_at=excluded.updated_at
+            """,
+            (user_id, encoded, _utcnow()),
+        )
 
 
 def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, Any]:

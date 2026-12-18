@@ -16,4 +16,10 @@
 执行命令：`python3 -m unittest discover -s tests -v`
 
 ## 执行记录
-（实现方填写）
+- 日期：2026-12-19
+- 分支：`feat/m16-heat-weight-settings`（基于 `origin/main` `fd11e0b`）
+- 新增测试文件：`tests/test_m16_heat_weight_settings.py`（11 项，覆盖 T16-1 ～ T16-10、`/api/settings/planner` 读写/预览/400 校验、离线 SQLite 持久化与迁移、前端严格 CSP 与元素校验）
+- 全量单测：`python3 -m unittest discover -s tests -v` → **Ran 123 tests in 29.101s — OK**（0 失败，0 跳过）
+- JS 语法检查：`node --check static/app.js static/core/router.js static/core/data_provider.js` → 全部通过
+- 黄金向量 parity：`scripts/export_golden_vectors.py` 重新导出 24 coord + 6 route 向量，`test_m3_android_offline.py` 与 `test_t16_9_python_js_parity_on_m16_scenarios` 均 0 差异通过
+- 门禁校验：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m16-heat-weight-settings` → 全部 OK

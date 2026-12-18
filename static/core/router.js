@@ -37,7 +37,87 @@
     island: { id: "island", label: "岛摊", icon: "🏝️", base_score: 20.0, rank: 3 },
   };
 
-  const PRIO_URGENCY = { S: 1.45, A: 1.15, B: 0.72, C: 0.45, NONE: 0.0 };
+  const DEFAULT_PLANNER_WEIGHTS = {
+    tier_base: {
+      shutter: TIER_META.shutter.base_score,
+      wall: TIER_META.wall.base_score,
+      corner: TIER_META.corner.base_score,
+      corporate: TIER_META.corporate.base_score,
+      island: TIER_META.island.base_score,
+    },
+    double_bonus: 8,
+    component_weights: { tier: 0.45, risk: 0.15, engagement: 0.25, followers: 0.15 },
+    risk_points: { venue_only: 50, menu_ready: 15, is_r18: 10, is_double: 15 },
+    priority_urgency: { S: 1.45, A: 1.15, B: 0.72, C: 0.45 },
+    missing_strategy: "mean",
+  };
+
+  const POPULARITY_PRESETS = {
+    cold: [20, "冷门"],
+    normal: [45, "一般"],
+    hot: [70, "热门"],
+    very_hot: [90, "超热门"],
+  };
+
+  function _isPlainObject(v) {
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function _checkNumber(value, field, upper) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > upper) {
+      throw new Error(`${field} 必须是 0 到 ${upper} 之间的数字`);
+    }
+  }
+
+  function validatePlannerWeights(raw) {
+    if (!_isPlainObject(raw)) {
+      throw new Error("规划设置必须是对象且只能包含已知字段");
+    }
+    for (const k of Object.keys(raw)) {
+      if (!Object.prototype.hasOwnProperty.call(DEFAULT_PLANNER_WEIGHTS, k)) {
+        throw new Error("规划设置必须是对象且只能包含已知字段");
+      }
+    }
+    const settings = {
+      tier_base: { ...DEFAULT_PLANNER_WEIGHTS.tier_base },
+      double_bonus: DEFAULT_PLANNER_WEIGHTS.double_bonus,
+      component_weights: { ...DEFAULT_PLANNER_WEIGHTS.component_weights },
+      risk_points: { ...DEFAULT_PLANNER_WEIGHTS.risk_points },
+      priority_urgency: { ...DEFAULT_PLANNER_WEIGHTS.priority_urgency },
+      missing_strategy: DEFAULT_PLANNER_WEIGHTS.missing_strategy,
+    };
+
+    const uppers = { component_weights: 1, priority_urgency: 5 };
+    for (const key of ["tier_base", "component_weights", "risk_points", "priority_urgency"]) {
+      const defaults = DEFAULT_PLANNER_WEIGHTS[key];
+      const partial = raw[key] === undefined ? {} : raw[key];
+      if (!_isPlainObject(partial)) {
+        throw new Error(`${key} 必须是对象且只能包含已知字段`);
+      }
+      const upper = uppers[key] !== undefined ? uppers[key] : 100;
+      for (const name of Object.keys(partial)) {
+        if (!Object.prototype.hasOwnProperty.call(defaults, name)) {
+          throw new Error(`${key} 必须是对象且只能包含已知字段`);
+        }
+        _checkNumber(partial[name], `${key}.${name}`, upper);
+      }
+      settings[key] = { ...defaults, ...partial };
+    }
+
+    if (!Object.values(settings.component_weights).some((v) => v > 0)) {
+      throw new Error("热度各项权重不能全为 0");
+    }
+    const bonus = raw.double_bonus !== undefined ? raw.double_bonus : settings.double_bonus;
+    _checkNumber(bonus, "double_bonus", 100);
+    settings.double_bonus = bonus;
+
+    const strategy = raw.missing_strategy !== undefined ? raw.missing_strategy : settings.missing_strategy;
+    if (strategy !== "mean" && strategy !== "median" && strategy !== "ignore") {
+      throw new Error("missing_strategy 必须是 mean、median 或 ignore");
+    }
+    settings.missing_strategy = strategy;
+    return settings;
+  }
 
   function pad2(n) {
     return n < 10 ? `0${n}` : `${n}`;
@@ -77,10 +157,15 @@
     return ["island", isDouble];
   }
 
-  function computeBoothHeat(booth, ticketType = "early", config = null) {
-    const [tier, isDouble] = inferEffectiveTier(booth, config);
-    const tMeta = TIER_META[tier] || TIER_META.island;
-    const tierScore = Math.min(100.0, tMeta.base_score + (isDouble && tier !== "corporate" ? 8.0 : 0.0));
+  function _socialScores(booth) {
+    const preset = booth.popularity_preset;
+    if (preset !== null && preset !== undefined && preset !== "") {
+      if (typeof preset !== "string" || !Object.prototype.hasOwnProperty.call(POPULARITY_PRESETS, preset)) {
+        throw new Error("无效的热度档位");
+      }
+      const score = POPULARITY_PRESETS[preset][0];
+      return { engagement: score, followers: score };
+    }
 
     const followers = Math.max(0, parseInt(booth.followers || 0, 10) || 0);
     const likes = Math.max(0, parseInt(booth.post_likes || 0, 10) || 0);
@@ -88,39 +173,121 @@
     const bookmarks = Math.max(0, parseInt(booth.post_bookmarks || 0, 10) || 0);
     const engRaw = likes + 3 * retweets + 2 * bookmarks;
 
+    const scores = {};
+    if (engRaw > 0) {
+      scores.engagement = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(engRaw) - 2.0)) / 2.7));
+    }
+    if (followers > 0) {
+      scores.followers = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(followers) - 3.0)) / 3.0));
+    }
+    return scores;
+  }
+
+  function _median(values) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    const n = sorted.length;
+    const mid = n >> 1;
+    if (n % 2 === 1) return sorted[mid];
+    return (sorted[mid - 1] + sorted[mid]) / 2.0;
+  }
+
+  function _socialEstimates(booths, scoresById, day, strategy) {
+    if (strategy === "ignore") return {};
+    const estimates = {};
+    const allScores = Object.values(scoresById);
+    for (const key of ["engagement", "followers"]) {
+      const today = [];
+      for (const b of booths) {
+        if (b.day === day && Object.prototype.hasOwnProperty.call(scoresById[b.id], key)) {
+          today.push(scoresById[b.id][key]);
+        }
+      }
+      let values;
+      if (today.length >= 3) {
+        values = today;
+      } else {
+        values = [];
+        for (const s of allScores) {
+          if (Object.prototype.hasOwnProperty.call(s, key)) values.push(s[key]);
+        }
+      }
+      if (!values.length) {
+        estimates[key] = 50.0;
+      } else if (strategy === "median") {
+        estimates[key] = _median(values);
+      } else {
+        let total = 0.0;
+        for (const v of values) total += v;
+        estimates[key] = total / values.length;
+      }
+    }
+    return estimates;
+  }
+
+  function computeBoothHeat(booth, ticketType = "early", config = null, plannerWeights = null) {
+    const weights = validatePlannerWeights(plannerWeights == null ? { missing_strategy: "ignore" } : plannerWeights);
+    const estimates = weights.missing_strategy === "ignore" ? {} : { engagement: 50, followers: 50 };
+    return _computeBoothHeat(booth, ticketType, config, weights, _socialScores(booth), estimates);
+  }
+
+  function _computeBoothHeat(booth, ticketType, config, weights, social, estimates) {
+    const [tier, isDouble] = inferEffectiveTier(booth, config);
+    const tMeta = TIER_META[tier] || TIER_META.island;
+    const bonus = isDouble && tier !== "corporate" ? weights.double_bonus : 0;
+    const tierScore = Math.min(100.0, weights.tier_base[tMeta.id] + bonus);
+
     const venueOnly = Boolean(booth.venue_only);
     const menuReady = Boolean(booth.menu_ready);
     const isR18 = Boolean(booth.is_r18);
 
+    const pts = weights.risk_points;
     const riskScore = Math.min(
       100.0,
-      (venueOnly ? 50.0 : 0.0) +
-        (menuReady ? 15.0 : 0.0) +
-        (isR18 ? 10.0 : 0.0) +
-        (isDouble ? 15.0 : 0.0)
+      (venueOnly ? pts.venue_only : 0.0) +
+        (menuReady ? pts.menu_ready : 0.0) +
+        (isR18 ? pts.is_r18 : 0.0) +
+        (isDouble ? pts.is_double : 0.0)
     );
 
-    let weightedSum = 0.45 * tierScore + 0.15 * riskScore;
-    let activeWeight = 0.6;
+    const w = weights.component_weights;
+    let weightedSum = w.tier * tierScore + w.risk * riskScore;
+    let activeWeight = w.tier + w.risk;
     const reasons = [`${tMeta.icon}${tMeta.label}${isDouble ? "(连摊)" : ""}`];
 
-    if (engRaw > 0) {
-      const engScore = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(Math.max(1, engRaw)) - 2.0)) / 2.7));
-      weightedSum += 0.25 * engScore;
-      activeWeight += 0.25;
-      reasons.push(`推文 ${_formatCount(likes)}赞${retweets ? `/${_formatCount(retweets)}转` : ""}`);
+    const preset = booth.popularity_preset;
+    if (preset) {
+      reasons.push(`热度档位：${POPULARITY_PRESETS[preset][1]}`);
     }
-    if (followers > 0) {
-      const folScore = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(Math.max(1, followers)) - 3.0)) / 3.0));
-      weightedSum += 0.15 * folScore;
-      activeWeight += 0.15;
-      reasons.push(`粉丝 ${_formatCount(followers)}`);
+    for (const [key, label] of [["engagement", "互动分"], ["followers", "粉丝分"]]) {
+      const hasOwn = Object.prototype.hasOwnProperty.call(social, key);
+      const score = hasOwn ? social[key] : estimates[key];
+      if (score === undefined || score === null) continue;
+      weightedSum += w[key] * score;
+      activeWeight += w[key];
+      if (!hasOwn) {
+        reasons.push(`${label} ${pyRound(score)}(估算)`);
+      } else if (!preset && key === "engagement") {
+        const likes = Math.max(0, parseInt(booth.post_likes || 0, 10) || 0);
+        const retweets = Math.max(0, parseInt(booth.post_retweets || 0, 10) || 0);
+        reasons.push(`推文 ${_formatCount(likes)}赞${retweets ? `/${_formatCount(retweets)}转` : ""}`);
+      } else if (!preset) {
+        reasons.push(`粉丝 ${_formatCount(parseInt(booth.followers || 0, 10) || 0)}`);
+      }
     }
     if (venueOnly) {
       reasons.push("会场限定/无通贩");
     }
 
-    const heatScore = pyRound(Math.max(0.0, Math.min(100.0, weightedSum / activeWeight)));
+    const autoHeatScore = activeWeight ? pyRound(Math.max(0.0, Math.min(100.0, weightedSum / activeWeight))) : 50;
+    const override = booth.heat_override;
+    let heatScore = autoHeatScore;
+    const hasOverride = override !== null && override !== undefined && override !== "";
+    if (hasOverride) {
+      _checkNumber(override, "heat_override", 100);
+      heatScore = override;
+      reasons.push("手动热度");
+    }
+
     const overrideQ = Math.max(0, parseInt(booth.queue_mins_override || 0, 10) || 0);
     let autoQ, deadline;
 
@@ -147,9 +314,10 @@
 
     const baseQueue = overrideQ > 0 ? overrideQ : pyRound(autoQ, 1);
     const prio = String(booth.priority || "A").toUpperCase();
-    const urgency = (PRIO_URGENCY[prio] !== undefined ? PRIO_URGENCY[prio] : 1.0) * (0.35 + 0.95 * (heatScore / 100.0));
+    const factor = prio === "NONE" ? 0.0 : (weights.priority_urgency[prio] !== undefined ? weights.priority_urgency[prio] : 1.0);
+    const urgency = factor * (0.35 + 0.95 * (heatScore / 100.0));
 
-    return {
+    const res = {
       effective_tier: tier,
       tier_label: tMeta.label,
       tier_icon: tMeta.icon,
@@ -160,6 +328,10 @@
       urgency: pyRound(urgency, 4),
       heat_reasons: reasons,
     };
+    if (hasOverride) {
+      res.auto_heat_score = autoHeatScore;
+    }
+    return res;
   }
 
   function _queueMinsAt(heatInfo, arrivalMin) {
@@ -760,7 +932,8 @@
     return warnings;
   }
 
-  function planRoute(booths, { day = 1, entryId = null, mode = "smart", ticketType = "early", config = null } = {}) {
+  function planRoute(booths, { day = 1, entryId = null, mode = "smart", ticketType = "early", config = null, plannerWeights = null } = {}) {
+    const weights = validatePlannerWeights(plannerWeights == null ? {} : plannerWeights);
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
     if (!cfg || !cfg.entrances) {
       throw new Error("planRoute requires event config with entrances and corridor_grids");
@@ -794,9 +967,16 @@
       };
     }
 
+    const strategy = weights.missing_strategy;
+    const sample = strategy === "ignore" ? selected : (booths || []);
+    const socialById = {};
+    for (const b of sample) {
+      socialById[b.id] = _socialScores(b);
+    }
+    const estimates = _socialEstimates(sample, socialById, effectiveDay, strategy);
     const heatMap = {};
     for (const b of selected) {
-      heatMap[b.id] = computeBoothHeat(b, tType, cfg);
+      heatMap[b.id] = _computeBoothHeat(b, tType, cfg, weights, socialById[b.id], estimates);
     }
 
     let ordered = [];
@@ -889,7 +1069,7 @@
       totalQueueMins += queueMins;
       curMin = leaveMin;
 
-      steps.push({
+      const step = {
         order: idx,
         booth_id: b.id,
         booth: b,
@@ -910,7 +1090,11 @@
         peak_west_to_east: peakW2e,
         via,
         corridor_pts: corridorPts,
-      });
+      };
+      if (Object.prototype.hasOwnProperty.call(h, "auto_heat_score")) {
+        step.auto_heat_score = h.auto_heat_score;
+      }
+      steps.push(step);
       prev = b;
     }
 
@@ -939,6 +1123,9 @@
     TICKET_META,
     TIER_META,
     PRIO_META,
+    DEFAULT_PLANNER_WEIGHTS,
+    POPULARITY_PRESETS,
+    validatePlannerWeights,
     formatClock,
     inferEffectiveTier,
     computeBoothHeat,
