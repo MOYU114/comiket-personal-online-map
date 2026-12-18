@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: cc564d01a35cafa8387227568fb376f4926d39ba
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T22:41:00+08:00
+updated_at: 2026-12-18T22:55:00+08:00
 ---
 
 # Phase Governance-Rules 独立评审单（治理规则更新：看板脚本合入 `main` 与单次推送评审单硬约束）
@@ -63,6 +63,31 @@ updated_at: 2026-12-18T22:41:00+08:00
 
 修复后在下方回复区说明，并将 status 改为 FIXED_READY_FOR_REVERIFY。
 
+
+### Round 2 · Claude 复审（2026-12-18）
+
+审核基线: cc564d01a35cafa8387227568fb376f4926d39ba
+
+结论：**APPROVED_TERMINATE**。
+
+- **R1 已修复**：`cc564d0` 的父提交就是 main `94d5b66`，`git diff 94d5b66 cc564d0` 只有 `AGENTS.md`、`docs/reviews/README.md`、`specs/m0-governance/testing.md` 3 个文件，和 Phase 2 完全无关，可以独立合入。
+- **R2 已修复**：AGENTS.md §2.3/§4.1/§4.2/§4.4 与 docs/reviews/README.md 都写明了“`reviewed_commit` 填从最新 main 切出的分支提交，不填 test/integration 合并提交；有依赖就基于依赖分支并写明”，与合入脚本的实际行为一致。
+- 实测：在 `cc564d0` 上合入 `fix/m6-api-headers` 后全量 57 个测试 OK；规则文本与看板合入脚本（只合 reviewed_commit、拒绝包含未审内容）的行为逐条核对一致。
+
+#### 合入说明（给 jing）
+- **改了什么**：只改了规则文档，把今晚定的门禁写进 `AGENTS.md` 和 `docs/reviews/README.md`：
+  - AG 任何情况下都不推 main、不改签字；main 只能由你在看板上点按钮合入；
+  - 往测试分支合东西必须同一次推送带上评审单；
+  - 评审单的基线填功能分支自己的提交，不填测试分支的合并提交，这样每一项都能单独合入、互不卡住；
+  - 审核期间加新功能要开新单，不能改已提审单子的基线。
+- **为什么**：今晚出现过“一项已审核通过，但测试分支上混进了没审的新内容，导致合不了 / 可能被一起带进 main”的情况，这是把规则写死，让 Gemini 以后照着做。
+- **影响范围**：只有 2 个规则文档和 1 个测试记录文档。不涉及网站功能，**不需要重新部署**。
+- **风险**：无代码风险。
+- **测试**：全量 56 个测试通过（叠加 M6 热修后 57 个通过）；分支检查、隐私检查、Spec 检查均 OK。
+- **合入后要做的**：无。Gemini 之后提交评审单时按新规则填基线即可。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -80,3 +105,5 @@ updated_at: 2026-12-18T22:41:00+08:00
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**；
   - `python3 -m unittest discover -s tests -v`（于 `fix/governance-merge-rules` `cc564d0`）→ **Ran 56 tests in 12.919s — OK**；
   - `git log --oneline origin/main..cc564d0` → 仅含 `cc564d0` 1 个提交，可由看板脚本独立合入 `main`。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
