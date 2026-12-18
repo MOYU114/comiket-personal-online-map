@@ -41,6 +41,10 @@ flowchart TD
 4. **Swarm 并行隔离原则**：
    - 启动 Swarm 并行开发多个模块时，每个写代码 Worker 必须使用隔离工作区（`workspace: "share"`）并锁定各自的特性分支；
    - 由 Coordinator 统一负责将各特性分支合入 `test/integration`、解决冲突、跑全量回归并更新测试与评审文档。
+5. **Worktree 统一存放与合入后自动清理**：
+   - 任何 Agent（Antigravity / OpenAI / Claude 等）在本机为本仓库新建 git worktree 时，**只能建在 `~/comiket-worktrees/<分支名把 / 换成 ->` 下**（例：`git worktree add ~/comiket-worktrees/feat-m14-circle-csv-import -b feat/m14-circle-csv-import origin/main`）；严禁建在 `~/Documents` 或仓库目录内；Agent 自带的隔离工作区（如 Antigravity swarm worktrees）不受此限。
+   - 不要在主工作目录里切分支开发；用完的 worktree 保持「已提交、已推送、无未提交改动」。
+   - 主管在看板点「同意合入 main」后，本机清理脚本会自动删除 `~/comiket-worktrees/` 下**分支已进 `main` 且没有未提交改动**的 worktree 及其本地分支；`review`、`integ-merge` 两个共享工具 worktree 与 detached HEAD 不会被删。未合入或有改动的 worktree 会保留，由创建者自行处理。
 
 ---
 
