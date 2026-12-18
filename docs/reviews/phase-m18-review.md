@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 72fd8a9083bb3cb0d9126f9665010447f0e9b467
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T02:38:00+08:00
+updated_at: 2026-12-19T03:05:00+08:00
 ---
 
 # Phase M18 评审单（本地粘贴识别与手动填写摊位 + PWA 分享入口）
@@ -38,6 +38,28 @@ updated_at: 2026-12-19T02:38:00+08:00
 ## Claude 评审意见区
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
+
+### Round 1 · Claude 审查（2026-12-19）
+
+审核基线: 72fd8a9083bb3cb0d9126f9665010447f0e9b467
+
+结论：**CHANGES_REQUESTED**。功能本身做得扎实，需要先解决合并冲突和一处不实的隐私说明。
+
+已核对、无问题：
+- 解析：`backend/booth_text_parser.py` 与 `static/core/booth_text_parser.js` 同构，20 条虚构样例（括号、全角、`ホール`、`地区`、只写区块、日期四种写法、X 链接取 handle）Python / Node 结果一致；只写区块且多个馆都有同名格时不瞎猜，提示“请确认展馆”。JS 已去掉正则后行断言，旧版 iPhone Safari 可用。
+- 抓取：`x_fetcher` 改为复用同一解析器，删除重复规则；报错文案引导粘贴。
+- 新接口 `/api/booth-cells` 已写进 `docs/api.md`；新模块已写进架构文档；fixtures 只有虚构账号；前端插入的文字都经过 `escapeHtml`。
+- 测试：本分支 119 个 OK（装 / 不装 PyMuPDF）；`check-privacy` OK。
+
+**R1【重要】与最新 main 冲突，无法合入。** M14 已合入 main（`5b55935`），本分支与之在 `static/app.js`、`static/index.html`、`docs/design/architecture.md` 冲突（两者都改了“添加摊位”/导入弹窗）。请 `git merge origin/main` 解决冲突：保留 M14 的“X 链接选填、画师与社团名二选一”和导入预览，同时保留本单的粘贴识别框；重跑全量测试。
+
+**R2【重要】隐私说明与实际不符。** `docs/ios-share-shortcut.md` 写“不会写入服务器日志”，但 `share_target` 用 GET，快捷指令也拼成 `/?share_text=...`，整段推文文字会作为网址参数发到服务器，被本地服务和云端访问日志记下；`history.replaceState` 只清地址栏。请改为：
+- iPhone 快捷指令改用 `/#share_text=...`（`#` 后面的内容不会发给服务器），页面同时读取 hash 并读完清掉；
+- 安卓 `share_target` 若继续用 GET，文档如实写明“分享内容会经过服务器访问日志”；或改为 POST + Service Worker 本地接收。二选一，并补一条测试或手动验证记录。
+
+**R3【次要】分期未完的需求不要被自动归档。** roadmap 里 P2（本地图片识别）还没做。看板合入脚本现在会在合入时自动把 `specs:` 里的目录移入 archive，请在本评审单 frontmatter 加 `spec_partial: true`，P2 做完时再归档。
+
+非阻塞：README 使用说明请补“添加摊位 → 粘贴识别”和“从 X 分享到本网站”的用法（可放进 `chore/archive-and-docs` 一起改）。
 
 ---
 
