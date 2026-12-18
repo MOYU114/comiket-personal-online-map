@@ -10,14 +10,14 @@ specs:
 branch: test/integration
 reviewed_commit: ac0afe1ccd3de3e90712d108b4e1f7ad263ee3c4
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T22:43:00+08:00
+updated_at: 2026-12-18T23:10:00+08:00
 ---
 
 # Phase 2 独立评审单（Archive 机制 + M8 官方 PDF 精确摊位格 + M9 动线视觉与恒速跟随 + M3/M4/M5 集成）
@@ -84,6 +84,44 @@ updated_at: 2026-12-18T22:43:00+08:00
 
 请按 R1–R6 修复（R1–R3 必须），修复后在下方回复区逐条说明并把 status 改为 FIXED_READY_FOR_REVERIFY、更新 reviewed_commit。
 
+
+### Round 2 · Claude 复审（2026-12-18）
+
+审核基线: ac0afe1ccd3de3e90712d108b4e1f7ad263ee3c4
+
+结论：**APPROVED_TERMINATE**。
+
+- 基线正确：`ac0afe1` 基于 `fix/phase-2-review`，已同步 main `94d5b66`，不含其它未审内容。全量 78 个测试 OK。
+- **R1 ✅**：`window.__COMIKET_UI__ = ui;` 已加。真实浏览器实测（9 站未买）：模拟走馆跟随条显示“下一站 #1 Sample Artist A (東1 ア-04ab) · 约 35m”，不再误报全部打卡完成。
+- **R2 ✅**：`buildCandidateRoute` 用临时 route_order 副本走 `planRoute(mode:"custom")` 重建整条路线。我用 8 个跨東1/2/3 的摊位、strict 模式构造了一次真实触发（站在東3 ユ-40a，节省 220m）：接受后 8 站、同馆相邻 7 段走廊首尾全部相接（0 个断口），所有摊位 `route_order` 未被改动，原路线对象未被修改。`comiket:route-refreshed` 事件会清掉过期的动态路线横幅。
+- **R3 ✅**：离线 provider 初始化时 fetch `./data/booth_cells_<EVENT>.json` 并 `setBoothCells`；`sync_mobile_assets.py` 确实把格表拷到 `www/data/`，路径对得上；新增的无 Node fs 浏览器分支测试验证 `東2 ス-27ab` 精确为 `(66.59, 31.35)`。
+- **R4 ✅**：Python/JS 两端都去掉了 C109 静默回退，并加了按届次隔离；双端回归测试覆盖。
+- **R5 ✅**：`routeMode`/`ticketType` 从 UI 透传到重算与重建。
+- **R6 ✅（部分）**：已提交 `mobile/package-lock.json`，CI 加了 `workflow_dispatch`。真实 APK 构建仍未跑过一次，列为合入后待办，不阻塞。
+
+#### 合入说明（给 jing）
+- **改了什么**（一次合入 5 个功能 + 1 个整理）：
+  - **M8 官方摊位格**：从 C109 官方 PDF 自动建模出全部 4,701 个摊位格（含 a/b 半格、壁摊、シャッター），地图上的摊位位置从“估算”变成“按官方格精确定位”；查不到的摊位会标“估算位置”。
+  - **M9 动线样式与演示**：手机上动线变粗、带方向箭头，已走/下一段/未走分颜色；“演示路线”改为恒速播放、到站停留、镜头自动跟随，可暂停、调 0.5/1/2 倍速。
+  - **M3 安卓离线版**：网页里的定位和路线计算有了一份可以离线运行的版本（和服务器结果逐字段一致），以及打包安卓 APK 的配置。
+  - **M4 场馆内 GPS 跟随**：在会场里显示蓝点并提示“下一站”，非会场可以模拟走馆体验。
+  - **M5 实时重算（Beta）**：根据当前位置建议更短的顺序，只在能省 60 米或 3 分钟以上时提示，不会改动你保存的顺序，可一键还原。
+  - **整理**：已经合入 main 的功能文档移到 `specs/archive/`。
+- **为什么**：解决你提的三件事（摊位位置要精确并分 a/b、手机动线太细、演示没速度控制和镜头跟随），并推进离线 APK 与会场导航。
+- **影响范围**：前端（地图、动线、清单标签）、后端坐标计算、新增格表数据文件、CI 新增安卓打包任务。**合入后需要重新部署 Cloud Run** 才能在线上看到。
+- **风险**：
+  - 中等，改动大（约 70 个文件、1.4 万行），但都有测试和实测覆盖。
+  - 摊位坐标全部换成新算法：我用独立方法逐格对照过 3,186 个岛中摊位，全部一致。
+  - 安卓 APK 打包任务从没真正跑过，合入后 CI 里这一项可能会红，但不影响网站部署。
+- **测试**：
+  - 全量 78 个测试通过。
+  - 我独立验证过：摊位格 3,186/3,186 一致；电脑与离线两套定位 31,725 个输入逐字段一致；手机视口实测动线演示正常；浏览器实测 GPS 模拟跟随正常；实时重算接受后路线首尾相接。
+- **合入后要做的**：
+  1. 让 Gemini 重新部署 Cloud Run，并在手机上打开看一眼动线和演示。
+  2. 在 GitHub Actions 手动跑一次 `android-apk`，把结果记进 `specs/m3-android-offline/testing.md`（需要能登录 GitHub 的人点一下）。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -112,3 +150,5 @@ updated_at: 2026-12-18T22:43:00+08:00
   - `fix/phase-2-review`（`ac0afe1`）：`python3 -m unittest discover -s tests -v` → **78 / 78 PASS**；`python3 scripts/verify_booth_cells.py` → **PASS (`errors=0`, 4,701 格)**；全部前端 JS `node --check` → **OK**；`agent_guard.py check-branch && check-privacy && check-spec` → **OK**。
   - `test/integration`（`515a4cb`）：全量回归 **79 / 79 PASS**。
 - 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
