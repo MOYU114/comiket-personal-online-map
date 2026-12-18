@@ -8,6 +8,7 @@
 | :--- | :--- | :--- |
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
 | `GET` | `/api/config` | 届次配置、入口列表、优先级定义与登录能力配置 |
+| `GET` | `/api/booth-cells` | 当前届公开摊位格库，支持 gzip。返回 `event` 和按 `map_id:block:number` 索引的 `cells`，未校准时为空对象。无请求参数，不接收粘贴原文。 |
 | `GET` | `/api/auth/me` | 当前登录态与用户信息 |
 | `POST` | `/api/auth/register` | 邮箱注册并下发 Session Cookie |
 | `POST` | `/api/auth/login` | 邮箱密码登录 |

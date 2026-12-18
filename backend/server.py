@@ -43,7 +43,7 @@ from .cloud_sync import (
     schedule_gcs_backup,
     verify_user_drive_token,
 )
-from .config import COMIKET_X_RESEARCH_SKILL_PATH, DB_PATH, STATIC_DIR, load_event_config
+from .config import COMIKET_X_RESEARCH_SKILL_PATH, DATA_DIR, DB_PATH, STATIC_DIR, load_event_config
 from .coords import resolve_booth_coords
 from .db import (
     batch_update_user_booths,
@@ -147,7 +147,7 @@ def _normalize_sheet_id(raw: str) -> str:
 
 _GZIP_CACHE: dict[tuple[str, int, int], bytes] = {}
 _GZIP_CACHE_LOCK = threading.Lock()
-_COMPRESSIBLE_TYPES = ("image/svg+xml", "application/javascript", "text/javascript", "text/css")
+_COMPRESSIBLE_TYPES = ("image/svg+xml", "application/json", "application/javascript", "text/javascript", "text/css")
 
 
 def _get_gzipped_static(target: Path, raw: bytes) -> bytes:
@@ -359,6 +359,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
+        cache = "public, max-age=86400" if clean.startswith("maps/") else "no-cache"
+        self._send_static_file(target, cache)
+
+    def _send_static_file(self, target: Path, cache: str) -> None:
         suffix = target.suffix.lower()
         if target.name == "manifest.json" or suffix == ".webmanifest":
             ctype = "application/manifest+json; charset=utf-8"
@@ -373,7 +377,6 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
                 ctype = f"{ctype}; charset=utf-8"
         base_ctype = ctype.split(";")[0].strip().lower()
-        cache = "public, max-age=86400" if clean.startswith("maps/") else "no-cache"
         raw = target.read_bytes()
         extra_headers: list[tuple[str, str]] = []
         accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
@@ -397,6 +400,15 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/config":
                 self._send_json(load_event_config())
+                return
+
+            if path == "/api/booth-cells":
+                event = load_event_config()["event_code"]
+                target = DATA_DIR / f"booth_cells_{event}.json"
+                if target.is_file():
+                    self._send_static_file(target, "no-cache")
+                else:
+                    self._send_json({"event": event, "cells": {}})
                 return
 
             if path == "/api/skills/comiket-x-research":

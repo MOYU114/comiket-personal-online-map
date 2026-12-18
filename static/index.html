@@ -243,62 +243,82 @@
   </section>
 </main>
 
-<!-- Modal: Add / Edit Booth from X URL -->
 <div class="modal-backdrop" id="xModalBackdrop">
-  <div class="modal" style="width:min(780px, 100%);">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="xModalTitle" style="width:min(780px, 100%);">
     <div class="modal-head">
       <span id="xModalTitle">➕ 添加 / 编辑摊位</span>
       <button class="pop-close" id="xModalClose">×</button>
     </div>
     <div class="modal-body">
-      <div class="x-fetch-row">
-        <input type="text" id="xUrlInput" placeholder="X 链接或账号（选填，可直接填写下方表单）" />
-        <button class="btn btn-primary" id="btnFetchX">🔍 自动抓取解析</button>
+      <div class="import-modes" id="importModes" role="group" aria-label="添加方式">
+        <button type="button" id="pasteMode" aria-pressed="true">粘贴识别</button>
+        <button type="button" id="manualMode" aria-pressed="false">手动填写</button>
       </div>
-      <div class="x-status" id="xFetchStatus"></div>
+      <div id="pastePanel">
+        <div class="paste-heading">
+          <label for="pasteInput">昵称、推文或图片中的文字</label>
+          <span>仅在本机识别</span>
+        </div>
+        <textarea id="pasteInput" rows="3" maxlength="20000" spellcheck="false" placeholder="可粘贴多行，例如&#10;サンプル🐾C109 1日目(火)東1【ア31ab】"></textarea>
+      </div>
+      <details id="xFetchDetails">
+        <summary>从 X 链接抓取（可选，需联网）</summary>
+        <div class="x-fetch-row">
+          <input type="text" id="xUrlInput" aria-label="X 推文或主页链接" placeholder="X 推文、主页链接或 @账号" />
+          <button class="btn" id="btnFetchX">从链接抓取</button>
+        </div>
+      </details>
+      <div class="x-status" id="xFetchStatus" role="status"></div>
       <div class="x-media-strip" id="xMediaStrip" style="display:none;"></div>
       <div class="x-dup-banner" id="xDupBanner">
         <span id="xDupText"></span>
         <label class="inline-chk"><input type="checkbox" id="xForceNew" /> 另增一条（不合并）</label>
       </div>
 
-      <details id="xRawDetails" style="margin-bottom:10px;">
-        <summary style="font-size:12px;color:var(--muted);cursor:pointer;font-weight:600;">📝 查看 / 手动粘贴推文原文辅助解析（锁推或离线时可用）</summary>
-        <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
-          <textarea id="xRawText" style="min-height:76px;font-size:12px;" placeholder="可粘贴画师昵称或推文内容，点击下方按钮交由 Python 后端重新提取..."></textarea>
-          <div style="display:flex;justify-content:flex-end;">
-            <button class="btn btn-sm" id="btnReparseRaw">⚡ 从上方文本重新提取</button>
+      <section class="paste-card" id="pasteResult" aria-labelledby="pasteResultTitle">
+        <div class="paste-heading">
+          <strong id="pasteResultTitle">识别结果</strong>
+          <span id="pasteSummary" role="status">可直接修改下方字段</span>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="xfDay">参展日期 * <small id="source-day"></small></label>
+            <select id="xfDay" required></select>
+          </div>
+          <div class="form-field">
+            <label for="xfBooth">展馆与展位号 * <small id="source-booth"></small></label>
+            <input type="text" id="xfBooth" required placeholder="例：東1 ア-31a" />
+          </div>
+          <div class="booth-preview">
+            <svg id="xfMapPreview" role="img" aria-label="展位半格高亮预览" hidden>
+              <image width="1800" height="1270" preserveAspectRatio="none" id="xfMapImage" />
+              <polygon id="xfMapFill" fill-opacity="0.68" stroke-width="1.4" vector-effect="non-scaling-stroke" />
+            </svg>
+            <div class="booth-preview-body">
+              <div id="xfCoordHint"></div>
+              <button type="button" class="btn btn-sm" id="btnPickBoothOnMap" hidden>📍 在地图上点选展位</button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="xfArtist">画师名称 <small id="source-artist"></small></label>
+            <input type="text" id="xfArtist" placeholder="画师、社团至少填写一个" />
+          </div>
+          <div class="form-field">
+            <label for="xfCircle">社团名 <small id="source-circle"></small></label>
+            <input type="text" id="xfCircle" placeholder="サークル名" />
+          </div>
+          <div class="form-field">
+            <label for="xfHandle">X 账号 <small id="source-handle"></small></label>
+            <input type="text" id="xfHandle" placeholder="@账号（选填）" />
+          </div>
+          <div class="form-field">
+            <label for="xfUrl">链接 <small id="source-links"></small></label>
+            <textarea id="xfUrl" rows="1" placeholder="选填，每行一个链接"></textarea>
           </div>
         </div>
-      </details>
-
+      </section>
       <div class="form-grid">
-        <div class="form-field">
-          <label for="xfArtist">画师名称（与社团名二选一）</label>
-          <input type="text" id="xfArtist" placeholder="例：画师名" />
-        </div>
-        <div class="form-field">
-          <label for="xfHandle">X 账号 (@handle)</label>
-          <input type="text" id="xfHandle" placeholder="例：@artist_handle" />
-        </div>
-        <div class="form-field">
-          <label for="xfCircle">社团名（サークル名）</label>
-          <input type="text" id="xfCircle" placeholder="例：社团名" />
-        </div>
-        <div class="form-field">
-          <label for="xfDay">参展日期 *</label>
-          <select id="xfDay">
-            <option value="1">1日目 12/29(火)</option>
-            <option value="2">2日目 12/30(水)</option>
-            <option value="3">3日目 12/31(木)</option>
-          </select>
-        </div>
-        <div class="form-field">
-          <label for="xfBooth">展位号 *（Python 自动解析官方坐标）</label>
-          <input type="text" id="xfBooth" placeholder="例：東1 カ-15a / 東7 G-10a / 西1 は-22b" />
-          <div id="xfCoordHint" style="font-size:11px;color:var(--muted);"></div>
-        </div>
-        <div class="form-field">
+        <div class="form-field full">
           <label for="xfPrio">优先级 & 预估预算 (¥)</label>
           <div style="display:flex;gap:6px;">
             <select id="xfPrio" style="flex:1;">
@@ -308,57 +328,58 @@
               <option value="C">C 备选</option>
               <option value="NONE">暂不去</option>
             </select>
-            <input type="number" id="xfBudget" step="500" min="0" value="2000" style="width:96px;" />
-          </div>
-        </div>
-        <div class="form-field">
-          <label for="xfGenre">领域 / 作品</label>
-          <input type="text" id="xfGenre" placeholder="例：蔚蓝档案 / 原创 / VTuber" />
-        </div>
-        <div class="form-field">
-          <label for="xfChars">角色 / 内容关键词</label>
-          <input type="text" id="xfChars" placeholder="例：普拉娜、优香" />
-        </div>
-        <div class="form-field full">
-          <label for="xfNotes">备注（新刊 / 套组 / 通贩 / 菜单详情）</label>
-          <input type="text" id="xfNotes" placeholder="例：新刊套组¥3,000，会场限定纸袋..." />
-        </div>
-        <div class="form-field">
-          <label for="xfUrl">宣传推文 / 主页 URL</label>
-          <input type="text" id="xfUrl" placeholder="https://x.com/..." />
-        </div>
-        <div class="form-field">
-          <label for="xfLinkLabel">链接标签 & 属性标记</label>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:3px;font-size:12px;">
-            <input type="text" id="xfLinkLabel" value="宣传推文" style="width:95px;" />
-            <label class="inline-chk"><input type="checkbox" id="xfWall" /> 壁摊</label>
-            <label class="inline-chk"><input type="checkbox" id="xfR18" /> 🔞R18</label>
-            <label class="inline-chk"><input type="checkbox" id="xfMenu" /> 已出菜单</label>
-            <label class="inline-chk"><input type="checkbox" id="xfVenueOnly" /> 会场限定/无通贩</label>
-          </div>
-        </div>
-        <div class="form-field">
-          <label for="xfTier">配置层级覆写 & 排队时长(分)</label>
-          <div style="display:flex;gap:6px;">
-            <select id="xfTier" style="flex:1;">
-              <option value="">自动识别（按展位号）</option>
-              <option value="shutter">🚪 门摊（卷帘门）</option>
-              <option value="wall">🧱 普通壁摊</option>
-              <option value="corner">📐 岛角（生日席）</option>
-              <option value="island">🏝️ 普通岛摊</option>
-              <option value="corporate">🏢 企业摊</option>
-            </select>
-            <input type="number" id="xfQueueOverride" min="0" max="180" step="5" value="0" style="width:82px;" title="0 表示自动估算，大于 0 则按手动分钟数计算" placeholder="排队分" />
-          </div>
-        </div>
-        <div class="form-field">
-          <label for="xfFollowers">X 粉丝数 & 推文点赞（自动抓取，可微调）</label>
-          <div style="display:flex;gap:6px;">
-            <input type="number" id="xfFollowers" min="0" value="0" style="flex:1;" placeholder="粉丝数" />
-            <input type="number" id="xfPostLikes" min="0" value="0" style="flex:1;" placeholder="推文赞数" />
+            <input type="number" id="xfBudget" aria-label="预估预算（日元）" step="500" min="0" value="2000" style="width:96px;" />
           </div>
         </div>
       </div>
+      <details id="xfMore">
+        <summary>更多信息与排队设置</summary>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="xfGenre">领域 / 作品</label>
+            <input type="text" id="xfGenre" placeholder="例：蔚蓝档案 / 原创 / VTuber" />
+          </div>
+          <div class="form-field">
+            <label for="xfChars">角色 / 内容关键词</label>
+            <input type="text" id="xfChars" placeholder="例：普拉娜、优香" />
+          </div>
+          <div class="form-field full">
+            <label for="xfNotes">备注（新刊 / 套组 / 通贩 / 菜单详情）</label>
+            <input type="text" id="xfNotes" placeholder="例：新刊套组¥3,000，会场限定纸袋..." />
+          </div>
+          <div class="form-field">
+            <label for="xfLinkLabel">链接标签 & 属性标记</label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:3px;font-size:12px;">
+              <input type="text" id="xfLinkLabel" value="宣传推文" style="width:95px;" />
+              <label class="inline-chk"><input type="checkbox" id="xfWall" /> 壁摊</label>
+              <label class="inline-chk"><input type="checkbox" id="xfR18" /> 🔞R18</label>
+              <label class="inline-chk"><input type="checkbox" id="xfMenu" /> 已出菜单</label>
+              <label class="inline-chk"><input type="checkbox" id="xfVenueOnly" /> 会场限定/无通贩</label>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="xfTier">配置层级覆写 & 排队时长(分)</label>
+            <div style="display:flex;gap:6px;">
+              <select id="xfTier" style="flex:1;">
+                <option value="">自动识别（按展位号）</option>
+                <option value="shutter">🚪 门摊（卷帘门）</option>
+                <option value="wall">🧱 普通壁摊</option>
+                <option value="corner">📐 岛角（生日席）</option>
+                <option value="island">🏝️ 普通岛摊</option>
+                <option value="corporate">🏢 企业摊</option>
+              </select>
+              <input type="number" id="xfQueueOverride" min="0" max="180" step="5" value="0" style="width:82px;" title="0 表示自动估算，大于 0 则按手动分钟数计算" placeholder="排队分" />
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="xfFollowers">X 粉丝数 & 推文点赞（自动抓取，可微调）</label>
+            <div style="display:flex;gap:6px;">
+              <input type="number" id="xfFollowers" min="0" value="0" style="flex:1;" placeholder="粉丝数" />
+              <input type="number" id="xfPostLikes" min="0" value="0" style="flex:1;" placeholder="推文赞数" />
+            </div>
+          </div>
+        </div>
+      </details>
     </div>
     <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
       <div>
@@ -675,6 +696,7 @@
 <script src="/core/map_viewport.js"></script>
 <script src="/core/route_playback.js"></script>
 <script src="/core/coords.js"></script>
+<script src="/core/booth_text_parser.js"></script>
 <script src="/core/x_parser.js"></script>
 <script src="/core/cell_geometry.js"></script>
 <script src="/core/router.js"></script>
