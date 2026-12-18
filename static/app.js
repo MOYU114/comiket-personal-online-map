@@ -476,14 +476,16 @@ function renderMap() {
     const ord = orderMap.get(b.id);
     const isFocused = ui.selectedBoothId === b.id;
 
+    const isEstimated = b.exact === false;
     if (!isSelected) {
       html += `
         <g class="map-pin" data-id="${escapeHtml(b.id)}" style="cursor:pointer;" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
           <g class="pin-anchor-scale">
+            ${isEstimated ? `<circle r="13.5" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="3 2.5" opacity="0.9" />` : ""}
             <circle r="${isFocused ? 14 : 9.5}" fill="#ffffff" stroke="#64748b" stroke-width="2.5" opacity="0.88" />
             <circle r="3.5" fill="#64748b" />
           </g>
-          <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)}) — 点击选中</title>
+          <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)})${isEstimated ? " [估算位置]" : ""} — 点击选中</title>
         </g>
       `;
       continue;
@@ -492,7 +494,7 @@ function renderMap() {
     const { lx, ly } = pickLabelOffset(px, py, b);
     const shortName = b.artist.length > 8 ? b.artist.slice(0, 8) + "…" : b.artist;
     const shortBooth = b.booth.replace(/^.+?\s/, "");
-    const labelText = `${shortName} ${shortBooth}`;
+    const labelText = `${shortName} ${shortBooth}${isEstimated ? " (估)" : ""}`;
     const labelW = Math.max(100, labelText.length * 10 + 18);
 
     html += `
@@ -506,11 +508,13 @@ function renderMap() {
         </g>
         <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})" filter="url(#pinShadow)">
           <g class="pin-anchor-scale">
+            ${isEstimated ? `<circle r="19" fill="none" stroke="#f59e0b" stroke-width="2.4" stroke-dasharray="4 3" opacity="0.95" />` : ""}
             ${isFocused ? `<circle r="21" fill="none" stroke="${escapeHtml(meta.color)}" stroke-width="3.2" opacity="0.45" />` : ""}
             <circle r="${b.is_wall ? 15 : 13.5}" fill="${b.bought ? "#059669" : escapeHtml(meta.color)}" stroke="#ffffff" stroke-width="2.6" />
             <text x="0" y="4.8" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">${escapeHtml(ord || b.priority)}</text>
           </g>
         </g>
+        ${isEstimated ? `<title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)}) — 估算位置（未在官方摊位格表中精确命中）</title>` : ""}
       </g>
     `;
   }
@@ -833,6 +837,7 @@ function renderList() {
                   <div>
                     <span class="tag tag-day">${Number(b.day)}日目</span>
                     ${renderTierTag(b, true)}
+                    ${b.exact === false ? '<span class="tag tag-est" title="未在官方摊位格表中精确命中，使用估算位置">估算位置</span>' : ""}
                     ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
                     ${b.venue_only ? '<span class="tag tag-venue">限定</span>' : ""}
                   </div>
@@ -879,6 +884,7 @@ function renderList() {
                   <span class="booth-code" data-focus="${safeId}">📍 ${escapeHtml(b.booth)}</span>
                   <span class="tag tag-day">${Number(b.day)}日目</span>
                   ${renderTierTag(b, false)}
+                  ${b.exact === false ? '<span class="tag tag-est" title="未在官方摊位格表中精确命中，使用估算位置">估算位置</span>' : ""}
                   ${b.followers > 0 ? `<span class="tag tag-heat" title="X 粉丝数${b.post_likes > 0 ? ` · 推文 ${fmtShortNum(b.post_likes)}赞` : ""}">👥${fmtShortNum(b.followers)}${b.post_likes > 0 ? ` · ❤️${fmtShortNum(b.post_likes)}` : ""}</span>` : ""}
                   ${b.venue_only ? '<span class="tag tag-venue">会场限定</span>' : ""}
                   ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
@@ -957,6 +963,7 @@ function openBoothPopover(id) {
           <span class="booth-code">${escapeHtml(b.booth)}</span>
           <span class="tag tag-day">${Number(b.day)}日目</span>
           ${renderTierTag(b, false)}
+          ${b.exact === false ? '<span class="tag tag-est" title="未在官方摊位格表中精确命中，使用估算位置">估算位置</span>' : ""}
           ${b.followers > 0 ? `<span class="tag tag-heat">👥${fmtShortNum(b.followers)}</span>` : ""}
           ${b.venue_only ? '<span class="tag tag-venue">限定</span>' : ""}
           ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
@@ -1079,7 +1086,11 @@ async function updateCoordAndDupPreview() {
     try {
       const { resolved } = await api("/api/coords/resolve", { method: "POST", body: JSON.stringify({ booth: boothStr }) });
       if (resolved) {
-        hint.innerHTML = `<span style="color:#059669;font-weight:600;">✅ ${escapeHtml(resolved.note)}：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)</span>`;
+        if (resolved.exact === false) {
+          hint.innerHTML = `<span style="color:#c2410c;font-weight:600;">⚠️ 估算位置（${escapeHtml(resolved.note)}）：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)</span>`;
+        } else {
+          hint.innerHTML = `<span style="color:#059669;font-weight:600;">✅ ${escapeHtml(resolved.note)}：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)</span>`;
+        }
         if (resolved.is_wall) document.getElementById("xfWall").checked = true;
       } else {
         hint.innerHTML = `<span style="color:#d97706;">⚠️ 未识别标准格式（例：東1 カ-15a / 東7 G-10a / 西1 は-22b），将暂放全体总览</span>`;

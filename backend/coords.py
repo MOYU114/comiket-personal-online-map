@@ -1,10 +1,28 @@
-"""Tokyo Big Sight Comiket booth-code -> exact map coordinate resolver."""
+"""Tokyo Big Sight Comiket booth-code -> exact official PDF cell coordinate resolver.
+
+Primary path: O(1) lookup against `data/booth_cells_<EVENT>.json` extracted from
+official Comiket B4 vector PDFs via `scripts/build_booth_cells.py`, with exact
+half-cell `a` / `b` / `ab` splitting along each block's official numbering direction.
+
+Fallback path: when a booth code is missing from the official cell table (e.g.
+vacant shutter bay, out-of-range number, or unknown block), gracefully degrades
+to geometric estimation and sets `exact: False` so the UI marks it as "估算位置".
+"""
 from __future__ import annotations
 
+import json
 import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
-from .config import load_event_config
+from .config import DATA_DIR, load_event_config
+
+_DEFAULT_SHUTTER_RANGES: dict[str, list[list[int]]] = {
+    "e123": [[4, 7], [16, 19], [30, 32], [47, 49], [64, 66], [77, 80]],
+    "e7": [[19, 48]],
+    "w12": [[19, 21], [34, 36], [43, 45], [52, 54]],
+}
 
 
 def to_half_width(text: str) -> str:
@@ -36,17 +54,74 @@ def _in_ranges(num: int, ranges: list[list[int]] | None) -> bool:
     return False
 
 
-_DEFAULT_SHUTTER_RANGES: dict[str, list[list[int]]] = {
-    "e123": [[4, 7], [12, 15], [20, 22], [24, 30], [38, 46], [50, 56], [60, 68], [76, 84]],
-    "e7": [[19, 48]],
-    "w12": [[16, 57]],
-}
+@lru_cache(maxsize=8)
+def load_booth_cells(event_code: str = "C109") -> dict[str, dict[str, Any]]:
+    """Load and cache the official booth cell table for `event_code` (empty dict if missing)."""
+    code = (event_code or "C109").strip().upper()
+    path = DATA_DIR / f"booth_cells_{code}.json"
+    if not path.is_file():
+        # Fall back to C109 table if a custom event config does not have its own table yet
+        fallback = DATA_DIR / "booth_cells_C109.json"
+        if not fallback.is_file():
+            return {}
+        path = fallback
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        cells = payload.get("cells")
+        return cells if isinstance(cells, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
 
 
-def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """Resolve a Comiket booth string (e.g. '東1 ア-04ab', '東7 I-13ab', '西1 ひ-04a')
-    into normalized hall, map_id, booth code, wall flag, pin (x, y)%, and facing aisle (ax, ay)%.
-    """
+def _resolve_from_cell(cell: dict[str, Any], ab: str) -> dict[str, Any]:
+    """Build resolver response dict from an exact official booth cell record."""
+    if ab == "a":
+        pt = cell["a"]
+    elif ab == "b":
+        pt = cell["b"]
+    else:
+        pt = cell["ab"]
+
+    hall = str(cell["hall"])
+    blk = str(cell["block"])
+    num = int(cell["number"])
+    formatted = f"{hall} {blk}-{num:02d}{ab}"
+    tier = str(cell.get("tier", "island"))
+    facing = str(cell.get("facing_aisle", ""))
+    aisle_xy = cell.get("aisle_xy") or pt
+    ax = float(aisle_xy[0])
+    ay = float(aisle_xy[1])
+    # For vertical islands/walls, align aisle Y directly to the a/b half-cell Y
+    if facing in ("left", "right"):
+        ay = float(pt[1])
+
+    return {
+        "hall": hall,
+        "map_id": str(cell["map_id"]),
+        "booth": formatted,
+        "is_wall": tier in ("shutter", "wall"),
+        "booth_tier": tier,
+        "is_double_space": ab == "ab",
+        "x": round(float(pt[0]), 2),
+        "y": round(float(pt[1]), 2),
+        "ax": round(ax, 2),
+        "ay": round(ay, 2),
+        "dir": str(cell.get("dir", "")),
+        "facing_aisle": facing,
+        "cell_bbox": [
+            round(float(cell["x0"]), 3),
+            round(float(cell["y0"]), 3),
+            round(float(cell["x1"]), 3),
+            round(float(cell["y1"]), 3),
+        ],
+        "exact": True,
+        "note": f"{hall} 官方PDF精确定位",
+    }
+
+
+def legacy_estimate_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Geometric fallback estimator (used when a booth code is absent from the official cell table,
+    and also exposed for before/after accuracy benchmarking)."""
     s = to_half_width(raw_booth).strip()
     if not s:
         return None
@@ -72,13 +147,14 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             "note": "西3・4 企业摊（全体总览定位）",
         }
 
-    # East 7: 東7 A-22ab / 東7 G-10a
-    m = re.search(r"東\s*7\s*[-]?\s*([A-W])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})", s, re.IGNORECASE)
+    # East 7
+    m = re.search(r"東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
     if m:
         blk = m.group(1).upper()
-        num = max(1, min(48, int(m.group(2))))
+        raw_num = int(m.group(2))
+        num = max(1, min(48, raw_num))
         ab = (m.group(3) or "").lower()
-        formatted = f"東7 {blk}-{num:02d}{ab}"
+        formatted = f"東7 {blk}-{raw_num:02d}{ab}"
         is_wall = blk == "A"
         is_double = ab == "ab"
         if is_wall:
@@ -140,20 +216,21 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             "is_wall": is_wall,
             "booth_tier": booth_tier,
             "is_double_space": is_double,
-            "x": round(x, 1),
-            "y": round(y, 1),
-            "ax": round(ax, 1),
-            "ay": round(ay, 1),
-            "exact": True,
-            "note": "東7 官方图精确定位",
+            "x": round(x, 2),
+            "y": round(y, 2),
+            "ax": round(ax, 2),
+            "ay": round(ay, 2),
+            "exact": False,
+            "note": "東7 估算位置（官方格表未命中）",
         }
 
-    # East 1-3: 東1/2/3 (or 東) + Katakana ア..ユ
-    m = re.search(r"東\s*([123])?\s*[-]?\s*([ア-ユ])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})", s, re.IGNORECASE)
+    # East 1-3
+    m = re.search(r"東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
     if m:
         hall_num = m.group(1) or ""
         blk = m.group(2)
-        num = max(1, min(88, int(m.group(3))))
+        raw_num = int(m.group(3))
+        num = max(1, min(95, raw_num))
         ab = (m.group(4) or "").lower()
         is_wall = blk == "ア"
         is_double = ab == "ab"
@@ -165,7 +242,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
 
         if not hall_num:
             if is_wall:
-                hall_num = "1" if num <= 32 else ("2" if num <= 56 else "3")
+                hall_num = "1" if num <= 39 else ("2" if num <= 56 else "3")
             elif blk in e1_blks:
                 hall_num = "1"
             elif blk in e2_blks:
@@ -174,7 +251,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
                 hall_num = "3"
 
         hall = f"東{hall_num}"
-        formatted = f"{hall} {blk}-{num:02d}{ab}"
+        formatted = f"{hall} {blk}-{raw_num:02d}{ab}"
 
         if is_wall:
             if num <= 22:
@@ -200,22 +277,23 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
                 x = 75.0 - ((num - 33) / 23.0) * 35.5
                 y = 22.8
                 ax, ay = _nearest(x, g["xs"]), 24.5
-            elif num <= 74:
-                x = 33.6 - ((num - 57) / 17.0) * 25.4
+            elif num <= 73:
+                x = 33.6 - ((num - 57) / 16.0) * 25.4
                 y = 22.4
                 ax, ay = _nearest(x, g["xs"]), 24.5
             else:
                 x = 4.6
-                y = 27.5 + ((num - 75) / 13.0) * 37.0
+                y = 27.5 + ((min(95, num) - 74) / 21.0) * 37.5
                 ax, ay = 5.5, y
         else:
             cx = e1_blks.get(blk, e2_blks.get(blk, e3_blks.get(blk, 75.9)))
-            is_short = blk in ("ス", "セ", "ハ")
+            is_short = blk in ("ス", "セ", "ノ", "ハ")
             half = 24 if is_short else 30
-            is_right = num <= half
+            clamped = max(1, min(2 * half, num))
+            is_right = clamped <= half
             x = cx + 0.4 if is_right else cx - 0.4
             if is_short:
-                idx = num if is_right else (49 - num)
+                idx = clamped if is_right else (49 - clamped)
                 if idx <= 5:
                     y = 61.5 - (idx - 1) * 1.15
                 elif idx <= 12:
@@ -225,7 +303,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
                 else:
                     y = 33.4 - (idx - 20) * 1.15
             else:
-                idx = num if is_right else (61 - num)
+                idx = clamped if is_right else (61 - clamped)
                 if idx <= 7:
                     y = 63.8 - (idx - 1) * 1.15
                 elif idx <= 15:
@@ -240,7 +318,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         if is_wall:
             booth_tier = "shutter" if _in_ranges(num, shutter_cfg.get("e123", _DEFAULT_SHUTTER_RANGES["e123"])) else "wall"
         else:
-            is_short_blk = blk in ("ス", "セ", "ハ")
+            is_short_blk = blk in ("ス", "セ", "ノ", "ハ")
             corner_nums = (1, 24, 25, 48) if is_short_blk else (1, 30, 31, 60)
             booth_tier = "corner" if num in corner_nums else "island"
 
@@ -251,20 +329,21 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             "is_wall": is_wall,
             "booth_tier": booth_tier,
             "is_double_space": is_double,
-            "x": round(x, 1),
-            "y": round(y, 1),
-            "ax": round(ax, 1),
-            "ay": round(ay, 1),
-            "exact": True,
-            "note": f"{hall} 官方图精确定位",
+            "x": round(x, 2),
+            "y": round(y, 2),
+            "ax": round(ax, 2),
+            "ay": round(ay, 2),
+            "exact": False,
+            "note": f"{hall} 估算位置（官方格表未命中）",
         }
 
-    # West 1-2: 西1/2 + Hiragana あ..む/め
-    m = re.search(r"西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})", s, re.IGNORECASE)
+    # West 1-2
+    m = re.search(r"西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
     if m:
         hall_num = m.group(1) or ""
         blk = m.group(2)
-        num = max(1, min(73, int(m.group(3))))
+        raw_num = int(m.group(3))
+        num = max(1, min(73, raw_num))
         ab = (m.group(4) or "").lower()
         is_wall = blk in ("あ", "め")
         is_double = ab == "ab"
@@ -278,7 +357,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         if not hall_num:
             hall_num = "2" if (blk == "あ" or blk in w2_upper or blk in w2_lower) else "1"
         hall = f"西{hall_num}"
-        formatted = f"{hall} {blk}-{num:02d}{ab}"
+        formatted = f"{hall} {blk}-{raw_num:02d}{ab}"
         x, y, ax, ay = 50.0, 30.0, 53.6, 25.7
 
         if blk == "あ":
@@ -290,6 +369,9 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             elif 16 <= num <= 39:
                 x, y = 92.5, 84.0 - ((num - 16) / 23.0) * 68.0
                 ax, ay = 72.0, _nearest(y, g["ys"])
+            elif num >= 66:
+                x, y = 71.9, 69.0 + ((num - 66) / 7.0) * 19.0
+                ax, ay = 72.0, _nearest(y, g["ys"])
             else:
                 x, y, ax, ay = 75.0 + (num / 15.0) * 15.0, 92.2, 72.0, 50.5
         elif blk == "め":
@@ -298,6 +380,9 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             elif 40 <= num <= 57:
                 x, y = 10.5 + ((num - 40) / 17.0) * 35.0, 10.6
                 ax, ay = _nearest(x, g["xs"]), 13.0
+            elif num >= 66:
+                x, y = 28.9, 69.0 + ((num - 66) / 7.0) * 19.0
+                ax, ay = 28.0, _nearest(y, g["ys"])
             else:
                 x, y = 7.8, 84.0 - (min(39, num) / 39.0) * 68.0
                 ax, ay = 16.4, _nearest(y, g["ys"])
@@ -305,13 +390,14 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             cx = w2_upper.get(blk, w1_upper.get(blk, 50.0))
             is_short = blk in ("し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ")
             half = 14 if is_short else 26
-            is_right = num <= half
+            clamped = max(1, min(2 * half, num))
+            is_right = clamped <= half
             x = cx + 0.4 if is_right else cx - 0.4
             if is_short:
-                idx = num if is_right else (29 - num)
+                idx = clamped if is_right else (29 - clamped)
                 y = (33.4 - (idx - 1) * 1.2) if idx <= 6 else (23.8 - (idx - 7) * 1.15)
             else:
-                idx = num if is_right else (53 - num)
+                idx = clamped if is_right else (53 - clamped)
                 if idx <= 11:
                     y = 49.2 - (idx - 1) * 1.12
                 elif idx <= 18:
@@ -322,9 +408,10 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             ay = y
         elif blk in w2_lower or blk in w1_lower:
             cx = w2_lower.get(blk, w1_lower.get(blk, 50.0))
-            is_right = num <= 26
+            clamped = max(1, min(52, num))
+            is_right = clamped <= 26
             x = cx + 0.4 if is_right else cx - 0.4
-            idx = num if is_right else (53 - num)
+            idx = clamped if is_right else (53 - clamped)
             y = 89.0 - ((idx - 1) / 25.0) * 36.0
             ax, ay = _nearest(x, g["xs"]), 50.5
 
@@ -342,12 +429,79 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
             "is_wall": is_wall,
             "booth_tier": booth_tier,
             "is_double_space": is_double,
-            "x": round(x, 1),
-            "y": round(y, 1),
-            "ax": round(ax, 1),
-            "ay": round(ay, 1),
-            "exact": True,
-            "note": f"{hall} 官方图精确定位",
+            "x": round(x, 2),
+            "y": round(y, 2),
+            "ax": round(ax, 2),
+            "ay": round(ay, 2),
+            "exact": False,
+            "note": f"{hall} 估算位置（官方格表未命中）",
         }
+
+    return None
+
+
+def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Resolve a Comiket booth string (e.g. '東1 ア-04ab', '東7 I-13a', '西1 ひ-04b')
+    into normalized hall, map_id, booth code, wall flag, exact pin (x, y)%, facing aisle (ax, ay)%,
+    and `exact: True/False`.
+    """
+    s = to_half_width(raw_booth).strip()
+    if not s:
+        return None
+
+    cfg = config or load_event_config()
+    event_code = str(cfg.get("event_code") or "C109").strip().upper()
+    cells = load_booth_cells(event_code)
+
+    # Corporate West 3/4 (overview-only)
+    if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
+        return {
+            "hall": "西3",
+            "map_id": "w3",
+            "booth": raw_booth.strip(),
+            "is_wall": False,
+            "booth_tier": "corporate",
+            "is_double_space": False,
+            "x": 50.0,
+            "y": 50.0,
+            "ax": 50.0,
+            "ay": 50.0,
+            "exact": True,
+            "note": "西3・4 企业摊（全体总览定位）",
+        }
+
+    # Try exact lookup in official PDF cell table first
+    # 1. East 7: 東7 A-22ab / 東7 G-10a
+    m = re.search(r"東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
+    if m:
+        blk = m.group(1).upper()
+        num = int(m.group(2))
+        ab = (m.group(3) or "").lower()
+        cell = cells.get(f"e7:{blk}:{num}")
+        if cell is not None:
+            return _resolve_from_cell(cell, ab)
+        return legacy_estimate_booth_coords(raw_booth, config=cfg)
+
+    # 2. East 1-3: 東1/2/3 (or 東) + Katakana
+    m = re.search(r"東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
+    if m:
+        blk = m.group(2)
+        num = int(m.group(3))
+        ab = (m.group(4) or "").lower()
+        cell = cells.get(f"e123:{blk}:{num}")
+        if cell is not None:
+            return _resolve_from_cell(cell, ab)
+        return legacy_estimate_booth_coords(raw_booth, config=cfg)
+
+    # 3. West 1-2: 西1/2 (or 西) + Hiragana
+    m = re.search(r"西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
+    if m:
+        blk = m.group(2)
+        num = int(m.group(3))
+        ab = (m.group(4) or "").lower()
+        cell = cells.get(f"w12:{blk}:{num}")
+        if cell is not None:
+            return _resolve_from_cell(cell, ab)
+        return legacy_estimate_booth_coords(raw_booth, config=cfg)
 
     return None
