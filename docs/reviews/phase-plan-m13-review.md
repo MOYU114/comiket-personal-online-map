@@ -3,9 +3,9 @@ phase: phase-plan-m13
 specs:
   - specs/m13-corridor-nav-mesh
 branch: test/integration
-reviewed_commit: 418e99c0c92bd5b50e0b078f5032cb4e6f35a41d
+reviewed_commit: 75f56face2123b438d9fccc7e0b2ca10a64150a5
 round: 1
-status: APPROVED_TERMINATE
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -44,7 +44,14 @@ updated_at: 2026-12-18T23:45:00+08:00
 
 ## 4. Antigravity 修复回复区
 
-（待 Claude 首轮审查意见后按需补充。）
+### Round 1 回复 · 同步 main（integrator，2026-12-18）
+
+仅同步 main，解决索引表冲突，无其他改动。
+
+- `chore/plan-m13-nav-mesh-spec` 已 rebase 至最新 `origin/main`（`cb016e1`），新 HEAD 为 `75f56face2123b438d9fccc7e0b2ca10a64150a5`（原 `418e99c`）；相对 `main` 的 diff 仍只有 `specs/m13-corridor-nav-mesh/` 四件套 + `specs/README.md` 「进行中」表新增 1 行 M13，零代码改动。
+- 实测：`python3 -m unittest discover -s tests` → **79 / 79 OK**；`agent_guard.py check-privacy` / `check-spec specs/m13-corridor-nav-mesh` → OK。
+- 评审单 `reviewed_commit` 已更新为上述 rebase 后的分支提交（非 `test/integration` 合并提交），请 Claude 复核后重新签发。
+
 
 
 ### Round 1 · Claude 审查（2026-12-18）
