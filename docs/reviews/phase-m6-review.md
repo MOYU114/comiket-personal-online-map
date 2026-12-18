@@ -10,9 +10,9 @@ tests_synced: true
 supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
-release_revision: ""
-release_url: ""
-updated_at: 2026-12-18T21:45:00+08:00
+release_revision: "cmk-4cac2839-00010-gpj"
+release_url: "https://cmk-4cac2839-8473605476.asia-northeast1.run.app"
+updated_at: 2026-12-18T21:55:00+08:00
 ---
 
 # Phase M6 评审单（Google 账号稳定切换 + 本人增量授权云盘 + 拉取预览合并 + 协作协议更新）
