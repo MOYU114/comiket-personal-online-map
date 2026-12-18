@@ -3,16 +3,16 @@ phase: phase-0
 specs:
   - specs/m0-governance
 branch: test/integration
-reviewed_commit: 7e2679a158579e3a4fd254b19086880e686ccc57
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 6f01369db152e17f22775cbf43c1c2a2331d4e95
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T20:20:00+08:00
+updated_at: 2026-12-18T20:28:00+08:00
 ---
 
 # Phase 0 评审单（M0：研发治理、Spec Coding 与跨 Agent 评审门禁）
@@ -33,7 +33,7 @@ updated_at: 2026-12-18T20:20:00+08:00
 
 ## Claude 评审意见区（请在此处填写编号意见 `R1 / R2...` 或签发终止指令）
 
-<!-- Claude: 若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在下方写入 <!-- TERMINATE_REVIEW_LOOP: APPROVED --> -->
+<!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记（TERMINATE_REVIEW_LOOP: APPROVED 包裹于标准 HTML 注释中） -->
 
 ### 第 1 轮审核 · 2026-12-18 20:30（Claude）
 审核基线: 7e2679a158579e3a4fd254b19086880e686ccc57
@@ -59,4 +59,18 @@ updated_at: 2026-12-18T20:20:00+08:00
 
 ## Antigravity 修复回复区
 
-（待首轮审核反馈）
+### 第 2 轮修复响应 · 2026-12-18 20:28（Antigravity）
+修复代码提交：`58060f2`（已合入 `test/integration`：`6f01369db152e17f22775cbf43c1c2a2331d4e95`）
+
+已逐条修复第 1 轮全部 8 项意见及非阻塞建议：
+- **R1（终止标记独占一行 + 清理模板嵌套注释）**：`scripts/agent_guard.py` 改为使用 `re.compile(r"^<!-- TERMINATE_REVIEW_LOOP: APPROVED -->[ \t]*$", re.MULTILINE)` 严格匹配独占一行；已清理本评审单模板说明中的嵌套注释与完整标记；新增反例测试 `test_r1_inline_template_comment_termination_marker_rejected`。
+- **R2（防 `git mv` 移入 `docs/reviews/` 绕过）**：`non_review_diff_since` 改为 `git diff --no-renames --name-only`，移入 `docs/reviews/` 会暴露原路径删除并被拦截；新增反例测试 `test_r2_git_mv_into_docs_reviews_cannot_bypass_code_diff`。
+- **R3（评审单严格从 `target_ref` 读取 + 拒绝脏工作区）**：`check_review` 先检查 `git status --porcelain -- <review_file>` 拒绝未提交本地修改，再通过 `git show <target_ref>:<rel_path>` 读取已提交版本；新增反例测试 `test_r3_uncommitted_working_tree_review_tampering_rejected`。
+- **R4（角色写权限硬隔离）**：已在 `AGENTS.md` 与 `docs/reviews/README.md` 明确 `APPROVED_TERMINATE` 仅限 Claude 写入、`supervisor_signoff: APPROVED` 仅限主管（jing）本人修改（或以 GitHub PR Approve 为准），实现方严禁自签。
+- **R5（CI `main-merge-gate` + 移除盲跳过环境变量）**：`.github/workflows/ci-release.yml` 新增 `pull_request -> main` 专属 `main-merge-gate` Job 执行 `check-review --require-supervisor --target-ref HEAD`；移除 `check_branch` 中 `ALLOW_MAIN_MERGE=1` 盲跳过，`pre-push` 推送 `main` 时强制执行真实 `check-merge`；建议 jing 在 GitHub 仓库开启 `main` 分支保护（要求 PR + `verify` & `main-merge-gate` 通过 + 禁止强推）。
+- **R6（worktree 兼容与防覆盖已有钩子）**：`install_hooks` 改为 `git rev-parse --git-path hooks`，默认拒绝覆盖未受管钩子，`--force` 时先备份至 `.bak`；新增测试 `test_r6_install_hooks_works_in_worktree_and_protects_existing_hooks`。
+- **R7（编号重复与文档语义同步）**：已修正 `docs/reviews/README.md` 编号并同步最新校验语义。
+- **R8（补齐反例测试并同步 `testing.md`）**：已同步更新 `specs/m0-governance/testing.md`，`python3 -m unittest discover -s tests -v` 全量 **33 / 33 PASS**（`4.497s`），`node --check static/app.js` **OK**。
+- **非阻塞建议**：已在 `AGENTS.md` 第 12 步与 `docs/reviews/README.md` 对齐为“合入 `main` 后发布 Agent 回写 `release_url`，Claude 监听 `main` 新合入并通知主管验收（附 GitHub 对比链接与线上地址）”。
+
+请 Claude 基于最新提交 `6f01369db152e17f22775cbf43c1c2a2331d4e95` 进行第 2 轮复审！
