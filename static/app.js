@@ -113,60 +113,43 @@ function showToast(msg) {
   showToast._tid = setTimeout(() => t.classList.remove("show"), 2200);
 }
 
-// ========== PAN & ZOOM WITH ADAPTIVE ROUTE/PIN SCALING ==========
-const zoomState = { scale: 1, tx: 0, ty: 0, dragging: false, sx: 0, sy: 0, stx: 0, sty: 0 };
+// ========== LOSSLESS SVG VIEWBOX PAN & ZOOM WITH ADAPTIVE ROUTE/PIN LOD ==========
 const mapStageWrap = document.getElementById("mapStageWrap");
 const mapViewport = document.getElementById("mapViewport");
+const mapSvgEl = document.getElementById("mapSvg");
+if (window.MapViewport) {
+  window.MapViewport.init(mapSvgEl, mapStageWrap, mapViewport);
+}
+
+const dragState = { dragging: false, pointerId: null, lastX: 0, lastY: 0, activePointers: new Set() };
 
 function applyTransform() {
-  mapViewport.style.transform = `translate(${zoomState.tx}px, ${zoomState.ty}px) scale(${zoomState.scale})`;
-  const svg = document.getElementById("mapSvg");
-  if (!svg) return;
-  const s = Math.max(0.85, zoomState.scale);
-  const routeStroke = Math.max(0.45, 2.6 / s);
-  const routeHalo = Math.max(0.9, 5.0 / s);
-  const dashOn = Math.max(1.5, 8.5 / s);
-  const dashOff = Math.max(1.0, 5.5 / s);
-  const leader = Math.max(0.35, 1.5 / s);
-  const pinScale = 1 / Math.pow(Math.max(1, s), 0.78);
-
-  svg.style.setProperty("--map-scale", s.toFixed(3));
-  svg.style.setProperty("--pin-scale", pinScale.toFixed(3));
-  svg.style.setProperty("--route-stroke", `${routeStroke.toFixed(2)}px`);
-  svg.style.setProperty("--route-halo", `${routeHalo.toFixed(2)}px`);
-  svg.style.setProperty("--route-dash", `${dashOn.toFixed(2)}px ${dashOff.toFixed(2)}px`);
-  svg.style.setProperty("--route-dash-end", `${(-(dashOn + dashOff) * 2).toFixed(2)}px`);
-  svg.style.setProperty("--leader-stroke", `${leader.toFixed(2)}px`);
-
-  const dot = document.getElementById("travelerDot");
-  if (dot) {
-    dot.setAttribute("r", (9 * pinScale).toFixed(2));
-    dot.setAttribute("stroke-width", (2.4 * pinScale).toFixed(2));
+  if (window.MapViewport) {
+    window.MapViewport.apply();
   }
 }
 
 function resetZoom() {
-  zoomState.scale = 1; zoomState.tx = 0; zoomState.ty = 0; applyTransform();
+  if (window.MapViewport) {
+    window.MapViewport.resetZoom();
+  }
 }
 
 function zoomAround(factor, cx, cy) {
-  const newScale = Math.min(6.5, Math.max(0.85, zoomState.scale * factor));
-  const actual = newScale / zoomState.scale;
-  zoomState.tx = cx - (cx - zoomState.tx) * actual;
-  zoomState.ty = cy - (cy - zoomState.ty) * actual;
-  zoomState.scale = newScale;
-  applyTransform();
+  if (window.MapViewport) {
+    window.MapViewport.zoomAround(factor, cx, cy);
+  }
 }
 
-function focusPointOnMap(xPct, yPct, targetScale = 2.3) {
-  const rect = mapStageWrap.getBoundingClientRect();
-  const px = (xPct / 100) * rect.width;
-  const py = (yPct / 100) * rect.height;
-  zoomState.scale = targetScale;
-  zoomState.tx = rect.width / 2 - px * targetScale;
-  zoomState.ty = rect.height / 2 - py * targetScale;
-  applyTransform();
+function focusPointOnMap(xPct, yPct, targetScale = 2.4) {
+  if (window.MapViewport) {
+    window.MapViewport.focusPoint(xPct, yPct, targetScale);
+  }
 }
+
+window.zoomAround = zoomAround;
+window.panByPx = (dx, dy) => (window.MapViewport ? window.MapViewport.panByPx(dx, dy) : null);
+window.resetZoom = resetZoom;
 
 mapStageWrap.addEventListener("wheel", (e) => {
   e.preventDefault();
@@ -175,23 +158,43 @@ mapStageWrap.addEventListener("wheel", (e) => {
 }, { passive: false });
 
 mapStageWrap.addEventListener("pointerdown", (e) => {
+  dragState.activePointers.add(e.pointerId);
+  if (dragState.activePointers.size > 1) {
+    // Yield cleanly to multi-touch pinch gestures (e.g. M1 mobile touch handler)
+    dragState.dragging = false;
+    dragState.pointerId = null;
+    mapStageWrap.classList.remove("dragging");
+    return;
+  }
+  if (!e.isPrimary) return;
   if (e.target.closest(".map-pin") || e.target.closest(".map-popover") || e.target.closest(".icon-btn")) return;
-  zoomState.dragging = true;
-  zoomState.sx = e.clientX; zoomState.sy = e.clientY;
-  zoomState.stx = zoomState.tx; zoomState.sty = zoomState.ty;
+  dragState.dragging = true;
+  dragState.pointerId = e.pointerId;
+  dragState.lastX = e.clientX;
+  dragState.lastY = e.clientY;
   mapStageWrap.classList.add("dragging");
-  mapStageWrap.setPointerCapture(e.pointerId);
+  try {
+    mapStageWrap.setPointerCapture(e.pointerId);
+  } catch {}
 });
 mapStageWrap.addEventListener("pointermove", (e) => {
-  if (!zoomState.dragging) return;
-  zoomState.tx = zoomState.stx + (e.clientX - zoomState.sx);
-  zoomState.ty = zoomState.sty + (e.clientY - zoomState.sy);
-  applyTransform();
+  if (!dragState.dragging || e.pointerId !== dragState.pointerId || dragState.activePointers.size > 1) return;
+  const dx = e.clientX - dragState.lastX;
+  const dy = e.clientY - dragState.lastY;
+  dragState.lastX = e.clientX;
+  dragState.lastY = e.clientY;
+  window.panByPx(dx, dy);
 });
-mapStageWrap.addEventListener("pointerup", () => {
-  zoomState.dragging = false;
-  mapStageWrap.classList.remove("dragging");
-});
+function endPointerDrag(e) {
+  dragState.activePointers.delete(e.pointerId);
+  if (e.pointerId === dragState.pointerId || dragState.activePointers.size === 0) {
+    dragState.dragging = false;
+    dragState.pointerId = null;
+    mapStageWrap.classList.remove("dragging");
+  }
+}
+mapStageWrap.addEventListener("pointerup", endPointerDrag);
+mapStageWrap.addEventListener("pointercancel", endPointerDrag);
 
 document.getElementById("btnZoomIn").onclick = () => {
   const r = mapStageWrap.getBoundingClientRect();
@@ -390,7 +393,7 @@ function renderMap() {
         <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.28" />
       </filter>
     </defs>
-    <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" opacity="0.96" />
+    <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
   `;
 
   let animPathPts = [];
@@ -598,6 +601,7 @@ function renderOverviewMap(svg, route) {
 
   svg.innerHTML = html;
   svg._animPts = [];
+  applyTransform();
   svg.querySelectorAll(".ov-zone").forEach(el => {
     if (el.dataset.zone !== "w3") {
       el.addEventListener("click", () => {

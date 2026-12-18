@@ -1,6 +1,7 @@
 """Stdlib ThreadingHTTPServer REST API + static file server for Comiket Planner (SQLite Multi-User)."""
 from __future__ import annotations
 
+import gzip
 import json
 import mimetypes
 import os
@@ -10,6 +11,7 @@ import time
 from collections import OrderedDict, deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -134,6 +136,26 @@ def _normalize_sheet_id(raw: str) -> str:
         return ""
     m = SHEET_URL_RE.search(val)
     return m.group(1) if m else val
+
+
+_GZIP_CACHE: dict[tuple[str, int, int], bytes] = {}
+_GZIP_CACHE_LOCK = threading.Lock()
+_COMPRESSIBLE_TYPES = ("image/svg+xml", "application/javascript", "text/javascript", "text/css")
+
+
+def _get_gzipped_static(target: Path, raw: bytes) -> bytes:
+    st = target.stat()
+    key = (str(target), int(st.st_mtime_ns), int(st.st_size))
+    with _GZIP_CACHE_LOCK:
+        cached = _GZIP_CACHE.get(key)
+        if cached is not None:
+            return cached
+    compressed = gzip.compress(raw, compresslevel=6)
+    with _GZIP_CACHE_LOCK:
+        if len(_GZIP_CACHE) >= 32:
+            _GZIP_CACHE.clear()
+        _GZIP_CACHE[key] = compressed
+    return compressed
 
 
 def _schedule_user_sync(user_id: str) -> None:
@@ -273,6 +295,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         content_type: str,
         filename: str | None = None,
         cache: str = "no-cache",
+        extra_headers: list[tuple[str, str]] | None = None,
     ) -> None:
         self.send_response(HTTPStatus.OK)
         self._send_security_headers()
@@ -281,6 +304,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        for k, v in (extra_headers or []):
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -316,13 +341,25 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
-        ctype, _ = mimetypes.guess_type(str(target))
-        if not ctype:
-            ctype = "application/octet-stream"
+        if target.suffix.lower() == ".svg":
+            ctype = "image/svg+xml"
+        else:
+            ctype, _ = mimetypes.guess_type(str(target))
+            if not ctype:
+                ctype = "application/octet-stream"
+        base_ctype = ctype.split(";")[0].strip().lower()
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
             ctype = f"{ctype}; charset=utf-8"
         cache = "public, max-age=86400" if clean.startswith("maps/") else "no-cache"
-        self._send_bytes(target.read_bytes(), ctype, cache=cache)
+        raw = target.read_bytes()
+        extra_headers: list[tuple[str, str]] = []
+        accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+        if base_ctype in _COMPRESSIBLE_TYPES and len(raw) >= 1024 and "gzip" in accept_enc:
+            raw = _get_gzipped_static(target, raw)
+            extra_headers.extend([("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")])
+        elif base_ctype in _COMPRESSIBLE_TYPES:
+            extra_headers.append(("Vary", "Accept-Encoding"))
+        self._send_bytes(raw, ctype, cache=cache, extra_headers=extra_headers)
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
