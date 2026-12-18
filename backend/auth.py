@@ -57,14 +57,21 @@ def _user_dict(row: Any) -> dict[str, Any]:
 
 def _onboard_new_user(user: dict[str, Any], db_path: Path | None = None) -> None:
     """Initialize a brand-new user's personal booth dataset.
-    - If OWNER_EMAIL matches and GOOGLE_SHEET_ID is configured, auto-link & pull their Sheet!
-    - Otherwise seed clean anonymous example booths (never exposing anyone else's data).
+    - ONLY a Google-verified sign-in (auth_provider == 'google') matching OWNER_EMAIL
+      can auto-link & pull the owner's configured GOOGLE_SHEET_ID! Unverified email
+      registrations NEVER receive owner data.
+    - All other users receive clean anonymous example booths.
     """
     owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
     env_sheet_id = os.environ.get("GOOGLE_SHEET_ID", "").strip()
     env_sheet_tab = os.environ.get("GOOGLE_SHEET_TAB", "booths").strip() or "booths"
+    is_verified_owner = bool(
+        owner_email
+        and user["email"].lower() == owner_email
+        and user.get("auth_provider") == "google"
+    )
 
-    if owner_email and user["email"].lower() == owner_email and env_sheet_id:
+    if is_verified_owner and env_sheet_id:
         save_user_settings(
             user["id"],
             {"google_sheet_id": env_sheet_id, "google_sheet_tab": env_sheet_tab, "auto_sync_sheet": True},
@@ -78,8 +85,8 @@ def _onboard_new_user(user: dict[str, Any], db_path: Path | None = None) -> None
         except Exception as exc:
             print(f"[auth] Owner initial Sheet pull skipped ({exc})")
 
-    # Also support local legacy booths.csv auto-import for OWNER_EMAIL when running locally
-    if owner_email and user["email"].lower() == owner_email:
+    # Also support local legacy booths.csv auto-import for verified owner when running locally
+    if is_verified_owner:
         from .config import LEGACY_CSV_PATH
         from .db import import_csv_text_for_user
         if LEGACY_CSV_PATH.exists():
@@ -139,6 +146,9 @@ def register_email_user(
     norm_email = (email or "").strip().lower()
     if not EMAIL_RE.match(norm_email):
         raise ValueError("请输入有效的邮箱地址")
+    owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
+    if owner_email and norm_email == owner_email:
+        raise ValueError("管理员保留邮箱仅支持通过 Google 一键登录，禁止未验证邮箱注册")
     if len(password or "") < 6:
         raise ValueError("密码长度至少需要 6 位")
 
