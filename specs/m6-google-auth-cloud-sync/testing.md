@@ -9,8 +9,8 @@
 | T6-3 | Picker 配置与无 Key 降级（R2） | `/api/config` 正确返回 `google_picker_api_key` 与 `google_app_id`；未配置 Key 时一键建表仍完整可用，Picker 按钮优雅降级不报错 | ✅ 通过（Batch 2） |
 | T6-4 | 一键建表与用户凭证推拉（R2） | `POST /api/cloud/create-sheet` 写入 `sheet_auth_mode='user_oauth'` 与表头；推送强制 `valueInputOption=RAW`；Token 仅内存流转不入库/不写日志 | ✅ 通过（Batch 2） |
 | T6-5 | 拉取预览与合并精确规则（R3） | `pull/preview` 零写副作用；`merge` 按 `id` → `(handle, day)` → `(artist, booth, day)` 正确匹配（含无 handle 摊位），保留本地独有摊位且 `local.bought=True` 不被远端 `false` 冲掉；`replace` 整表替换；取消零改动 | ✅ 通过（Batch 2） |
-| T6-6 | 老绑定迁移与旧 SA 下线（Batch 3 + R4） | `sheet_auth_mode='legacy_sa'` 老绑定保留原 Sheet 链接并提示一次性重新授权；无 `X-Google-Access-Token` 绝不回退 SA；`cloud_sync.SCOPES` 仅剩 `devstorage.read_write`；`.env.example`/`auth.py` 零死配置死导入 | 待测 |
-| T6-7 | CSP、安全与 GCS 全量回归 | 严格 CSP 无 `'unsafe-inline'`、无内联 `onclick=`、GCS 快照推拉与全量单测绿灯 | 待测 |
+| T6-6 | 老绑定迁移与旧 SA 下线（Batch 3 + R4） | `sheet_auth_mode='legacy_sa'` 老绑定保留原 Sheet 链接并提示一次性重新授权；无 `X-Google-Access-Token` 绝不回退 SA；`cloud_sync.SCOPES` 仅剩 `devstorage.read_write`；`.env.example`/`auth.py` 零死配置死导入 | ✅ 通过（Batch 3） |
+| T6-7 | CSP、安全与 GCS 全量回归 | 严格 CSP 无 `'unsafe-inline'`、无内联 `onclick=`、GCS 快照推拉与全量单测绿灯 | ✅ 通过（Batch 3） |
 
 ## 2. 实测记录
 - **Batch 1（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 20:42 +08:00`**：
@@ -19,4 +19,8 @@
   - `node --check static/app.js` → **OK**
 - **Batch 2（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 20:49 +08:00`**：
   - `python3 -m unittest discover -s tests -v` → **40 / 40 PASS**（新增 `tests/test_m6_batch2.py` 3 组端到端与安全测试：`sub`/`aud`/`scope` 403 拦截、无 handle 摊位匹配 + `bought` 保留合并、`create-sheet` + `user_oauth` 禁回退 SA 401 + `pull/preview` 零副作用 + Picker 配置与 CSP 校验）
+  - `node --check static/app.js` → **OK**
+- **Batch 3（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 21:03 +08:00`**：
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m6-google-auth-cloud-sync` → **OK**
+  - `python3 -m unittest discover -s tests -v` → **43 / 43 PASS**（`6.207s`，新增 `tests/test_m6_batch3.py` 3 组测试：服务端 `SCOPES` 收紧仅剩 `devstorage.read_write`、彻底移除 `_ensure_sheet_verified`/`schedule_user_sheet_push`、`_schedule_user_sync` 仅触达 GCS、`legacy_sa` 老绑定 401 零回退 + 保留原链接 + 平滑迁移 `user_oauth`、前端迁移指引与移除旧验证码 UI + 零内联 `onclick=` 回归，同步更新 `tests/test_planner.py` 为本人 OAuth 隔离测试）
   - `node --check static/app.js` → **OK**

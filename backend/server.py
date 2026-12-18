@@ -38,7 +38,6 @@ from .cloud_sync import (
     push_db_to_gcs,
     push_user_sheet,
     schedule_gcs_backup,
-    schedule_user_sheet_push,
     verify_user_drive_token,
 )
 from .config import DB_PATH, STATIC_DIR, load_event_config
@@ -143,8 +142,9 @@ def _normalize_sheet_id(raw: str) -> str:
 
 
 def _schedule_user_sync(user_id: str) -> None:
+    """Schedule GCS SQLite snapshot backup only (user Sheets auto-sync runs on frontend with memory OAuth token)."""
+    _ = user_id
     schedule_gcs_backup()
-    schedule_user_sheet_push(user_id)
 
 
 def parse_cookie_value(raw_cookie: str | None, name: str) -> str | None:
@@ -657,7 +657,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                         verify_user_drive_token(uid, self._get_google_drive_token())
                         settings_in["sheet_auth_mode"] = "user_oauth"
                     elif req_mode == "legacy_sa":
-                        settings_in["sheet_auth_mode"] = "legacy_sa"
+                        raise ValueError("旧版共享服务账号模式已下线，请使用本人 Google 云盘授权")
+                    elif req_mode:
+                        raise ValueError("无效的云盘授权模式")
                 save_user_settings(uid, settings_in)
                 schedule_gcs_backup()
                 self._send_json(get_user_cloud_status(uid))

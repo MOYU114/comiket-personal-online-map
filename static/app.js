@@ -1653,9 +1653,9 @@ function renderCloudModal(st) {
     if (isUserOauthMode) {
       modeBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
       modeBadge.textContent = authed ? "✅ 本人 Google 授权（在线）" : "⏸ 本人 Google 授权（需重新授权）";
-    } else if (st.sheets_configured) {
+    } else if (st.needs_migration) {
       modeBadge.className = "cloud-badge local";
-      modeBadge.textContent = "旧版服务账号模式（建议升级本人授权）";
+      modeBadge.textContent = "⚠️ 旧版绑定（需迁移本人授权）";
     } else {
       modeBadge.className = "cloud-badge local";
       modeBadge.textContent = isGoogleUser ? "待授权 Google 云盘" : "本地 CSV 离线模式";
@@ -1666,8 +1666,16 @@ function renderCloudModal(st) {
   const nonGoogleBox = document.getElementById("cloudNonGoogleBox");
   const tokenBadge = document.getElementById("cloudDriveTokenBadge");
   const pickBtn = document.getElementById("btnPickGoogleSheet");
+  const formWrap = document.getElementById("cloudSheetFormWrap");
+  const saveBtn = document.getElementById("btnCloudSave");
+  const pushBtn = document.getElementById("btnCloudPush");
+  const pullBtn = document.getElementById("btnCloudPull");
   if (oauthBox) oauthBox.style.display = isGoogleUser ? "block" : "none";
   if (nonGoogleBox) nonGoogleBox.style.display = isGoogleUser ? "none" : "block";
+  if (formWrap) formWrap.style.display = isGoogleUser ? "grid" : "none";
+  if (saveBtn) saveBtn.style.display = isGoogleUser ? "inline-flex" : "none";
+  if (pushBtn) pushBtn.style.display = isGoogleUser ? "inline-flex" : "none";
+  if (pullBtn) pullBtn.style.display = isGoogleUser ? "inline-flex" : "none";
   if (tokenBadge) {
     tokenBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
     tokenBadge.textContent = authed ? "✅ 本会话已授权" : "未授权";
@@ -1687,26 +1695,9 @@ function renderCloudModal(st) {
     linkRow.style.display = "none";
   }
 
-  const verifyRow = document.getElementById("cloudVerifyRow");
-  const verifyBadge = document.getElementById("cloudVerifyBadge");
-  const verifyBox = document.getElementById("cloudVerifyBox");
-  const verifyCodeEl = document.getElementById("cloudVerifyCode");
-  if (verifyCodeEl) verifyCodeEl.textContent = st.sheet_verify_code || "";
-  if (isUserOauthMode) {
-    if (verifyRow) verifyRow.style.display = "none";
-    if (verifyBox) verifyBox.style.display = "none";
-  } else if (st.sheets_configured) {
-    if (verifyRow) verifyRow.style.display = "flex";
-    if (st.sheet_verified) {
-      if (verifyBadge) { verifyBadge.className = "cloud-badge ok"; verifyBadge.textContent = "✅ 已验证归属"; }
-      if (verifyBox) verifyBox.style.display = "none";
-    } else {
-      if (verifyBadge) { verifyBadge.className = "cloud-badge local"; verifyBadge.textContent = "⏳ 待验证归属"; }
-      if (verifyBox) verifyBox.style.display = "block";
-    }
-  } else {
-    if (verifyRow) verifyRow.style.display = "none";
-    if (verifyBox) verifyBox.style.display = "none";
+  const migrationBox = document.getElementById("cloudLegacyMigrationBox");
+  if (migrationBox) {
+    migrationBox.style.display = (isGoogleUser && st.needs_migration) ? "block" : "none";
   }
 
   const errBox = document.getElementById("cloudLastError");
@@ -1860,14 +1851,18 @@ document.getElementById("btnCloudSave").onclick = async () => {
 document.getElementById("btnCloudPush").onclick = async () => {
   const form = readCloudFormPayload();
   if (!form.google_sheet_id) {
-    setCloudStatusMsg("请先一键新建、选择或填写你的 Google Sheet ID", "warn");
+    setCloudStatusMsg("请先点击「一键新建我的 Comiket 表格」或「从云盘选择表格」绑定表格", "warn");
+    return;
+  }
+  if (ui.cloudStatus && ui.cloudStatus.needs_migration) {
+    setCloudStatusMsg("旧版服务账号同步已下线，请先点击上方「从云盘选择表格」或「一键新建表格」完成迁移", "warn");
     return;
   }
   const btn = document.getElementById("btnCloudPush");
   btn.disabled = true;
   setCloudStatusMsg("正在推送到你的 Google Sheets...");
   try {
-    if ((ui.cloudStatus && ui.cloudStatus.sheet_auth_mode === "user_oauth") && !hasValidDriveToken()) {
+    if (!hasValidDriveToken()) {
       await requestGoogleDriveToken(false);
     }
     if (isCloudFormDirty()) await saveCloudSettings(true);
@@ -1912,7 +1907,11 @@ async function executeCloudPull(mode) {
 document.getElementById("btnCloudPull").onclick = async () => {
   const form = readCloudFormPayload();
   if (!form.google_sheet_id) {
-    setCloudStatusMsg("请先一键新建、选择或填写你的 Google Sheet ID", "warn");
+    setCloudStatusMsg("请先点击「一键新建我的 Comiket 表格」或「从云盘选择表格」绑定表格", "warn");
+    return;
+  }
+  if (ui.cloudStatus && ui.cloudStatus.needs_migration) {
+    setCloudStatusMsg("旧版服务账号同步已下线，请先点击上方「从云盘选择表格」或「一键新建表格」完成迁移", "warn");
     return;
   }
   const btn = document.getElementById("btnCloudPull");
@@ -1920,7 +1919,7 @@ document.getElementById("btnCloudPull").onclick = async () => {
   hidePullPreviewBox();
   setCloudStatusMsg("正在预览云端表格行数（只读）...");
   try {
-    if ((ui.cloudStatus && ui.cloudStatus.sheet_auth_mode === "user_oauth") && !hasValidDriveToken()) {
+    if (!hasValidDriveToken()) {
       await requestGoogleDriveToken(false);
     }
     if (isCloudFormDirty()) await saveCloudSettings(true);
@@ -1945,11 +1944,6 @@ document.getElementById("btnCloudPullPreviewCancel").onclick = () => {
 
 document.getElementById("cloudModalClose").onclick = closeCloudModal;
 document.getElementById("cloudModalCancel").onclick = closeCloudModal;
-document.getElementById("btnCopyVerifyCode").onclick = () => {
-  const code = document.getElementById("cloudVerifyCode").textContent.trim();
-  if (!code) return;
-  navigator.clipboard.writeText(code).then(() => showToast(`已复制验证码 ${code}`)).catch(() => showToast(code));
-};
 document.getElementById("cloudModalBackdrop").addEventListener("click", (e) => {
   if (e.target.id === "cloudModalBackdrop") closeCloudModal();
 });

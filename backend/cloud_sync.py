@@ -2,16 +2,14 @@
 
 Two independent sync layers:
 1. GCS SQLite Snapshot Persistence (`GCS_BUCKET`, object `GCS_DB_OBJECT` default `comiket.db`):
+   - Uses server identity (Cloud Run Metadata Server / Service Account) scoped STRICTLY to
+     `devstorage.read_write` (minimum privilege; zero server-side Sheets/Drive scopes).
    - `pull_db_from_gcs()` on startup BEFORE SQLite opens (ignores 404 on first boot).
    - `push_db_to_gcs()` / debounced `schedule_gcs_backup()` (~1.5s) using `snapshot_sqlite_bytes()`.
-2. Per-User Google Sheets Bidirectional Sync:
-   - Reads each user's `google_sheet_id`, `google_sheet_tab`, `auto_sync_sheet` from `user_settings`.
-   - `pull_user_sheet`, `push_user_sheet`, `get_user_cloud_status`, `schedule_user_sheet_push`.
-
-Supports three Google auth paths (checked in order):
-1. GOOGLE_ACCESS_TOKEN (direct OAuth2 Bearer token, handy for local tests)
-2. GOOGLE_SERVICE_ACCOUNT_JSON (file path or inline JSON) / GOOGLE_APPLICATION_CREDENTIALS
-3. GCP Metadata Server (automatic on Google Cloud Run / GCE — zero static keys!)
+2. Per-User Google Sheets Bidirectional Sync (User Incremental OAuth `drive.file` ONLY):
+   - Every Sheets operation requires a verified `X-Google-Access-Token` matching the logged-in
+     user's `google_sub`, `GOOGLE_OAUTH_CLIENT_ID` (`aud`), and `drive.file` scope.
+   - Legacy shared Service Account Sheets sync has been completely retired (zero fallback).
 """
 from __future__ import annotations
 
@@ -35,7 +33,6 @@ from .db import (
     export_user_booths_rows,
     get_user_settings,
     list_user_booths,
-    mark_user_sheet_verified,
     merge_user_booths,
     replace_user_booths,
     save_user_settings,
@@ -48,10 +45,9 @@ _DRIVE_TOKEN_CACHE_MAX = 512
 _DRIVE_TOKEN_CACHE_LOCK = threading.Lock()
 _DRIVE_TOKEN_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
+# Server Service Account strictly limited to GCS SQLite snapshot persistence (zero Sheets/Drive scopes)
 SCOPES = [
     "https://www.googleapis.com/auth/devstorage.read_write",
-    "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive.file",
 ]
 
 _STATE_LOCK = threading.Lock()
@@ -65,7 +61,6 @@ _GCS_STATE: dict[str, Any] = {
 _TIMER_LOCK = threading.Lock()
 _GCS_TIMER: threading.Timer | None = None
 _GCS_PENDING_DB_PATH: Path | None = None
-_USER_SHEET_TIMERS: dict[str, threading.Timer] = {}
 
 
 class DriveAuthRequiredError(RuntimeError):
@@ -169,11 +164,11 @@ def _safe_google_error(status_code: int) -> str:
     if status_code == 400:
         return "Google Sheets 请求参数无效（HTTP 400），请检查工作表名（Tab）是否正确"
     if status_code == 401:
-        return "服务端 Google 认证失败（HTTP 401），请联系管理员检查凭证配置"
+        return "Google 云盘授权已过期或无效（HTTP 401），请重新授权"
     if status_code == 403:
-        return "无权访问该 Google Sheet（HTTP 403），请确认已将表格共享给服务账号并授予「编辑者」权限"
+        return "无权访问该 Google Sheet（HTTP 403），请通过「一键新建表格」或「从云盘选择表格」重新授权该文件"
     if status_code == 404:
-        return "未找到该 Google Sheet 或工作表（HTTP 404），请检查 Sheet ID 与工作表名"
+        return "未找到该 Google Sheet 或工作表（HTTP 404），请检查表格是否存在或工作表名是否正确"
     if status_code == 429:
         return "Google API 请求过于频繁（HTTP 429），请稍后重试"
     return f"Google API 请求失败（HTTP {status_code}），请稍后重试"
@@ -429,6 +424,7 @@ def get_user_cloud_status(user_id: str, db_path: Path | None = None) -> dict[str
     sheet_tab = settings["google_sheet_tab"] or "booths"
     auto_sync = bool(settings["auto_sync_sheet"])
     sheet_auth_mode = settings.get("sheet_auth_mode") or "legacy_sa"
+    needs_migration = bool(sheet_id and sheet_auth_mode != "user_oauth")
     st = _get_user_state(user_id)
     with _STATE_LOCK:
         gcs_st = dict(_GCS_STATE)
@@ -440,8 +436,7 @@ def get_user_cloud_status(user_id: str, db_path: Path | None = None) -> dict[str
         "google_sheet_tab": sheet_tab,
         "auto_sync_sheet": auto_sync,
         "sheet_auth_mode": sheet_auth_mode,
-        "sheet_verified": bool(settings["sheet_verified"]),
-        "sheet_verify_code": settings["sheet_verify_code"],
+        "needs_migration": needs_migration,
         "sheet_url": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id else None,
         "last_sync_at": st["last_sync_at"],
         "last_action": st["last_action"],
@@ -454,23 +449,20 @@ def _resolve_sheet_token(
     user_id: str,
     settings: dict[str, Any],
     user_access_token: str | None = None,
-    token: str | None = None,
     db_path: Path | None = None,
-) -> tuple[str, bool]:
-    """Route Sheets auth by `sheet_auth_mode` (Batch 2 coexistence without downtime).
+) -> str:
+    """Strictly require verified per-user Google OAuth `drive.file` token (zero SA fallback).
 
-    - `user_oauth`: strictly requires verified `user_access_token` (`aud` + `drive.file` + `sub`);
-      NEVER falls back to server Service Account.
-    - `legacy_sa` (transition only): uses `user_access_token` if supplied, otherwise legacy SA + ownership verify.
+    Legacy `legacy_sa` bindings are rejected with `DriveAuthRequiredError` instructing the user
+    to migrate via Google Picker or One-Click Create Sheet.
     """
     mode = settings.get("sheet_auth_mode") or "legacy_sa"
-    if mode == "user_oauth":
-        verify_user_drive_token(user_id, user_access_token, db_path=db_path)
-        return str(user_access_token).strip(), False
-    if (user_access_token or "").strip():
-        verify_user_drive_token(user_id, user_access_token, db_path=db_path)
-        return str(user_access_token).strip(), False
-    return (token or _get_access_token()), True
+    if mode != "user_oauth":
+        raise DriveAuthRequiredError(
+            "旧版共享服务账号云盘同步已下线，请通过「从云盘选择表格」或「一键新建我的 Comiket 表格」完成本人 Google 授权迁移"
+        )
+    verify_user_drive_token(user_id, user_access_token, db_path=db_path)
+    return str(user_access_token).strip()
 
 
 def create_user_sheet(
@@ -537,47 +529,9 @@ def create_user_sheet(
         raise
 
 
-def _ensure_sheet_verified(
-    user_id: str,
-    settings: dict[str, Any],
-    token: str,
-    db_path: Path | None = None,
-) -> None:
-    """Prevent confused-deputy access to other users' Sheets via shared Service Account.
-
-    Before the first push/pull on a newly bound Sheet ID, the user must prove write ownership
-    by placing their unique `sheet_verify_code` in the spreadsheet title or as a tab name.
-    """
-    if settings.get("sheet_verified"):
-        return
-    sheet_id = settings["google_sheet_id"]
-    code = (settings.get("sheet_verify_code") or "").strip().upper()
-    if not code:
-        raise ValueError("表格归属验证码缺失，请重新保存云盘设置")
-
-    meta_url = (
-        f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id, safe='')}"
-        "?fields=properties.title,sheets.properties.title"
-    )
-    raw = _api_request(meta_url, method="GET", token=token)
-    meta = json.loads(raw.decode("utf-8"))
-    doc_title = str((meta.get("properties") or {}).get("title") or "").upper()
-    tab_titles = [
-        str((s.get("properties") or {}).get("title") or "").upper()
-        for s in (meta.get("sheets") or [])
-        if isinstance(s, dict)
-    ]
-    if code not in doc_title and all(code not in t for t in tab_titles):
-        raise ValueError(
-            f"首次绑定需验证表格归属权：请将验证码 {code} 写入该 Google Sheet 的文档标题（或新建名为 {code} 的工作表），验证通过后即可删掉"
-        )
-    mark_user_sheet_verified(user_id, sheet_id, db_path=db_path)
-
-
 def push_user_sheet(
     user_id: str,
     db_path: Path | None = None,
-    token: str | None = None,
     user_access_token: str | None = None,
 ) -> dict[str, Any]:
     """Push a single user's booths from SQLite to their configured Google Sheet (A1:AZ1000)."""
@@ -585,15 +539,13 @@ def push_user_sheet(
     sheet_id = settings["google_sheet_id"]
     tab = settings["google_sheet_tab"] or "booths"
     if not sheet_id:
-        raise ValueError("请先在云盘同步设置中绑定或新建您的 Google 表格")
+        raise ValueError("请先在云盘同步设置中一键新建或选择您的 Google 表格")
 
     _update_user_state(user_id, in_progress=True)
     try:
-        tok, need_legacy_verify = _resolve_sheet_token(
-            user_id, settings, user_access_token=user_access_token, token=token, db_path=db_path
+        tok = _resolve_sheet_token(
+            user_id, settings, user_access_token=user_access_token, db_path=db_path
         )
-        if need_legacy_verify:
-            _ensure_sheet_verified(user_id, settings, tok, db_path=db_path)
         values = export_user_booths_rows(user_id, db_path=db_path)
         if not values:
             values = [list(CSV_FIELDS)]
@@ -629,16 +581,11 @@ def push_user_sheet(
 
 
 def _fetch_remote_sheet_rows(
-    user_id: str,
     settings: dict[str, Any],
     tok: str,
-    need_legacy_verify: bool,
-    db_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     sheet_id = settings["google_sheet_id"]
     tab = settings["google_sheet_tab"] or "booths"
-    if need_legacy_verify:
-        _ensure_sheet_verified(user_id, settings, tok, db_path=db_path)
     rng = urllib.parse.quote(f"{tab}!A1:AZ1000")
     url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id, safe='')}/values/{rng}"
     raw = _api_request(url, method="GET", token=tok)
@@ -660,7 +607,6 @@ def _fetch_remote_sheet_rows(
 def preview_pull_user_sheet(
     user_id: str,
     db_path: Path | None = None,
-    token: str | None = None,
     user_access_token: str | None = None,
 ) -> dict[str, Any]:
     """Read-only preview of remote Google Sheet row count vs local SQLite booth count (zero writes)."""
@@ -668,12 +614,12 @@ def preview_pull_user_sheet(
     sheet_id = settings["google_sheet_id"]
     tab = settings["google_sheet_tab"] or "booths"
     if not sheet_id:
-        raise ValueError("请先在云盘同步设置中绑定或新建您的 Google 表格")
+        raise ValueError("请先在云盘同步设置中一键新建或选择您的 Google 表格")
 
-    tok, need_legacy_verify = _resolve_sheet_token(
-        user_id, settings, user_access_token=user_access_token, token=token, db_path=db_path
+    tok = _resolve_sheet_token(
+        user_id, settings, user_access_token=user_access_token, db_path=db_path
     )
-    rows = _fetch_remote_sheet_rows(user_id, settings, tok, need_legacy_verify, db_path=db_path)
+    rows = _fetch_remote_sheet_rows(settings, tok)
     local_count = len(list_user_booths(user_id, db_path=db_path))
     return {
         "ok": True,
@@ -687,7 +633,6 @@ def preview_pull_user_sheet(
 def pull_user_sheet(
     user_id: str,
     db_path: Path | None = None,
-    token: str | None = None,
     user_access_token: str | None = None,
     mode: str = "replace",
 ) -> dict[str, Any]:
@@ -700,14 +645,14 @@ def pull_user_sheet(
     sheet_id = settings["google_sheet_id"]
     tab = settings["google_sheet_tab"] or "booths"
     if not sheet_id:
-        raise ValueError("请先在云盘同步设置中绑定或新建您的 Google 表格")
+        raise ValueError("请先在云盘同步设置中一键新建或选择您的 Google 表格")
 
     _update_user_state(user_id, in_progress=True)
     try:
-        tok, need_legacy_verify = _resolve_sheet_token(
-            user_id, settings, user_access_token=user_access_token, token=token, db_path=db_path
+        tok = _resolve_sheet_token(
+            user_id, settings, user_access_token=user_access_token, db_path=db_path
         )
-        rows = _fetch_remote_sheet_rows(user_id, settings, tok, need_legacy_verify, db_path=db_path)
+        rows = _fetch_remote_sheet_rows(settings, tok)
         if clean_mode == "merge":
             booths = merge_user_booths(user_id, rows, db_path=db_path)
         else:
@@ -727,30 +672,3 @@ def pull_user_sheet(
     except Exception as exc:
         _update_user_state(user_id, last_error=_safe_error_message(exc), in_progress=False)
         raise
-
-
-def schedule_user_sheet_push(user_id: str, db_path: Path | None = None, delay: float = 1.5) -> None:
-    """Debounced per-user Google Sheets push (legacy_sa only; user_oauth uses frontend debounced auto-sync)."""
-    settings = get_user_settings(user_id, db_path=db_path)
-    if settings.get("sheet_auth_mode") == "user_oauth":
-        return
-    if not (settings["google_sheet_id"] and settings["auto_sync_sheet"] and settings["sheet_verified"]):
-        return
-
-    with _TIMER_LOCK:
-        existing = _USER_SHEET_TIMERS.get(user_id)
-        if existing is not None:
-            existing.cancel()
-
-        def _worker() -> None:
-            with _TIMER_LOCK:
-                _USER_SHEET_TIMERS.pop(user_id, None)
-            try:
-                push_user_sheet(user_id, db_path=db_path)
-            except Exception as exc:
-                print(f"[cloud_sync] Auto sheet push failed for {user_id[:8]}: {exc}")
-
-        timer = threading.Timer(delay, _worker)
-        timer.daemon = True
-        _USER_SHEET_TIMERS[user_id] = timer
-        timer.start()

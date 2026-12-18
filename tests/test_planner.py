@@ -670,9 +670,14 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
     def test_per_user_google_sheets_sync_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "sheets.db"
-            with mock.patch.dict(os.environ, {"OWNER_EMAIL": "", "ALLOW_REGISTRATION": "true"}, clear=False):
-                alice, _ = auth.register_email_user("sheets_a@example.com", "secret123", db_path=db_path)
-                bob, _ = auth.register_email_user("sheets_b@example.com", "secret123", db_path=db_path)
+            cloud_sync.clear_drive_token_cache()
+            fake_alice = {"sub": "sub-alice-iso", "email": "sheets_a@gmail.com", "name": "Alice", "picture": ""}
+            fake_bob = {"sub": "sub-bob-iso", "email": "sheets_b@gmail.com", "name": "Bob", "picture": ""}
+            with mock.patch.dict(os.environ, {"ALLOW_REGISTRATION": "true"}, clear=False):
+                with mock.patch.object(auth, "verify_google_id_token", return_value=fake_alice):
+                    alice, _ = auth.login_or_register_google_user("jwt-alice", db_path=db_path)
+                with mock.patch.object(auth, "verify_google_id_token", return_value=fake_bob):
+                    bob, _ = auth.login_or_register_google_user("jwt-bob", db_path=db_path)
 
             db.replace_user_booths(alice["id"], [], db_path=db_path)
             db.replace_user_booths(bob["id"], [], db_path=db_path)
@@ -689,27 +694,24 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
 
             db.save_user_settings(
                 alice["id"],
-                {"google_sheet_id": "sheet_alice_123", "google_sheet_tab": "booths", "auto_sync_sheet": True},
-                db_path=db_path,
-            )
-
-            # N2: Bob tries to squat Alice's unverified Sheet ID BEFORE Alice verifies ->
-            # allowed temporarily as unverified, MUST NOT block Alice, and Bob cannot read/write it!
-            db.save_user_settings(bob["id"], {"google_sheet_id": "sheet_alice_123"}, db_path=db_path)
-            # Alice can still bind her own Sheet ID despite Bob's unverified squatting attempt
-            db.save_user_settings(
-                alice["id"],
-                {"google_sheet_id": "sheet_alice_123", "google_sheet_tab": "booths", "auto_sync_sheet": True},
+                {
+                    "google_sheet_id": "sheet_alice_123",
+                    "google_sheet_tab": "booths",
+                    "auto_sync_sheet": True,
+                    "sheet_auth_mode": "user_oauth",
+                },
                 db_path=db_path,
             )
 
             sheets_store: dict[str, list[list[str]]] = {}
-            sheet_titles: dict[str, str] = {"sheet_alice_123": "Alice C109 Sheet (Unverified)"}
             last_put_url: list[str] = []
 
+            def fake_tokeninfo(tok: str) -> dict:
+                if tok == "tok_alice":
+                    return {"aud": "client-iso", "sub": "sub-alice-iso", "scope": f"openid {cloud_sync.DRIVE_FILE_SCOPE}", "expires_in": "3600"}
+                return {"aud": "client-iso", "sub": "sub-bob-iso", "scope": f"openid {cloud_sync.DRIVE_FILE_SCOPE}", "expires_in": "3600"}
+
             def fake_sheets_api(url: str, method: str = "GET", body: bytes | None = None, content_type: str = "", token: str = "") -> bytes:
-                if "fields=properties.title" in url and method == "GET":
-                    return json.dumps({"properties": {"title": sheet_titles["sheet_alice_123"]}, "sheets": [{"properties": {"title": "booths"}}]}).encode("utf-8")
                 if ":clear" in url and method == "POST":
                     return b"{}"
                 if "spreadsheets/sheet_alice_123/values/" in url and method == "PUT":
@@ -721,61 +723,47 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
                     return json.dumps({"values": sheets_store.get("sheet_alice_123", [])}).encode("utf-8")
                 return b"{}"
 
-            env = {"GOOGLE_ACCESS_TOKEN": "fake_sheets_tok", "GCS_BUCKET": ""}
-            with mock.patch.dict(os.environ, env, clear=False):
+            env = {"GOOGLE_OAUTH_CLIENT_ID": "client-iso", "GCS_BUCKET": ""}
+            with mock.patch.dict(os.environ, env, clear=False), \
+                 mock.patch.object(cloud_sync, "_fetch_drive_tokeninfo", side_effect=fake_tokeninfo), \
+                 mock.patch.object(cloud_sync, "_api_request", side_effect=fake_sheets_api):
                 alice_status = cloud_sync.get_user_cloud_status(alice["id"], db_path=db_path)
                 self.assertTrue(alice_status["sheets_configured"])
                 self.assertTrue(alice_status["auto_sync_sheet"])
-                self.assertFalse(alice_status["sheet_verified"])
+                self.assertEqual(alice_status["sheet_auth_mode"], "user_oauth")
+                self.assertFalse(alice_status["needs_migration"])
                 self.assertEqual(alice_status["google_sheet_id"], "sheet_alice_123")
                 self.assertIn("sheet_alice_123", alice_status["sheet_url"])
                 self.assertNotIn("gcs_last_error", alice_status)
 
-                with mock.patch.object(cloud_sync, "_api_request", side_effect=fake_sheets_api):
-                    # First push WITHOUT verification code in Sheet title MUST fail (for both Bob and Alice)!
-                    with self.assertRaises(ValueError):
-                        cloud_sync.push_user_sheet(bob["id"], db_path=db_path)
-                    with self.assertRaises(ValueError):
-                        cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
+                # Missing user OAuth token MUST fail (zero SA fallback)
+                with self.assertRaises(cloud_sync.DriveAuthRequiredError):
+                    cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
+                # Using Bob's OAuth token on Alice's account MUST fail with DrivePermissionError (sub mismatch)
+                with self.assertRaises(cloud_sync.DrivePermissionError):
+                    cloud_sync.push_user_sheet(alice["id"], db_path=db_path, user_access_token="tok_bob")
 
-                    # Once Alice adds her unique verify code to Sheet title, verification succeeds,
-                    # Bob's unverified squatter binding is automatically evicted, and Bob can no longer bind it!
-                    sheet_titles["sheet_alice_123"] = f"Alice C109 Sheet {alice_status['sheet_verify_code']}"
-                    push_res = cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
-                    self.assertTrue(push_res["ok"])
-                    self.assertEqual(push_res["rows"], 1)
-                    # Bob's unverified squatting entry was cleared automatically
-                    bob_status = cloud_sync.get_user_cloud_status(bob["id"], db_path=db_path)
-                    self.assertFalse(bob_status["sheets_configured"])
-                    self.assertNotIn("gcs_last_error", bob_status)
-                    # Now that Alice is verified, Bob is blocked from binding Alice's Sheet ID
-                    with self.assertRaises(ValueError):
-                        db.save_user_settings(bob["id"], {"google_sheet_id": "sheet_alice_123"}, db_path=db_path)
-                    with self.assertRaises(ValueError):
-                        cloud_sync.push_user_sheet(bob["id"], db_path=db_path)
-                    # Must use valueInputOption=RAW (prevents Sheets formula injection)
-                    self.assertTrue(any("valueInputOption=RAW" in u for u in last_put_url))
-                    # Only Alice's booth was exported (header + 1 row), never Bob's
-                    self.assertEqual(len(sheets_store["sheet_alice_123"]), 2)
-                    self.assertNotIn("Bob Sheet Artist", json.dumps(sheets_store["sheet_alice_123"]))
+                # Alice pushes with her own verified Drive token
+                push_res = cloud_sync.push_user_sheet(alice["id"], db_path=db_path, user_access_token="tok_alice")
+                self.assertTrue(push_res["ok"])
+                self.assertEqual(push_res["rows"], 1)
+                self.assertTrue(any("valueInputOption=RAW" in u for u in last_put_url))
+                self.assertEqual(len(sheets_store["sheet_alice_123"]), 2)
+                self.assertNotIn("Bob Sheet Artist", json.dumps(sheets_store["sheet_alice_123"]))
 
-                    # Even after removing verify code from title, verified status persists
-                    sheet_titles["sheet_alice_123"] = "Alice C109 Sheet"
-                    self.assertTrue(cloud_sync.get_user_cloud_status(alice["id"], db_path=db_path)["sheet_verified"])
+                # Wipe Alice's local booths and pull back from Alice's sheet
+                db.replace_user_booths(alice["id"], [], db_path=db_path)
+                self.assertEqual(db.list_user_booths(alice["id"], db_path=db_path), [])
 
-                    # Wipe Alice's local booths and pull back from Alice's sheet
-                    db.replace_user_booths(alice["id"], [], db_path=db_path)
-                    self.assertEqual(db.list_user_booths(alice["id"], db_path=db_path), [])
+                pull_res = cloud_sync.pull_user_sheet(alice["id"], db_path=db_path, user_access_token="tok_alice", mode="replace")
+                self.assertTrue(pull_res["ok"])
+                self.assertEqual(len(pull_res["booths"]), 1)
+                self.assertEqual(pull_res["booths"][0]["artist"], "Alice Sheet Artist")
 
-                    pull_res = cloud_sync.pull_user_sheet(alice["id"], db_path=db_path)
-                    self.assertTrue(pull_res["ok"])
-                    self.assertEqual(len(pull_res["booths"]), 1)
-                    self.assertEqual(pull_res["booths"][0]["artist"], "Alice Sheet Artist")
-
-                    # Bob's data remains untouched
-                    bob_booths = db.list_user_booths(bob["id"], db_path=db_path)
-                    self.assertEqual(len(bob_booths), 1)
-                    self.assertEqual(bob_booths[0]["artist"], "Bob Sheet Artist")
+                # Bob's data remains untouched
+                bob_booths = db.list_user_booths(bob["id"], db_path=db_path)
+                self.assertEqual(len(bob_booths), 1)
+                self.assertEqual(bob_booths[0]["artist"], "Bob Sheet Artist")
 
 
 class TestSecurityHardening(unittest.TestCase):

@@ -18,7 +18,7 @@
 - [x] 补充 Batch 2 单元测试（`tests/test_m6_batch2.py`：`sub` 不匹配 403、`aud` 不匹配 403、一键建表、预览零副作用、合并保留 `bought` 与无 handle 匹配、CSP 回归）并更新 `specs/m6-google-auth-cloud-sync/testing.md`
 
 ## Batch 3 · 原子切换、老绑定迁移与下线旧 SA 同步（~1.0 人天）
-- [ ] **老绑定平滑迁移**：`backend/db.py` 新增 `user_settings.sheet_auth_mode`（默认 `'legacy_sa'`）；前端对 `'legacy_sa'` 且已有 `google_sheet_id` 的账号保留链接并展示一次性「重新通过 Picker 授权绑定 / 新建表格」迁移引导
-- [ ] **非 Google 用户收口**：邮箱/未绑定 Google 用户在云盘面板直接引导本地 CSV 离线导入导出
-- [ ] **下线旧逻辑与最小权限（R4-2）**：彻底删除旧版服务账号 Sheets 读写、`_ensure_sheet_verified` 验证码流程与后台 `schedule_user_sheet_push`；无 `X-Google-Access-Token` 严禁回退服务账号；`backend/cloud_sync.py` 服务端 `SCOPES` 收紧至仅保留 `devstorage.read_write`（GCS 持久化零改动）
-- [ ] 更新旧单测与补齐迁移/下线回归测试，更新 `specs/m6-google-auth-cloud-sync/testing.md`，合并 `feat/m6-google-auth-cloud-sync` → `test/integration` 提审 Claude 并经主管终审合入 `main`
+- [x] **老绑定平滑迁移**：`backend/db.py` 新增 `user_settings.sheet_auth_mode`（默认 `'legacy_sa'`）；前端对 `'legacy_sa'` 且已有 `google_sheet_id` 的账号保留链接并展示一次性「重新通过 Picker 授权绑定 / 新建表格」迁移引导
+- [x] **非 Google 用户收口**：邮箱/未绑定 Google 用户在云盘面板直接引导本地 CSV 离线导入导出
+- [x] **下线旧逻辑与最小权限（R4-2）**：彻底删除旧版服务账号 Sheets 读写、`_ensure_sheet_verified` 验证码流程与后台 `schedule_user_sheet_push`；无 `X-Google-Access-Token` 严禁回退服务账号；`backend/cloud_sync.py` 服务端 `SCOPES` 收紧至仅保留 `devstorage.read_write`（GCS 持久化零改动）
+- [x] 更新旧单测与补齐迁移/下线回归测试，更新 `specs/m6-google-auth-cloud-sync/testing.md`（待 Phase 1 合入 `main` 后再合入 `test/integration` 提审 Claude）
