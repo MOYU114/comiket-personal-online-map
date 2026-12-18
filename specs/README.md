@@ -22,7 +22,6 @@
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M15** | [m15-map-first-editing](./m15-map-first-editing/) | `feat/m15-map-first-editing` | 📋 Spec 定稿，待实现（第 2 个：地图点选添加 + 地图编辑） | `docs/reviews/phase-m15-review.md` |
 | **M16** | [m16-heat-weight-settings](./m16-heat-weight-settings/) | `feat/m16-heat-weight-settings` | 📋 Spec 定稿，待实现（第 3 个：热度档位 + 缺省值补齐 + 权重设置） | `docs/reviews/phase-m16-review.md` |
-| **M14** | [m14-circle-csv-import](./m14-circle-csv-import/) | `feat/m14-circle-csv-import` | 📋 Spec 定稿，待实现（第 4 个：Web カタログ CSV 批量导入） | `docs/reviews/phase-m14-review.md` |
 | **M19** | [m19-skill-following-batch](./m19-skill-following-batch/) | `feat/m19-skill-following-batch` | 📋 Spec 定稿，待实现（M18 之后：AI 调研 Skill 改版，关注列表低成本批量导入，慢速限量） | `docs/reviews/phase-m19-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
 
@@ -34,6 +33,7 @@
 | **Phase 1** | [archive/m1-mobile-ui](./archive/m1-mobile-ui/) | 已合入 `main`（`<service>-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
 | **Phase 1** | [archive/m2-vector-map](./archive/m2-vector-map/) | 已合入 `main`（`<service>-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
 | **M6** | [archive/m6-google-auth-cloud-sync](./archive/m6-google-auth-cloud-sync/) | 已合入 `main`（`<service>-00009-m75`） | ✅ 已归档 | [phase-m6-review.md](../docs/reviews/phase-m6-review.md) |
+| **M14** | [archive/m14-circle-csv-import](./archive/m14-circle-csv-import/) | 已合入 `main`（`3176332`） | ✅ 已归档（合入时自动） | [phase-m14-review.md](../docs/reviews/phase-m14-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
