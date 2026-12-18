@@ -8,14 +8,14 @@ specs:
 branch: test/integration
 reviewed_commit: 3d2702c83ef3fb59d2af781d89aa0ccfea05e0a5
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:08:00+08:00
+updated_at: 2026-12-18T23:20:00+08:00
 ---
 
 # Phase Plan-M10-M12 独立评审单（纯 Spec 规划立项：搜索自动填充热修 + M10 / M12 / M11 四件套）
@@ -55,3 +55,35 @@ updated_at: 2026-12-18T23:08:00+08:00
 ## 4. Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: 3d2702c83ef3fb59d2af781d89aa0ccfea05e0a5
+
+结论：**APPROVED_TERMINATE**（纯规划文档，无代码改动）。
+
+- `3d2702c` 相对父提交 `476672f` 只新增 4 组 Spec（fix-search-autofill、M10、M11、M12）共 16 个文档和 `specs/README.md` 索引，不涉及任何代码。
+- 需求与现状对得上：搜索框被密码管理器误填的根因分析合理（裸 `<input type="text">` + 后方未包 form 的密码框）；M12 依赖 M8 格表字段（`x0/y0/x1/y1`、`a/b/ab`、`dir`、`facing_aisle`）都已在 main；M11 依赖 M12 的顺序写清楚了；文档中没有个人邮箱/账号等隐私信息。
+
+非阻塞提醒（开发时注意，不用改这次的文档）：
+1. **M11** 计划用 PyMuPDF 生成 PDF：目前服务端是纯标准库、零依赖，引入 PyMuPDF 需要更新 Dockerfile/requirements 并确认 Cloud Run 镜像体积；中日文需要内嵌 CJK 字体（PyMuPDF 自带 `japan`/`china-s` 字体可用），验收时请实测无豆腐块。
+2. **M11** 底图请继续用仓库里已转换的 SVG，不要把官方 B4 PDF 原文件打包进镜像或导出结果。
+3. **M10** 支持“选择整个文件夹导入”时，请只读取 `.csv`，并限制文件数与总大小，沿用现有导入的大小上限。
+4. **fix-search-autofill** 是线上可见的 bug，建议排在 M10–M12 之前单独做、单独提审。
+
+#### 合入说明（给 jing）
+- **改了什么**：只加了 4 份新功能的需求/设计/计划文档，没有改任何代码：
+  - 修复“登录后清单显示为空”（浏览器把你的邮箱自动填进了搜索框）；
+  - M10：网站提供一份标准的“AI 调研 Skill”，让你本地的 AI 帮你调研画师并输出 CSV，再一键导入；顶部按钮改名为“➕ 添加摊位”；
+  - M11：把“导出 Obsidian MD”换成“导出路线图 PDF”，仿官方 Web Catalog 风格，地图上只涂格子 + 序号，下面附清单，可打印带去会场；
+  - M12：地图上的摊位从“大圆圈 + 引线气泡”改成“直接把 a/b 半格涂色”，同一格 a、b 两家能分两色显示。
+- **为什么**：把你提的这几项需求先落成文档，后面开发和审核都按这个对照。
+- **影响范围**：只有 `specs/` 下的文档，**不需要重新部署**。
+- **风险**：无。
+- **测试**：不涉及代码；分支检查、Spec 完整性检查通过。
+- **合入后要做的**：建议让 Gemini 先做“搜索框误填”的修复（线上 bug），再按 M12 → M11 → M10 的顺序开发。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->

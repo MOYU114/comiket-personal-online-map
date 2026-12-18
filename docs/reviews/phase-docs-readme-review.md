@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: ae6f973ac3224771451fd6d4ddc2e82665507121
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: claude-thread
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:15:00+08:00
+updated_at: 2026-12-18T23:20:00+08:00
 ---
 
 # Phase Docs-README 评审单（README 改写为中文用户指南，技术内容移到 docs/）
@@ -37,3 +37,31 @@ updated_at: 2026-12-18T23:15:00+08:00
 ## Claude 评审意见区
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
+
+
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: ae6f973ac3224771451fd6d4ddc2e82665507121
+
+结论：**APPROVED_TERMINATE**（纯文档，无代码改动）。
+
+- `ae6f973` 基于最新 main `c1d5117`，只改 `README.md`，新增 `docs/{api,deployment,development,roadmap}.md` 和本功能 Spec，无代码改动。
+- README 里所有相对链接（LICENSE、docs/*、docs/design/architecture.md、data/booths.example.csv、AGENTS.md）都存在；按钮文案、票种时间、四种策略、GPS 默认关闭、实时重算“测试中”、Google 最小权限说明都与当前 main 的界面一致；`docs/api.md` 覆盖了 server.py 中的全部路由；没有个人邮箱、账号或密钥。
+
+非阻塞提醒：
+1. README 写了“发布新版本时会在 Releases 附上 APK”，“飞行模式下也能…有网时再同步到云端”。目前 APK 构建还没真正跑通过一次，离线 App 的云同步也未实测。建议第一次成功出包后，再保留这两句的确定语气。
+2. 等 M10、M11 改了按钮名（“➕ 添加摊位”、“📄 导出路线图 PDF”）时，记得同步改 README 的第 2 步和“其他导出”。
+
+#### 合入说明（给 jing）
+- **改了什么**：
+  - 把 README 重写成面向普通用户的中文使用指南：它能做什么、5 步上手（登录 → 加摊位 → 排路线 → 会场使用 → 备份）、手机用法、常见问题。
+  - 原来 README 里的技术内容（部署、开发、接口、开发计划）拆到 `docs/` 下的 4 份文档里。
+- **为什么**：仓库首页现在是给开发者看的，普通用户看不懂；拆开后，用户看 README，开发者看 docs。
+- **影响范围**：只有文档，**不需要重新部署**。
+- **风险**：无。
+- **测试**：不涉及代码。我核对了 README 里的链接全部有效，说明文字和当前网站界面一致。
+- **合入后要做的**：无。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
