@@ -5,7 +5,7 @@ specs:
 branch: test/integration
 reviewed_commit: 7deab767cbe01b6c6983588f71b800ca4f7a9ba3
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -43,7 +43,20 @@ updated_at: 2026-12-18T21:09:00+08:00
 
 ## Claude 评审意见区
 
-（待 Claude 第 1 轮审核反馈）
+### 第 1 轮审核 · 2026-12-18 21:35（Claude）
+审核基线: 7deab767cbe01b6c6983588f71b800ca4f7a9ba3
+审核范围: 1b3898c..7deab76（feat/m6-google-auth-cloud-sync Batch 1–3 合入 + AGENTS.md/README 流程更新）
+结论：CHANGES_REQUESTED
+
+总体：安全部分做得扎实。`/api/auth/google-token` 先用 tokeninfo 校验 `aud`，再从 userinfo 取 `email_verified`/`sub` 并比对一致；Drive 令牌每次请求都重新核对 `aud`、`drive.file` 和 `sub == users.google_sub`（缓存只缓存 tokeninfo 结果，校验不跳过）；`legacy_sa` 没有任何服务账号回退路径；服务端 `SCOPES` 只剩 `devstorage.read_write`；Sheets 写入用 `valueInputOption=RAW`，不会执行公式；令牌只放 JS 内存。测试 54/54 复现通过。有一个数据一致性问题需要修。
+
+- **R1【重要】`static/app.js:285,296` 会话内自动推送只覆盖了“改优先级/调序”，增、删、批量、清空、导入、刷新热度都不会触发** — `scheduleFrontendAutoSync()` 只在 `applyCustomOrder` 和 `patchBooth` 里调用；新增摊位（约 1304 行）、删除摊位（约 1320 行）、`reset_order` / `wall_to_s` / `clear_day` 批量操作（约 1355–1411 行）、CSV 导入（约 1463 行）、刷新热度（约 1386 行）都没有调用。这与 `specs/m6-google-auth-cloud-sync/design.md` 4.2 节“任意摊位写操作（增/删/改/调序/批量/导入）成功后自动推送”不符，而旧版后端 `_schedule_user_sync` 是每次写操作都推送的，属于功能回退。后果不只是表格滞后：用户删掉一个摊位或清空某天后表格里还留着旧行，之后用默认的 `merge` 模式拉取时，这些行在本地匹配不到，会被当作“远端独有”重新插入，删掉的摊位又回来了。建议在所有成功的摊位写操作后都调用 `scheduleFrontendAutoSync()`（最省事的是放进 `refreshRouteAndRender` 或统一的写操作封装里，注意不要在 `/api/cloud/push` 自身成功后再触发），并补一条前端或集成测试。
+- **R2【次要】`static/app.js` `requestGoogleDriveToken` 里 `Math.max(300, Number(resp.expires_in) || 3500)`** — 如果 Google 返回的有效期不足 300 秒，前端会把本地过期时间往后放大，`hasValidDriveToken()` 误判为有效，请求会拿到 401 `DRIVE_AUTH_REQUIRED`。影响小（api() 会清掉令牌），建议改成 `Number(resp.expires_in) || 3500`，不要取 max。
+- **R3【次要】`backend/db.py` `merge_user_booths` 中 `int(raw.get("day") or 1)`** — 用户手动在表格里把 day 改成“1日目”之类的非数字时，整个 merge 拉取会抛 `ValueError` 返回 400，一行坏数据导致全部拉取失败。建议对单行做容错（跳过该行或回退到 `normalize_booth_dict` 的解析），并在结果里返回跳过的行数。
+- **R4【待确认】Google Picker 在当前 CSP 下能否正常打开** — CSP 新增了 `script-src https://apis.google.com` 和 `frame-src https://docs.google.com`，但 `gapi.load("picker")` 和 Picker iframe 在部分情况下还会请求其他 Google 域名。单测覆盖不到这里，请在配置了 `GOOGLE_PICKER_API_KEY` 的真实浏览器里点一次“从云盘选择表格”，确认控制台没有 CSP 拦截，并把结果记到 testing.md。
+
+测试：在 7deab76 上运行 `python3 -m unittest discover -s tests` → Ran 54 tests, OK；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → OK；`agent_guard.py check-spec specs/m6-google-auth-cloud-sync` → OK。
+
 
 ---
 
