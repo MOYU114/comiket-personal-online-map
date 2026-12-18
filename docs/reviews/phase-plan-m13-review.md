@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 418e99c0c92bd5b50e0b078f5032cb4e6f35a41d
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:20:00+08:00
+updated_at: 2026-12-18T23:45:00+08:00
 ---
 
 # Phase Plan-M13 独立评审单（纯 Spec 规划立项：M13 官方通道导航图与零穿墙路径规划）
@@ -45,3 +45,32 @@ updated_at: 2026-12-18T23:20:00+08:00
 ## 4. Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: 418e99c0c92bd5b50e0b078f5032cb4e6f35a41d
+
+结论：**APPROVED_TERMINATE**（纯规划文档，无代码改动）。
+
+- `418e99c` 基于 main `c1d5117`，只新增 `specs/m13-corridor-nav-mesh/` 四件套与 `specs/README.md` 一行，不涉及代码。
+- 根因分析我核对过源码，属实：`backend/router.py:223-239` 的 `attach()` 用 `ay in y_set` / `ax in x_set` 精确相等挂接，M8 精确 `aisle_xy` 大多不在手工网格集合里，会落到斜线兜底，这正是“穿岛”的来源；`corridor_grids` 确实是稀疏手工网格、不做障碍裁剪。
+- 方案合理：复用 M8 格表做障碍、显式声明馆间隔墙与门洞、按 `facing_aisle` 挂接、生成版本化 `nav_graph_C109.json`、双端同构；验收标准（≥200 对零相交、100% 可达、同构误差 ≤0.01、<15ms）可测。
+
+非阻塞提醒（开发时注意）：
+1. 隔墙与门洞是手工声明的，请在 AC7 叠图里把门洞位置和官方 PDF 并排对照截图放进 testing.md；这部分最容易出错，也最难靠测试发现。
+2. AC6 的“缺图降级到 corridor_grids”请在路线结果上带一个标记（类似 `exact:false`），让界面能提示“路线为估算”，与 M8 的估算位置处理保持一致。
+3. `nav_graph_C109.json` 会进入离线包（M3），请留意文件体积，必要时压缩坐标精度。
+4. 本单与 `phase-plan-m10-m12` 都会改 `specs/README.md` 的同一张表，先合入的一项会让另一项需要重新同步（冲突很小，我可以处理）。
+
+#### 合入说明（给 jing）
+- **改了什么**：只加了 M13 的需求、设计、计划、测试文档，没有改代码。M13 要解决“路线穿过摊位岛、穿墙”的问题：用 M8 的官方摊位格和馆内隔墙、门洞，自动生成一张真实的通道网，路线只能沿通道走。
+- **为什么**：现在的路线是在一张很粗的手工网格上算的，再加上挂接方式有缺陷，路线经常斜着穿过整排摊位，现场没法照着走，也会影响后面的 PDF 路线图。
+- **影响范围**：只有 `specs/` 下的文档，**不需要重新部署**。
+- **风险**：无。
+- **测试**：不涉及代码；Spec 完整性检查通过。根因我对照了源码，属实。
+- **合入后要做的**：建议排在 M12/M11 之前或同时做，因为 PDF 路线图会直接用到它的结果。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
