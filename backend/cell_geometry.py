@@ -326,6 +326,18 @@ def compute_cell_divider(
     return [[mid_x, round(y0, 4)], [mid_x, round(y1, 4)]]
 
 
+def _ieee_sum(values: Sequence[float]) -> float:
+    """Deterministic left-to-right IEEE-754 float sum matching JS `Array.prototype.reduce`.
+
+    Python 3.12+ switched built-in `sum()` on floats to Neumaier compensated summation,
+    which can diverge by 1 ULP on exact rounding midpoints vs Python <=3.11 and V8 JS.
+    """
+    acc = 0.0
+    for v in values:
+        acc += v
+    return acc
+
+
 def compute_badge_anchor(
     polygon_pct: Sequence[Sequence[float]] | None,
     facing_aisle: str | None = "",
@@ -338,8 +350,8 @@ def compute_badge_anchor(
         return None
     xs = [float(p[0]) for p in polygon_pct]
     ys = [float(p[1]) for p in polygon_pct]
-    cx = sum(xs) / len(xs)
-    cy = sum(ys) / len(ys)
+    cx = _ieee_sum(xs) / len(xs)
+    cy = _ieee_sum(ys) / len(ys)
     min_x, max_x = min(xs), max(xs)
     min_y, max_y = min(ys), max(ys)
 
