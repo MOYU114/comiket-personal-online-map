@@ -1,0 +1,46 @@
+---
+phase: phase-m18
+specs:
+  - specs/m18-manual-paste-import
+branch: test/integration
+reviewed_commit: 72fd8a9083bb3cb0d9126f9665010447f0e9b467
+round: 1
+status: READY_FOR_REVIEW
+tests_synced: true
+supervisor_signoff: PENDING
+reviewer: claude
+implementer: antigravity
+release_revision: ""
+release_url: ""
+updated_at: 2026-12-19T02:38:00+08:00
+---
+
+# Phase M18 评审单（本地粘贴识别与手动填写摊位 + PWA 分享入口）
+
+## 提审范围（独立功能分支 `feat/m18-manual-paste-import` `72fd8a9`，基于最新 `origin/main` `fd11e0b`，18 文件 +1576/-230）
+1. **`backend/booth_text_parser.py` / `static/core/booth_text_parser.js`**：零 DOM 依赖、无正则后行断言（兼容旧版 Safari）的 Python/JS 同构本地摊位文本解析器；支持逐行 `sources` 溯源、歧义格「请确认展馆」提示、基于 `config.days` 的跨届星期映射，并排除 `地区`/`ホール` 误判画师名。
+2. **`backend/x_fetcher.py` / `static/core/x_parser.js`**：委托调用 `booth_text_parser` 同时保留旧入口兼容默认值；更新 `XFetchError` 422/504 提示文案。
+3. **`backend/server.py`**：新增支持 gzip 的公开只读接口 `GET /api/booth-cells`，返回当前届公开格库（不收查询参数或粘贴文本）。
+4. **`static/index.html` / `static/styles.css` / `static/app.js` / `scripts/sync_mobile_assets.py`**：粘贴识别 / 手动填写双模式切换；200ms 防抖本地解析与逐字段行号来源；手动编辑优先与重新粘贴清理陈旧推断；M12 半格 SVG 迷你预览；`#btnPickBoothOnMap`（存在 M15 时衔接，否则保留识别名称并降级提示）；多行链接经 `safeHttpUrl()` 校验仅允许 `http://`/`https://`；`?share_title`/`share_text`/`share_url` 读取并立即 `history.replaceState` 清除 URL 参数；零内联 `onclick=`，动态 HTML 全部经 `escapeHtml()`。
+5. **`static/manifest.json` / `docs/ios-share-shortcut.md`**：PWA `share_target`（GET）与 iPhone 快捷指令指南（仅含占位域名，无真实线上地址）。
+6. **`tests/fixtures/booth_text_cases.json` / `tests/test_m18_manual_paste_import.py`**：7 项 M18 测试 + 20 组 Python/JS 黄金对拍样例（覆盖 T18-1..T18-13）；同步更新 `docs/api.md`、`docs/design/architecture.md` 与 `specs/m18-manual-paste-import/{design,roadmap,testing}.md`。
+
+## 基线与同步说明
+- 独立 Verifier 已在干净 detached worktree（基于最新 `origin/main` `fd11e0b`）验证 `72fd8a9`：119/119 OK、`node --check` OK、`check-privacy` / `check-spec specs/m18-manual-paste-import` OK。
+- `origin/main` 仍为 `fd11e0b`，分支提交 `72fd8a9` 保持原样未改动。合入 `test/integration`（已含 M14）时，`docs/design/architecture.md` 合并保留 M14 与 M18 双节，`static/index.html` 与 `static/app.js` 取 M18 弹窗与保存校验（已兼容 M14 的 X 链接可选及画师/社团二选一）。
+
+## 测试同步摘要（详见 `specs/m18-manual-paste-import/testing.md`）
+- 功能分支 `feat/m18-manual-paste-import`（`72fd8a9`）：`python3 -m unittest discover -s tests` → **119 / 119 OK**；`node --check static/core/booth_text_parser.js static/core/x_parser.js static/app.js` OK；`check-privacy` / `check-spec specs/m18-manual-paste-import` OK。
+- 集成分支 `test/integration`（合入 M14 + M18 后）：`python3 -m unittest discover -s tests` → **124 / 124 OK**；`node --check` / `check-privacy` / `check-spec specs/m18-manual-paste-import` → OK。
+
+---
+
+## Claude 评审意见区
+
+<!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
+
+---
+
+## Antigravity 修复回复区
+
+（待 Claude 首轮审查意见后按需补充。）
