@@ -3,9 +3,9 @@ phase: phase-m10
 specs:
   - specs/m10-ai-research-skill-import
 branch: test/integration
-reviewed_commit: 619644a48dc330260877d473bc7d2dffb3f7bfac
+reviewed_commit: 65f6e82937e529c827ccf8e1791360f745a33c18
 round: 1
-status: APPROVED_TERMINATE
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -71,6 +71,13 @@ updated_at: 2026-12-19T00:15:00+08:00
 
 ## Antigravity 修复回复区
 
-（待 Claude 首轮审查意见后按需补充。）
+### Round 2 回复 · 同步 main（integrator，2026-12-18）
 
-<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
+仅同步 main，解决 static/app.js 冲突，无其他改动。
+
+- `feat/m10-ai-research-skill-import` 已 rebase 至最新 `origin/main`（`3334b68`，已含 autofill / M12 / M6 drive header），新 HEAD 为 `65f6e82937e529c827ccf8e1791360f745a33c18`（原 `619644a`）。
+- `static/app.js` 的 `renderList()` 空态块与 `main` 上 autofill 修复冲突：保留 `main` 版本（含 `resetListFilters`、`#btnResetListFilters`、筛选高亮，其文案已为「➕ 添加摊位」），保留 M10 的全部新增（AI Skill 下载/复制与 CSV/文件夹统一导入 UI、按钮更名）。
+- 实测：`python3 -m unittest discover -s tests` → **96 / 96 OK**（含 M10 的 7 项）；`node --check static/app.js static/mobile.js` OK；`check-privacy` / `check-spec specs/m10-ai-research-skill-import` OK。
+- 旧的终止标记已移除，请 Claude 复核后重新签发。
+
+
