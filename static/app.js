@@ -1719,6 +1719,7 @@ function closeAllModalsAndPopovers() {
   document.getElementById("modalBackdrop").classList.remove("open");
   document.getElementById("cloudModalBackdrop").classList.remove("open");
   document.getElementById("csvModalBackdrop").classList.remove("open");
+  document.getElementById("pwdModalBackdrop").classList.remove("open");
   pendingCsvImport = null;
 }
 
@@ -1857,6 +1858,70 @@ document.getElementById("btnLogout").onclick = async () => {
   ui.authTab = "login";
   openAuthOverlay();
   showToast("已退出登录");
+};
+
+// ========== SET / CHANGE PASSWORD MODAL ==========
+function setPwdStatus(msg, cls = "") {
+  const el = document.getElementById("pwdModalStatus");
+  if (!msg) { el.className = "x-status"; el.textContent = ""; return; }
+  el.className = `x-status show ${cls}`;
+  el.textContent = msg;
+}
+
+function openPasswordModal() {
+  if (!ui.user) return;
+  const hasPw = !!ui.user.has_password;
+  document.getElementById("pwdModalTitle").textContent = hasPw ? "🔑 修改登录密码" : "🔑 设置邮箱登录密码";
+  document.getElementById("pwdModalDesc").textContent = hasPw
+    ? `当前账号：${ui.user.email}。修改后可用新密码登录（如已绑定 Google，仍可同时使用 Google 一键登录）。`
+    : `当前账号（${ui.user.email}）是通过 Google 登录创建的，设置密码后即可同时使用「邮箱 + 密码」和「Google 一键登录」访问同一份数据。`;
+  document.getElementById("pwdCurrentField").style.display = hasPw ? "flex" : "none";
+  document.getElementById("pwdCurrent").value = "";
+  document.getElementById("pwdNew").value = "";
+  document.getElementById("pwdConfirm").value = "";
+  setPwdStatus("");
+  document.getElementById("pwdModalBackdrop").classList.add("open");
+  setTimeout(() => document.getElementById(hasPw ? "pwdCurrent" : "pwdNew").focus(), 40);
+}
+
+function closePasswordModal() {
+  document.getElementById("pwdModalBackdrop").classList.remove("open");
+}
+
+document.getElementById("btnPasswordModal").onclick = openPasswordModal;
+document.getElementById("pwdModalClose").onclick = closePasswordModal;
+document.getElementById("pwdModalCancel").onclick = closePasswordModal;
+document.getElementById("pwdModalBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "pwdModalBackdrop") closePasswordModal();
+});
+
+document.getElementById("btnPwdSave").onclick = async () => {
+  if (!ui.user) return;
+  const hasPw = !!ui.user.has_password;
+  const current_password = document.getElementById("pwdCurrent").value;
+  const new_password = document.getElementById("pwdNew").value;
+  const confirm_password = document.getElementById("pwdConfirm").value;
+
+  if (hasPw && !current_password) { setPwdStatus("请输入当前密码", "err"); return; }
+  if (new_password.length < 6) { setPwdStatus("新密码长度至少需要 6 位", "err"); return; }
+  if (new_password !== confirm_password) { setPwdStatus("两次输入的新密码不一致", "err"); return; }
+
+  const btn = document.getElementById("btnPwdSave");
+  btn.disabled = true;
+  setPwdStatus("正在保存密码...");
+  try {
+    const res = await api("/api/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    });
+    if (res.user) ui.user = res.user;
+    closePasswordModal();
+    showToast(hasPw ? "✅ 密码修改成功" : "✅ 邮箱密码已设置，现在支持邮箱与 Google 双方式登录");
+  } catch (err) {
+    setPwdStatus(err.message || "保存失败", "err");
+  } finally {
+    btn.disabled = false;
+  }
 };
 
 // ========== BOOT ==========

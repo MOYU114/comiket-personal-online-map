@@ -15,6 +15,7 @@ from backend.config import EXAMPLE_CSV_PATH, load_event_config
 from backend.coords import resolve_booth_coords
 from backend.exporter import generate_markdown
 from backend.router import plan_route
+from backend.server import parse_cookie_value
 from backend.x_fetcher import parse_comiket_metadata, parse_x_url
 
 
@@ -53,6 +54,46 @@ class TestCoords(unittest.TestCase):
 
 
 class TestAuthAndSessions(unittest.TestCase):
+    def test_cookie_parser_with_google_g_state_json(self) -> None:
+        raw = 'g_state={"i_l":0,"i_ll":1797587799}; cmk_session=MY_REAL_TOKEN; other=1'
+        self.assertEqual(parse_cookie_value(raw, "cmk_session"), "MY_REAL_TOKEN")
+        self.assertIsNone(parse_cookie_value('g_state={"i_l":0}', "cmk_session"))
+
+    def test_gmail_matching_and_password_set_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "gmail.db"
+            # 1) Register via email using dotted googlemail variant
+            u1, _ = auth.register_email_user("sample.user@googlemail.com", "initpass", db_path=db_path)
+            self.assertTrue(u1["has_password"])
+            db.upsert_user_booth(u1["id"], {"day": 1, "artist": "SharedArtist", "booth": "東1 ア-04ab", "priority": "S"}, db_path=db_path)
+
+            # 2) Sign in via Google using canonical Gmail address -> MUST match exact same user & data!
+            fake_g = {"sub": "sub-gmail-1", "email": "sampleuser@gmail.com", "name": "Sample", "picture": ""}
+            with mock.patch.object(auth, "verify_google_id_token", return_value=fake_g):
+                u2, _ = auth.login_or_register_google_user("fake-jwt", db_path=db_path)
+            self.assertEqual(u2["id"], u1["id"])
+            booths = db.list_user_booths(u2["id"], db_path=db_path)
+            self.assertTrue(any(b["artist"] == "SharedArtist" for b in booths))
+
+            # 3) Change password (wrong current rejected, right current succeeds)
+            with self.assertRaises(ValueError):
+                auth.set_or_change_password(u1["id"], "newpass123", current_password="wrong", db_path=db_path)
+            auth.set_or_change_password(u1["id"], "newpass123", current_password="initpass", db_path=db_path)
+            with self.assertRaises(ValueError):
+                auth.login_email_user("sampleuser@gmail.com", "initpass", db_path=db_path)
+            u3, _ = auth.login_email_user("sampleuser@gmail.com", "newpass123", db_path=db_path)
+            self.assertEqual(u3["id"], u1["id"])
+
+            # 4) Google-first user sets password -> can then log in via email+password into same account!
+            fake_g2 = {"sub": "sub-gmail-2", "email": "googlefirst@gmail.com", "name": "GFirst", "picture": ""}
+            with mock.patch.object(auth, "verify_google_id_token", return_value=fake_g2):
+                gf, _ = auth.login_or_register_google_user("fake-jwt-2", db_path=db_path)
+            self.assertFalse(gf["has_password"])
+            gf_upd = auth.set_or_change_password(gf["id"], "brandnew99", db_path=db_path)
+            self.assertTrue(gf_upd["has_password"])
+            gf_email, _ = auth.login_email_user("google.first@gmail.com", "brandnew99", db_path=db_path)
+            self.assertEqual(gf_email["id"], gf["id"])
+
     def test_password_hashing_and_verification(self) -> None:
         h1 = auth.hash_password("hunter2pass")
         h2 = auth.hash_password("hunter2pass")

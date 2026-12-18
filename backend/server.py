@@ -18,6 +18,7 @@ from .auth import (
     login_email_user,
     login_or_register_google_user,
     register_email_user,
+    set_or_change_password,
 )
 from .cloud_sync import (
     get_user_cloud_status,
@@ -63,6 +64,18 @@ def _schedule_user_sync(user_id: str) -> None:
     schedule_user_sheet_push(user_id)
 
 
+def parse_cookie_value(raw_cookie: str | None, name: str) -> str | None:
+    """Safely extract a named cookie even when sibling cookies contain raw JSON (e.g. Google GIS g_state)."""
+    if not raw_cookie:
+        return None
+    for part in raw_cookie.split(";"):
+        k, sep, v = part.partition("=")
+        if sep and k.strip() == name:
+            val = v.strip().strip('"')
+            return val or None
+    return None
+
+
 class ComiketRequestHandler(BaseHTTPRequestHandler):
     server_version = "ComiketPlanner/2.0"
 
@@ -89,16 +102,13 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         return self._session_cookie_header("", max_age=0)
 
     def _get_session_token(self) -> str | None:
-        raw_cookie = self.headers.get("Cookie")
-        if not raw_cookie:
-            return None
-        jar = SimpleCookie()
-        try:
-            jar.load(raw_cookie)
-        except Exception:
-            return None
-        morsel = jar.get(SESSION_COOKIE)
-        return morsel.value if morsel and morsel.value else None
+        token = parse_cookie_value(self.headers.get("Cookie"), SESSION_COOKIE)
+        if token:
+            return token
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip() or None
+        return None
 
     def _current_user(self) -> dict[str, Any] | None:
         return get_user_by_session(self._get_session_token())
@@ -207,6 +217,16 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
             uid = user["id"]
 
+            if path == "/api/auth/password":
+                updated_user = set_or_change_password(
+                    user_id=uid,
+                    new_password=str(body.get("new_password", "")),
+                    current_password=str(body.get("current_password", "")),
+                )
+                schedule_gcs_backup()
+                self._send_json({"ok": True, "user": updated_user})
+                return
+
             if path == "/api/booths":
                 self._send_json({"booths": list_user_booths(uid)})
                 return
@@ -314,6 +334,16 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if user is None:
                 return
             uid = user["id"]
+
+            if path == "/api/auth/password":
+                updated_user = set_or_change_password(
+                    user_id=uid,
+                    new_password=str(body.get("new_password", "")),
+                    current_password=str(body.get("current_password", "")),
+                )
+                schedule_gcs_backup()
+                self._send_json({"ok": True, "user": updated_user})
+                return
 
             if path == "/api/booths":
                 force_new = bool(body.pop("force_new", False))

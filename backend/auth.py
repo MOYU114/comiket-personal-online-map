@@ -44,6 +44,34 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+def canonical_email(email: str) -> str:
+    """Normalize emails so Gmail dot/googlemail variants match the same account."""
+    s = (email or "").strip().lower()
+    if "@" not in s:
+        return s
+    local, domain = s.rsplit("@", 1)
+    if domain in ("gmail.com", "googlemail.com"):
+        local = local.replace(".", "")
+        domain = "gmail.com"
+    return f"{local}@{domain}"
+
+
+def _find_user_by_email(conn: Any, email: str) -> Any | None:
+    """Find user matching exact lowercased email OR canonical Gmail equivalence."""
+    norm = (email or "").strip().lower()
+    canon = canonical_email(norm)
+    row = conn.execute("SELECT * FROM users WHERE lower(email) = ? LIMIT 1", (norm,)).fetchone()
+    if row:
+        return row
+    if canon.endswith("@gmail.com"):
+        for cand in conn.execute(
+            "SELECT * FROM users WHERE lower(email) LIKE '%@gmail.com' OR lower(email) LIKE '%@googlemail.com'"
+        ).fetchall():
+            if canonical_email(cand["email"]) == canon:
+                return cand
+    return None
+
+
 def _user_dict(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -51,6 +79,7 @@ def _user_dict(row: Any) -> dict[str, Any]:
         "display_name": row["display_name"] or row["email"].split("@")[0],
         "auth_provider": row["auth_provider"],
         "avatar_url": row["avatar_url"],
+        "has_password": bool(row["password_hash"]),
         "created_at": row["created_at"],
     }
 
@@ -120,8 +149,10 @@ def register_email_user(
     now_iso = _utcnow().isoformat(timespec="seconds")
 
     with _DB_LOCK, get_conn(db_path) as conn:
-        exists = conn.execute("SELECT id FROM users WHERE email = ?", (norm_email,)).fetchone()
+        exists = _find_user_by_email(conn, norm_email)
         if exists:
+            if not exists["password_hash"] and exists["auth_provider"] == "google":
+                raise ValueError("该 Gmail 已通过 Google 快捷登录创建，请点下方 Google 登录（登录后可在右上角「🔑 密码」设置邮箱密码，共享同一份数据）")
             raise ValueError("该邮箱已被注册，请直接登录")
         conn.execute(
             """
@@ -144,14 +175,41 @@ def login_email_user(email: str, password: str, db_path: Path | None = None) -> 
         raise ValueError("请输入邮箱和密码")
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
-        row = conn.execute("SELECT * FROM users WHERE email = ?", (norm_email,)).fetchone()
-    if not row or not row["password_hash"]:
-        raise ValueError("邮箱或密码错误（若通过 Google 注册请点击 Google 登录）")
+        row = _find_user_by_email(conn, norm_email)
+    if not row:
+        raise ValueError("邮箱或密码错误")
+    if not row["password_hash"]:
+        raise ValueError("该账号目前仅绑定了 Google 登录，请先点击 Google 登录并在右上角「🔑 密码」设置邮箱密码")
     if not verify_password(password, row["password_hash"]):
         raise ValueError("邮箱或密码错误")
     user = _user_dict(row)
     token = create_session(user["id"], db_path=db_path)
     return user, token
+
+
+def set_or_change_password(
+    user_id: str,
+    new_password: str,
+    current_password: str = "",
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Allow a Google-only user to set an email login password, or an existing user to change password."""
+    if len(new_password or "") < 6:
+        raise ValueError("新密码长度至少需要 6 位")
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise ValueError("用户不存在")
+        if row["password_hash"]:
+            if not current_password:
+                raise ValueError("请输入当前密码")
+            if not verify_password(current_password, row["password_hash"]):
+                raise ValueError("当前密码不正确")
+        new_hash = hash_password(new_password)
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_id))
+        updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return _user_dict(updated)
 
 
 def verify_google_id_token(id_token: str) -> dict[str, Any]:
@@ -192,10 +250,9 @@ def login_or_register_google_user(id_token: str, db_path: Path | None = None) ->
     init_db(db_path)
     created = False
     with _DB_LOCK, get_conn(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM users WHERE google_sub = ? OR email = ? LIMIT 1",
-            (info["sub"], info["email"]),
-        ).fetchone()
+        row = conn.execute("SELECT * FROM users WHERE google_sub = ? LIMIT 1", (info["sub"],)).fetchone()
+        if not row:
+            row = _find_user_by_email(conn, info["email"])
         if row:
             conn.execute(
                 "UPDATE users SET google_sub = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url), display_name = COALESCE(NULLIF(display_name, ''), ?) WHERE id = ?",
