@@ -23,3 +23,5 @@ T14-1–11：合成 UTF-8 BOM、Shift_JIS/CR、无头 CP932、中文表和标准
 最终分支 SHA 和集成回归见 `docs/reviews/phase-m14-review.md`。
 
 补测 `55322ccd0b644ddedea760c5f664b578434a0496`：相同命令专项 5/5、全量 116/116。两种编码均确认入库，补填待定展位后在线及离线均定位到 b 半格并进入路线。架构和接口已同步。
+
+变基复验（基线 `origin/main` `fd11e0b`，基于 `95bcf43`）：`python3 -m unittest discover -s tests -v` 全量 117/117 通过（含 `test_m14_catalog.py` 5/5）；`node --check static/app.js static/core/catalog_csv.js static/core/data_provider.js` 全部通过；`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m14-circle-csv-import` 全部通过。
