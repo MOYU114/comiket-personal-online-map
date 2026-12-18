@@ -46,7 +46,7 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
     out = html
     for old, new in replacements:
         out = out.replace(old, new)
-    return out
+    return out.replace('src="/core/', 'src="./core/')
 
 
 def sync_mobile_assets(dest_dir: Path | None = None) -> dict[str, int]:

@@ -39,6 +39,12 @@
   const VALID_POPULARITY_PRESETS = new Set(["cold", "normal", "hot", "very_hot"]);
 
   const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
+  const socialFields = ['followers', 'post_likes', 'post_retweets', 'post_bookmarks'];
+
+  function boothIdentity(row) {
+    const name = row.circle && row.circle !== '（未填社团）' ? `circle:${row.circle}` : `artist:${row.artist}`;
+    return JSON.stringify([row.day, row.booth, name.toLowerCase(), row.handle]);
+  }
 
   const SQLITE_SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS booths (
@@ -214,7 +220,7 @@
     return s;
   }
 
-  function parseCsvText(csvText) {
+  function csvRecords(csvText) {
     const text = String(csvText || "").replace(/^\uFEFF/, "");
     const rows = [];
     let row = [];
@@ -254,6 +260,11 @@
       if (row.some((c) => c.trim() !== "")) rows.push(row);
     }
 
+    return rows;
+  }
+
+  function parseCsvText(csvText) {
+    const rows = csvRecords(csvText);
     if (rows.length < 2) return [];
     const headers = rows[0].map((h) => h.trim());
     const out = [];
@@ -300,10 +311,10 @@
     return {
       id: String(raw.id || "").trim() || genId(),
       day,
-      priority,
+      priority: raw.map_id === 'pending' ? 'NONE' : priority,
       bought: parseBool(raw.bought),
       route_order: Math.max(0, parseIntSafe(raw.route_order, 0)),
-      artist: String(raw.artist || "").trim(),
+      artist: String(raw.artist || raw.circle || "").trim(),
       handle,
       circle: String(raw.circle || "").trim(),
       hall: String(raw.hall || (resolved && resolved.hall) || "東1").trim(),
@@ -331,10 +342,7 @@
       is_custom: parseBool(raw.is_custom),
       booth_tier: String(raw.booth_tier || "").trim().toLowerCase(),
       is_double_space: isDoubleSpace,
-      followers: Math.max(0, parseIntSafe(raw.followers, 0)),
-      post_likes: Math.max(0, parseIntSafe(raw.post_likes, 0)),
-      post_retweets: Math.max(0, parseIntSafe(raw.post_retweets, 0)),
-      post_bookmarks: Math.max(0, parseIntSafe(raw.post_bookmarks, 0)),
+      ...Object.fromEntries(socialFields.map(key => [key, raw[key] === null || raw[key] === "" ? null : Math.max(0, parseIntSafe(raw[key], 0))])),
       venue_only: parseBool(raw.venue_only),
       queue_mins_override: Math.max(0, parseIntSafe(raw.queue_mins_override, 0)),
       heat_override: parseHeatOverride(raw.heat_override),
@@ -566,10 +574,7 @@
         is_custom: Boolean(r.is_custom),
         booth_tier: r.booth_tier || "",
         is_double_space: isDoubleSpace,
-        followers: Number(r.followers || 0),
-        post_likes: Number(r.post_likes || 0),
-        post_retweets: Number(r.post_retweets || 0),
-        post_bookmarks: Number(r.post_bookmarks || 0),
+        ...Object.fromEntries(socialFields.map(key => [key, r[key] === -1 ? null : Number(r[key] || 0)])),
         venue_only: Boolean(r.venue_only),
         queue_mins_override: Number(r.queue_mins_override || 0),
         heat_override: r.heat_override !== null && r.heat_override !== undefined ? Number(r.heat_override) : null,
@@ -606,8 +611,8 @@
           b.hall, b.map_id, b.booth, b.is_wall ? 1 : 0, b.is_r18 ? 1 : 0, b.menu_ready ? 1 : 0,
           b.genre, b.characters, b.budget, b.budget_confirmed ? 1 : 0, b.notes, b.memo,
           JSON.stringify(b.links || []), b.x, b.y, b.ax, b.ay, b.is_custom ? 1 : 0,
-          b.booth_tier, b.is_double_space ? 1 : 0, b.followers, b.post_likes,
-          b.post_retweets, b.post_bookmarks, b.venue_only ? 1 : 0, b.queue_mins_override,
+          b.booth_tier, b.is_double_space ? 1 : 0, ...socialFields.map(key => b[key] ?? -1),
+          b.venue_only ? 1 : 0, b.queue_mins_override,
           b.heat_override ?? null, b.popularity_preset ?? null, b.updated_at,
         ]
       );
@@ -649,6 +654,9 @@
           const hl = normalized.handle.toLowerCase();
           existing = all.find((x) => x.handle && x.handle.toLowerCase() === hl && x.day === normalized.day) || null;
         }
+        if (!existing && !normalized.handle && normalized.booth) {
+          existing = all.find(item => !item.handle && boothIdentity(item) === boothIdentity(normalized));
+        }
       }
 
       let updated = false;
@@ -678,7 +686,11 @@
       const all = await listBooths();
       const existing = all.find((x) => x.id === id);
       if (!existing) return null;
-      const merged = normalizeBooth({ ...existing, ...patch, id: existing.id }, cfg);
+      const changed = { ...existing, ...patch, id: existing.id };
+      if (patch.booth && patch.booth !== existing.booth) {
+        for (const field of ['map_id', 'hall', 'x', 'y', 'ax', 'ay', 'is_double_space']) delete changed[field];
+      }
+      const merged = normalizeBooth(changed, cfg);
       merged.updated_at = utcNowIso();
       await _saveBoothRow(merged);
       const syncVersion = await _bumpSyncVersion();
@@ -777,10 +789,26 @@
       return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
     }
 
-    async function importCsvText(csvText, { replace = false } = {}) {
+    async function previewCsv(csvText, columnMap) {
+      await ensureInit();
+      const catalog = root.ComiketCatalog || require('./catalog_csv.js');
+      const colors = JSON.parse(await _getMeta('catalog_color_map') || '{}');
+      return catalog.preview(csvText, await loadConfig(), columnMap, colors);
+    }
+
+    async function importCsvText(csvText, options = {}) {
+      const preview = await previewCsv(csvText, options.columnMap);
+      if (options.colorMap) {
+        for (const row of preview.rows) if (options.colorMap[row.color]) row.priority = options.colorMap[row.color];
+      }
+      return importRows(preview.rows, options);
+    }
+
+    async function importRows(rows, { replace = false, colorMap } = {}) {
       await ensureInit();
       const cfg = await loadConfig();
-      const rows = parseCsvText(csvText);
+      if (!rows.length || rows.some(row => !row.day || !(row.artist || row.circle || row.booth))) throw new Error('请先检查日期和列映射');
+      if (colorMap) await _setMeta('catalog_color_map', JSON.stringify(colorMap));
       if (replace) {
         await driver.run("DELETE FROM booths", []);
       }
@@ -790,14 +818,15 @@
       const byArtistBoothDay = new Map();
       for (const b of existing) {
         if (b.handle) byHandleDay.set(`${b.handle.toLowerCase()}|${b.day}`, b);
-        byArtistBoothDay.set(`${b.artist.toLowerCase()}|${b.booth.toLowerCase()}|${b.day}`, b);
+        byArtistBoothDay.set(boothIdentity(b), b);
       }
 
       for (const r of rows) {
-        const n = normalizeBooth(r, cfg);
+        const pending = !r.booth || (r.status === 'booth_unresolved' && !coordsMod.resolveBoothCoords(r.booth, cfg)?.exact);
+        const n = normalizeBooth(pending ? { ...r, priority: 'NONE', map_id: 'pending' } : r, cfg);
         let prev = (!replace && r.id && byId.get(r.id)) || null;
         if (!prev && !replace && n.handle) prev = byHandleDay.get(`${n.handle.toLowerCase()}|${n.day}`) || null;
-        if (!prev && !replace) prev = byArtistBoothDay.get(`${n.artist.toLowerCase()}|${n.booth.toLowerCase()}|${n.day}`) || null;
+        if (!prev && !n.handle) prev = byArtistBoothDay.get(boothIdentity(n)) || null;
 
         if (prev) {
           const merged = {
@@ -809,9 +838,11 @@
             updated_at: utcNowIso(),
           };
           await _saveBoothRow(merged);
+          byArtistBoothDay.set(boothIdentity(merged), merged);
         } else {
           n.updated_at = utcNowIso();
           await _saveBoothRow(n);
+          byArtistBoothDay.set(boothIdentity(n), n);
         }
       }
       const syncVersion = await _bumpSyncVersion();
@@ -908,6 +939,8 @@
       getPlannerWeights,
       savePlannerWeights,
       previewPlannerWeights,
+      previewCsv,
+      importRows,
       importCsvText,
       exportCsvText,
       exportJsonSnapshot,
@@ -970,6 +1003,8 @@
   const api = {
     CSV_FIELDS,
     SQLITE_SCHEMA_SQL,
+    csvRecords,
+    unescapeCsvCell,
     parseCsvText,
     exportBoothsToCsv,
     normalizeBooth,

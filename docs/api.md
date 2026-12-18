@@ -25,7 +25,8 @@
 | `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
 | `DELETE` | `/api/booths/<id>` | 删除指定摊位 |
 | `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`） |
-| `POST` | `/api/booths/import-csv` | 导入 CSV 文本（覆盖或合并） |
+| `POST` | `/api/booths/import-preview` | `csv_text` 与可选 `column_map` → `format`、`event_name`、`event_mismatch`、`colors`、`color_map`、`column_map`、`rows`，不写入摊位 |
+| `POST` | `/api/booths/import-csv` | 兼容旧版 `csv_text`，或提交确认后的 `rows` 与可选 `color_map`。行模式默认合并，显式 `replace: true` 覆盖。返回 `booths`、`count` |
 | `POST` | `/api/booths/refresh-heat` | 通过 X 公开接口批量补全画师热度数据 |
 | `GET` | `/api/route` | 计算路线（参数：`day`、`entry`、`mode`、`ticket`） |
 | `GET` | `/api/settings/planner` | 获取当前用户的生效参数 `weights` 和系统默认参数 `defaults` |
@@ -41,6 +42,10 @@
 提交空的 `weights` 对象可恢复默认。类型基础分 `tier_base`、连摊加分 `double_bonus` 和风险分 `risk_points` 均为 0–100。四项 `component_weights` 各为 0–1，不能全为零。优先级系数 `priority_urgency` 为 0–5。越界时返回 HTTP 400。缺失策略 `missing_strategy` 默认 `mean`，可选 `median` 或沿用旧版 `ignore`。预览不会保存权重或改写清单。
 
 摊位接受 `heat_override`（0–100，清空恢复自动）和 `popularity_preset`（cold、normal、hot、very_hot）。手动分优先。路线、调序、Markdown 和 PDF 均读取登录用户的设置。
+
+### CSV 预览与确认
+
+浏览器先按 Header 指定编码或 UTF-8、CP932、EUC-JP 顺序解码。`column_map` 用原始列名映射标准字段，空字符串表示忽略。`rows` 中有来源行号 `source_line` 和 `status`，取值为 `ok`、`day_mismatch`（确认前须修正）、`booth_unresolved`（空展位保留为待补，不参与规划）。`color_map` 的键为 0–9 的字符串，值为 S/A/B/C。无账号时按日期、标准展位、社团合并，缺社团时按画师名替代。
 
 ## 云盘同步接口（需登录）
 

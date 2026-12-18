@@ -305,7 +305,7 @@
     </div>
     <div class="modal-body">
       <div class="x-fetch-row">
-        <input type="text" id="xUrlInput" placeholder="粘贴 X 推文或主页链接，如 https://x.com/handle/status/... 或 @handle" />
+        <input type="text" id="xUrlInput" placeholder="X 链接或账号（选填，可直接填写下方表单）" />
         <button class="btn btn-primary" id="btnFetchX">🔍 自动抓取解析</button>
       </div>
       <div class="x-status" id="xFetchStatus"></div>
@@ -327,7 +327,7 @@
 
       <div class="form-grid">
         <div class="form-field">
-          <label for="xfArtist">画师名称 *</label>
+          <label for="xfArtist">画师名称（与社团名二选一）</label>
           <input type="text" id="xfArtist" placeholder="例：画师名" />
         </div>
         <div class="form-field">
@@ -549,11 +549,13 @@
 
       <div class="csv-picker-section">
         <div class="csv-picker-title">📤 选择 CSV 文件或 AI 输出文件夹</div>
+        <p>本网站格式（自填表或 AI 生成）和 Comiket Web カタログ 收藏导出（チェックリスト CSV）共用此入口，按内容自动识别。</p>
         <div class="csv-picker-actions">
           <button type="button" class="btn btn-sm btn-primary" id="btnPickCsvFile">📄 选择 CSV 文件</button>
           <button type="button" class="btn btn-sm" id="btnPickCsvDir">📁 选择 AI 输出文件夹</button>
         </div>
         <div class="csv-summary-box" id="csvImportSummary">尚未选择 CSV 文件（请选择单个/多个 .csv 文件或 AI 输出文件夹）</div>
+        <div id="csvPreview" aria-live="polite"></div>
       </div>
 
       <p style="margin:10px 0 0;font-size:12.5px;color:var(--muted);line-height:1.55;">
@@ -731,6 +733,7 @@
 <script src="/core/cell_geometry.js"></script>
 <script src="/core/router.js"></script>
 <script src="/core/data_provider.js"></script>
+<script src="/core/catalog_csv.js"></script>
 <script src="/core/geo_calibration.js"></script>
 <script src="/core/realtime_reroute.js"></script>
 <script src="/app.js"></script>
