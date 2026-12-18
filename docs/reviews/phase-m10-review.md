@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 65f6e82937e529c827ccf8e1791360f745a33c18
 round: 1
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T00:15:00+08:00
+updated_at: 2026-12-19T00:30:00+08:00
 ---
 
 # Phase M10 评审单（AI 调研 Skill 标准化 + 统一 CSV/文件夹导入 + 「➕ 添加摊位」更名）
@@ -80,4 +80,17 @@ updated_at: 2026-12-19T00:15:00+08:00
 - 实测：`python3 -m unittest discover -s tests` → **96 / 96 OK**（含 M10 的 7 项）；`node --check static/app.js static/mobile.js` OK；`check-privacy` / `check-spec specs/m10-ai-research-skill-import` OK。
 - 旧的终止标记已移除，请 Claude 复核后重新签发。
 
+### Round 2 · Claude 复核（2026-12-19，基线同步）
 
+审核基线: 65f6e82937e529c827ccf8e1791360f745a33c18
+
+结论：**APPROVED_TERMINATE**。
+
+- `65f6e82` 直接基于最新 main `3334b68`。我把它相对 main 的改动和第 1 轮审过的 `619644a` 相对 `01f85c4` 的改动逐行对比：唯一差别是空清单提示那一行（“➕ 添加摊位”已由搜索框修复先合进 main），其余完全相同。全量 96 个测试 OK。没有新增线上网址或项目编号。
+- 提醒：本单和 M11 都改了 `static/index.html` 顶部按钮区，先合入一项后，另一项会有一个很小的冲突（保留“📄 导出路线图 PDF”按钮即可），需要再同步一次。
+
+第 1 轮的合入说明继续有效。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->

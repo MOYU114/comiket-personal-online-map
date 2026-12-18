@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: b2992f820d29760b071c3a9b7c9d1f558a0f40e9
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:55:00+08:00
+updated_at: 2026-12-19T00:30:00+08:00
 ---
 
 # Phase M11 评审单（Comiket Web Catalog 风格矢量路线图 PDF 导出）
@@ -43,8 +43,38 @@ updated_at: 2026-12-18T23:55:00+08:00
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
 
+### Round 1 · Claude 审查（2026-12-19）
+
+审核基线: b2992f820d29760b071c3a9b7c9d1f558a0f40e9
+
+结论：**APPROVED_TERMINATE**。
+
+- 基线正确：已同步最新 main `3334b68`。全量 97 个测试 OK；没有新增线上网址或项目编号。
+- 实际生成验证：我用 8 个跨東1/2/3、東7（含斜壁）、西1 的摊位（含 a/b 同格、已买）调用 `generate_route_pdf`，得到 4 页 PDF（3 张馆图 + 1 页清单），约 1.7 MB、本机 2.2 秒。地图页：官方矢量底图 + 半格色块 + 动线箭头 + 纯序号徽标，没有引线气泡；清单页：□打卡框、序号、展位号、档位、画师/社团、ETA/排队、预算，跨馆移动单独插行，中日文全部正常显示，没有豆腐块，已买摊位打勾并标绿。
+- 接口：`GET /api/export/pdf` 需登录、只导出当前用户自己的摊位；`day` 非数字返回 400；缺 PyMuPDF 时返回 503 而不是 500；文件名经过白名单过滤。PyMuPDF 延迟导入，本地不装也能跑其余功能。
+
+非阻塞提醒：
+1. **许可证（请 jing 知悉）**：PyMuPDF 是 AGPL-3.0 许可（或付费商业许可）。本项目是 MIT 并部署成在线服务，按 AGPL，线上服务需要向用户提供完整源码。仓库本身公开，基本满足；建议在 README 和网页页脚加一句“本服务使用 PyMuPDF（AGPL-3.0），源码见 GitHub 仓库”，并在仓库加第三方许可说明。
+2. 生成耗时 2 秒左右（设计目标是 1 秒内），Cloud Run 单实例并发导出时会占 CPU，现阶段个人使用问题不大。
+3. 示例中路线仍会斜穿岛块，这是 M13 要解决的，不属于本单。
+4. 本单和 M10 都改了 `static/index.html` 顶部按钮区，先合入一项后另一项需要同步一次（保留“📄 导出路线图 PDF”即可）。
+
+#### 合入说明（给 jing）
+- **改了什么**：顶部和手机抽屉里的“📋 导出 Obsidian MD”换成“📄 导出路线图 PDF”。点一下就能下载一份可打印的路线图：每个有摊位的馆一页地图（官方底图 + 半格涂色 + 动线 + 序号），最后附一页按序号排好的清单，带打卡框、预计到达时间、预算和跨馆提示。旧的 Markdown 导出接口保留，只是不再显示按钮。
+- **为什么**：网页截图打印出来文字会叠在一起；你要的是官方 Web Catalog 那种“图上只涂色标号、清单另列”的样式，可以离线看、也能打印带去会场。
+- **影响范围**：后端新增 PDF 生成模块和接口；前端按钮；服务器多装一个 PyMuPDF 库（Dockerfile/requirements）。**合入后需要重新部署**，镜像会变大一些。
+- **风险**：
+  - 中低。新增功能，不影响原有地图和路线。
+  - **许可证**：PyMuPDF 是 AGPL 许可，用在线上服务里要求公开源码。你的仓库本来就是公开的，基本没问题，建议之后在页面底部加一句开源说明。
+- **测试**：全量 97 个测试通过；我实际生成了一份 4 页 PDF 看过，地图、半格色块、动线、清单和中日文都正常。
+- **合入后要做的**：部署后在线上点一次“导出路线图 PDF”，确认能下载、能打开。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
