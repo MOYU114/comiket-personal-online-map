@@ -158,6 +158,7 @@ mapStageWrap.addEventListener("wheel", (e) => {
 }, { passive: false });
 
 mapStageWrap.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "touch") return;
   dragState.activePointers.add(e.pointerId);
   if (dragState.activePointers.size > 1) {
     // Yield cleanly to multi-touch pinch gestures (e.g. M1 mobile touch handler)
@@ -178,6 +179,7 @@ mapStageWrap.addEventListener("pointerdown", (e) => {
   } catch {}
 });
 mapStageWrap.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return;
   if (!dragState.dragging || e.pointerId !== dragState.pointerId || dragState.activePointers.size > 1) return;
   const dx = e.clientX - dragState.lastX;
   const dy = e.clientY - dragState.lastY;
@@ -186,6 +188,7 @@ mapStageWrap.addEventListener("pointermove", (e) => {
   window.panByPx(dx, dy);
 });
 function endPointerDrag(e) {
+  if (e.pointerType === "touch") return;
   dragState.activePointers.delete(e.pointerId);
   if (e.pointerId === dragState.pointerId || dragState.activePointers.size === 0) {
     dragState.dragging = false;
