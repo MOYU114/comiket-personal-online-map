@@ -34,6 +34,7 @@
 
   function loadNavGraph(eventCode) {
     const code = String(eventCode || "C109").trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{1,32}$/.test(code)) return null;
     if (_customNavGraph) {
       if (!_customNavGraphEvent || _customNavGraphEvent === code) return _customNavGraph;
       return null;

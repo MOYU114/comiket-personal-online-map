@@ -342,6 +342,13 @@ class TestM13NavMeshRouting(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/nav-graph?event=C110", timeout=5)
             self.assertEqual(ctx.exception.code, 404)
+
+            # Security: reject path traversal event parameters with HTTP 404
+            self.assertIsNone(load_nav_graph("../../secret"))
+            for bad_ev in ("../../secret", "..%2F..%2Fsecret", "C109/../../etc/passwd"):
+                with self.assertRaises(urllib.error.HTTPError) as bad_ctx:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/api/nav-graph?event={bad_ev}", timeout=5)
+                self.assertEqual(bad_ctx.exception.code, 404)
         finally:
             srv.shutdown()
             srv.server_close()

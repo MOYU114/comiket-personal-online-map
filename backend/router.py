@@ -4,6 +4,7 @@ from __future__ import annotations
 import heapq
 import json
 import math
+import re
 from functools import lru_cache
 from typing import Any
 
@@ -11,6 +12,7 @@ from .config import DATA_DIR, PRIO_META, load_event_config
 from .coords import resolve_booth_coords
 
 NAV_CHECK_RECT_EPS = 0.05
+_EVENT_CODE_RE = re.compile(r"^[A-Z0-9_-]{1,32}$")
 
 
 @lru_cache(maxsize=8)
@@ -19,10 +21,13 @@ def load_nav_graph(event_code: str = "C109") -> dict[str, Any] | None:
 
     Does NOT silently fall back to C109 for other events (e.g. C110) so future
     unmodeled events cleanly degrade to legacy `corridor_grids`.
+    Strictly validates `event_code` to prevent path traversal.
     """
     code = (event_code or "C109").strip().upper()
-    path = DATA_DIR / f"nav_graph_{code}.json"
-    if not path.is_file():
+    if not _EVENT_CODE_RE.fullmatch(code):
+        return None
+    path = (DATA_DIR / f"nav_graph_{code}.json").resolve()
+    if path.parent != DATA_DIR.resolve() or not path.is_file():
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
