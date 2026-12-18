@@ -42,7 +42,7 @@ from .cloud_sync import (
     schedule_gcs_backup,
     verify_user_drive_token,
 )
-from .config import DB_PATH, STATIC_DIR, load_event_config
+from .config import COMIKET_X_RESEARCH_SKILL_PATH, DB_PATH, STATIC_DIR, load_event_config
 from .coords import resolve_booth_coords
 from .db import (
     batch_update_user_booths,
@@ -389,6 +389,35 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/config":
                 self._send_json(load_event_config())
+                return
+
+            if path == "/api/skills/comiket-x-research":
+                skill_path = COMIKET_X_RESEARCH_SKILL_PATH
+                if not skill_path.is_file():
+                    self._send_json({"error": "AI 调研 Skill 文件不存在"}, HTTPStatus.NOT_FOUND)
+                    return
+                content = skill_path.read_text(encoding="utf-8")
+                if (qs.get("download") or ["0"])[0] == "1":
+                    self._send_bytes(
+                        content.encode("utf-8"),
+                        "text/markdown; charset=utf-8",
+                        filename="comiket-x-research-SKILL.md",
+                        cache="no-cache",
+                    )
+                    return
+                if (qs.get("format") or [""])[0].lower() in ("text", "md", "markdown", "raw"):
+                    self._send_bytes(
+                        content.encode("utf-8"),
+                        "text/markdown; charset=utf-8",
+                        cache="no-cache",
+                    )
+                    return
+                self._send_json({
+                    "ok": True,
+                    "name": "comiket-x-research",
+                    "filename": "SKILL.md",
+                    "content": content,
+                })
                 return
 
             if path == "/api/auth/me":
