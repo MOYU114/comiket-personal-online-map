@@ -271,9 +271,33 @@ All checks look great!
             self.assertIn(agent_guard.MANAGED_HOOK_MARKER, (installed_dir / "pre-commit").read_text(encoding="utf-8"))
             self.assertIn(agent_guard.MANAGED_HOOK_MARKER, (installed_dir / "pre-push").read_text(encoding="utf-8"))
 
+    def test_check_spec_dir_supports_specs_archive_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_temp_repo(Path(td))
+            archive_dir = repo / "specs" / "archive"
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            (repo / "specs" / "m1-demo").rename(archive_dir / "m1-demo")
+
+            # Both explicit archive path and legacy specs/<feature> path pass
+            self.assertEqual(agent_guard.check_spec_dir(Path("specs/archive/m1-demo"), cwd=repo), [])
+            self.assertEqual(agent_guard.check_spec_dir(Path("specs/m1-demo"), cwd=repo), [])
+
+            # Missing required file inside archived spec is still caught
+            (archive_dir / "m1-demo" / "design.md").unlink()
+            errs = agent_guard.check_spec_dir(Path("specs/m1-demo"), cwd=repo)
+            self.assertTrue(any("specs/archive/m1-demo/design.md" in e for e in errs))
+
+            # Non-existent spec fails cleanly
+            missing_errs = agent_guard.check_spec_dir(Path("specs/non-existent"), cwd=repo)
+            self.assertTrue(any("不存在" in e for e in missing_errs))
+
     def test_real_repo_specs_and_privacy_clean(self) -> None:
         self.assertEqual(agent_guard.check_privacy(cwd=ROOT), [])
-        for mod in ("m0-governance", "m1-mobile-ui", "m2-vector-map", "m3-android-offline", "m4-gps-nav", "m5-realtime-reroute"):
+        for mod in ("m0-governance", "m1-mobile-ui", "m2-vector-map", "m6-google-auth-cloud-sync"):
+            self.assertEqual(agent_guard.check_spec_dir(Path("specs/archive") / mod, cwd=ROOT), [])
+            # Legacy path fallback remains compatible for CI and historical reviews
+            self.assertEqual(agent_guard.check_spec_dir(Path("specs") / mod, cwd=ROOT), [])
+        for mod in ("m3-android-offline", "m4-gps-nav", "m5-realtime-reroute"):
             self.assertEqual(agent_guard.check_spec_dir(Path("specs") / mod, cwd=ROOT), [])
 
 
