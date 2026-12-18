@@ -10,6 +10,7 @@
 | T0-5 | 代码篡改拦截 | 在 `reviewed_commit` 后修改任意非 `docs/reviews/` 代码文件时 `check_review` 拦截并报出文件名 | 通过 |
 | T0-6 | 终止标记与主管签发 | 缺少 `<!-- TERMINATE_REVIEW_LOOP: APPROVED -->` 或 `supervisor_signoff != APPROVED` 时拦截 | 通过 |
 | T0-7 | 既有全量回归 | `python3 -m unittest discover -s tests -v` + `node --check static/app.js` | 全绿 |
+| T0-8 | Linked Worktree `GIT_DIR` 环境变量隔离 | 在环境变量携带 `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_OBJECT_DIRECTORY`/`GIT_COMMON_DIR` 指向真实 worktree 时运行临时仓库测试与门禁，验证真实仓库 `.git/config`（无 `core.bare=true`/`Test Agent`）、`HEAD`、`index`、`hooks` 零改动，且 `pre-push` 钩子显式 `unset` 上述变量 | 通过 |
 
 ## 2. 实测记录
 - **执行时间**：`2026-12-18 20:19 +08:00`
@@ -25,3 +26,9 @@
   1. `python3 scripts/agent_guard.py install-hooks --force` → 通过 `git rev-parse --git-path hooks` 安装受管钩子（含 `# managed-by: agent_guard.py` 标记与未受管钩子保护）
   2. `python3 -m unittest discover -s tests -v` → **Ran 33 tests in 4.497s — OK**（新增 4 项反例回归测试：`test_r1_inline_template_comment_termination_marker_rejected`、`test_r2_git_mv_into_docs_reviews_cannot_bypass_code_diff`、`test_r3_uncommitted_working_tree_review_tampering_rejected`、`test_r6_install_hooks_works_in_worktree_and_protects_existing_hooks`）
   3. `node --check static/app.js` → `OK`
+- **第 3 轮治理缺陷修复（`fix/agent-guard-git-env` → `test/integration`）· `2026-12-18 21:55 +08:00`**：
+  1. 修复 `tests/test_agent_guard.py` `_git()` 与 `scripts/agent_guard.py` `_run_git()` / `check-merge` / `pre-push` 钩子未隔离 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_OBJECT_DIRECTORY`、`GIT_COMMON_DIR`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`、`GIT_PREFIX` 导致的 linked worktree `pre-push` 污染真实仓库缺陷；
+  2. 新增回归测试 `test_git_dir_env_does_not_corrupt_real_repo`，模拟 linked worktree 钩子完整环境验证真实仓库配置与索引零篡改；
+  3. `python3 -m unittest discover -s tests -v` → **Ran 56 tests in 9.792s — OK**；
+  4. 在真实 linked worktree 中显式导出 `GIT_DIR=$(git rev-parse --git-dir)` 执行 `python3 -m unittest tests/test_agent_guard.py -v` → **Ran 10 tests in 1.128s — OK**，主仓库 `.git/config` SHA-256 前后完全一致；
+  5. `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**。
