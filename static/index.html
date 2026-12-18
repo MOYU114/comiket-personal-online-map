@@ -2,9 +2,17 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Comiket Planner · 参展清单 & 官方地图路径规划</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/mobile.css" />
 </head>
 <body>
 
@@ -18,6 +26,8 @@
   </div>
 
   <div class="day-tabs" id="dayTabs"></div>
+
+  <button type="button" class="btn mobile-menu-btn" id="btnMobileMenu" aria-label="更多工具" aria-expanded="false" aria-controls="mobileDrawer">☰ 工具</button>
 
   <div class="top-actions">
     <button class="btn btn-success" id="btnAddFromX">➕ 从 X 链接添加</button>
@@ -58,7 +68,7 @@
 
 <main class="workspace">
   <!-- LEFT: MAP VISUALIZER & PYTHON ROUTE PLANNER -->
-  <section class="panel">
+  <section class="panel" data-panel="map-route">
     <div class="panel-header">
       <div class="panel-title">🗺️ 官方地图可视化 & 路径规划</div>
       <div class="map-tabs" id="mapTabs">
@@ -109,6 +119,7 @@
         <button class="icon-btn" id="btnZoomFit" title="复位视图" style="font-size:12px;">1:1</button>
       </div>
 
+      <div class="mobile-sheet-backdrop" id="mobileSheetBackdrop" aria-hidden="true"></div>
       <div class="map-popover" id="mapPopover"></div>
 
       <div class="map-legend">
@@ -135,7 +146,7 @@
   </section>
 
   <!-- RIGHT: INTERACTIVE CHECKLIST & SYNCED TABLE -->
-  <section class="panel">
+  <section class="panel" data-panel="list">
     <div class="panel-header">
       <div class="panel-title">✅ 参展清单 & 优先级同步表</div>
       <div style="display:flex;gap:5px;align-items:center;">
@@ -491,7 +502,54 @@
   </div>
 </div>
 
+<!-- Mobile Slide-Over Tool Drawer -->
+<div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" aria-hidden="true"></div>
+<aside class="mobile-drawer" id="mobileDrawer" aria-label="更多工具" aria-hidden="true">
+  <div class="mobile-drawer-head">
+    <span>🧰 更多工具</span>
+    <button type="button" class="pop-close mobile-drawer-close" id="mobileDrawerClose" aria-label="关闭菜单">×</button>
+  </div>
+  <div class="mobile-drawer-body">
+    <div class="mobile-drawer-user" id="mobileDrawerUser" style="display:none;">
+      <span class="user-initial" id="mobileDrawerAvatar">U</span>
+      <div class="mobile-drawer-user-info">
+        <div class="mobile-drawer-user-name" id="mobileDrawerUserName"></div>
+        <div class="mobile-drawer-user-sub" id="mobileDrawerUserSub"></div>
+      </div>
+    </div>
+    <div class="mobile-drawer-section-label">摊位与数据</div>
+    <button type="button" class="drawer-action-btn primary" data-drawer-trigger="btnAddFromX">➕ 从 X 链接添加画师</button>
+    <button type="button" class="drawer-action-btn" data-drawer-trigger="btnCloudSync">☁️ 云盘同步 (Google Sheets)</button>
+    <button type="button" class="drawer-action-btn" data-drawer-trigger="btnImportCsv">📤 导入 CSV</button>
+    <a class="drawer-action-btn" id="mobileDrawerExportCsv" href="/api/export/csv" download="booths.csv">📥 导出 CSV</a>
+    <button type="button" class="drawer-action-btn" data-drawer-trigger="btnExportMd">📋 导出 Obsidian MD</button>
+    <div class="mobile-drawer-account-actions" id="mobileDrawerAccountActions" style="display:none;">
+      <div class="mobile-drawer-section-label">账号与安全</div>
+      <button type="button" class="drawer-action-btn" data-drawer-trigger="btnPasswordModal">🔑 设置 / 修改密码</button>
+      <button type="button" class="drawer-action-btn danger" data-drawer-trigger="btnLogout">🚪 退出登录</button>
+    </div>
+  </div>
+</aside>
+
+<!-- Mobile Fixed Bottom Navigation Tab Bar -->
+<nav class="mobile-tabbar" id="mobileTabbar" aria-label="移动端主导航">
+  <button type="button" class="mobile-tab-btn active" data-mobile-tab-target="map" aria-pressed="true">
+    <span class="mobile-tab-icon" aria-hidden="true">🗺️</span>
+    <span class="mobile-tab-label">地图</span>
+  </button>
+  <button type="button" class="mobile-tab-btn" data-mobile-tab-target="route" aria-pressed="false">
+    <span class="mobile-tab-icon" aria-hidden="true">👣</span>
+    <span class="mobile-tab-label">动线</span>
+  </button>
+  <button type="button" class="mobile-tab-btn" data-mobile-tab-target="list" aria-pressed="false">
+    <span class="mobile-tab-icon" aria-hidden="true">✅</span>
+    <span class="mobile-tab-label">清单</span>
+  </button>
+</nav>
+
 <div class="toast" id="toast"></div>
+<script src="/core/map_viewport.js"></script>
 <script src="/app.js"></script>
+<script src="/mobile.js"></script>
 </body>
 </html>

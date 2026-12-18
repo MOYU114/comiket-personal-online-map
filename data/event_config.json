@@ -15,9 +15,9 @@
     "3": "e7_south"
   },
   "maps": {
-    "e123": { "id": "e123", "label": "東1・2・3", "image": "/maps/e123.png", "width": 1800, "height": 1270 },
-    "e7":   { "id": "e7",   "label": "東7",       "image": "/maps/e7.png",   "width": 1800, "height": 1270 },
-    "w12":  { "id": "w12",  "label": "西1・2",    "image": "/maps/w12.png",  "width": 1800, "height": 1270 }
+    "e123": { "id": "e123", "label": "東1・2・3", "image": "/maps/e123.svg", "width": 1800, "height": 1270 },
+    "e7":   { "id": "e7",   "label": "東7",       "image": "/maps/e7.svg",   "width": 1800, "height": 1270 },
+    "w12":  { "id": "w12",  "label": "西1・2",    "image": "/maps/w12.svg",  "width": 1800, "height": 1270 }
   },
   "entrances": {
     "e1_galleria": { "id": "e1_galleria", "label": "東1 ガレリア入口（东馆常规入口）", "map_id": "e123", "hall": "東1", "x": 85.1, "y": 69.0, "ax": 85.1, "ay": 65.5, "days": [1, 2, 3] },
