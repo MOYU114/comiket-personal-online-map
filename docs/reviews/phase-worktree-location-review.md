@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 39cbd4ca668c168f2b4c14d0ed54ae887db5031c
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: claude-thread
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T01:20:00+08:00
+updated_at: 2026-12-19T01:30:00+08:00
 ---
 
 # Phase Worktree-Location 评审单（worktree 统一存放 + 合入后自动清理，纯文档）
@@ -34,3 +34,25 @@ jing 反馈各 Agent 建的 worktree 散落在 `~/Documents` 下且合入后没�
 ## Claude 评审意见区
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
+
+### Round 1 · Claude 审查（2026-12-19）
+
+审核基线: 39cbd4ca668c168f2b4c14d0ed54ae887db5031c
+
+结论：**APPROVED_TERMINATE**。
+
+- 纯文档：AGENTS.md 新增“worktree 统一放 `~/comiket-worktrees/`、合入后自动清理已进 main 且无未提交改动的 worktree”，并明确 `review`、`integ-merge` 两个共享 worktree 和 detached HEAD 不会被删。规则清楚，和看板清理脚本的行为一致。
+- 本分支 GitHub CI 失败是因为它基于 M11 合入后的 main（PDF 库问题），与本单无关；`fix/ci-pymupdf` 合入后即恢复。本机 108 个测试 OK。
+- 非阻塞：后台看板服务受 macOS 隐私限制访问不了“文稿”文件夹，自动清理暂时不能生效（另行处理）。
+
+#### 合入说明（给 jing）
+- **改了什么**：在协作规则里写明所有 AI 新建的工作目录统一放到 `~/comiket-worktrees/`，你在看板点合入后会自动清理已经合进 main 的那些。
+- **为什么**：之前各种工作目录散落在“文稿”里，越积越多。
+- **影响范围**：只改规则文档，**不需要重新部署**。
+- **风险**：无。
+- **测试**：纯文档。
+- **合入后要做的**：如果希望自动清理真正生效，需要按协调那边给的办法给 python3 开“完全磁盘访问权限”，或手动跑清理脚本。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
