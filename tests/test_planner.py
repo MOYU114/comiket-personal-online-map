@@ -29,7 +29,9 @@ class TestCoords(unittest.TestCase):
         self.assertIsNotNone(r1)
         self.assertEqual(r1["map_id"], "e123")
         self.assertTrue(r1["is_wall"])
-        self.assertAlmostEqual(r1["x"], 95.8, delta=0.5)
+        self.assertTrue(r1["exact"])
+        # Official C109 PDF shutter recess for 東1 ア-04 is at x ≈ 96.37%
+        self.assertAlmostEqual(r1["x"], 96.37, delta=0.2)
 
         r2 = resolve_booth_coords("東２ ス27ab")
         self.assertIsNotNone(r2)
@@ -487,10 +489,10 @@ class TestRouterAndExporter(unittest.TestCase):
                 force_new=True,
                 db_path=db_path,
             )
-            # Second shutter booth in S tier -> should be #1 AND trigger shutter_jail warning
+            # Second shutter booth in S tier (東1 ア-16..19 physical shutter recess) -> #1 AND triggers shutter_jail
             s_hot_shutter, _ = db.upsert_user_booth(
                 u["id"],
-                {"day": 1, "artist": "TopShutterS", "booth": "東1 ア-13ab", "priority": "S", "followers": 250000, "post_likes": 12000},
+                {"day": 1, "artist": "TopShutterS", "booth": "東1 ア-17ab", "priority": "S", "followers": 250000, "post_likes": 12000},
                 force_new=True,
                 db_path=db_path,
             )

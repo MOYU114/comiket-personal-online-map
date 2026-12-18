@@ -155,19 +155,34 @@ def check_privacy(cwd: Path = ROOT_DIR) -> list[str]:
     return errors
 
 
-def check_spec_dir(spec_dir: Path, cwd: Path = ROOT_DIR) -> list[str]:
+def resolve_spec_dir(spec_dir: Path, cwd: Path = ROOT_DIR) -> Path:
+    """Resolve a spec directory, transparently falling back from `specs/<feature>` to `specs/archive/<feature>`."""
     resolved = spec_dir if spec_dir.is_absolute() else (cwd / spec_dir)
+    if resolved.is_dir():
+        return resolved
+    if not spec_dir.is_absolute():
+        parts = spec_dir.parts
+        if len(parts) == 2 and parts[0] == "specs" and parts[1] != "archive":
+            archived = cwd / "specs" / "archive" / parts[1]
+            if archived.is_dir():
+                return archived
+    return resolved
+
+
+def check_spec_dir(spec_dir: Path, cwd: Path = ROOT_DIR) -> list[str]:
+    resolved = resolve_spec_dir(spec_dir, cwd=cwd)
     errors: list[str] = []
     if not resolved.is_dir():
-        return [f"Spec 目录不存在：{spec_dir}"]
+        return [f"Spec 目录不存在：{spec_dir}（同时未在 specs/archive/ 中找到）"]
+    display_dir = _repo_rel_posix(resolved, cwd) if not spec_dir.is_absolute() else str(resolved)
     for fname in REQUIRED_SPEC_FILES:
         fpath = resolved / fname
         if not fpath.is_file():
-            errors.append(f"缺少 Spec 必需文档：{spec_dir}/{fname}")
+            errors.append(f"缺少 Spec 必需文档：{display_dir}/{fname}")
         else:
             content = fpath.read_text(encoding="utf-8").strip()
             if len(content) < MIN_SPEC_BYTES:
-                errors.append(f"Spec 文档内容过短或为空（<{MIN_SPEC_BYTES} 字符）：{spec_dir}/{fname}")
+                errors.append(f"Spec 文档内容过短或为空（<{MIN_SPEC_BYTES} 字符）：{display_dir}/{fname}")
     return errors
 
 

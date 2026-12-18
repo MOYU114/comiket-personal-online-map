@@ -1,6 +1,7 @@
 name: CI & Multi-Platform Gate
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -35,13 +36,19 @@ jobs:
       - name: Governance & Privacy Gate
         run: |
           python3 scripts/agent_guard.py check-privacy
-          python3 scripts/agent_guard.py check-spec specs/m0-governance
+          python3 scripts/agent_guard.py check-spec specs/m0-governance specs/m1-mobile-ui specs/m2-vector-map specs/m3-android-offline
 
       - name: Backend Unit & Security Tests
         run: python3 -m unittest discover -s tests -v
 
       - name: Frontend JS Syntax Check
-        run: node --check static/app.js
+        run: |
+          node --check static/app.js
+          node --check static/mobile.js
+          node --check static/core/map_viewport.js
+          node --check static/core/coords.js
+          node --check static/core/router.js
+          node --check static/core/data_provider.js
 
   main-merge-gate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
@@ -71,3 +78,48 @@ jobs:
           fi
           echo "[main-merge-gate] Checking $REVIEW_FILE against HEAD..."
           python3 scripts/agent_guard.py check-review "$REVIEW_FILE" --require-supervisor --target-ref HEAD
+
+  android-apk:
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || github.event_name == 'workflow_dispatch'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Offline Android APK (Capacitor + SQLite + Vector SVG)
+        run: bash mobile/scripts/setup-android.sh
+
+      - name: Upload Android Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: comiket-planner-android-apk
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: mobile/android/app/build/outputs/apk/debug/app-debug.apk

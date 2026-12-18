@@ -1,0 +1,17 @@
+{
+  "appId": "io.github.moyu114.comiketplanner",
+  "appName": "Comiket Planner",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorSQLite": {
+      "androidIsEncryption": false,
+      "androidBiometric": {
+        "biometricAuth": false
+      }
+    }
+  }
+}

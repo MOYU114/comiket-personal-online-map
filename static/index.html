@@ -13,6 +13,8 @@
   <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/mobile.css" />
+  <link rel="stylesheet" href="/gps_nav.css" />
+  <link rel="stylesheet" href="/realtime_reroute.css" />
 </head>
 <body>
 
@@ -105,6 +107,23 @@
         <label class="inline-chk"><input type="checkbox" id="chkShowRoute" checked /> 显示动线</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowUnselected" checked /> 显示未选</label>
         <button class="btn btn-sm btn-success" id="btnAnimate">▶ 演示路线</button>
+        <button type="button" class="gps-toggle-btn" id="btnGpsToggle" aria-pressed="false">📍 GPS 定位：关</button>
+        <button type="button" class="gps-sim-btn" id="btnGpsSimulate" title="在非场馆环境模拟蓝点沿路线行走">🧪 模拟走馆</button>
+        <button type="button" class="reroute-toggle-btn" id="btnRerouteToggle" aria-pressed="false">⚡ 实时重算(Beta)：关</button>
+      </div>
+    </div>
+    <div class="gps-follow-bar" id="gpsFollowBar" role="status" aria-live="polite">
+      <span class="gps-follow-info" id="gpsFollowText"></span>
+      <div class="gps-follow-actions">
+        <button type="button" class="btn btn-sm btn-success" id="btnGpsQuickBought" style="display:none;">✓ 打卡已买</button>
+      </div>
+    </div>
+    <div class="reroute-banner" id="rerouteBanner" role="status" aria-live="polite">
+      <span id="rerouteBannerText"></span>
+      <div class="reroute-banner-actions">
+        <button type="button" class="btn btn-sm btn-primary" id="btnRerouteAccept">✅ 采纳新路线</button>
+        <button type="button" class="btn btn-sm" id="btnRerouteDismiss">保持原路线</button>
+        <button type="button" class="btn btn-sm btn-danger" id="btnRerouteRestore" style="display:none;">↩️ 一键还原原路线</button>
       </div>
     </div>
 
@@ -117,6 +136,25 @@
         <button class="icon-btn" id="btnZoomIn" title="放大">+</button>
         <button class="icon-btn" id="btnZoomOut" title="缩小">−</button>
         <button class="icon-btn" id="btnZoomFit" title="复位视图" style="font-size:12px;">1:1</button>
+      </div>
+
+      <button type="button" class="sim-recenter-btn" id="btnSimRecenter" hidden>🎯 回到当前位置</button>
+
+      <div class="sim-control-bar" id="simControlBar" hidden role="region" aria-label="动线模拟播放控制">
+        <div class="sim-ctrl-row">
+          <button type="button" class="btn btn-sm btn-primary" id="btnSimPlayPause">⏸ 暂停</button>
+          <div class="sim-speed-seg" role="group" aria-label="模拟倍速">
+            <button type="button" class="sim-speed-btn" data-sim-speed="0.5">0.5×</button>
+            <button type="button" class="sim-speed-btn active" data-sim-speed="1">1×</button>
+            <button type="button" class="sim-speed-btn" data-sim-speed="2">2×</button>
+          </div>
+          <button type="button" class="btn btn-sm" id="btnSimStop">⏹ 停止</button>
+          <label class="sim-follow-toggle" title="自动放大并平滑跟随当前行进位置（PC / 手机均可自由开关）">
+            <input type="checkbox" id="chkSimFollow" checked />
+            <span>自动跟随</span>
+          </label>
+        </div>
+        <div class="sim-status-text" id="simStatusText">准备演示路线…</div>
       </div>
 
       <div class="mobile-sheet-backdrop" id="mobileSheetBackdrop" aria-hidden="true"></div>
@@ -578,7 +616,15 @@
 
 <div class="toast" id="toast"></div>
 <script src="/core/map_viewport.js"></script>
+<script src="/core/route_playback.js"></script>
+<script src="/core/coords.js"></script>
+<script src="/core/router.js"></script>
+<script src="/core/data_provider.js"></script>
+<script src="/core/geo_calibration.js"></script>
+<script src="/core/realtime_reroute.js"></script>
 <script src="/app.js"></script>
 <script src="/mobile.js"></script>
+<script src="/gps_nav.js"></script>
+<script src="/realtime_reroute_ui.js"></script>
 </body>
 </html>
