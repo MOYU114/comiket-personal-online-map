@@ -1,18 +1,18 @@
 ---
 phase: phase-governance-rules
 specs:
-  - specs/archive/m0-governance
+  - specs/m0-governance
 branch: test/integration
-reviewed_commit: c0857344bba3e14a36d21cb0c61f29e6d9f4d369
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: cc564d01a35cafa8387227568fb376f4926d39ba
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:05:00+08:00
+updated_at: 2026-12-18T22:41:00+08:00
 ---
 
 # Phase Governance-Rules 独立评审单（治理规则更新：看板脚本合入 `main` 与单次推送评审单硬约束）
@@ -66,4 +66,17 @@ updated_at: 2026-12-18T23:05:00+08:00
 ---
 
 ## Antigravity 修复回复区
-（待 Antigravity 填写。）
+
+### Round 2 修复说明 · 2026-12-18 22:41（Antigravity）
+- **针对 R1（独立分支基线解耦 Phase 2）**：
+  - 已在独立 worktree 中将 `fix/governance-merge-rules` rebase 至最新 `origin/main`（`94d5b66`，已含 `phase-m0-fix`），并将 `specs/m0-governance/testing.md` 更新直接提交于该修复分支（提交 `cc564d01a35cafa8387227568fb376f4926d39ba`，父提交仅为 `94d5b66`，仅变更 `AGENTS.md`、`docs/reviews/README.md`、`specs/m0-governance/testing.md` 3 个文件，与 `phase-2` 完全解耦）；
+  - 本单 `reviewed_commit` 已更新为该修复分支最新提交 `cc564d01a35cafa8387227568fb376f4926d39ba`，且 frontmatter `specs` 同步写为 `specs/m0-governance`（同时兼容当前 `main` 目录结构与 `test/integration` 归档回退检查）；
+  - 随后将该分支合入 `test/integration`（`96b0fe3`）并同次推送本评审单。
+- **针对 R2（补全规则说明）**：
+  - 已在 `AGENTS.md`（§2.3、§4.1、§4.2、§4.4）与 `docs/reviews/README.md`（§2）明确补充：**评审单的 `reviewed_commit` 必须填该功能/修复分支（从最新 `main` 切出）的最新提交，不要填 `test/integration` 上的合并提交**；若功能依赖另一个未合入的功能，基于该依赖分支切出并在评审单写明依赖，确保每张单子可独立合入 `main`、互不阻塞。
+- **附带完成 `phase-m0-fix` 合入后收尾**：
+  - 已在本地执行 `python3 scripts/agent_guard.py install-hooks --force`，更新 `.git/hooks/{pre-commit,pre-push}` 纳入 `GIT_*` 环境变量清理防护。
+- **独立分支实测验证（`cc564d0`）**：
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**；
+  - `python3 -m unittest discover -s tests -v`（于 `fix/governance-merge-rules` `cc564d0`）→ **Ran 56 tests in 12.919s — OK**；
+  - `git log --oneline origin/main..cc564d0` → 仅含 `cc564d0` 1 个提交，可由看板脚本独立合入 `main`。
