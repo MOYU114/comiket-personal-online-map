@@ -210,7 +210,7 @@ def push_to_sheets(csv_path: Path = BOOTHS_CSV_PATH, token: str | None = None) -
         values = [CSV_FIELDS]
 
     # Clear existing range first to remove stale trailing rows
-    rng = urllib.parse.quote(f"{tab}!A1:Z1000")
+    rng = urllib.parse.quote(f"{tab}!A1:AZ1000")
     clear_url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}/values/{rng}:clear"
     _api_request(clear_url, method="POST", body=b"{}", token=tok)
 
@@ -229,7 +229,7 @@ def pull_from_sheets(csv_path: Path = BOOTHS_CSV_PATH, token: str | None = None)
     tok = token or _get_access_token()
     tab = cfg["sheet_tab"]
 
-    rng = urllib.parse.quote(f"{tab}!A1:Z1000")
+    rng = urllib.parse.quote(f"{tab}!A1:AZ1000")
     url = f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sheet_id)}/values/{rng}"
     raw = _api_request(url, method="GET", token=tok)
     data = json.loads(raw.decode("utf-8"))
@@ -308,11 +308,16 @@ def schedule_auto_push(csv_path: Path = BOOTHS_CSV_PATH) -> None:
 
 
 def sync_on_startup(csv_path: Path = BOOTHS_CSV_PATH) -> None:
+    """Pull latest booths from Google Sheets/Drive on boot when auto-sync is enabled
+    OR when no local booths.csv exists yet (e.g. fresh stateless Cloud Run container).
+    """
     cfg = get_cloud_config()
-    if not (cfg["configured"] and cfg["auto_sync"]):
+    if not cfg["configured"]:
+        return
+    if not cfg["auto_sync"] and csv_path.exists():
         return
     try:
         res = pull_all(csv_path=csv_path)
         print(f"[cloud_sync] Startup pull succeeded: {res['result']}")
     except Exception as exc:
-        print(f"[cloud_sync] Startup pull skipped ({exc}); using local {csv_path.name}")
+        print(f"[cloud_sync] Startup pull skipped ({exc}); falling back to local/example {csv_path.name}")
