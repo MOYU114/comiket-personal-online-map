@@ -8,12 +8,12 @@ reviewed_commit: 65b1ff0f6985085328355d8bca86ec82a2b2d179
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T21:00:00+08:00
+updated_at: 2026-12-18T21:07:00+08:00
 ---
 
 # Phase 1 评审单（M1 移动端 Web 深度适配 + M2 纯矢量 SVG 地图与无损 `viewBox` 缩放）
@@ -82,5 +82,7 @@ updated_at: 2026-12-18T21:00:00+08:00
   - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js`：**PASS**
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m1-mobile-ui specs/m2-vector-map`：**PASS**
 - 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
+
+- **主管终审签发 · 2026-12-18 21:07（jing）**：已明确批复「我这边通过」，签发 `supervisor_signoff: APPROVED`，准予合入 `main` 并触发 Cloud Run 自动发布。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
