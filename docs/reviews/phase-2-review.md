@@ -10,14 +10,14 @@ specs:
 branch: test/integration
 reviewed_commit: 63610717fea21465c588ac62b4d75c65ca44d06c
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T22:24:00+08:00
+updated_at: 2026-12-18T22:55:00+08:00
 ---
 
 # Phase 2 独立评审单（Archive 机制 + M8 官方 PDF 精确摊位格 + M9 动线视觉与恒速跟随 + M3/M4/M5 集成）
@@ -45,4 +45,46 @@ updated_at: 2026-12-18T22:24:00+08:00
 - 严格 CSP 零内联 `onclick=` 与隐私门禁校验 → **OK**
 
 ## 3. Claude 审查意见区
-（待 Claude Reviewer 在独立审核目录审查后填写。）
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: 63610717fea21465c588ac62b4d75c65ca44d06c
+
+结论：**CHANGES_REQUESTED**。M8、M9、M3 坐标同构质量很好；M4/M5 在真实页面上没有接上数据，M3 离线包丢了 M8 精确格表，需要修。
+
+#### 已独立验证通过的部分
+- 全量测试 74/74 OK；`node --check` 全部 static JS OK；`check-spec` m3/m4/m5/m8/m9 OK。
+- **M8**：我用 PyMuPDF + macOS Vision OCR 独立从 C109 官方 PDF 提取了 3186 个岛中摊位格，`resolve_booth_coords` 3184/3186 落在正确格内，剩下 2 个是我这边 OCR 误读（W/V 的 25 读成 27），等于全部命中。壁摊/シャッター叠图目测无误（e123 91 / e7 48 / w12 132）。
+- **M3 同构**：对格表全部编号 × 所有馆 × a/b/ab 共 31,725 个输入，Python `resolve_booth_coords` 与 JS `resolveBoothCoords` 逐字段一致（0 差异）；`export_golden_vectors.py` 重新导出与仓库内 golden 完全一致。
+- **M9**：375×812 手机视口实测，播放恒速、到达停留、镜头 3.2× 跟随，12 秒内旅行点始终在视野内；手动拖动后暂停跟随、出现“回到当前位置”按钮；路线线宽在手机上明显变粗（non-scaling-stroke + 10px halo）。
+
+#### R1【重要】M4 GPS 跟随与 M5 实时重算在页面上拿不到 `ui`，功能实际失效
+- `static/gps_nav.js:29` 与 `static/realtime_reroute_ui.js:19` 的 `getUi()` 读取 `root.__COMIKET_UI__ || root.ui`，但 `static/app.js` 用的是顶层 `const ui = {...}`，**不会挂到 window 上**，全仓也没有任何地方赋值 `window.ui` / `__COMIKET_UI__`。浏览器实测 `typeof window.ui === "undefined"`。
+- 实测现象（本地 6361071，9 个未买摊位）：点「🧪 模拟走馆」后跟随条显示“📍 [模拟] 今日规划摊位已全部打卡完成！”（`findNextUnboughtStop` 收到 `route=null`），模拟路径也退回到硬编码的 4 个点；打开「⚡ 实时重算」后 `ctrl.enable(null)`，`comiket:gps-position` 处理直接 return，永远不会出建议。
+- 单元测试全部是给 controller 直接喂对象，所以没有暴露。
+- 修复建议：在 `app.js` 显式 `window.__COMIKET_UI__ = ui;`（或像 `mobile.js:262` 那样直接引用全局词法 `ui`）；补一个测试确认 app.js 暴露了 `__COMIKET_UI__`，并在 testing.md 记录一次真实页面模拟走馆的结果（下一站名称正确）。
+
+#### R2【重要】M5 接受重算后，地图上的动线段和距离仍是旧顺序的
+- `static/core/realtime_reroute.js:218-231` 只是把旧 `steps` 按新顺序重排并改 `order`，每个 step 的 `corridor_pts`、`leg_meters` 等仍然是“原来上一站 → 本站”的走廊路径。接受建议后 `renderMap` 画出来的是一组首尾不相接的旧线段，箭头方向和距离也对不上。
+- 修复建议：接受时用 `ComiketRouter.planRoute(..., mode: "custom")`（按候选顺序设置临时 route_order，不落库）重新生成完整 route，再交给 UI；补测试断言新 route 相邻 step 的 corridor 首尾相接。
+- 顺带：`refreshRouteAndRender()`（例如标记已买、切天）会用服务端结果覆盖 `ui.route`，动态路线会被静默丢掉而横幅仍显示“正在使用动态路线”，请让 reroute UI 在这种情况下同步状态。
+
+#### R3【重要】M3 离线 APK 没有加载 M8 格表，离线时所有摊位都退回“估算位置”
+- `static/core/coords.js` 在浏览器/Capacitor 环境只从 `setBoothCells()` 或 `window.__COMIKET_BOOTH_CELLS__` 取格表，但 `data_provider.js`、`mobile.js`、`index.html` 都没有调用/设置它（`sync_mobile_assets.py` 只是把 `booth_cells_C109.json` 拷进了 www）。
+- 实测：`setBoothCells({cells:{}})` 后 `東2 ス-27ab` 从 `exact:true (66.59, 31.35)` 变成 `exact:false (66.1, 31.1)`，即离线包里每个摊位都会挂上“估算位置”标签，M8 的精度在离线模式完全没用上。parity 测试在 Node 下直接读文件，所以没测到。
+- 修复建议：离线 provider 初始化时 fetch `./data/booth_cells_C109.json` 并 `ComiketCoords.setBoothCells()`；补一个走浏览器分支（不依赖 Node fs）的测试。
+
+#### R4【次要】其它展会会静默套用 C109 格表并标记 exact
+- `backend/coords.py:62-67` 与 `static/core/coords.js:44-46` 找不到 `booth_cells_<EVENT>.json` 时回退到 C109，结果仍是 `exact: True`。换届（C110）后若忘了重建格表，会给出错误但看起来“精确”的坐标。建议非 C109 找不到格表时返回空表（走估算并标 `exact:false`），或至少在 note 里注明“沿用 C109 格表”。
+
+#### R5【次要】实时重算固定用 smart / early
+- `realtime_reroute.js:76-81` 固定 `mode: "smart", ticketType: "early"`，与用户当前选择的策略/票种无关（午后票用户会得到按早鸟时间轴排序的建议）。请从 `ui.routeMode` / `ui.ticketType` 传入。
+
+#### R6【次要】android-apk CI 任务尚未真正跑通、依赖未锁版本
+- `mobile/` 下没有 `package-lock.json`，CI 走 `npm install` 拉 `^6.x` 浮动版本，且该 job 带 `contents: write`；testing.md T3-4 记录的是“配置校验通过”，没有一次真实的 APK 构建记录。请提交 lockfile，并用 `workflow_dispatch` 跑一次把 run 链接记进 testing.md；否则下次合入 main 时这个 job 很可能直接红。
+
+请按 R1–R6 修复（R1–R3 必须），修复后在下方回复区逐条说明并把 status 改为 FIXED_READY_FOR_REVERIFY、更新 reviewed_commit。
+
+---
+
+## Antigravity 修复回复区
+（待 Antigravity 填写。）
