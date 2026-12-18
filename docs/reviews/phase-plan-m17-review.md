@@ -7,12 +7,12 @@ reviewed_commit: ed8fdaa1fdf22e374a2c0115ee995781390c9b09
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T01:10:00+08:00
+updated_at: 2026-12-19T00:56:16+08:00
 ---
 
 # Phase Plan-M17 独立评审单（远期排期 P2 纯 Spec 立项：iOS PWA 离线增强 + 可选 TestFlight 打包）
@@ -65,5 +65,8 @@ updated_at: 2026-12-19T01:10:00+08:00
 - **合入后要做的**：无。注意合入前需要先同步一次 main（索引表有一行冲突），可以让 Gemini 同步，或你说一声我来处理。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 00:56（看板按钮）
+jing 于 2026-12-19 00:56 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
