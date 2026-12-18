@@ -18,6 +18,10 @@
     typeof module !== "undefined" && module.exports
       ? require("./coords.js")
       : (root && root.ComiketCoords);
+  const cellGeomMod =
+    typeof module !== "undefined" && module.exports
+      ? require("./cell_geometry.js")
+      : (root && root.ComiketCellGeometry);
   const routerMod =
     typeof module !== "undefined" && module.exports
       ? require("./router.js")
@@ -260,6 +264,15 @@
     const day = Math.max(1, Math.min(3, parseIntSafe(raw.day, 1)));
     const handle = normalizeHandle(raw.handle);
 
+    const finalBooth = (resolved && resolved.booth) || boothStr;
+    const isDoubleSpace = raw.is_double_space !== undefined && raw.is_double_space !== ""
+      ? parseBool(raw.is_double_space)
+      : Boolean(resolved && resolved.is_double_space);
+    const hasCell = Boolean(resolved && resolved.exact && Array.isArray(resolved.cell_bbox));
+    const spaceHalf = cellGeomMod
+      ? cellGeomMod.parseSpaceHalf(finalBooth, isDoubleSpace)
+      : (isDoubleSpace ? "ab" : (/a\s*$/i.test(finalBooth) ? "a" : (/b\s*$/i.test(finalBooth) ? "b" : "ab")));
+
     return {
       id: String(raw.id || "").trim() || genId(),
       day,
@@ -271,7 +284,7 @@
       circle: String(raw.circle || "").trim(),
       hall: String(raw.hall || (resolved && resolved.hall) || "東1").trim(),
       map_id: String(raw.map_id || (resolved && resolved.map_id) || "e123").trim(),
-      booth: (resolved && resolved.booth) || boothStr,
+      booth: finalBooth,
       is_wall: raw.is_wall !== undefined && raw.is_wall !== "" ? parseBool(raw.is_wall) : Boolean(resolved && resolved.is_wall),
       is_r18: parseBool(raw.is_r18),
       menu_ready: parseBool(raw.menu_ready),
@@ -286,11 +299,14 @@
       y: raw.y !== undefined && raw.y !== "" ? parseFloatSafe(raw.y, 50.0) : (resolved ? resolved.y : 50.0),
       ax: raw.ax !== undefined && raw.ax !== "" ? parseFloatSafe(raw.ax, 50.0) : (resolved ? resolved.ax : 50.0),
       ay: raw.ay !== undefined && raw.ay !== "" ? parseFloatSafe(raw.ay, 50.0) : (resolved ? resolved.ay : 50.0),
+      exact: Boolean(resolved && resolved.exact),
+      cell_bbox: hasCell ? [...resolved.cell_bbox] : null,
+      space_half: spaceHalf,
+      cell_dir: hasCell ? String(resolved.dir || "") : "",
+      facing_aisle: hasCell ? String(resolved.facing_aisle || "") : "",
       is_custom: parseBool(raw.is_custom),
       booth_tier: String(raw.booth_tier || "").trim().toLowerCase(),
-      is_double_space: raw.is_double_space !== undefined && raw.is_double_space !== ""
-        ? parseBool(raw.is_double_space)
-        : Boolean(resolved && resolved.is_double_space),
+      is_double_space: isDoubleSpace,
       followers: Math.max(0, parseIntSafe(raw.followers, 0)),
       post_likes: Math.max(0, parseIntSafe(raw.post_likes, 0)),
       post_retweets: Math.max(0, parseIntSafe(raw.post_retweets, 0)),
@@ -458,6 +474,13 @@
     }
 
     function _rowToBooth(r) {
+      const boothStr = r.booth || "";
+      const resolved = boothStr && resolvedConfig && coordsMod ? coordsMod.resolveBoothCoords(boothStr, resolvedConfig) : null;
+      const isDoubleSpace = Boolean(r.is_double_space);
+      const hasCell = Boolean(resolved && resolved.exact && Array.isArray(resolved.cell_bbox));
+      const spaceHalf = cellGeomMod
+        ? cellGeomMod.parseSpaceHalf(boothStr, isDoubleSpace)
+        : (isDoubleSpace ? "ab" : (/a\s*$/i.test(boothStr) ? "a" : (/b\s*$/i.test(boothStr) ? "b" : "ab")));
       return {
         id: r.id,
         day: Number(r.day),
@@ -469,7 +492,7 @@
         circle: r.circle || "",
         hall: r.hall || "東1",
         map_id: r.map_id || "e123",
-        booth: r.booth || "",
+        booth: boothStr,
         is_wall: Boolean(r.is_wall),
         is_r18: Boolean(r.is_r18),
         menu_ready: Boolean(r.menu_ready),
@@ -484,9 +507,14 @@
         y: Number(r.y),
         ax: Number(r.ax),
         ay: Number(r.ay),
+        exact: Boolean(resolved && resolved.exact),
+        cell_bbox: hasCell ? [...resolved.cell_bbox] : null,
+        space_half: spaceHalf,
+        cell_dir: hasCell ? String(resolved.dir || "") : "",
+        facing_aisle: hasCell ? String(resolved.facing_aisle || "") : "",
         is_custom: Boolean(r.is_custom),
         booth_tier: r.booth_tier || "",
-        is_double_space: Boolean(r.is_double_space),
+        is_double_space: isDoubleSpace,
         followers: Number(r.followers || 0),
         post_likes: Number(r.post_likes || 0),
         post_retweets: Number(r.post_retweets || 0),

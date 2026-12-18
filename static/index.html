@@ -106,6 +106,7 @@
       <div class="ctrl-group" style="margin-left:auto;">
         <label class="inline-chk"><input type="checkbox" id="chkShowRoute" checked /> 显示动线</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowUnselected" checked /> 显示未选</label>
+        <label class="inline-chk"><input type="checkbox" id="chkShowLabels" /> 显示文字标签</label>
         <button class="btn btn-sm btn-success" id="btnAnimate">▶ 演示路线</button>
         <button type="button" class="gps-toggle-btn" id="btnGpsToggle" aria-pressed="false">📍 GPS 定位：关</button>
         <button type="button" class="gps-sim-btn" id="btnGpsSimulate" title="在非场馆环境模拟蓝点沿路线行走">🧪 模拟走馆</button>
@@ -166,7 +167,7 @@
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-B)"></span>B 顺路</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-C)"></span>C 备选</span>
         <span class="legend-item"><span class="legend-dot" style="background:#059669"></span>入口起点</span>
-        <span style="color:var(--muted);">滚轮缩放（动线自适应缩放）· 拖拽平移 · 点击图钉改优先级</span>
+        <span style="color:var(--muted);">滚轮缩放（半格精准贴合）· 拖拽平移 · 点击半格色块或序号查看画师</span>
       </div>
     </div>
 
@@ -618,6 +619,7 @@
 <script src="/core/map_viewport.js"></script>
 <script src="/core/route_playback.js"></script>
 <script src="/core/coords.js"></script>
+<script src="/core/cell_geometry.js"></script>
 <script src="/core/router.js"></script>
 <script src="/core/data_provider.js"></script>
 <script src="/core/geo_calibration.js"></script>

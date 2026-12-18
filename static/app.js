@@ -26,6 +26,7 @@ const ui = {
   search: "",
   showUnselected: true,
   showRoute: true,
+  showLabels: false,
   selectedBoothId: null,
 };
 window.__COMIKET_UI__ = ui;
@@ -410,6 +411,8 @@ function renderTopAndKpis() {
   document.getElementById("btnResetOrder").style.display = ui.routeMode === "custom" ? "inline-flex" : "none";
   document.getElementById("chkShowRoute").checked = ui.showRoute;
   document.getElementById("chkShowUnselected").checked = ui.showUnselected;
+  const chkShowLabels = document.getElementById("chkShowLabels");
+  if (chkShowLabels) chkShowLabels.checked = ui.showLabels;
   document.getElementById("btnViewCard").classList.toggle("btn-primary", ui.viewMode === "card");
   document.getElementById("btnViewTable").classList.toggle("btn-primary", ui.viewMode === "table");
 }
@@ -419,6 +422,7 @@ function renderMap() {
   const route = ui.route;
   const W = 1800, H = 1270;
   const orderMap = new Map((route?.steps || []).map(s => [s.booth_id, s.order]));
+  const cg = window.ComiketCellGeometry || null;
 
   if (ui.mapId === "overview") {
     renderOverviewMap(svg, route);
@@ -434,11 +438,90 @@ function renderMap() {
       <filter id="pinShadow" x="-40%" y="-40%" width="180%" height="180%">
         <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.28" />
       </filter>
+      <pattern id="boughtCellHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <line x1="0" y1="0" x2="0" y2="6" stroke="#ffffff" stroke-width="1.6" stroke-opacity="0.42" />
+      </pattern>
     </defs>
-    <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
+    <g id="layerMapBase">
+      <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
+    </g>
   `;
 
-  // Classify every route step into visited / next / upcoming (reflecting playback or bought status)
+  // Pre-filter visible booths & detect same-cell dual-artist (a + b) pairs
+  const sortedPins = [...mapBooths].sort((a, b) => (a.priority === "NONE" ? 0 : 1) - (b.priority === "NONE" ? 0 : 1));
+  const visiblePins = sortedPins.filter(b => b.priority !== "NONE" || ui.showUnselected);
+
+  const cellOccupancy = new Map();
+  for (const b of visiblePins) {
+    const hasExactCell = Boolean(cg && b.exact !== false && Array.isArray(b.cell_bbox) && b.cell_bbox.length === 4);
+    if (!hasExactCell) continue;
+    const key = cg.boothCellKey(b);
+    if (!key) continue;
+    const half = b.space_half || cg.parseSpaceHalf(b.booth, b.is_double_space);
+    if (!cellOccupancy.has(key)) {
+      cellOccupancy.set(key, { halves: new Set(), sample: b });
+    }
+    cellOccupancy.get(key).halves.add(half);
+  }
+  const dualCellKeys = new Set();
+  for (const [key, info] of cellOccupancy.entries()) {
+    if (info.halves.has("a") && info.halves.has("b")) {
+      dualCellKeys.add(key);
+    }
+  }
+
+  // Layer 2: Comiket Web Catalog exact half-cell/full-cell fills (underneath routes so corridors stay crisp)
+  let cellLayerHtml = "";
+  const exactRenderMeta = new Map();
+  for (const b of visiblePins) {
+    const hasExactCell = Boolean(cg && b.exact !== false && Array.isArray(b.cell_bbox) && b.cell_bbox.length === 4);
+    if (!hasExactCell) continue;
+
+    const isSelected = b.priority !== "NONE";
+    const isFocused = ui.selectedBoothId === b.id;
+    const ord = orderMap.get(b.id);
+    const spaceHalf = b.space_half || cg.parseSpaceHalf(b.booth, b.is_double_space);
+    const cellDir = b.cell_dir || b.dir || "up";
+    const polyPct = cg.computeHalfCellPolygon(b.cell_bbox, cellDir, spaceHalf);
+    if (!polyPct) continue;
+
+    const worldPoly = cg.polygonToWorld(polyPct, W, H);
+    const ptsAttr = cg.polygonPointsAttr(worldPoly);
+    const style = cg.getCatalogStyle(isSelected ? b.priority : "NONE", Boolean(isSelected && b.bought));
+    const cellKey = cg.boothCellKey(b) || "";
+    const isDual = dualCellKeys.has(cellKey);
+    const cxW = worldPoly.reduce((acc, p) => acc + p[0], 0) / worldPoly.length;
+    const cyW = worldPoly.reduce((acc, p) => acc + p[1], 0) / worldPoly.length;
+
+    exactRenderMeta.set(b.id, { polyPct, worldPoly, style, spaceHalf, cellDir, cellKey, isDual, cxW, cyW });
+
+    const safeId = escapeHtml(b.id);
+    const strokeColor = isFocused ? "#0f172a" : style.stroke;
+    const titleSuffix = isSelected ? (ord ? ` · #${ord}` : "") : " — 点击选中";
+
+    cellLayerHtml += `
+      <g class="map-pin map-cell-hit${isSelected ? " is-selected" : " is-unselected"}${isFocused ? " is-focused" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" data-cell-key="${escapeHtml(cellKey)}" style="cursor:pointer;">
+        ${isFocused ? `<polygon class="booth-cell-focus" points="${ptsAttr}" />` : ""}
+        <polygon class="booth-cell-poly booth-cell-poly--${escapeHtml(style.key.toLowerCase())}${isFocused ? " is-focused" : ""}" points="${ptsAttr}" fill="${escapeHtml(style.fill)}" fill-opacity="${style.fill_opacity}" stroke="${escapeHtml(strokeColor)}" vector-effect="non-scaling-stroke" />
+        ${isSelected && b.bought ? `<polygon points="${ptsAttr}" fill="url(#boughtCellHatch)" style="pointer-events:none;" />` : ""}
+        ${!isSelected && !isDual ? `<g transform="translate(${cxW.toFixed(1)}, ${cyW.toFixed(1)})"><g class="pin-anchor-scale"><circle r="9" fill="transparent" /></g></g>` : ""}
+        <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)})${escapeHtml(titleSuffix)}</title>
+      </g>
+    `;
+  }
+
+  // Crisp white 1px divider between same-cell dual-artist `a` and `b` halves
+  for (const key of dualCellKeys) {
+    const sample = cellOccupancy.get(key)?.sample;
+    if (!sample) continue;
+    const divPct = cg.computeCellDivider(sample.cell_bbox, sample.cell_dir || sample.dir || "up");
+    if (!divPct) continue;
+    const divWorld = cg.polygonToWorld(divPct, W, H);
+    cellLayerHtml += `<line class="booth-cell-divider" data-cell-key="${escapeHtml(key)}" x1="${divWorld[0][0].toFixed(2)}" y1="${divWorld[0][1].toFixed(2)}" x2="${divWorld[1][0].toFixed(2)}" y2="${divWorld[1][1].toFixed(2)}" stroke="#ffffff" vector-effect="non-scaling-stroke" />`;
+  }
+  html += `<g id="layerBoothCells">${cellLayerHtml}</g>`;
+
+  // Layer 3: M9 fixed screen-pixel corridor routes + arrows
   const allSteps = route?.steps || [];
   const simActive = Boolean(simState.ctrl && simState.active);
   const simSnap = simActive ? simState.ctrl.getSnapshot() : null;
@@ -479,14 +562,14 @@ function renderMap() {
     }
   }
   if (ui.showRoute) {
-    html += routeLayers.visited.join("") + routeLayers.upcoming.join("") + routeLayers.next.join("");
+    html += `<g id="layerRoute">${routeLayers.visited.join("") + routeLayers.upcoming.join("") + routeLayers.next.join("")}</g>`;
   }
 
   if (route?.entry && route.entry.map_id === ui.mapId) {
     const ex = route.entry.x / 100 * W;
     const ey = route.entry.y / 100 * H;
     html += `
-      <g transform="translate(${ex.toFixed(1)}, ${ey.toFixed(1)})" filter="url(#pinShadow)">
+      <g id="layerEntryMarker" transform="translate(${ex.toFixed(1)}, ${ey.toFixed(1)})" filter="url(#pinShadow)">
         <g class="pin-anchor-scale">
           <rect x="-50" y="-15" width="100" height="30" rx="15" fill="#059669" stroke="#fff" stroke-width="2.5" />
           <text x="0" y="5" text-anchor="middle" fill="#fff" font-size="14" font-weight="800">🚪 入口起点</text>
@@ -495,85 +578,142 @@ function renderMap() {
     `;
   }
 
+  // Optional label placement helper (only used when user explicitly enables "显示文字标签")
   const placedLabels = [];
   function pickLabelOffset(px, py, b) {
     const candidates = [
-      { dx: 0, dy: -34 }, { dx: 0, dy: 38 },
-      { dx: -95, dy: -26 }, { dx: 95, dy: -26 },
-      { dx: -95, dy: 28 }, { dx: 95, dy: 28 },
-      { dx: 0, dy: -62 }, { dx: 0, dy: 64 },
+      { dx: 0, dy: -28 }, { dx: 0, dy: 30 },
+      { dx: -88, dy: -20 }, { dx: 88, dy: -20 },
+      { dx: -88, dy: 22 }, { dx: 88, dy: 22 },
+      { dx: 0, dy: -52 }, { dx: 0, dy: 54 },
     ];
-    if (b.x > 91) candidates.unshift({ dx: -102, dy: 0 }, { dx: -102, dy: -24 }, { dx: -102, dy: 24 });
+    if (b.x > 91) candidates.unshift({ dx: -96, dy: 0 }, { dx: -96, dy: -22 }, { dx: -96, dy: 22 });
     for (const c of candidates) {
       const lx = px + c.dx, ly = py + c.dy;
       if (lx < 75 || lx > W - 75 || ly < 24 || ly > H - 24) continue;
-      if (!placedLabels.some(pl => Math.abs(pl.x - lx) < 134 && Math.abs(pl.y - ly) < 26)) {
+      if (!placedLabels.some(pl => Math.abs(pl.x - lx) < 126 && Math.abs(pl.y - ly) < 24)) {
         placedLabels.push({ x: lx, y: ly });
         return { lx, ly };
       }
     }
-    const fb = { lx: px - (b.x > 85 ? 105 : 0), ly: py - 34 };
+    const fb = { lx: px - (b.x > 85 ? 98 : 0), ly: py - 28 };
     placedLabels.push({ x: fb.lx, y: fb.ly });
     return fb;
   }
 
-  const sortedPins = [...mapBooths].sort((a, b) => (a.priority === "NONE" ? 0 : 1) - (b.priority === "NONE" ? 0 : 1));
-  for (const b of sortedPins) {
-    const isSelected = b.priority !== "NONE";
-    if (!isSelected && !ui.showUnselected) continue;
+  // Layer 4: Compact facing-aisle `#order` badges (for exact cells) + orange dashed fallback pins (for exact=false)
+  let badgeLayerHtml = "";
+  let optionalLabelHtml = "";
 
-    const px = b.x / 100 * W;
-    const py = b.y / 100 * H;
+  for (const b of visiblePins) {
+    const isSelected = b.priority !== "NONE";
     const meta = prioMeta(b.priority);
     const ord = orderMap.get(b.id);
     const isFocused = ui.selectedBoothId === b.id;
-
     const isEstimated = b.exact === false;
-    if (!isSelected) {
-      html += `
-        <g class="map-pin" data-id="${escapeHtml(b.id)}" style="cursor:pointer;" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
-          <g class="pin-anchor-scale">
-            ${isEstimated ? `<circle r="13.5" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="3 2.5" opacity="0.9" />` : ""}
-            <circle r="${isFocused ? 14 : 9.5}" fill="#ffffff" stroke="#64748b" stroke-width="2.5" opacity="0.88" />
-            <circle r="3.5" fill="#64748b" />
+    const safeId = escapeHtml(b.id);
+    const exactInfo = exactRenderMeta.get(b.id);
+
+    if (exactInfo) {
+      if (!isSelected) continue; // Unselected exact cells stay clean subtle outlines without badges
+
+      const { polyPct, style, spaceHalf, cellDir, isDual, cxW, cyW } = exactInfo;
+      const anchorPct = cg.computeBadgeAnchor(polyPct, b.facing_aisle || "", 11.0, W, H) || [b.x, b.y];
+      let bx = (anchorPct[0] / 100) * W;
+      let by = (anchorPct[1] / 100) * H;
+
+      // Spread same-cell dual-artist `a` / `b` badges slightly along the cell axis so both are easy to tap at 1x
+      if (isDual && (spaceHalf === "a" || spaceHalf === "b")) {
+        const sign = spaceHalf === "a" ? -1 : 1;
+        const normDir = cg.normalizeCellDir(cellDir);
+        const spread = 4.2;
+        if (normDir === "up") by -= sign * spread;
+        else if (normDir === "down") by += sign * spread;
+        else if (normDir === "left") bx -= sign * spread;
+        else if (normDir === "right") bx += sign * spread;
+        else if (normDir === "diag_up_right") {
+          bx += sign * spread * Math.cos(cg.DIAG_UP_RIGHT_ANGLE_RAD);
+          by -= sign * spread * Math.sin(cg.DIAG_UP_RIGHT_ANGLE_RAD);
+        }
+      }
+
+      const badgeText = `${b.bought ? "✓" : ""}${ord != null ? ord : b.priority}`;
+      const badgeW = Math.max(18, badgeText.length * 7 + 8);
+      const badgeH = 16;
+
+      badgeLayerHtml += `
+        <g class="map-pin map-order-badge${isFocused ? " is-focused" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" style="cursor:pointer;" transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
+          <g class="pin-anchor-scale" filter="url(#pinShadow)">
+            <circle r="13" fill="transparent" />
+            ${isFocused ? `<rect x="${(-badgeW / 2 - 2.5).toFixed(1)}" y="${(-badgeH / 2 - 2.5).toFixed(1)}" width="${(badgeW + 5).toFixed(1)}" height="${(badgeH + 5).toFixed(1)}" rx="10" fill="none" stroke="#0f172a" stroke-width="2.2" opacity="0.85" />` : ""}
+            <rect class="badge-pill" x="${(-badgeW / 2).toFixed(1)}" y="${(-badgeH / 2).toFixed(1)}" width="${badgeW.toFixed(1)}" height="${badgeH}" rx="8" fill="${escapeHtml(style.badge_bg)}" stroke="#ffffff" stroke-width="1.8" />
+            <text x="0" y="3.8" text-anchor="middle" fill="${escapeHtml(style.badge_text)}" font-size="10.5" font-weight="800">${escapeHtml(badgeText)}</text>
           </g>
-          <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)})${isEstimated ? " [估算位置]" : ""} — 点击选中</title>
+          <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)})${ord ? " · #" + ord : ""}</title>
+        </g>
+      `;
+
+      if (ui.showLabels) {
+        const { lx, ly } = pickLabelOffset(cxW, cyW, b);
+        const shortName = b.artist.length > 8 ? b.artist.slice(0, 8) + "…" : b.artist;
+        const shortBooth = b.booth.replace(/^.+?\s/, "");
+        const labelText = `${shortName} ${shortBooth}`;
+        const labelW = Math.max(94, labelText.length * 9.5 + 16);
+        optionalLabelHtml += `
+          <g class="map-pin map-optional-label" data-id="${safeId}" style="cursor:pointer;">
+            <line x1="${cxW.toFixed(1)}" y1="${cyW.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${escapeHtml(style.stroke)}" opacity="0.55" class="pin-leader" />
+            <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})" filter="url(#pinShadow)">
+              <g class="pin-anchor-scale">
+                <rect x="${(-labelW / 2).toFixed(1)}" y="-11" width="${labelW.toFixed(1)}" height="21" rx="6" fill="${b.bought ? "#ecfdf5" : "#ffffff"}" fill-opacity="0.95" stroke="${isFocused ? "#0f172a" : escapeHtml(style.stroke)}" stroke-width="${isFocused ? 2.2 : 1.5}" />
+                <text x="0" y="3.5" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="700">${b.bought ? "✓ " : ""}${escapeHtml(labelText)}</text>
+              </g>
+            </g>
+          </g>
+        `;
+      }
+      continue;
+    }
+
+    // Fallback for estimated / non-cell booths (`exact: false` or missing `cell_bbox`): orange dashed pin + "⚠️估算"
+    const px = b.x / 100 * W;
+    const py = b.y / 100 * H;
+
+    if (!isSelected) {
+      badgeLayerHtml += `
+        <g class="map-pin map-pin-estimated" data-id="${safeId}" style="cursor:pointer;" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <g class="pin-anchor-scale">
+            <circle r="13.5" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="3 2.5" opacity="0.92" />
+            <circle r="${isFocused ? 12 : 8.5}" fill="#ffffff" stroke="#64748b" stroke-width="2.2" opacity="0.88" />
+            <circle r="3" fill="#64748b" />
+          </g>
+          <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)}) [⚠️估算位置] — 点击选中</title>
         </g>
       `;
       continue;
     }
 
-    const { lx, ly } = pickLabelOffset(px, py, b);
-    const shortName = b.artist.length > 8 ? b.artist.slice(0, 8) + "…" : b.artist;
-    const shortBooth = b.booth.replace(/^.+?\s/, "");
-    const labelText = `${shortName} ${shortBooth}${isEstimated ? " (估)" : ""}`;
-    const labelW = Math.max(100, labelText.length * 10 + 18);
-
-    html += `
-      <g class="map-pin" data-id="${escapeHtml(b.id)}" style="cursor:pointer;">
-        <line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${escapeHtml(meta.color)}" opacity="0.65" class="pin-leader" />
-        <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})" filter="url(#pinShadow)">
-          <g class="pin-anchor-scale">
-            <rect x="${(-labelW / 2).toFixed(1)}" y="-12" width="${labelW.toFixed(1)}" height="23" rx="6" fill="${b.bought ? "#ecfdf5" : "#ffffff"}" fill-opacity="0.94" stroke="${isFocused ? "#0f172a" : escapeHtml(meta.color)}" stroke-width="${isFocused ? 2.5 : 1.8}" />
-            <text x="0" y="4" text-anchor="middle" fill="#0f172a" font-size="12.5" font-weight="700">${b.bought ? "✓ " : ""}${escapeHtml(labelText)}</text>
-          </g>
+    const pinColor = b.bought ? "#059669" : meta.color;
+    badgeLayerHtml += `
+      <g class="map-pin map-pin-estimated" data-id="${safeId}" style="cursor:pointer;" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+        <g class="pin-anchor-scale" filter="url(#pinShadow)">
+          <circle r="17.5" fill="none" stroke="#f59e0b" stroke-width="2.4" stroke-dasharray="4 3" opacity="0.96" />
+          ${isFocused ? `<circle r="21" fill="none" stroke="#0f172a" stroke-width="2.8" opacity="0.55" />` : ""}
+          <circle r="12.5" fill="${escapeHtml(pinColor)}" stroke="#ffffff" stroke-width="2.2" />
+          <text x="0" y="4.2" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="800">${escapeHtml(ord || b.priority)}</text>
+          <rect x="-24" y="15" width="48" height="15" rx="7.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4" />
+          <text x="0" y="25.8" text-anchor="middle" fill="#b45309" font-size="9.5" font-weight="800">⚠️估算</text>
         </g>
-        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})" filter="url(#pinShadow)">
-          <g class="pin-anchor-scale">
-            ${isEstimated ? `<circle r="19" fill="none" stroke="#f59e0b" stroke-width="2.4" stroke-dasharray="4 3" opacity="0.95" />` : ""}
-            ${isFocused ? `<circle r="21" fill="none" stroke="${escapeHtml(meta.color)}" stroke-width="3.2" opacity="0.45" />` : ""}
-            <circle r="${b.is_wall ? 15 : 13.5}" fill="${b.bought ? "#059669" : escapeHtml(meta.color)}" stroke="#ffffff" stroke-width="2.6" />
-            <text x="0" y="4.8" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">${escapeHtml(ord || b.priority)}</text>
-          </g>
-        </g>
-        ${isEstimated ? `<title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)}) — 估算位置（未在官方摊位格表中精确命中）</title>` : ""}
+        <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)}) — ⚠️估算位置（未在官方摊位格表中精确命中）</title>
       </g>
     `;
   }
 
+  html += `<g id="layerOrderBadges">${badgeLayerHtml}${optionalLabelHtml}</g>`;
   html += `
-    <circle id="travelerDot" r="9" fill="#facc15" stroke="#0f172a" stroke-width="2.4" opacity="0" />
-    <g id="travelerCallout" opacity="0" style="pointer-events:none;"></g>
+    <g id="layerTraveler">
+      <circle id="travelerDot" r="9" fill="#facc15" stroke="#0f172a" stroke-width="2.4" opacity="0" />
+      <g id="travelerCallout" opacity="0" style="pointer-events:none;"></g>
+    </g>
   `;
   svg.innerHTML = html;
   svg._animPts = animPathPts;
@@ -1662,6 +1802,10 @@ document.getElementById("btnResetOrder").onclick = async () => {
 
 document.getElementById("chkShowRoute").addEventListener("change", (e) => { ui.showRoute = e.target.checked; renderMap(); });
 document.getElementById("chkShowUnselected").addEventListener("change", (e) => { ui.showUnselected = e.target.checked; renderMap(); });
+const chkShowLabelsEl = document.getElementById("chkShowLabels");
+if (chkShowLabelsEl) {
+  chkShowLabelsEl.addEventListener("change", (e) => { ui.showLabels = e.target.checked; renderMap(); });
+}
 document.getElementById("btnAnimate").addEventListener("click", animateRoute);
 document.getElementById("btnSimPlayPause").addEventListener("click", toggleSimPause);
 document.getElementById("btnSimStop").addEventListener("click", () => stopRouteSimulation(false));
