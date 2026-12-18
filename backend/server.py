@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from . import catalog_csv, db
 from .auth import (
     SESSION_COOKIE,
     SESSION_DAYS,
@@ -671,6 +672,28 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 booths = batch_update_user_booths(uid, action, day)
                 _schedule_user_sync(uid)
                 self._send_json({"booths": booths})
+                return
+
+            if path == "/api/booths/import-preview":
+                text = str(body.get('csv_text') or '')
+                if not text.strip():
+                    raise ValueError('CSV 内容不能为空')
+                colors = catalog_csv.color_map(db.catalog_colors(uid))
+                result = catalog_csv.preview(text, body.get('column_map'), colors)
+                self._send_json({**result, 'color_map': colors})
+                return
+
+            if path == "/api/booths/import-csv" and 'rows' in body:
+                rows = catalog_csv.confirmed_rows(body['rows'])
+                colors = catalog_csv.color_map(body.get('color_map'))
+                if body.get('replace') is True:
+                    booths = db.replace_user_booths(uid, rows)
+                else:
+                    booths = db.merge_user_booths(uid, rows)
+                if body.get('color_map'):
+                    db.catalog_colors(uid, colors)
+                _schedule_user_sync(uid)
+                self._send_json({'booths': booths, 'count': len(booths)})
                 return
 
             if path == "/api/booths/import-csv":
