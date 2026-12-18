@@ -1,67 +1,114 @@
 # Comiket Planner 🗺️
 
-一个**多用户数据隔离 / Python 走廊寻路引擎 / 前端展示层解耦**的 Comic Market（コミケ）参展清单、官方地图可视化与自动路径规划工具。
+[![GitHub stars](https://img.shields.io/github/stars/MOYU114/comiket-personal-online-map?style=social)](https://github.com/MOYU114/comiket-personal-online-map/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-基于 **Python 3 标准库 + SQLite**（本地运行**零第三方依赖**），支持邮箱密码与 **Google 一键登录**，每位用户拥有完全独立的参展摊位表、自定义动线和个人 Google Sheets 同步配置，并支持从 X（Twitter）链接一键抓取解析摊位并落点东京国际展示场官方配置图。
+**给逛 Comic Market（コミケ）的你准备的个人参展清单 + 会场地图 + 自动路线规划工具。**
 
----
+把想去的摊位记下来，它会帮你把摊位标在东京国际展示场的官方地图上，再按你的优先级和入场时间排出一条少走冤枉路的路线。手机上也能用，会场里没信号也不怕。
 
-## 核心特性
-
-- **多用户 SQLite 独立存储（`data/comiket.db`）**：
-  - 支持 **邮箱 + 密码注册登录**（PBKDF2-SHA256 强哈希 + HttpOnly Session Cookie）以及 **Google Sign-In**（`GOOGLE_OAUTH_CLIENT_ID`）。
-  - 严格按 `user_id` 隔离每位用户的摊位、路线顺序与云盘同步配置，互不可见、互不干扰。
-  - 支持随时 **导入 CSV（覆盖或合并）** 与 **导出个人 CSV**，无缝兼容 Excel / Apple Numbers。
-- **官方场馆地图可视化（`static/maps/`）**：内置官方配置图（東1–3、東7、西1–2）与全场总览矢量图，支持滚轮缩放（最大 `6.5x`）、拖拽平移、**动线与图钉随缩放倍率自适应反向缩放**（高倍放大不遮挡桌号）以及一键显隐动线。
-- **Python 实战热度感知 + 时间轴路径规划（`backend/router.py`）**：
-  - 自动识别 **🚪 门摊（卷帘门）> 🧱 壁摊 > 📐 岛角（生日席）> 🏝️ 普通岛摊** 及 `ab` 双连摊（支持手动覆写），结合画师 **X 粉丝数、当届推文互动量与会场限定风险**计算综合热度分 `HeatScore`。
-  - 支持 **早鸟票 (10:30) / 午前票 (11:00) / 午后票 (12:30)** 时间轴仿真，动态模拟 10:55 黄金切点、11:20 东/西馆拥挤与高峰期西→东跨馆惩罚，通过 **Dijkstra 走廊寻路 + 多起点 Or-opt / 2-opt** 求解最优个人单排路线。
-  - 支持 4 种策略：`🔥 实战热度优先 (默认)`、`🎯 严格 S→A→B→C (层内按热度+壁摊)`、`📏 纯最短步行距离` 以及 **手动拖拽自定义顺序 (`custom`)**，并自动输出每站预计到达时间、排队分钟数与坐牢/跨馆/完售风险预警。
-- **X (Twitter) 链接一键添加 / 热度刷新（`backend/x_fetcher.py`）**：
-  - 粘贴任意推文或画师主页链接（`@handle` / `x.com/.../status/...`），Python 后端自动抓取正文、昵称、粉丝数、推文互动量与「お品書き」配图，并支持「🔄 刷新热度」批量补全存量画师数据。
-  - 同账号同日程自动去重合并更新，方便后续画师放出最终菜单时一键追更。
-- **Obsidian Markdown 一键同步导出（`backend/exporter.py`）**：支持网页导出或命令行导出带原生复选框 `- [ ]` 与路线序号的 Markdown 清单。
-- **Docker + Google Cloud Run 托管 & GCS 持久化 + 个人 Google Sheets 同步（`backend/cloud_sync.py`）**：
-  - **GCS SQLite 快照持久化**：配置 `GCS_BUCKET` 后，容器启动时自动从 GCS 拉取 `comiket.db`，任意数据变更后防抖自动备份快照回 GCS，解决 Cloud Run 无状态重启问题。
-  - **每用户独立 Google Sheets 双向同步**：每位用户可在网页「☁️ 云盘同步」中绑定自己的 `Google Sheet ID`、工作表名与自动同步开关。
+> 如果这个工具帮到了你，欢迎点右上角的 ⭐ Star 支持一下！
 
 ---
 
-## 目录结构
+## 它能帮你做什么
 
-```text
-comiket-planner/
-├── app.py                  # 启动入口（python3 app.py --open）
-├── backend/
-│   ├── config.py           # 读取 event_config.json、DB_PATH 与认证配置
-│   ├── db.py               # SQLite 多用户持久化层（users / sessions / booths / user_settings）
-│   ├── auth.py             # 邮箱密码与 Google ID Token 认证 + Session 管理
-│   ├── cloud_sync.py       # GCS SQLite 快照持久化 + 每用户 Google Sheets 双向同步
-│   ├── coords.py           # 东京国际展示场全馆摊位号 -> 地图坐标解析引擎
-│   ├── router.py           # Dijkstra 走廊寻路 + 2-opt TSP 优先级路线规划
-│   ├── x_fetcher.py        # 服务端 X 推文/主页抓取与日文 Comiket 信息提取
-│   ├── exporter.py         # Obsidian Markdown 同步导出器（支持 CLI）
-│   └── server.py           # 零依赖 REST API（Cookie 鉴权）+ 静态资源服务
-├── data/
-│   ├── booths.example.csv  # 新用户匿名示例模板
-│   ├── comiket.db          # SQLite 数据库（已加入 .gitignore，不会上传到 GitHub）
-│   └── event_config.json   # 届次日程、入口坐标、通道网格与跨馆耗时配置
-├── static/
-│   ├── index.html          # 前端页面（含登录/注册浮层与云盘配置弹窗）
-│   ├── styles.css          # 样式与缩放自适应 SVG 变量
-│   ├── app.js              # 前端交互层，所有运算与数据隔离走 /api/*
-│   └── maps/               # 分离存放的官方展馆配置图 PNG
-├── scripts/
-│   └── fetch_maps.py       # 跨届复用脚本：一键拉取官方 B4 地图 PDF 并转 PNG
-└── tests/
-    └── test_planner.py     # 后端与多用户隔离单元测试
-```
+- **📋 整理参展清单**：每个摊位可以记下画师、社团、展位号、想买的本子、预算和备注，并标上 S / A / B / C 四档优先级。
+- **🔗 贴链接就能加摊位**：把画师在 X（Twitter）上发的参展宣传推文链接贴进来，自动识别展位号、日期和画师信息。
+- **🗺️ 在官方地图上看位置**：内置东 1–3、东 7、西 1–2 各馆的配置图，所有摊位以彩色图钉标出，可以放大、拖动。
+- **👣 自动排路线**：选好入口、票种（早鸟 / 午前 / 午后）和策略，一键算出逛摊顺序，并提示每站大概几点到、哪里可能排长队或完售。
+- **📱 手机上用起来顺手**：手机打开网页会切换成「地图 / 动线 / 清单」三个标签页；还有可以离线使用的 Android App。
+- **☁️ 备份到你自己的 Google 表格**：用 Google 账号登录后，可以把清单同步到你本人的 Google Sheets，换设备也不丢。
+- **📤 表格导入导出**：随时导出 CSV（Excel、Numbers 都能打开），也可以把整理好的表格导回来。
 
 ---
 
-## 快速开始
+## 使用指南
 
-需要 **Python 3.10+**，本地运行无需安装任何第三方依赖：
+### 第 1 步：登录
+
+打开网站后会看到登录框，有两种方式：
+
+| 方式 | 适合谁 | 说明 |
+| :--- | :--- | :--- |
+| **Google 账号登录** | 推荐大多数人 | 点 Google 登录按钮即可，之后还能把清单同步到自己的 Google 表格。（需要网站管理员开启 Google 登录，否则不会显示这个按钮。） |
+| **邮箱注册 / 登录** | 不想用 Google 的人 | 切到「邮箱注册」填邮箱和密码（至少 8 位）。数据同样安全保存，备份方式是导出 CSV 文件。 |
+
+每个人的清单都是独立的：别人看不到你的摊位，你也看不到别人的。登录后可以在右上角「🔑 密码」里设置或修改登录密码。
+
+### 第 2 步：添加想去的摊位
+
+点顶部的 **「➕ 从 X 链接添加」**：
+
+1. 把画师的参展宣传推文链接（或画师主页、`@用户名`）粘贴进输入框，点 **「🔍 自动抓取解析」**。
+2. 程序会尽量自动填好日期、展馆、展位号、画师名等信息。请检查一遍，缺的手动补上。
+3. 选一个优先级：**S 必去 / A 优先 / B 顺路 / C 备选**，需要的话再填预算和备注。
+4. 点 **「✅ 保存并规划路线」**，摊位就会出现在地图和清单里。
+
+小提示：
+
+- 推文是锁推或者抓取失败时，可以展开「📝 查看 / 手动粘贴推文原文辅助解析」，把推文文字复制进去，再点「⚡ 从上方文本重新提取」。
+- 同一个画师同一天重复添加时，会自动合并成一条。画师后来放出新的お品書き，直接再贴一次链接就能更新。
+- 展位号写对就行（比如 `東1 ア-04ab`），地图上的位置会自动算出来。
+
+### 第 3 步：看地图、排路线
+
+- **切换地图**：地图上方的标签可以在「全体总览 / 東1・2・3 / 東7 / 西1・2」之间切换。
+- **缩放和拖动**：电脑上用滚轮缩放、按住拖动；手机上双指缩放、单指拖动。点 `1:1` 回到初始视图。
+- **改优先级**：直接点地图上的图钉就能改。
+- **生成路线**：在地图上方选好
+  - 🚪 **入口**：你打算从哪个门进场；
+  - 🎟️ **票种**：早鸟票（10:30）、午前票（11:00）或午后票（12:30）；
+  - 🧭 **策略**：
+    - 🔥 **实战热度优先**（默认）：先冲最容易排长队、最容易完售的热门摊；
+    - 🎯 **严格按 S→A→B→C**：完全按你标的优先级顺序逛；
+    - 📏 **纯最短距离**：不管热度，只求少走路；
+    - ✋ **自定义顺序**：在下方「动线规划」里拖动 ⋮⋮ 或点 ↑↓ 自己排。
+- 路线会画在地图上，下方列出每一站的顺序、预计到达时间和风险提醒。点 **「▶ 演示路线」** 可以看一遍走位动画，支持暂停和 0.5× / 1× / 2× 速度。
+
+### 第 4 步：当天在会场
+
+- 买完一家就在清单里勾选「已买」，路线会跟着更新。
+- 打开 **「📍 GPS 定位」** 可以在地图上看到自己的大概位置。默认是关闭的，关掉后就不会再读取位置。
+- **「⚡ 实时重算」**（测试中）：当你偏离路线、跳过摊位时，它会建议一条新路线。你可以选择采纳、保持原路线，或者一键还原。
+
+### 第 5 步：备份和同步数据
+
+#### 用 Google 账号登录的人：同步到自己的 Google 表格
+
+1. 点顶部 **「☁️ 云盘同步」**。
+2. 点 **「🔗 授权我的 Google 云盘」**。这里只申请最小权限：本应用只能访问它自己创建的、或者你亲手选择的那张表，看不到你云盘里的其他文件。
+3. 第一次使用点 **「✨ 一键新建我的 Comiket 表格」**，会在你自己的 Google 云盘里建一张表；已经有表格的话，可以点「📂 从云盘选择表格」（网站管理员配置后才会显示这个按钮）。
+4. 之后用 **「⬆️ 推送到我的表格」** 把网页上的清单存进表格，用 **「⬇️ 从我的表格拉取」** 把表格里的内容拿回来。
+   - 拉取前会先给你看预览。推荐选「合并追加」，它会保留你本地独有的摊位和「已买」状态；「覆盖本地」会用表格内容整个替换当前清单。
+5. 勾上「AUTO_SYNC」（自动同步）后，只要本次登录期间已经授权过云盘，你改动清单时就会自动推送到表格。
+
+表格就在你自己的 Google 云盘里，不经过任何第三方共享账号。你也可以直接在 Google Sheets 里编辑，再拉取回来。
+
+#### 用邮箱登录的人：用 CSV 文件备份
+
+- **导出**：在「☁️ 云盘同步」里点「📥 导出本地 CSV」，得到一个表格文件，用 Excel、Numbers 或 Google Sheets 都能打开。
+- **导入**：点顶部 **「📤 导入 CSV」** 选择文件，然后选：
+  - **合并追加**：保留现有摊位，只新增或更新文件里的条目；
+  - **覆盖现有清单**：清空当前清单，换成文件里的内容。
+- 想自己从零做一张表，可以参考 [`data/booths.example.csv`](./data/booths.example.csv) 的格式。`x`、`y`、`ax`、`ay` 这几列坐标留空即可，会自动计算。
+
+#### 其他导出
+
+- **「📋 导出 Obsidian MD」**：导出一份带勾选框的 Markdown 清单，可以放进 Obsidian 等笔记软件，当天边逛边勾。
+
+### 在手机上使用
+
+- **直接用手机浏览器打开网站**：页面会自动切换成手机布局，底部有「🗺️ 地图 / 👣 动线 / ✅ 清单」三个标签，其他功能在「☰ 工具」菜单里。
+- **Android 离线 App**：会场里网络常常很差。App 版把地图和路线计算都放在手机本地，飞行模式下也能看地图、打卡、重新排路线，有网时再同步到云端。发布新版本时，会在本仓库的 [Releases](https://github.com/MOYU114/comiket-personal-online-map/releases) 页面附上 APK 安装包。
+
+---
+
+## 自己部署一份
+
+这个项目是开源的，你可以在自己的电脑上运行，也可以部署到服务器上和朋友一起用。
+
+最简单的方式：电脑上装好 Python 3.10 或更新版本，然后运行
 
 ```bash
 git clone https://github.com/MOYU114/comiket-personal-online-map.git
@@ -69,100 +116,40 @@ cd comiket-personal-online-map
 python3 app.py --port 8780 --open
 ```
 
-浏览器打开 `http://127.0.0.1:8780`，注册一个账号即可开始规划。
+浏览器会自动打开 `http://127.0.0.1:8780`，注册一个账号就能开始用，不需要额外安装任何依赖。
 
-### 命令行导出 Obsidian Markdown
-
-```bash
-python3 -m backend.exporter --user you@example.com --mode strict --out ./C109_checklist.md
-```
-
-### 运行单元测试
-
-```bash
-python3 -m unittest discover -s tests -v
-```
+想用 Docker、部署到 Google Cloud Run、开启 Google 登录，或者自己打包 Android App，请看 [部署指南](./docs/deployment.md)。
 
 ---
 
-## Docker & Google Cloud Run 在线部署 + GCS 持久化
+## 更多文档
 
-### 1. Docker Compose（VPS / NAS / 本地容器）
-
-```bash
-cp .env.example .env
-# 可在 .env 中配置 GOOGLE_OAUTH_CLIENT_ID、GCS_BUCKET、ALLOW_REGISTRATION 等
-docker compose up -d --build
-```
-
-容器默认挂载 `./data:/app/data`，所有用户数据与摊位修改均持久化到宿主机 SQLite（`data/comiket.db`）。
-
-### 2. Google Cloud Run 无服务器托管 + GCS SQLite 持久化（推荐）
-
-Cloud Run 容器文件系统在缩容后会重置，只需创建一个私有 GCS Bucket 并配置 `GCS_BUCKET`，容器即可在**启动前自动拉取 `comiket.db`**，并在**每次数据变动后防抖同步快照回 GCS**（免静态密钥，直接使用 GCP Metadata Server）：
-
-1. 在 GCP 创建私有存储桶（例如 `my-comiket-planner-db`），授予 Cloud Run Service Account 该存储桶的 **Storage Object Admin** 权限。
-2. （可选）在 Google Cloud Console 创建 OAuth 2.0 Web Client ID，将 Cloud Run 域名加入 Authorized JavaScript origins，并设置 `GOOGLE_OAUTH_CLIENT_ID` 开启 **Google 一键登录与多账号切换**。
-3. 一键部署到东京节点（`asia-northeast1`，紧邻东京国际展示场）：
-   ```bash
-   GCS_BUCKET="my-comiket-planner-db" \
-   GOOGLE_OAUTH_CLIENT_ID="xxx.apps.googleusercontent.com" \
-   ALLOW_REGISTRATION=true \
-   ./deploy/cloudrun.sh <你的_GCP_PROJECT_ID> asia-northeast1
-   ```
-4. 部署完成后，每位新注册用户均从匿名示例清单起步，可通过 **「📤 导入 CSV」** 或顶部 **「☁️ 云盘同步」** 导入与管理自己的摊位数据。
+| 文档 | 内容 |
+| :--- | :--- |
+| [部署指南](./docs/deployment.md) | Docker、Google Cloud Run、Google 登录与云盘配置、Android App 打包 |
+| [开发者指南](./docs/development.md) | 目录结构、本地开发与测试、路线算法说明、换届更新地图 |
+| [接口文档](./docs/api.md) | 后端 REST API 列表 |
+| [整体架构](./docs/design/architecture.md) | 网页端、手机端、云端之间如何协作 |
+| [开发计划](./docs/roadmap.md) | 已完成和计划中的功能 |
+| [协作规范](./AGENTS.md) | 分支、评审与合入流程 |
 
 ---
 
-## 复用到下一届 Comiket（如 C110 / C111）
+## 常见问题
 
-1. **拉取新一届官方配置图**（需系统安装 `ghostscript`，可选 `pillow` 压缩体积）：
-   ```bash
-   python3 scripts/fetch_maps.py --event C110
-   ```
-2. 修改 `data/event_config.json` 中的 `event_code`、`event_name`、`days` 日期配置。
-3. 通过网页顶部 **「📤 导入 CSV」** 导入新一届摊位表（留空 `x, y, ax, ay` 会由 Python 自动解析坐标）。
+**Q：我的数据会被别人看到吗？**
+不会。每个账号的清单是完全隔离的。使用 Google 表格同步时，表格存在你自己的云盘里，本应用只能访问它自己创建或你亲手选择的那一张表。
 
----
+**Q：邮箱登录能用 Google 表格同步吗？**
+目前不行，表格同步需要用 Google 账号登录。邮箱账号请用 CSV 导入导出来备份。
 
-## REST API 概览
-
-### 公开接口（无需登录）
-
-| 方法 | 路径 | 说明 |
-| :--- | :--- | :--- |
-| `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
-| `GET` | `/api/config` | 获取届次配置、入口列表、优先级定义与登录能力配置 |
-| `GET` | `/api/auth/me` | 查询当前登录态与用户信息 |
-| `POST` | `/api/auth/register` | 邮箱注册并下发 HttpOnly Session Cookie |
-| `POST` | `/api/auth/login` | 邮箱密码登录并下发 Session Cookie |
-| `POST` | `/api/auth/google` | 验证 Google ID Token 登录或自动注册 |
-| `POST` | `/api/auth/logout` | 注销当前 Session 并清除 Cookie |
-
-### 个人数据接口（需登录 Cookie，按 `user_id` 严格隔离）
-
-| 方法 | 路径 | 说明 |
-| :--- | :--- | :--- |
-| `GET` | `/api/booths` | 读取当前用户的全部摊位 |
-| `POST` | `/api/booths` | 新增或按 `@handle + day` 合并更新摊位 |
-| `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
-| `DELETE` | `/api/booths/<id>` | 删除当前用户的指定摊位 |
-| `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`） |
-| `POST` | `/api/booths/import-csv` | 导入 CSV 文本（支持覆盖或合并） |
-| `GET` | `/api/route` | 计算走廊贴合路径（参数：`day`, `entry`, `mode`） |
-| `POST` | `/api/route/order` | 保存用户自定义路线顺序并返回重算后的路线 |
-| `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与官方图精确坐标 |
-| `POST` | `/api/x/parse` | 服务端抓取 X URL 或从文本提取 Comiket 摊位信息 |
-| `GET` | `/api/export/markdown` | 导出当前用户的 Obsidian Markdown 清单 |
-| `GET` | `/api/export/csv` | 下载当前用户的 CSV 表格 |
-| `GET` | `/api/cloud/status` | 获取 GCS 持久化状态与当前用户的 Google Sheets 配置 |
-| `POST` | `/api/cloud/settings` | 保存当前用户的 Google Sheet ID / Tab / 自动同步设置 |
-| `POST` | `/api/cloud/push` | 推送当前用户清单到个人 Google Sheet（并触发 GCS 快照） |
-| `POST` | `/api/cloud/pull` | 从个人 Google Sheet 拉取覆盖当前用户清单 |
+**Q：路线里的「预计到达时间」和「排队时间」准吗？**
+那是根据摊位类型（门摊、壁摊、岛摊）、画师热度和入场时间估算出来的参考值，实际以现场情况为准。
 
 ---
 
 ## 免责声明
 
-- 展馆配置图版权归コミックマーケット準備会（Comic Market Committee）所有，本工具仅用于个人参展路线规划学习与整理。
+- 会场配置图版权归コミックマーケット準備会（Comic Market Committee）所有，本工具仅用于个人参展路线规划。
+- 本项目为个人开源项目，与 Comic Market 官方无关。
 - 开源协议：[MIT License](./LICENSE)
