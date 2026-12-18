@@ -629,7 +629,11 @@
       const all = await listBooths();
       const existing = all.find((x) => x.id === id);
       if (!existing) return null;
-      const merged = normalizeBooth({ ...existing, ...patch, id: existing.id }, cfg);
+      const changed = { ...existing, ...patch, id: existing.id };
+      if (patch.booth && patch.booth !== existing.booth) {
+        for (const field of ['map_id', 'hall', 'x', 'y', 'ax', 'ay', 'is_double_space']) delete changed[field];
+      }
+      const merged = normalizeBooth(changed, cfg);
       merged.updated_at = utcNowIso();
       await _saveBoothRow(merged);
       const syncVersion = await _bumpSyncVersion();
@@ -725,7 +729,7 @@
       }
 
       for (const r of rows) {
-        const pending = !r.booth || (r.status === 'booth_unresolved' && !coordsMod.resolveBoothCoords(r.booth, cfg));
+        const pending = !r.booth || (r.status === 'booth_unresolved' && !coordsMod.resolveBoothCoords(r.booth, cfg)?.exact);
         const n = normalizeBooth(pending ? { ...r, priority: 'NONE', map_id: 'pending' } : r, cfg);
         let prev = (!replace && r.id && byId.get(r.id)) || null;
         if (!prev && !replace && n.handle) prev = byHandleDay.get(`${n.handle.toLowerCase()}|${n.day}`) || null;

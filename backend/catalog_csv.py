@@ -195,7 +195,12 @@ def confirmed_rows(rows):
         if not (row.get('artist') or row.get('circle') or row.get('booth')):
             raise ValueError('请先指定画师、社团或展位列')
         row['artist'] = row.get('artist') or row.get('circle', '')
-        if not row.get('booth') or (raw.get('status') == 'booth_unresolved' and not resolve_booth_coords(row['booth'])):
+        if any(not isinstance(row.get(key, ''), str) for key in ('artist', 'circle', 'booth', 'handle')):
+            raise ValueError('请检查导入行的名称和展位')
+        resolved = resolve_booth_coords(row['booth']) if row.get('booth') else None
+        if resolved and resolved['exact']:
+            row.update({key: resolved[key] for key in ('booth', 'hall', 'map_id', 'x', 'y', 'ax', 'ay')})
+        elif not row.get('booth') or raw.get('status') == 'booth_unresolved':
             row.update(priority='NONE', map_id='pending')
         if not row.get('handle') and row.get('booth') and row.get('circle') not in (None, '', '（未填社团）'):
             key = (row['day'], row['booth'], row['circle'].strip().lower())

@@ -74,6 +74,11 @@ const text = require('fs').readFileSync('tests/fixtures/catalog_golden.csv','utf
   assert.equal(result.booths[0].followers, null);
   assert.equal((await provider.previewCsv(text)).rows[0].priority, 'C');
   assert.equal((await provider.planRoute({day:1})).steps.length, 1);
+  const pending = result.booths.find(row => row.map_id === 'pending');
+  const edited = await provider.patchBooth(pending.id, {booth: '東1 ア-31b', priority:'A'});
+  assert.equal(edited.booth.map_id, 'e123');
+  assert.equal(edited.booth.x, 83.81);
+  assert.equal((await provider.planRoute({day:1})).steps.length, 2);
 })();
 '''
         subprocess.run(['node', '-e', script], check=True)
@@ -110,3 +115,11 @@ const text = require('fs').readFileSync('tests/fixtures/catalog_golden.csv','utf
             self.assertIn("'=fixture", db.export_user_booths_csv('test').decode())
             db.patch_user_booth('test', booth['id'], {'priority': 'S'})
             self.assertEqual(plan_route(db.list_user_booths('test'))['steps'][0]['booth']['priority'], 'S')
+            for encoding in ('utf-8', 'cp932'):
+                label = 'Shift_JIS' if encoding == 'cp932' else 'UTF-8'
+                raw = SAMPLE.replace('UTF-8', label).encode(encoding)
+                confirmed = post('import-preview', csv_text=catalog.decode(raw))['rows'][:-1]
+                confirmed[-1].update(booth='東1 ア-31b', priority='A')
+                result = post('import-csv', rows=confirmed, replace=True)['booths']
+                self.assertEqual(len(plan_route(result)['steps']), 2)
+                self.assertTrue(any(row['x'] == 83.81 for row in result))
