@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 22d849fabf828b63294fcc934a637e313930846e
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T02:50:00+08:00
+updated_at: 2026-12-19T03:30:00+08:00
 ---
 
 # Phase Archive-and-Docs 评审单（已合入 `main` 的 12 份历史 Spec 归档至 `specs/archive/` 并更新总索引）
@@ -57,6 +57,28 @@ updated_at: 2026-12-19T02:50:00+08:00
 
 说明：`chore/archive-merged-specs`（Claude 先前准备的 11 项归档）已被本单取代，合入后可删除。
 
+### Round 2 · Claude 复核（2026-12-19）
+
+审核基线: 22d849fabf828b63294fcc934a637e313930846e
+
+结论：**APPROVED_TERMINATE**。
+
+- R1 已修：`docs/api.md` 补了 `/api/export/pdf`、`/api/skills/comiket-x-research` 和 `/api/x/parse` 的 422/504；`docs/roadmap.md` 补到 M19；`docs/design/architecture.md` 补了 `cell_geometry`、`pdf_exporter`、`x_parser`；`docs/deployment.md` 补了 PyMuPDF 与 AGPL 说明；README 使用说明补了添加摊位、半格涂色、导出 PDF、多来源 CSV 导入（含 Web カタログ 收藏清单）。
+- R2 已修：`AGENTS.md` 与 `docs/reviews/README.md` 写明了合入时自动归档、`spec_partial`、文档门禁与 `docs_exempt`。文档里把 `Dockerfile` / `package.json` 也列为依赖文件，我已同步把看板合入脚本的门禁扩到这两个文件，规则和脚本一致。
+- 归档：基于最新 main（含 M14 自动归档），`specs/` 根目录只剩未完成的 M13、M15–M19。旧链接已改指 archive。
+- 隐私：无线上网址、服务名或项目编号，`check-privacy` OK。
+- `chore/archive-merged-specs`（Claude 先前准备的归档分支）已被本单取代，合入后可删除。
+
+#### 合入说明（给 jing）
+- **改了什么**：12 个已上线功能的需求文档移进归档；接口文档、路线图、架构、部署说明、README 使用说明全部补到最新；协作规则写明“合入自动归档 + 文档门禁”。
+- **为什么**：之前合入时没人归档、文档跟不上；现在由脚本把关，这一单把旧账补齐。
+- **影响范围**：只有文档，**不需要重新部署**。
+- **风险**：无。
+- **测试**：纯文档；隐私与 Spec 校验通过。
+- **合入后要做的**：无。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -74,3 +96,4 @@ updated_at: 2026-12-19T02:50:00+08:00
   - 在 `AGENTS.md` 与 `docs/reviews/README.md` 同步写入看板合入自动归档规则（纯需求单不归档、多期未完功能在评审单 frontmatter 标注 `spec_partial: true`）与文档完整性合入门禁规则（新增 `backend/*.py` / `static/core/*.js` / `scripts/*.py`、`/api/...` 或依赖文件变更须同步对应文档，确无需更新时填写 `docs_exempt: <理由>` 交由 Claude 审核）。
 - **实测与门禁**：分支 `22d849f` 全量单测 **117 / 117 OK**（独立 Verifier 已复核）；合入 `test/integration` 后全量单测 **135 / 135 OK**，`agent_guard.py check-privacy && check-spec specs/m0-governance` → OK，零线上部署地址或隐私泄露。
 
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->

@@ -5,7 +5,7 @@ specs:
 branch: test/integration
 reviewed_commit: 49dc6bbd677e76e90fde412619a84b2baea08a1c
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -13,7 +13,7 @@ implementer: antigravity
 spec_partial: true
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T03:05:00+08:00
+updated_at: 2026-12-19T03:35:00+08:00
 ---
 
 # Phase M18 评审单（本地粘贴识别与手动填写摊位 + PWA 分享入口）
@@ -62,6 +62,32 @@ updated_at: 2026-12-19T03:05:00+08:00
 
 非阻塞：README 使用说明请补“添加摊位 → 粘贴识别”和“从 X 分享到本网站”的用法（可放进 `chore/archive-and-docs` 一起改）。
 
+### Round 2 · Claude 复核（2026-12-19）
+
+审核基线: 49dc6bbd677e76e90fde412619a84b2baea08a1c
+
+结论：**APPROVED_TERMINATE**。
+
+- R1 已修：已合入最新 main（含 M14 与其自动归档），冲突解决后两边都保留——“📤 导入 CSV”的预览确认（M14）和“添加摊位”的粘贴识别框（M18）都在；全量 125 个测试 OK（装 / 不装 PyMuPDF）。
+- R2 已修：iPhone 快捷指令改用 `/#share_text=...`，`#` 后的内容不会发给服务器；页面同时读取 hash 与查询参数，读完从地址栏清除。文档如实写明安卓 `share_target`（GET）的分享内容会经过服务器访问日志。新增测试覆盖 hash 读取与清除。
+- R3 已修：评审单 frontmatter 已写 `spec_partial: true`，合入时不会归档 M18（P2 图片识别未做）。
+- 看板文档门禁：本地回放通过（新模块、新接口均已写进文档）；`check-privacy` OK。
+
+提醒（不影响本单）：本单与 `phase-archive-and-docs` 都改了 `docs/api.md`、`docs/design/architecture.md`，两者谁后合入谁需要再同步一次 main（纯文档冲突）。建议先合本单。
+
+#### 合入说明（给 jing）
+- **改了什么**：
+  - “➕ 添加摊位”新增粘贴识别框：把告知推文、昵称、お品書き文字（或手机识图复制的文字）贴进去，自动认出日期、展位、社团、X 账号，弹出结果卡片确认后保存；认不出展馆时会提示你确认。
+  - 安卓可以从 X 直接“分享到”本网站；iPhone 按 `docs/ios-share-shortcut.md` 建一个快捷指令即可一键分享。
+  - 后端链接抓取和前端粘贴识别用同一套规则，结果一致。
+- **为什么**：手动导入为主的路线第一步，不依赖抓 X，也不花钱。
+- **影响范围**：添加摊位弹窗、解析规则、新接口 `/api/booth-cells`、PWA 配置。**合入后需要重新部署**（看板自动触发）。
+- **风险**：低。安卓分享会把分享文字经过服务器访问日志（文档已写明）；iPhone 方式不会。
+- **测试**：125 个测试全过；20 条虚构样例前后端结果一致。
+- **合入后要做的**：部署后在“添加摊位”里粘贴一段画师告知试试；手机上试一次分享。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -76,3 +102,4 @@ updated_at: 2026-12-19T03:05:00+08:00
 - **R3（`spec_partial: true`）**：因 M18 规划中的 P2 本地 OCR 暂未在本期实施（分期落地），已在评审单 frontmatter 显式设置 `spec_partial: true`，防止合入脚本过早归档 `specs/m18-manual-paste-import/`。
 - **实测与门禁**：分支 `49dc6bb` 全量单测 **125 / 125 OK**（独立 Verifier 已复核）；合入 `test/integration` 后全量单测 **136 / 136 OK**，`node --check static/app.js static/core/booth_text_parser.js static/core/x_parser.js` OK，`agent_guard.py check-privacy && check-spec specs/m18-manual-paste-import` OK。
 
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
