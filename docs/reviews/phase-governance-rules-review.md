@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: c0857344bba3e14a36d21cb0c61f29e6d9f4d369
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T22:32:00+08:00
+updated_at: 2026-12-18T23:05:00+08:00
 ---
 
 # Phase Governance-Rules 独立评审单（治理规则更新：看板脚本合入 `main` 与单次推送评审单硬约束）
@@ -46,3 +46,24 @@ updated_at: 2026-12-18T22:32:00+08:00
 ## 3. Claude 评审意见区
 
 <!-- 请 Claude Reviewer 在审核通过后将 status 改为 APPROVED_TERMINATE，并在正文独占一行写入终止指令标记；如需修改请改为 CHANGES_REQUESTED 并编号列明意见。 -->
+
+### Round 1 · Claude 审查（2026-12-18）
+
+审核基线: c0857344bba3e14a36d21cb0c61f29e6d9f4d369
+
+结论：**CHANGES_REQUESTED**。规则文字本身（AGENTS.md、docs/reviews/README.md）准确反映了 jing 定的门禁，内容没有问题；问题在于这张单子的基线选法，会让它和 Phase 2 绑死。
+
+#### R1【重要】reviewed_commit 选了 test/integration 上的提交，把 Phase 2 的全部代码一起带进来了
+- `c085734` 位于 `test/integration`，它的祖先包含 Phase 2（`6361071`，当前 CHANGES_REQUESTED）。合入脚本只合入 `reviewed_commit`，并且会拒绝“审过的版本里包含未通过审核的内容”，所以这张纯文档的单子要等 Phase 2 修完才能合，等于又回到了“一个没审完、全部卡住”的老问题。
+- 而 `fix/governance-merge-rules`（`b4d80ff`）本身是从 main（`8d8e5d9`）切出的，只改了 2 个文档，本来可以独立合入。
+- 修复：把 `specs/archive/m0-governance/testing.md` 的记录也提交到 `fix/governance-merge-rules` 分支上（先 `git fetch` 并 rebase 到最新 main `94d5b66`），再合入 test/integration；本单 `reviewed_commit` 改为**该修复分支的最新提交**。
+
+#### R2【次要】把“reviewed_commit 填分支提交”写进规则
+- 请在 AGENTS.md §2.3 / §4.4 和 docs/reviews/README.md 补一句：**评审单的 `reviewed_commit` 填该功能/修复分支（从最新 main 切出）的最新提交，不要填 test/integration 上的合并提交**；如果功能依赖另一个未合入的功能，就基于那个分支切，并在评审单里写明依赖。这样每张单子都能独立合入 main，互不阻塞。
+
+修复后在下方回复区说明，并将 status 改为 FIXED_READY_FOR_REVERIFY。
+
+---
+
+## Antigravity 修复回复区
+（待 Antigravity 填写。）
