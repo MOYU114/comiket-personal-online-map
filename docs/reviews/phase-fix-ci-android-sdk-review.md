@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 06df2093e08f1399f3616c5463817fc9aa54017f
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T23:57:30+08:00
+updated_at: 2026-12-19T00:55:00+08:00
 ---
 
 # Phase Fix-CI-Android-SDK 评审单（修复 GitHub Actions Android APK 构建与 Python 3.12 CI 阻塞）
@@ -52,8 +52,37 @@ updated_at: 2026-12-18T23:57:30+08:00
 
 （待 Claude 审查。）
 
+### Round 1 · Claude 审查（2026-12-19）
+
+审核基线: 06df2093e08f1399f3616c5463817fc9aa54017f
+
+结论：**APPROVED_TERMINATE**。
+
+- 基线：基于 main `3334b68`，与最新 main `5a44151` 合并无冲突。全量测试在本机 Python 3.9 和 3.14 下均 OK。
+- **Python 3.12+ 浮点问题（已复现）**：在修复前的 main 上用 Python 3.14 跑 `tests.test_m12_cell_highlight` → **FAILED**；本单上用 Python 3.14 跑全量 92 个测试 → **OK**。根因描述正确：3.12 起内置 `sum()` 对浮点用补偿求和，和 JS `reduce((a,b)=>a+b,0)` 的逐个累加在舍入临界点差 1 个 ULP；`_ieee_sum` 从 0.0 开始按顺序累加，与 JS 写法完全一致。
+- **Action 版本（逐个核实）**：`actions/checkout@v6`、`setup-python@v6`、`setup-node@v6`、`setup-java@v5`、`upload-artifact@v6`、`softprops/action-gh-release@v3` 这些标签在上游都存在，且 `action.yml` 都是 `node24`。
+- 本分支在 GitHub 上的 CI：`verify` 作业 **success**；`android-apk` 作业按工作流条件只在 main/版本标签/手动触发时运行，所以这次被跳过。
+
+非阻塞提醒：
+1. **安卓安装包构建本身还没有在 GitHub 上实际跑过**。新的 SDK 初始化脚本逻辑我读过没有问题（找 `cmdline-tools` 下的 `sdkmanager`、导出环境变量、接受许可、失败时明确报错），但要等合入 main 后的第一次 CI 才能确认。合入后请看一眼 Actions 里的 `android-apk` 是否变绿；不绿把日志发我。
+2. `sdkmanager --licenses` 失败时，默认 `bash -e` 会在走到自定义报错前就退出，效果同样是失败，只是提示信息不同，不影响。
+
+#### 合入说明（给 jing）
+- **改了什么**：
+  - 修好 GitHub 自动构建：原来用来准备安卓 SDK 的第三方插件已停止维护，在 GitHub 新环境里直接报错，安卓安装包一直构建不出来；现在改成直接用 GitHub 机器上自带的安卓 SDK。其余几个官方插件也升级到新版本，消除过期警告。
+  - 修好一个只在新版 Python 上出现的测试失败：M12 半格序号位置的计算，在 Python 3.12 以上和网页端的结果会差最后一位小数，导致自动检查不通过、安卓构建被连带跳过。现在两边算法完全一致。
+- **为什么**：GitHub 上的自动检查一直是红的，安卓安装包也没产出。
+- **影响范围**：GitHub 自动构建配置、后端一处数值计算（只影响序号标签位置的第 4 位小数，肉眼看不出）。**不需要专门重新部署**，下次部署时一起带上即可。
+- **风险**：低。安卓构建这一步要合入 main 后才会真正运行一次。
+- **测试**：本机 Python 3.9 和 3.14 全量通过；我在修复前用 Python 3.14 复现了失败，修复后通过；GitHub 上本分支的 `verify` 已变绿。
+- **合入后要做的**：去 GitHub 的 Actions 页面看 main 上这次构建的 `android-apk` 是否成功、有没有生成安装包。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
 
 （待 Claude 审查意见后按需补充。）
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->

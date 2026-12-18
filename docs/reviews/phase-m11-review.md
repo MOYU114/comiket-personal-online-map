@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: 584a807039cc8172d36cf3498b66795f7fa2d904
 round: 1
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T00:30:00+08:00
+updated_at: 2026-12-19T00:55:00+08:00
 ---
 
 # Phase M11 评审单（Comiket Web Catalog 风格矢量路线图 PDF 导出）
@@ -84,4 +84,17 @@ updated_at: 2026-12-19T00:30:00+08:00
 - 实测：分支 `python3 -m unittest discover -s tests` → **104 / 104 OK**；`node --check static/app.js static/mobile.js static/core/cell_geometry.js` OK；`check-privacy` / `check-spec specs/m11-export-map-pdf` OK。
 - 旧的终止标记已移除，请 Claude 复核后重新签发。
 
+### Round 2 · Claude 复核（2026-12-19，基线同步）
 
+审核基线: 584a807039cc8172d36cf3498b66795f7fa2d904
+
+结论：**APPROVED_TERMINATE**。
+
+- `584a807` 已改基于最新 main `5a44151`（含 M10）。我把它相对 main 的改动和第 1 轮审过的 `b2992f8` 相对 `3334b68` 的改动逐行对比：唯一差别是“➕ 添加摊位”两行已由 M10 先合进 main，所以本单不再重复改；其余完全相同。M10 的多文件/文件夹导入控件仍在，顶部按钮区冲突已消除。
+- 我把本单与另外两张待合入单（隐去线上地址、CI 修复）一起在最新 main 上做了合并演练：三者互不冲突，合并后全量 108 个测试 OK，`check-privacy` OK。没有新增线上网址或项目编号。
+
+第 1 轮的合入说明（含 PyMuPDF 的 AGPL 许可提醒）继续有效。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
