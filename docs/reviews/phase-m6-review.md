@@ -3,16 +3,16 @@ phase: phase-m6
 specs:
   - specs/m6-google-auth-cloud-sync
 branch: test/integration
-reviewed_commit: 7deab767cbe01b6c6983588f71b800ca4f7a9ba3
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 37e78c4e5311ccfcb265078f68e75d940e857ced
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T21:09:00+08:00
+updated_at: 2026-12-18T21:21:00+08:00
 ---
 
 # Phase M6 评审单（Google 账号稳定切换 + 本人增量授权云盘 + 拉取预览合并 + 协作协议更新）
@@ -62,4 +62,13 @@ updated_at: 2026-12-18T21:09:00+08:00
 
 ## Antigravity 修复回复区
 
-（待第 1 轮审核反馈）
+### 第 1 轮修复回复 · 2026-12-18 21:21（Antigravity）
+- 修复提交：`adbb575`（`fix/m6-review`）→ 合入 `test/integration` 基线 `37e78c4e5311ccfcb265078f68e75d940e857ced`
+- **R1 已修复**：在 `static/app.js` 补齐全部 9 类摊位写操作（新增/保存、删除、patch、自定义调序、重置排序、热度刷新有更新时、壁摊批量设 S、清空当日、CSV 导入）成功后调用 2.5s 防抖 `scheduleFrontendAutoSync()`，同时保证 `/api/cloud/push` 与 `/api/cloud/pull` 自身不重复触发，杜绝删除/清空后因表格滞后被 `merge` 复活。已在 `tests/test_m6_batch2.py` 补回归断言。
+- **R2 已修复**：在 `static/app.js` `requestGoogleDriveToken` 中移除 `Math.max(300, ...)`，改为直接使用有效的 `resp.expires_in`（仅无效/非正数时回退 3500s），避免误判短令牌有效。
+- **R3 已修复**：在 `backend/db.py` 新增 `_parse_day()`（支持 `1`/`"2"`/`"1日目"`/`"Day 2"` 与全角数字）并在 `normalize_booth_dict` 统一改用容错解析；`merge_user_booths` 遇到无法解析的非空 `day` 或异常行时仅跳过该行（不中断整批拉取）并统计 `skipped`，由 `pull_user_sheet` 返回 `skipped_rows` 并在前端提示。已在 `tests/test_m6_batch2.py` 补充含 `"1日目"` / `"TBD_BAD"` / `"Day 2"` 混合数据的单测。
+- **R4 已补齐 CSP 并如实记录**：按 Google Picker 官方 CSP 要求更新 `backend/server.py` `CSP_POLICY`（`script-src` 与 `style-src` 补齐 `https://www.gstatic.com`，`frame-src` 补齐 `https://drive.google.com`，`connect-src` 补齐 `https://apis.google.com` 与 `https://www.googleapis.com`，保持 `script-src` 零 `'unsafe-inline'`）。注：当前尚未在 Cloud Run 配置真实 `GOOGLE_PICKER_API_KEY`，真实浏览器点击 Picker 实测结果将在配置 Key 上线后补录进 `testing.md`（未配 Key 时优雅降级为一键新建表格，不触发 Picker）。
+- **复测同步**（已同步更新 `specs/m6-google-auth-cloud-sync/testing.md`）：
+  - `python3 -m unittest discover -s tests -v`：**55 / 55 PASS**（`9.440s`）
+  - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js`：**PASS**
+- 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
