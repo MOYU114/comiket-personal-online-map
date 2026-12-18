@@ -896,7 +896,7 @@ function renderList() {
 
   if (rows.length === 0) {
     if (ui.booths.length === 0) {
-      container.innerHTML = `<div class="list-empty-state">你的参展清单还是空的，点击顶部「➕ 从 X 链接添加」或「📤 导入 CSV」即可开始规划！</div>`;
+      container.innerHTML = `<div class="list-empty-state">你的参展清单还是空的，点击顶部「➕ 添加摊位」或「📤 导入 CSV」即可开始规划！</div>`;
       return;
     }
     const activeFilters = [];
@@ -926,7 +926,7 @@ function renderList() {
       }
       return;
     }
-    container.innerHTML = `<div class="list-empty-state">当前日期暂无摊位，可切换顶部日期标签或点击「➕ 从 X 链接添加」</div>`;
+    container.innerHTML = `<div class="list-empty-state">当前日期暂无摊位，可切换顶部日期标签或点击「➕ 添加摊位」</div>`;
     return;
   }
 
