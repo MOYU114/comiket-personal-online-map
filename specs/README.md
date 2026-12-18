@@ -11,6 +11,10 @@
 | **Phase 3** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | ⚪ 待开工 | `docs/reviews/phase-3-review.md` |
 | **Phase 4** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | ⚪ 规划中（二期） | `docs/reviews/phase-4-review.md` |
 | **M6** | [m6-google-auth-cloud-sync](./m6-google-auth-cloud-sync/) | `feat/m6-google-auth-cloud-sync` | 🔵 Batch 1 开发中 | `docs/reviews/phase-m6-review.md` |
+| **Hotfix** | [fix-search-autofill](./fix-search-autofill/) | `fix/search-autofill` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-fix-search-autofill-review.md` |
+| **M10** | [m10-ai-research-skill-import](./m10-ai-research-skill-import/) | `feat/m10-ai-research-skill-import` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m10-review.md` |
+| **M12** | [m12-catalog-cell-highlight](./m12-catalog-cell-highlight/) | `feat/m12-catalog-cell-highlight` | 📋 Spec 定稿，待实现（依赖 M8/M9） | `docs/reviews/phase-m12-review.md` |
+| **M11** | [m11-export-map-pdf](./m11-export-map-pdf/) | `feat/m11-export-map-pdf` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m11-review.md` |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
