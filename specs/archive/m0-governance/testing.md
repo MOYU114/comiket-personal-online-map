@@ -32,3 +32,8 @@
   3. `python3 -m unittest discover -s tests -v` → **Ran 56 tests in 9.792s — OK**；
   4. 在真实 linked worktree 中显式导出 `GIT_DIR=$(git rev-parse --git-dir)` 执行 `python3 -m unittest tests/test_agent_guard.py -v` → **Ran 10 tests in 1.128s — OK**，主仓库 `.git/config` SHA-256 前后完全一致；
   5. `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**。
+- **第 4 轮治理规则更新（`fix/governance-merge-rules` → `test/integration`）· `2026-12-18 22:31 +08:00`**：
+  1. 按主管（jing）最新治理拍板更新 `AGENTS.md`（§1 流程图、§2 分支与同次推送带评审单红线、§4 权限隔离与看板脚本合入 `main` 闭环）与 `docs/reviews/README.md`；
+  2. 严格遵守“审核期间合新改动另开新评审单，不改已提审 `phase-2-review.md` 的 `reviewed_commit`”，新建独立评审单 `docs/reviews/phase-governance-rules-review.md` 随同一次推送提审；
+  3. `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/archive/m0-governance` → **OK**；
+  4. `python3 -m unittest discover -s tests -v` → **Ran 74 tests in 11.176s — OK**。
