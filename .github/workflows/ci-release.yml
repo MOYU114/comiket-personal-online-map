@@ -1,0 +1,73 @@
+name: CI & Multi-Platform Gate
+
+on:
+  push:
+    branches:
+      - main
+      - test/integration
+      - "feat/**"
+      - "fix/**"
+      - "chore/**"
+  pull_request:
+    branches:
+      - main
+      - test/integration
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Governance & Privacy Gate
+        run: |
+          python3 scripts/agent_guard.py check-privacy
+          python3 scripts/agent_guard.py check-spec specs/m0-governance
+
+      - name: Backend Unit & Security Tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Frontend JS Syntax Check
+        run: node --check static/app.js
+
+  main-merge-gate:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head with full history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Enforce Claude Review & Supervisor Sign-Off Before Merge to main
+        run: |
+          REVIEW_FILE=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'docs/reviews/phase-*-review.md' | sort -V | tail -n 1)
+          if [ -z "$REVIEW_FILE" ]; then
+            REVIEW_FILE=$(ls -1 docs/reviews/phase-*-review.md 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$REVIEW_FILE" ]; then
+            echo "[main-merge-gate] ERROR: 未找到 docs/reviews/phase-N-review.md 评审单" >&2
+            exit 1
+          fi
+          echo "[main-merge-gate] Checking $REVIEW_FILE against HEAD..."
+          python3 scripts/agent_guard.py check-review "$REVIEW_FILE" --require-supervisor --target-ref HEAD

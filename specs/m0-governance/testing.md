@@ -1,0 +1,27 @@
+# M0 · 测试文档（与 Claude 评审同步）
+
+## 1. 测试计划与覆盖矩阵
+| 编号 | 测试项 | 验证方法 | 预期结果 |
+| :--- | :--- | :--- | :--- |
+| T0-1 | 分支保护 | `check_branch` 在 `main`/`master` 返回错误，在 `feat/*` 通过 | 通过 |
+| T0-2 | 隐私红线 | 暂存 `.env` 或 `data/booths.csv` 时 `check_privacy` 拦截 | 通过 |
+| T0-3 | Spec 完整性 | 缺失任一四件套或文件为空时 `check_spec_dir` 拦截 | 通过 |
+| T0-4 | 排除 `docs/reviews/` 校验 | 在 `reviewed_commit` 后仅提交 `docs/reviews/phase-0-review.md` 时 `check_review` 通过 | 通过 |
+| T0-5 | 代码篡改拦截 | 在 `reviewed_commit` 后修改任意非 `docs/reviews/` 代码文件时 `check_review` 拦截并报出文件名 | 通过 |
+| T0-6 | 终止标记与主管签发 | 缺少 `<!-- TERMINATE_REVIEW_LOOP: APPROVED -->` 或 `supervisor_signoff != APPROVED` 时拦截 | 通过 |
+| T0-7 | 既有全量回归 | `python3 -m unittest discover -s tests -v` + `node --check static/app.js` | 全绿 |
+
+## 2. 实测记录
+- **执行时间**：`2026-12-18 20:19 +08:00`
+- **测试分支**：`chore/m0-agent-governance` → `test/integration`
+- **执行命令与结果**：
+  1. `python3 scripts/agent_guard.py check-branch` → `OK`
+  2. `python3 scripts/agent_guard.py check-privacy` → `OK`
+  3. `python3 scripts/agent_guard.py check-spec specs/m0-governance specs/m1-mobile-ui specs/m2-vector-map specs/m3-android-offline specs/m4-gps-nav specs/m5-realtime-reroute` → `OK`
+  4. `python3 -m unittest discover -s tests -v` → **Ran 29 tests in 4.216s — OK**（含 5 项新增 `TestAgentGuard` 单元测试 + 24 项原有业务与安全回归测试）
+  5. `node --check static/app.js` → `OK`
+  6. `python3 scripts/agent_guard.py install-hooks` → 已安装本地 `.git/hooks/{pre-commit,pre-push}` 防直推 `main`/`master` 钩子。
+- **第 2 轮（响应 Claude R1–R8 全部意见）· `2026-12-18 20:27 +08:00`**：
+  1. `python3 scripts/agent_guard.py install-hooks --force` → 通过 `git rev-parse --git-path hooks` 安装受管钩子（含 `# managed-by: agent_guard.py` 标记与未受管钩子保护）
+  2. `python3 -m unittest discover -s tests -v` → **Ran 33 tests in 4.497s — OK**（新增 4 项反例回归测试：`test_r1_inline_template_comment_termination_marker_rejected`、`test_r2_git_mv_into_docs_reviews_cannot_bypass_code_diff`、`test_r3_uncommitted_working_tree_review_tampering_rejected`、`test_r6_install_hooks_works_in_worktree_and_protects_existing_hooks`）
+  3. `node --check static/app.js` → `OK`
