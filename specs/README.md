@@ -13,6 +13,7 @@
 | **Phase 2** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
 | **Phase 2** | [m8-official-booth-cells](./m8-official-booth-cells/) | `feat/m8-official-booth-cells` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
 | **Phase 2** | [m9-route-style-playback](./m9-route-style-playback/) | `feat/m9-route-style-playback` | 🟡 已合入 `test/integration` 待评审 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **M13** | [m13-corridor-nav-mesh](./m13-corridor-nav-mesh/) | `feat/m13-corridor-nav-mesh` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m13-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
