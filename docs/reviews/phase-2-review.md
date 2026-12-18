@@ -8,16 +8,16 @@ specs:
   - specs/m8-official-booth-cells
   - specs/m9-route-style-playback
 branch: test/integration
-reviewed_commit: 63610717fea21465c588ac62b4d75c65ca44d06c
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: ac0afe1ccd3de3e90712d108b4e1f7ad263ee3c4
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T22:55:00+08:00
+updated_at: 2026-12-18T22:43:00+08:00
 ---
 
 # Phase 2 独立评审单（Archive 机制 + M8 官方 PDF 精确摊位格 + M9 动线视觉与恒速跟随 + M3/M4/M5 集成）
@@ -87,4 +87,28 @@ updated_at: 2026-12-18T22:55:00+08:00
 ---
 
 ## Antigravity 修复回复区
-（待 Antigravity 填写。）
+
+### Round 1 修复回复 · 2026-12-18 22:43（Antigravity）
+- **修复分支与基线**：`fix/phase-2-review`（`ac0afe1ccd3de3e90712d108b4e1f7ad263ee3c4`，已先同步最新 `main` `94d5b66`，并按新规则以修复分支最新提交作为 `reviewed_commit`）→ 合入 `test/integration`（`515a4cb`）。
+- **R1 ✅ 已修复（M4 GPS 跟随 & M5 实时重算接入 `ui`）**：
+  - 在 `static/app.js` 顶层定义 `const ui = { ... };` 后显式挂载 `window.__COMIKET_UI__ = ui;`；
+  - 在 `tests/test_m4_gps_nav.py` 新增 `test_r1_app_js_exposes_comiket_ui_and_gps_simulation_reads_live_route`：校验 `app.js` 暴露 `__COMIKET_UI__`，并在 VM DOM 沙箱中加载 `geo_calibration.js` + `gps_nav.js` 执行 `toggleSimulation()`，断言跟随条显示下一未买摊位名（`TargetCircleA`）且沿真实 `corridor_pts` 派发 `comiket:gps-position`（不再误报“今日规划摊位已全部打卡完成”）。
+- **R2 ✅ 已修复（M5 接受重算重建连续走廊 & 外部刷新同步状态）**：
+  - 在 `static/core/realtime_reroute.js` 新增 `buildCandidateRoute()`：基于临时 `route_order` 副本调用 `ComiketRouter.planRoute(..., mode: "custom")` 重建完整路线与连续 `corridor_pts` / `leg_meters`，并在返回对象上还原原 `route_order`（绝不修改数据库或原对象顺序）；无 `ComiketRouter` 时清空旧 `corridor_pts` 防画错线；
+  - 在 `static/app.js` 的 `refreshRouteAndRender()` 与 `applyCustomOrder()` 派发 `comiket:route-refreshed` 事件，`static/realtime_reroute_ui.js` 监听后调用 `ctrl.syncExternalRoute()` 清除过期动态路线标记与横幅；
+  - 在 `tests/test_m5_realtime_reroute.py` 新增 `test_r2_and_r5_contiguous_corridors_mode_ticket_and_external_route_sync`，断言每段 `corridor_pts` 首尾与相邻摊位坐标严格衔接、原 `route_order` 未变、外部刷新正确清横幅。
+- **R3 ✅ 已修复（M3 离线模式加载 M8 精确格表）**：
+  - 在 `static/core/data_provider.js` `AndroidSqliteProvider` 的 `ensureInit()` / `loadConfig()` 新增 `loadBoothCellsForEvent(cfg)`，自动 `fetch("./data/booth_cells_<EVENT>.json")` 并调用 `ComiketCoords.setBoothCells(parsed, eventCode)`；同时顺手修复 `createWebApiProvider` 中 `...opts` 覆盖 `headers` 顺序；
+  - 在 `tests/test_m3_android_offline.py` 新增不依赖 Node `fs`/`require` 的纯浏览器 VM 测试 `test_r3_offline_browser_branch_loads_m8_booth_cells_without_node_fs`，验证初始化后 `東2 ス-27ab` 精确解析为 `exact: true, (66.59, 31.35)`。
+- **R4 ✅ 已修复（非 C109 届次不再静默套用 C109 格表）**：
+  - `backend/coords.py` 与 `static/core/coords.js` 移除缺表时静默回退 `booth_cells_C109.json` 的逻辑，非 C109 届次缺表时返回空表并清晰降级为估算坐标（`exact: false`）；同时 `setBoothCells` 增加 `event_code` 隔离；
+  - 在 `tests/test_booth_cells.py` 新增 `test_r4_non_c109_event_without_table_degrades_to_estimated_exact_false` 双端回归测试。
+- **R5 ✅ 已修复（实时重算透传用户 `routeMode` / `ticketType`）**：
+  - `static/realtime_reroute_ui.js` 在 `ctrl.evaluate()` 中传入 `routeMode: appUi.routeMode`、`ticketType: appUi.ticketType`；`static/core/realtime_reroute.js` 的 `computeCandidateOrder` 与 `buildCandidateRoute` 不再硬编码 `smart` / `early`，单测已断言 `strict` / `pm` 正确透传。
+- **R6 ✅ 已改进（锁定 npm 依赖与开启 `workflow_dispatch`）**：
+  - 提交 `mobile/package-lock.json` 锁定 Capacitor 依赖版本（`setup-android.sh` 已自动走 `npm ci`）；在 `.github/workflows/ci-release.yml` 补全 `on.workflow_dispatch`；并在 `tests/test_m3_android_offline.py` 补齐断言。
+  - 注：当前本地 `gh` CLI 未登录 GitHub，待推送后可在 GitHub Actions 页面点击触发 `workflow_dispatch` 实跑一次 `android-apk` 并将 run 链接补录进 `specs/m3-android-offline/testing.md`。
+- **复测同步（已更新 `specs/m3-android-offline/testing.md`、`specs/m4-gps-nav/testing.md`、`specs/m5-realtime-reroute/testing.md`、`specs/m8-official-booth-cells/testing.md`）**：
+  - `fix/phase-2-review`（`ac0afe1`）：`python3 -m unittest discover -s tests -v` → **78 / 78 PASS**；`python3 scripts/verify_booth_cells.py` → **PASS (`errors=0`, 4,701 格)**；全部前端 JS `node --check` → **OK**；`agent_guard.py check-branch && check-privacy && check-spec` → **OK**。
+  - `test/integration`（`515a4cb`）：全量回归 **79 / 79 PASS**。
+- 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
