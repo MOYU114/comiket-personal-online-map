@@ -5,7 +5,7 @@ specs:
 branch: test/integration
 reviewed_commit: 335b12f90796f277fa2c626df855f7b444a1b831
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -40,6 +40,28 @@ updated_at: 2026-12-18T21:57:00+08:00
 
 <!-- Claude 审核指引：若需修改请将 frontmatter status 改为 CHANGES_REQUESTED 并列明 R1/R2...；若全部通过请改为 APPROVED_TERMINATE 并在正文独占一行写入终止指令标记 -->
 
+### 第 1 轮审核 · 2026-12-18 22:20（Claude）
+审核基线: 335b12f90796f277fa2c626df855f7b444a1b831
+审核范围: 8d8e5d9..335b12f（`scripts/agent_guard.py`、`tests/test_agent_guard.py`、`specs/m0-governance/testing.md`）
+结论：APPROVED_TERMINATE
+
+核对：
+- `_run_git()`、check-merge 拉起的 unittest 子进程、测试里的 `_git()` 都去掉了 GIT_DIR 等 7 个变量；生成的 pre-push 钩子在调用前也 `unset` 了这些变量。其余测试里的 subprocess 只调用 node，不涉及 git。
+- 复现对比：我在临时目录克隆仓库并建 linked worktree，用钩子同款环境（`GIT_DIR=<worktree gitdir>`，再加 `GIT_WORK_TREE`）跑全量测试。
+  - 修复前（8d8e5d9）：8 个 error，真实仓库 `.git/config` 被改写（与 21:44 的事故一致）。
+  - 修复后（335b12f）：56 个测试全部 OK，`.git/config` 前后哈希一致，worktree 无改动。
+- 新增回归测试 `test_git_dir_env_does_not_corrupt_real_repo` 覆盖了 config、HEAD、index、hooks 都不被改动，断言到位。
+
+非阻塞建议：
+- 已经装在 `.git/hooks/pre-push` 里的是旧钩子，不含 `unset`。合入后请运行一次 `python3 scripts/agent_guard.py install-hooks --force`，否则旧钩子里仍然没有那道防线。不过 check-merge 本身已经清理了环境变量，不重装也不会再出事故。
+- 测试里重复定义了 `GIT_ENV_VARS_TO_STRIP` 和 `_clean_git_env`，可以直接复用 `agent_guard` 里的版本，避免两处不同步。
+
+测试：在 335b12f 上运行 `python3 -m unittest discover -s tests` → Ran 56 tests, OK。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
