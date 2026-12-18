@@ -119,6 +119,25 @@
         <button class="icon-btn" id="btnZoomFit" title="复位视图" style="font-size:12px;">1:1</button>
       </div>
 
+      <button type="button" class="sim-recenter-btn" id="btnSimRecenter" hidden>🎯 回到当前位置</button>
+
+      <div class="sim-control-bar" id="simControlBar" hidden role="region" aria-label="动线模拟播放控制">
+        <div class="sim-ctrl-row">
+          <button type="button" class="btn btn-sm btn-primary" id="btnSimPlayPause">⏸ 暂停</button>
+          <div class="sim-speed-seg" role="group" aria-label="模拟倍速">
+            <button type="button" class="sim-speed-btn" data-sim-speed="0.5">0.5×</button>
+            <button type="button" class="sim-speed-btn active" data-sim-speed="1">1×</button>
+            <button type="button" class="sim-speed-btn" data-sim-speed="2">2×</button>
+          </div>
+          <button type="button" class="btn btn-sm" id="btnSimStop">⏹ 停止</button>
+          <label class="sim-follow-toggle" title="自动放大并平滑跟随当前行进位置（PC / 手机均可自由开关）">
+            <input type="checkbox" id="chkSimFollow" checked />
+            <span>自动跟随</span>
+          </label>
+        </div>
+        <div class="sim-status-text" id="simStatusText">准备演示路线…</div>
+      </div>
+
       <div class="mobile-sheet-backdrop" id="mobileSheetBackdrop" aria-hidden="true"></div>
       <div class="map-popover" id="mapPopover"></div>
 
@@ -578,6 +597,7 @@
 
 <div class="toast" id="toast"></div>
 <script src="/core/map_viewport.js"></script>
+<script src="/core/route_playback.js"></script>
 <script src="/app.js"></script>
 <script src="/mobile.js"></script>
 </body>

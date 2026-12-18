@@ -618,7 +618,11 @@
     function isOverlayControl(target) {
       return !!(
         target instanceof Element &&
-        (target.closest(".map-popover") || target.closest(".icon-btn") || target.closest(".map-legend"))
+        (target.closest(".map-popover") ||
+          target.closest(".icon-btn") ||
+          target.closest(".map-legend") ||
+          target.closest(".sim-control-bar") ||
+          target.closest(".sim-recenter-btn"))
       );
     }
 
@@ -660,6 +664,9 @@
         const rect = stage.getBoundingClientRect();
         const handled = engine.onPointerMove(e.pointerId, e.clientX, e.clientY, rect);
         if (handled) {
+          if (typeof window.notifyMapUserInteraction === "function") {
+            window.notifyMapUserInteraction();
+          }
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
