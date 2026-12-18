@@ -52,9 +52,37 @@ def clean_artist_name(raw_name: str) -> str:
     return head.strip() or raw_name.strip()
 
 
+BOOTH_PATTERN = re.compile(
+    r"西\s*[34]\s*No\.?\s*\d{3,4}|"
+    r"(?:(東\s*[1237]?|西\s*[12]?)\s*-?\s*|(?<![A-Za-z0-9ァ-ンぁ-ん]))"
+    r"([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})(?!\d)(?:\s*(ab|a|b)(?![a-z]))?", re.I
+)
+
+
+def extract_booth(source: str) -> str:
+    clean = re.sub(r"[【】「」『』\[\]()]", " ", to_half_width(source))
+    clean = re.sub(r"([東西]\s*\d?)\s*(?:ホ-ル|地区|館)", r"\1 ", clean)
+    clean = " ".join(clean.split())
+    candidates = []
+    for match in BOOTH_PATTERN.finditer(clean):
+        hall, block, number, half = match.groups()
+        if not block:
+            candidates.append((2, match.group().strip()))
+            continue
+        if not hall and not half and block.isascii() and "-" not in match.group():
+            continue
+        raw = match.group().strip()
+        if not hall and not resolve_booth_coords(raw):
+            continue
+        score = 2 * bool(hall and hall[-1].isdigit()) + bool(half)
+        candidates.append((score, raw))
+    return max(candidates, key=lambda item: item[0], default=(0, ""))[1]
+
+
 def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> dict[str, Any]:
     norm_text = to_half_width(text or "")
-    full = to_half_width(f"{author_name or ''}\n{text or ''}\n{bio or ''}")
+    original = f"{text or ''}\n{author_name or ''}\n{bio or ''}"
+    full = to_half_width(original)
 
     # 1. Day
     day = 1
@@ -66,19 +94,9 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
         day = 1
 
     # 2. Booth code (check tweet text first, then author display name, then bio)
-    patterns = [
-        r"東\s*7\s*[-]?\s*[A-W]\s*[-]?\s*\d{1,2}\s*[ab]{0,2}",
-        r"東\s*[123]?\s*[-]?\s*[ア-ユ]\s*[-]?\s*\d{1,2}\s*[ab]{0,2}",
-        r"西\s*[12]?\s*[-]?\s*[あ-もやゆよら-ろわをん]\s*[-]?\s*\d{1,2}\s*[ab]{0,2}",
-        r"西\s*[34]\s*(?:ホール)?\s*No\.?\s*\d{3,4}",
-    ]
     booth_raw = ""
-    for src in (norm_text, to_half_width(author_name or ""), to_half_width(bio or "")):
-        for pat in patterns:
-            hit = re.search(pat, src, re.I)
-            if hit:
-                booth_raw = hit.group(0)
-                break
+    for src in (text, author_name, bio):
+        booth_raw = extract_booth(src)
         if booth_raw:
             break
 
@@ -86,9 +104,9 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
 
     # 3. Circle name
     circle = ""
-    cm = re.search(r"サークル[名：:\s]*[「『【]([^」』】\n]{1,24})[」』】]", full) or re.search(
-        r"[「『]([^」』\n]{1,22})[」』]\s*(?:は|で|の)?(?:参加|当選|配置|スペース|お品書き)", full
-    )
+    cm = (re.search(r"サークル[名：:\s]*[「『【]([^」』】\n]{1,30})[」』】]", original)
+          or re.search(r"サークル名[ \t]*[:：][ \t]*([^\r\n]{1,30})", original)
+          or re.search(r"[「『]([^」』\n]{1,30})[」』]\s*(?:は|で|の)?(?:参加|当選|配置|スペース|お品書き)", original))
     if cm:
         circle = cm.group(1).strip()
 
@@ -143,6 +161,8 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
         "day": day,
         "booth": resolved["booth"] if resolved else booth_raw,
         "resolved": resolved,
+        "hall": resolved["hall"] if resolved else "",
+        "map_id": resolved["map_id"] if resolved else "",
         "genre": " / ".join(genres) if genres else "二次创作 / 待补充",
         "budget": budget,
         "is_r18": is_r18,
@@ -160,10 +180,34 @@ def _safe_int(val: Any) -> int:
         return 0
 
 
+class XFetchError(Exception):
+    def __init__(self, code: str, user_message: str):
+        super().__init__(user_message)
+        self.code = code
+        self.user_message = user_message
+
+
+def _fetch_error(unavailable: bool) -> XFetchError:
+    if unavailable:
+        return XFetchError("X_NOT_VISIBLE", "抓取服务看不到这个账号（可能是锁推或被标记为敏感内容），请复制推文原文或画师昵称粘贴到下方，手动解析")
+    return XFetchError("X_NETWORK", "抓取服务暂时连不上，请稍后重试或手动粘贴")
+
+
 def _http_get_json(url: str, timeout: float = 10.0) -> dict[str, Any]:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        with exc:
+            raise _fetch_error(exc.code == 404 or b"user not found" in exc.read(4096).lower()) from exc
+    except (OSError, ValueError) as exc:
+        raise _fetch_error(False) from exc
+    if not isinstance(data, dict):
+        raise _fetch_error(False)
+    if str(data.get("code")) == "404" or "user not found" in str(data.get("message", "")).lower():
+        raise _fetch_error(True)
+    return data
 
 
 def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
@@ -194,8 +238,9 @@ def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
                 media = tw.get("media") or {}
                 photos = [p["url"] for p in (media.get("photos") or []) if p.get("url")]
                 fetched = True
-        except Exception:
-            pass
+        except XFetchError as exc:
+            if exc.code == "X_NOT_VISIBLE":
+                raise
 
         if not fetched:
             d2 = _http_get_json(f"https://api.vxtwitter.com/{screen_name}/status/{parsed['status_id']}")
@@ -209,7 +254,7 @@ def fetch_and_parse_x_url(raw_url: str) -> dict[str, Any]:
         data = _http_get_json(f"https://api.fxtwitter.com/{screen_name}")
         user = data.get("user")
         if not user:
-            raise RuntimeError("未找到用户资料")
+            raise _fetch_error(True)
         author_name = user.get("name") or screen_name
         bio = user.get("description") or ""
         followers = _safe_int(user.get("followers"))

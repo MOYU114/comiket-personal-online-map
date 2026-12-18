@@ -564,6 +564,14 @@
     }
 
     const cells = loadBoothCells(cfg.event_code || "C109");
+    const bare = s.match(/^([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})\s*(ab|a|b)?$/i);
+    if (bare) {
+      for (const mapId of ["e123", "e7", "w12"]) {
+        const cell = cells[`${mapId}:${bare[1].toUpperCase()}:${Number(bare[2])}`];
+        if (cell) return _resolveFromCell(cell, (bare[3] || "").toLowerCase());
+      }
+      return null;
+    }
 
     // 1. East 7
     let m = s.match(/東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);

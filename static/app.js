@@ -1752,7 +1752,7 @@ async function fetchXViaPython() {
     }
   } catch (err) {
     document.getElementById("xRawDetails").open = true;
-    setXStatus(`⚠️ 自动抓取失败（可能是锁推 / R18受限 / 网络异常：${err.message}），可直接粘贴推文原文到下方点「重新提取」。`, "warn");
+    setXStatus(err.message, "warn");
   } finally {
     btn.disabled = false; btn.textContent = "🔍 自动抓取解析";
   }
