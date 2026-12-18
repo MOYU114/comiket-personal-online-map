@@ -18,6 +18,10 @@
 | **M12** | [m12-catalog-cell-highlight](./m12-catalog-cell-highlight/) | `feat/m12-catalog-cell-highlight` | 📋 Spec 定稿，待实现（依赖 M8/M9） | `docs/reviews/phase-m12-review.md` |
 | **M11** | [m11-export-map-pdf](./m11-export-map-pdf/) | `feat/m11-export-map-pdf` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m11-review.md` |
 | **M13** | [m13-corridor-nav-mesh](./m13-corridor-nav-mesh/) | `feat/m13-corridor-nav-mesh` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m13-review.md` |
+| **Hotfix** | [fix-x-parse-booth](./fix-x-parse-booth/) | `fix/x-parse-booth` | 📋 Spec 定稿，待实现（建议第 1 个做） | `docs/reviews/phase-fix-x-parse-booth-review.md` |
+| **M14** | [m14-circle-csv-import](./m14-circle-csv-import/) | `feat/m14-circle-csv-import` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m14-review.md` |
+| **M16** | [m16-heat-weight-settings](./m16-heat-weight-settings/) | `feat/m16-heat-weight-settings` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m16-review.md` |
+| **M15** | [m15-map-first-editing](./m15-map-first-editing/) | `feat/m15-map-first-editing` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m15-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
