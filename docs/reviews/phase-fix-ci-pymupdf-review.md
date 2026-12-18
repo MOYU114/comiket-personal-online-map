@@ -7,12 +7,12 @@ reviewed_commit: 4872592fc05a05a4bf48a72448789895cc4de315
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T01:30:00+08:00
+updated_at: 2026-12-19T01:18:42+08:00
 ---
 
 # Phase Fix-CI-PyMuPDF 评审单（热修：CI `verify` 缺少 PyMuPDF 导致 `test_m11_pdf_export.py` 导入失败）
@@ -64,5 +64,8 @@ updated_at: 2026-12-19T01:30:00+08:00
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+### 主管终审 · 2026-12-19 01:18（看板按钮）
+jing 于 2026-12-19 01:18 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
