@@ -33,7 +33,7 @@
 
   <div class="top-actions">
     <button class="btn btn-success" id="btnAddFromX">➕ 从 X 链接添加</button>
-    <button class="btn btn-primary" id="btnExportMd">📋 导出 Obsidian MD</button>
+    <button class="btn btn-primary" id="btnExportPdf">📄 导出路线图 PDF</button>
     <button class="btn" id="btnCloudSync">☁️ 云盘同步</button>
     <a class="btn" href="/api/export/csv" download="booths.csv">📥 导出 CSV</a>
     <button class="btn" id="btnImportCsv" title="导入 CSV 文件到当前账号（支持合并或覆盖）">📤 导入 CSV</button>
@@ -511,16 +511,18 @@
   </div>
 </div>
 
-<!-- Modal: Markdown Export -->
+<!-- Modal: PDF Route Map Export -->
 <div class="modal-backdrop" id="modalBackdrop">
-  <div class="modal">
+  <div class="modal" style="width:min(480px,100%);">
     <div class="modal-head">
-      <span id="modalTitle">导出 Obsidian Markdown</span>
-      <button class="pop-close" id="modalClose">×</button>
+      <span id="modalTitle">📄 导出路线图 PDF</span>
+      <button type="button" class="pop-close" id="modalClose" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
-      <p id="modalDesc" style="margin:0 0 8px;font-size:12px;color:var(--muted);"></p>
-      <textarea id="modalTextarea"></textarea>
+      <p id="modalDesc" style="margin:0 0 10px;font-size:12.5px;color:var(--muted);line-height:1.55;">
+        按 Comiket Web Catalog 打印标准生成高清矢量地图（半格色块 + 动线箭头 + 纯 #序号标号，无文字遮挡）与紧随其后的按序号参展清单。
+      </p>
+      <div id="pdfExportStatus" style="font-size:12px;color:var(--primary);min-height:18px;"></div>
     </div>
     <div class="modal-foot" id="modalFoot"></div>
   </div>
@@ -590,7 +592,7 @@
     <button type="button" class="drawer-action-btn" data-drawer-trigger="btnCloudSync">☁️ 云盘同步 (Google Sheets)</button>
     <button type="button" class="drawer-action-btn" data-drawer-trigger="btnImportCsv">📤 导入 CSV</button>
     <a class="drawer-action-btn" id="mobileDrawerExportCsv" href="/api/export/csv" download="booths.csv">📥 导出 CSV</a>
-    <button type="button" class="drawer-action-btn" data-drawer-trigger="btnExportMd">📋 导出 Obsidian MD</button>
+    <button type="button" class="drawer-action-btn" data-drawer-trigger="btnExportPdf">📄 导出路线图 PDF</button>
     <div class="mobile-drawer-account-actions" id="mobileDrawerAccountActions" style="display:none;">
       <div class="mobile-drawer-section-label">账号与安全</div>
       <button type="button" class="drawer-action-btn" data-drawer-trigger="btnPasswordModal">🔑 设置 / 修改密码</button>
