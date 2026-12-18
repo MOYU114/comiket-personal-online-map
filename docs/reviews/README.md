@@ -11,12 +11,13 @@
    - `CHANGES_REQUESTED`（Claude）：提出带编号问题（`R1`、`R2`...）；
    - `FIXED_READY_FOR_REVERIFY`（Antigravity）：修复并同步更新对应 `specs/<feature>/testing.md` 后推送复审；
    - `APPROVED_TERMINATE`（**仅限 Claude**）：审查全部通过，正文**独占一行**写入终止标记（标记文本为 `TERMINATE_REVIEW_LOOP: APPROVED` 包裹于 HTML 注释中；模板说明文字禁止写出完整标记以免误匹配）；
-   - `supervisor_signoff: APPROVED`（**仅限主管 jing** 或以 GitHub PR Approve 为准）：实现方严禁自签。
+   - `supervisor_signoff: APPROVED`：仅在主管（jing）同意后由主管或经 jing 授权合入 `main` 的 Claude（reviewer）记录；实现方（Antigravity）严禁修改 `supervisor_signoff`。
 3. **代码一致性门禁（排除 `docs/reviews/`，防绕过）**：
    - `python3 scripts/agent_guard.py check-review docs/reviews/phase-<N>-review.md --target-ref HEAD`：
      - 拒绝工作区存在未提交改动的评审单，并通过 `git show <target_ref>:<file>` 读取已提交评审单；
      - 要求终止标记**独占一行**；
      - 使用 `git diff --no-renames --name-only <reviewed_commit>..<target_ref>` 校验除 `docs/reviews/` 外无任何文件增删改或重命名。
-4. **主管终审、合入 `main` 与发布通知**：
-   - Claude 签发 `APPROVED_TERMINATE` 后，经主管（jing）本人核对并签发，通过 CI `main-merge-gate` 合入 `main`；
-   - 合入后自动调用发布 Agent 部署线上并回写 `release_url` / `release_revision`，由 Claude 监听 `main` 新合入并通知主管验收（附 GitHub 对比链接与线上地址）。
+4. **主管终审、谁合入 `main` 与后续同步**：
+   - **Antigravity（implementer）**：只负责功能分支开发 → 合入 `test/integration` → 测试全绿后提审（`READY_FOR_REVIEW`）→ 按意见修复（`FIXED_READY_FOR_REVERIFY`），**不执行 `test/integration → main` 的合并，也不修改 `supervisor_signoff`**；
+   - **Claude（reviewer）**：签发 `APPROVED_TERMINATE` 并经主管（jing）同意后，**由 Claude 负责将 `test/integration` 合入 `main`**，并通过 jing 通知 Antigravity（附 GitHub 对比链接）；
+   - **Antigravity 同步**：收到合入通知后执行 `git fetch origin` 将 `main` 最新提交同步到工作分支，再推进下一阶段（并按需触发线上部署）。

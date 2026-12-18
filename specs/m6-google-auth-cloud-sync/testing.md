@@ -24,3 +24,7 @@
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m6-google-auth-cloud-sync` → **OK**
   - `python3 -m unittest discover -s tests -v` → **43 / 43 PASS**（`6.207s`，新增 `tests/test_m6_batch3.py` 3 组测试：服务端 `SCOPES` 收紧仅剩 `devstorage.read_write`、彻底移除 `_ensure_sheet_verified`/`schedule_user_sheet_push`、`_schedule_user_sync` 仅触达 GCS、`legacy_sa` 老绑定 401 零回退 + 保留原链接 + 平滑迁移 `user_oauth`、前端迁移指引与移除旧验证码 UI + 零内联 `onclick=` 回归，同步更新 `tests/test_planner.py` 为本人 OAuth 隔离测试）
   - `node --check static/app.js` → **OK**
+- **集成回归（`feat/m6-google-auth-cloud-sync` 合入 `test/integration`，叠加 Phase 1 M1+M2）· `2026-12-18 21:08 +08:00`**：
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m1-mobile-ui specs/m2-vector-map specs/m6-google-auth-cloud-sync` → **OK**
+  - `python3 -m unittest discover -s tests -v` → **54 / 54 PASS**（`9.540s`，M0 门禁 + M1 移动端 + M2 矢量地图 + M6 Batch 1–3 全量绿灯）
+  - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js` → **OK**
