@@ -26,6 +26,26 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = REPO_ROOT / "static"
 
 
+@unittest.skipUnless(fitz is not None, "PyMuPDF (fitz) is not installed")
+class TestRouteGeometry(unittest.TestCase):
+    def test_route_and_halo_do_not_close_across_the_turn(self) -> None:
+        points = [(10, 10), (80, 10), (80, 70)]
+        route = {"steps": [{"booth": {"map_id": "e123"}, "corridor_pts": points}]}
+        with fitz.open() as document:
+            page = document.new_page(width=100, height=100)
+            pdf_exporter._draw_route_polylines(page, route, "e123", page.rect)
+            drawings = page.get_drawings()
+
+        strokes = [path for path in drawings if path["type"] == "s"]
+        self.assertEqual(len(strokes), 2)
+        for path in strokes:
+            self.assertFalse(path["closePath"])
+            self.assertEqual(path["items"], [
+                ("l", fitz.Point(start), fitz.Point(end)) for start, end in zip(points, points[1:])
+            ])
+        self.assertTrue(any(path["fill"] for path in drawings))
+
+
 class TestM11PdfExport(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
