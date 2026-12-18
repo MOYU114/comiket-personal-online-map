@@ -7,12 +7,12 @@ reviewed_commit: cc564d01a35cafa8387227568fb376f4926d39ba
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T22:55:00+08:00
+updated_at: 2026-12-18T23:07:20+08:00
 ---
 
 # Phase Governance-Rules 独立评审单（治理规则更新：看板脚本合入 `main` 与单次推送评审单硬约束）
@@ -105,5 +105,8 @@ updated_at: 2026-12-18T22:55:00+08:00
   - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**；
   - `python3 -m unittest discover -s tests -v`（于 `fix/governance-merge-rules` `cc564d0`）→ **Ran 56 tests in 12.919s — OK**；
   - `git log --oneline origin/main..cc564d0` → 仅含 `cc564d0` 1 个提交，可由看板脚本独立合入 `main`。
+
+### 主管终审 · 2026-12-18 23:07（看板按钮）
+jing 于 2026-12-18 23:07 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
