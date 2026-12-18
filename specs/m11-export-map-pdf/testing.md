@@ -17,6 +17,11 @@
    - 断言 `requirements-cloud.txt` 包含 `pymupdf`，避免线上 Cloud Run 导入 `fitz` 报 `ModuleNotFoundError`。
 
 ## 2. 实测记录
+### 2026-12-19 · `fix/m11-route-closepath` · 代码 `c3bbc2b`
+- `python3 -m unittest discover -s tests -p test_m11_pdf_export.py -k test_route_and_halo`：修复前实测多出 `(80,70) → (10,10)`，修复后白色描边和蓝线都只有两段，保留填色箭头。
+- `python3 -m unittest discover -s tests`：修复分支 109/109，集成基线 `2f313f0` 合入后 112/112（PyMuPDF 1.26.5，均无跳过）。
+
+### 初版导出
 - **Spec 定稿时间**：`2026-12-18 23:02 +08:00`（Planner）
 - **实现验证时间**：`2026-12-18 23:36 +08:00`（分支 `feat/m11-export-map-pdf`，基于已核验的 `feat/m12-catalog-cell-highlight` `460e9e9`）
 - **实测命令与结果**：
