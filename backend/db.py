@@ -20,10 +20,14 @@ from .coords import resolve_booth_coords
 
 CSV_FIELDS = [
     "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
-    "hall", "map_id", "booth", "is_wall", "is_r18", "menu_ready",
+    "hall", "map_id", "booth", "booth_tier", "is_wall", "is_r18", "menu_ready",
     "genre", "characters", "budget", "budget_confirmed",
+    "followers", "post_likes", "post_retweets", "post_bookmarks",
+    "venue_only", "queue_mins_override",
     "notes", "memo", "links", "x", "y", "ax", "ay", "is_custom",
 ]
+
+VALID_BOOTH_TIERS = ("shutter", "wall", "corner", "island", "corporate")
 
 _DB_LOCK = threading.RLock()
 
@@ -38,6 +42,15 @@ def _parse_bool(val: Any) -> bool:
     if isinstance(val, int):
         return val != 0
     return str(val).strip().lower() in ("1", "true", "yes", "y", "是", "✓")
+
+
+def _parse_int(val: Any, default: int = 0) -> int:
+    if val is None or val == "":
+        return default
+    try:
+        return max(0, int(float(val)))
+    except (ValueError, TypeError):
+        return default
 
 
 def _parse_float(val: Any, default: float | None = None) -> float | None:
@@ -76,6 +89,13 @@ def sanitize_csv_cell(val: Any) -> Any:
         return val
     if val[0] in _CSV_FORMULA_PREFIXES:
         return "'" + val
+    return val
+
+
+def unsanitize_csv_cell(val: Any) -> Any:
+    """Reverse single formula-escape apostrophe added by sanitize_csv_cell on CSV re-import."""
+    if isinstance(val, str) and len(val) >= 2 and val[0] == "'" and val[1] in _CSV_FORMULA_PREFIXES:
+        return val[1:]
     return val
 
 
@@ -186,6 +206,7 @@ def init_db(db_path: Path | None = None) -> None:
                     hall TEXT NOT NULL DEFAULT '東1',
                     map_id TEXT NOT NULL DEFAULT 'e123',
                     booth TEXT NOT NULL DEFAULT '',
+                    booth_tier TEXT NOT NULL DEFAULT '',
                     is_wall INTEGER NOT NULL DEFAULT 0,
                     is_r18 INTEGER NOT NULL DEFAULT 0,
                     menu_ready INTEGER NOT NULL DEFAULT 0,
@@ -193,6 +214,12 @@ def init_db(db_path: Path | None = None) -> None:
                     characters TEXT NOT NULL DEFAULT '待补充',
                     budget INTEGER NOT NULL DEFAULT 2000,
                     budget_confirmed INTEGER NOT NULL DEFAULT 0,
+                    followers INTEGER NOT NULL DEFAULT 0,
+                    post_likes INTEGER NOT NULL DEFAULT 0,
+                    post_retweets INTEGER NOT NULL DEFAULT 0,
+                    post_bookmarks INTEGER NOT NULL DEFAULT 0,
+                    venue_only INTEGER NOT NULL DEFAULT 0,
+                    queue_mins_override INTEGER NOT NULL DEFAULT 0,
                     notes TEXT NOT NULL DEFAULT '',
                     memo TEXT NOT NULL DEFAULT '',
                     links_json TEXT NOT NULL DEFAULT '[]',
@@ -217,6 +244,26 @@ def init_db(db_path: Path | None = None) -> None:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verified INTEGER NOT NULL DEFAULT 0")
             if "sheet_verify_code" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verify_code TEXT NOT NULL DEFAULT ''")
+
+            booth_cols = {r["name"] for r in conn.execute("PRAGMA table_info(booths)").fetchall()}
+            booth_migrations = [
+                ("booth_tier", "TEXT NOT NULL DEFAULT ''"),
+                ("followers", "INTEGER NOT NULL DEFAULT 0"),
+                ("post_likes", "INTEGER NOT NULL DEFAULT 0"),
+                ("post_retweets", "INTEGER NOT NULL DEFAULT 0"),
+                ("post_bookmarks", "INTEGER NOT NULL DEFAULT 0"),
+                ("venue_only", "INTEGER NOT NULL DEFAULT 0"),
+                ("queue_mins_override", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for col_name, col_def in booth_migrations:
+                if col_name not in booth_cols:
+                    conn.execute(f"ALTER TABLE booths ADD COLUMN {col_name} {col_def}")
+
+            # Purge expired sessions and any legacy pre-hash plaintext session tokens (non-SHA256 hex)
+            conn.execute(
+                "DELETE FROM sessions WHERE expires_at <= ? OR length(token) != 64 OR token GLOB '*[^0-9a-f]*'",
+                (_utcnow(),),
+            )
 
 
 def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -254,6 +301,17 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
     links = parse_links(raw.get("links") if "links" in raw else raw.get("links_json"))
     bid = str(raw.get("id") or f"b_{uuid.uuid4().hex[:12]}").strip()
 
+    raw_tier = str(raw.get("booth_tier", "")).strip().lower()
+    booth_tier = raw_tier if raw_tier in VALID_BOOTH_TIERS else ""
+    auto_tier = resolved["booth_tier"] if resolved else ("wall" if _parse_bool(raw.get("is_wall", False)) else "island")
+    effective_tier = booth_tier or auto_tier
+    is_wall = effective_tier in ("shutter", "wall") or _parse_bool(raw.get("is_wall", resolved["is_wall"] if resolved else False))
+    if booth_tier in ("corner", "island", "corporate"):
+        is_wall = False
+
+    final_booth = resolved["booth"] if (resolved and not raw.get("keep_raw_booth")) else booth_str
+    is_double_space = bool(resolved["is_double_space"]) if resolved else final_booth.lower().endswith("ab")
+
     return {
         "id": bid,
         "user_id": user_id,
@@ -266,14 +324,23 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "circle": str(raw.get("circle", "")).strip() or "（未填社团）",
         "hall": hall,
         "map_id": map_id,
-        "booth": resolved["booth"] if (resolved and not raw.get("keep_raw_booth")) else booth_str,
-        "is_wall": _parse_bool(raw.get("is_wall", resolved["is_wall"] if resolved else False)),
+        "booth": final_booth,
+        "booth_tier": booth_tier,
+        "effective_tier": effective_tier,
+        "is_double_space": is_double_space,
+        "is_wall": is_wall,
         "is_r18": _parse_bool(raw.get("is_r18", False)),
         "menu_ready": _parse_bool(raw.get("menu_ready", False)),
         "genre": str(raw.get("genre", "")).strip() or "二次创作",
         "characters": str(raw.get("characters", "")).strip() or "待补充",
         "budget": max(0, int(float(raw.get("budget") or 0))),
         "budget_confirmed": _parse_bool(raw.get("budget_confirmed", False)),
+        "followers": _parse_int(raw.get("followers"), 0),
+        "post_likes": _parse_int(raw.get("post_likes"), 0),
+        "post_retweets": _parse_int(raw.get("post_retweets"), 0),
+        "post_bookmarks": _parse_int(raw.get("post_bookmarks"), 0),
+        "venue_only": _parse_bool(raw.get("venue_only", False)),
+        "queue_mins_override": min(180, _parse_int(raw.get("queue_mins_override"), 0)),
         "notes": str(raw.get("notes", "")).strip(),
         "memo": str(raw.get("memo", "")).strip(),
         "links": links,
@@ -286,6 +353,14 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
 
 
 def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
+    booth_str = row["booth"]
+    resolved = resolve_booth_coords(booth_str) if booth_str else None
+    raw_tier = (row["booth_tier"] if "booth_tier" in keys else "") or ""
+    booth_tier = raw_tier if raw_tier in VALID_BOOTH_TIERS else ""
+    auto_tier = resolved["booth_tier"] if resolved else ("wall" if bool(row["is_wall"]) else "island")
+    effective_tier = booth_tier or auto_tier
+    is_double_space = bool(resolved["is_double_space"]) if resolved else booth_str.lower().endswith("ab")
     return {
         "id": row["id"],
         "day": row["day"],
@@ -297,14 +372,23 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
         "circle": row["circle"],
         "hall": row["hall"],
         "map_id": row["map_id"],
-        "booth": row["booth"],
-        "is_wall": bool(row["is_wall"]),
+        "booth": booth_str,
+        "booth_tier": booth_tier,
+        "effective_tier": effective_tier,
+        "is_double_space": is_double_space,
+        "is_wall": bool(row["is_wall"]) or effective_tier in ("shutter", "wall"),
         "is_r18": bool(row["is_r18"]),
         "menu_ready": bool(row["menu_ready"]),
         "genre": row["genre"],
         "characters": row["characters"],
         "budget": row["budget"],
         "budget_confirmed": bool(row["budget_confirmed"]),
+        "followers": int(row["followers"]) if "followers" in keys else 0,
+        "post_likes": int(row["post_likes"]) if "post_likes" in keys else 0,
+        "post_retweets": int(row["post_retweets"]) if "post_retweets" in keys else 0,
+        "post_bookmarks": int(row["post_bookmarks"]) if "post_bookmarks" in keys else 0,
+        "venue_only": bool(row["venue_only"]) if "venue_only" in keys else False,
+        "queue_mins_override": int(row["queue_mins_override"]) if "queue_mins_override" in keys else 0,
         "notes": row["notes"],
         "memo": row["memo"],
         "links": parse_links(row["links_json"]),
@@ -321,21 +405,27 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
         """
         INSERT INTO booths (
             id, user_id, day, priority, bought, route_order, artist, handle, circle,
-            hall, map_id, booth, is_wall, is_r18, menu_ready, genre, characters,
-            budget, budget_confirmed, notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
+            hall, map_id, booth, booth_tier, is_wall, is_r18, menu_ready, genre, characters,
+            budget, budget_confirmed, followers, post_likes, post_retweets, post_bookmarks,
+            venue_only, queue_mins_override, notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
             day=excluded.day, priority=excluded.priority, bought=excluded.bought,
             route_order=excluded.route_order, artist=excluded.artist, handle=excluded.handle,
             circle=excluded.circle, hall=excluded.hall, map_id=excluded.map_id,
-            booth=excluded.booth, is_wall=excluded.is_wall, is_r18=excluded.is_r18,
-            menu_ready=excluded.menu_ready, genre=excluded.genre, characters=excluded.characters,
-            budget=excluded.budget, budget_confirmed=excluded.budget_confirmed,
-            notes=excluded.notes, memo=excluded.memo, links_json=excluded.links_json,
+            booth=excluded.booth, booth_tier=excluded.booth_tier, is_wall=excluded.is_wall,
+            is_r18=excluded.is_r18, menu_ready=excluded.menu_ready, genre=excluded.genre,
+            characters=excluded.characters, budget=excluded.budget,
+            budget_confirmed=excluded.budget_confirmed, followers=excluded.followers,
+            post_likes=excluded.post_likes, post_retweets=excluded.post_retweets,
+            post_bookmarks=excluded.post_bookmarks, venue_only=excluded.venue_only,
+            queue_mins_override=excluded.queue_mins_override, notes=excluded.notes,
+            memo=excluded.memo, links_json=excluded.links_json,
             x=excluded.x, y=excluded.y, ax=excluded.ax, ay=excluded.ay,
             is_custom=excluded.is_custom, updated_at=excluded.updated_at
         WHERE booths.user_id = excluded.user_id
@@ -343,9 +433,12 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
         (
             nb["id"], nb["user_id"], nb["day"], nb["priority"], int(nb["bought"]),
             nb["route_order"], nb["artist"], nb["handle"], nb["circle"],
-            nb["hall"], nb["map_id"], nb["booth"], int(nb["is_wall"]), int(nb["is_r18"]),
+            nb["hall"], nb["map_id"], nb["booth"], nb["booth_tier"], int(nb["is_wall"]), int(nb["is_r18"]),
             int(nb["menu_ready"]), nb["genre"], nb["characters"],
-            nb["budget"], int(nb["budget_confirmed"]), nb["notes"], nb["memo"],
+            nb["budget"], int(nb["budget_confirmed"]),
+            nb["followers"], nb["post_likes"], nb["post_retweets"], nb["post_bookmarks"],
+            int(nb["venue_only"]), nb["queue_mins_override"],
+            nb["notes"], nb["memo"],
             json.dumps(nb["links"], ensure_ascii=False),
             nb["x"], nb["y"], nb["ax"], nb["ay"], int(nb["is_custom"]), _utcnow(),
         ),
@@ -505,7 +598,11 @@ def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_pat
 
 def import_csv_text_for_user(user_id: str, csv_text: str, replace: bool = True, db_path: Path | None = None) -> list[dict[str, Any]]:
     reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
-    rows = [r for r in reader if r.get("artist") or r.get("booth")]
+    rows = [
+        {k: unsanitize_csv_cell(v) for k, v in r.items() if k is not None}
+        for r in reader
+        if r.get("artist") or r.get("booth")
+    ]
     if replace:
         return replace_user_booths(user_id, rows, db_path=db_path)
     for row in rows:
@@ -524,11 +621,18 @@ def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[l
             "route_order": str(b["route_order"]),
             "artist": str(b["artist"]), "handle": str(b["handle"]), "circle": str(b["circle"]),
             "hall": str(b["hall"]), "map_id": str(b["map_id"]), "booth": str(b["booth"]),
+            "booth_tier": str(b.get("booth_tier", "")),
             "is_wall": "true" if b["is_wall"] else "false",
             "is_r18": "true" if b["is_r18"] else "false",
             "menu_ready": "true" if b["menu_ready"] else "false",
             "genre": str(b["genre"]), "characters": str(b["characters"]),
             "budget": str(b["budget"]), "budget_confirmed": "true" if b["budget_confirmed"] else "false",
+            "followers": str(b.get("followers", 0)),
+            "post_likes": str(b.get("post_likes", 0)),
+            "post_retweets": str(b.get("post_retweets", 0)),
+            "post_bookmarks": str(b.get("post_bookmarks", 0)),
+            "venue_only": "true" if b.get("venue_only") else "false",
+            "queue_mins_override": str(b.get("queue_mins_override", 0)),
             "notes": str(b["notes"]), "memo": str(b["memo"]),
             "links": serialize_links(b["links"]),
             "x": str(b["x"]), "y": str(b["y"]), "ax": str(b["ax"]), "ay": str(b["ay"]),
@@ -554,12 +658,19 @@ def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
             "hall": sanitize_csv_cell(b["hall"]),
             "map_id": sanitize_csv_cell(b["map_id"]),
             "booth": sanitize_csv_cell(b["booth"]),
+            "booth_tier": sanitize_csv_cell(b.get("booth_tier", "")),
             "is_wall": "true" if b["is_wall"] else "false",
             "is_r18": "true" if b["is_r18"] else "false",
             "menu_ready": "true" if b["menu_ready"] else "false",
             "genre": sanitize_csv_cell(b["genre"]),
             "characters": sanitize_csv_cell(b["characters"]),
             "budget": b["budget"], "budget_confirmed": "true" if b["budget_confirmed"] else "false",
+            "followers": b.get("followers", 0),
+            "post_likes": b.get("post_likes", 0),
+            "post_retweets": b.get("post_retweets", 0),
+            "post_bookmarks": b.get("post_bookmarks", 0),
+            "venue_only": "true" if b.get("venue_only") else "false",
+            "queue_mins_override": b.get("queue_mins_override", 0),
             "notes": sanitize_csv_cell(b["notes"]),
             "memo": sanitize_csv_cell(b["memo"]),
             "links": sanitize_csv_cell(serialize_links(b["links"])),
@@ -628,12 +739,14 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
 
     with _DB_LOCK, get_conn(db_path) as conn:
         if sheet_id:
+            # Only block if another user has ALREADY verified ownership of this Sheet ID
+            # (prevents unverified squatting / DoS against the real sheet owner).
             other = conn.execute(
-                "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? LIMIT 1",
+                "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 1 LIMIT 1",
                 (sheet_id, user_id),
             ).fetchone()
             if other:
-                raise ValueError("该 Google Sheet 已被其他账号绑定，无法重复绑定")
+                raise ValueError("该 Google Sheet 已被其他账号验证并绑定，无法重复绑定")
 
         conn.execute(
             """
@@ -660,10 +773,26 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
 
 def mark_user_sheet_verified(user_id: str, sheet_id: str, db_path: Path | None = None) -> None:
     init_db(db_path)
+    now = _utcnow()
     with _DB_LOCK, get_conn(db_path) as conn:
+        other = conn.execute(
+            "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 1 LIMIT 1",
+            (sheet_id, user_id),
+        ).fetchone()
+        if other:
+            raise ValueError("该 Google Sheet 已被其他账号验证并绑定，无法重复绑定")
         conn.execute(
             "UPDATE user_settings SET sheet_verified = 1, updated_at = ? WHERE user_id = ? AND google_sheet_id = ?",
-            (_utcnow(), user_id, sheet_id),
+            (now, user_id, sheet_id),
+        )
+        # Clear any unverified squatters who had entered this Sheet ID before the real owner verified it
+        conn.execute(
+            """
+            UPDATE user_settings
+            SET google_sheet_id = '', auto_sync_sheet = 0, sheet_verified = 0, updated_at = ?
+            WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 0
+            """,
+            (now, sheet_id, user_id),
         )
 
 

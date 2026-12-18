@@ -547,16 +547,15 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
                 db_path=db_path,
             )
 
-            # Bob has no sheet configured -> pushing raises ValueError
-            bob_status = cloud_sync.get_user_cloud_status(bob["id"], db_path=db_path)
-            self.assertFalse(bob_status["sheets_configured"])
-            self.assertNotIn("gcs_last_error", bob_status)
-            with self.assertRaises(ValueError):
-                cloud_sync.push_user_sheet(bob["id"], db_path=db_path)
-
-            # Bob CANNOT bind Alice's already-claimed Sheet ID (confused-deputy prevention)
-            with self.assertRaises(ValueError):
-                db.save_user_settings(bob["id"], {"google_sheet_id": "sheet_alice_123"}, db_path=db_path)
+            # N2: Bob tries to squat Alice's unverified Sheet ID BEFORE Alice verifies ->
+            # allowed temporarily as unverified, MUST NOT block Alice, and Bob cannot read/write it!
+            db.save_user_settings(bob["id"], {"google_sheet_id": "sheet_alice_123"}, db_path=db_path)
+            # Alice can still bind her own Sheet ID despite Bob's unverified squatting attempt
+            db.save_user_settings(
+                alice["id"],
+                {"google_sheet_id": "sheet_alice_123", "google_sheet_tab": "booths", "auto_sync_sheet": True},
+                db_path=db_path,
+            )
 
             sheets_store: dict[str, list[list[str]]] = {}
             sheet_titles: dict[str, str] = {"sheet_alice_123": "Alice C109 Sheet (Unverified)"}
@@ -587,15 +586,27 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
                 self.assertNotIn("gcs_last_error", alice_status)
 
                 with mock.patch.object(cloud_sync, "_api_request", side_effect=fake_sheets_api):
-                    # First push WITHOUT verification code in Sheet title MUST fail!
+                    # First push WITHOUT verification code in Sheet title MUST fail (for both Bob and Alice)!
+                    with self.assertRaises(ValueError):
+                        cloud_sync.push_user_sheet(bob["id"], db_path=db_path)
                     with self.assertRaises(ValueError):
                         cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
 
-                    # Once Alice adds her unique verify code to Sheet title, verification succeeds!
+                    # Once Alice adds her unique verify code to Sheet title, verification succeeds,
+                    # Bob's unverified squatter binding is automatically evicted, and Bob can no longer bind it!
                     sheet_titles["sheet_alice_123"] = f"Alice C109 Sheet {alice_status['sheet_verify_code']}"
                     push_res = cloud_sync.push_user_sheet(alice["id"], db_path=db_path)
                     self.assertTrue(push_res["ok"])
                     self.assertEqual(push_res["rows"], 1)
+                    # Bob's unverified squatting entry was cleared automatically
+                    bob_status = cloud_sync.get_user_cloud_status(bob["id"], db_path=db_path)
+                    self.assertFalse(bob_status["sheets_configured"])
+                    self.assertNotIn("gcs_last_error", bob_status)
+                    # Now that Alice is verified, Bob is blocked from binding Alice's Sheet ID
+                    with self.assertRaises(ValueError):
+                        db.save_user_settings(bob["id"], {"google_sheet_id": "sheet_alice_123"}, db_path=db_path)
+                    with self.assertRaises(ValueError):
+                        cloud_sync.push_user_sheet(bob["id"], db_path=db_path)
                     # Must use valueInputOption=RAW (prevents Sheets formula injection)
                     self.assertTrue(any("valueInputOption=RAW" in u for u in last_put_url))
                     # Only Alice's booth was exported (header + 1 row), never Bob's
@@ -651,7 +662,102 @@ class TestSecurityHardening(unittest.TestCase):
             self.assertEqual(len(parsed), 1)
             self.assertTrue(parsed[0]["artist"].startswith("'="))
             self.assertTrue(parsed[0]["notes"].startswith("'+"))
-            self.assertTrue(parsed[0]["handle"].startswith("'@"))
+            # N3: Export -> Re-import -> Re-export MUST NOT accumulate extra apostrophes
+            db.import_csv_text_for_user(u["id"], exported, replace=True, db_path=db_path)
+            reimported = db.list_user_booths(u["id"], db_path=db_path)
+            self.assertEqual(reimported[0]["artist"], '=HYPERLINK("http://evil","click")')
+            self.assertEqual(reimported[0]["notes"], "+SUM(1,2)")
+            self.assertEqual(reimported[0]["handle"], "@formula_artist")
+            exported2 = db.export_user_booths_csv(u["id"], db_path=db_path).decode("utf-8-sig")
+            parsed2 = list(csv.DictReader(io.StringIO(exported2)))
+            self.assertEqual(parsed2[0]["artist"], "'=HYPERLINK(\"http://evil\",\"click\")")
+            self.assertEqual(parsed2[0]["notes"], "'+SUM(1,2)")
+            self.assertEqual(parsed2[0]["handle"], "'@formula_artist")
+
+    def test_n4_legacy_plaintext_sessions_purged_on_init_db(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy_sess.db"
+            u, valid_tok = auth.register_email_user("legacy@example.com", "strongpass1", db_path=db_path)
+            # Insert a fake legacy pre-hash plaintext session token (43-char urlsafe token)
+            with db.get_conn(db_path) as conn:
+                conn.execute(
+                    "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                    ("legacy_plaintext_urlsafe_token_1234567890", u["id"], "2099-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"),
+                )
+            # Re-running init_db() MUST purge legacy plaintext token while preserving valid SHA-256 session
+            db.init_db(db_path)
+            with db.get_conn(db_path) as conn:
+                rows = [r["token"] for r in conn.execute("SELECT token FROM sessions").fetchall()]
+            self.assertNotIn("legacy_plaintext_urlsafe_token_1234567890", rows)
+            self.assertIsNotNone(auth.get_user_by_session(valid_tok, db_path=db_path))
+
+    def test_n1_rate_limiter_lru_and_xff_rightmost_anti_spoofing(self) -> None:
+        # 1. LRU eviction MUST NOT clear active buckets when max_keys is exceeded
+        rl = srv.SlidingWindowRateLimiter(max_keys=4)
+        for _ in range(3):
+            ok, _ = rl.check("victim_ip", limit=3, window_sec=60.0)
+            self.assertTrue(ok)
+        # Touching victim_ip keeps it MRU; flooding 10 fake keys evicts only oldest fake keys, NOT victim_ip
+        for i in range(10):
+            rl.check(f"fake_ip_{i}", limit=3, window_sec=60.0)
+            rl.check("victim_ip", limit=3, window_sec=60.0)
+        ok_after, _ = rl.check("victim_ip", limit=3, window_sec=60.0)
+        self.assertFalse(ok_after)
+
+        # 2. Under Cloud Run (K_SERVICE set), spoofing leftmost X-Forwarded-For CANNOT bypass rate limit
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "xff_sec.db"
+            srv.reset_rate_limits()
+            with mock.patch.dict(os.environ, {"K_SERVICE": "cmk-test"}, clear=False), \
+                 mock.patch.object(db, "DB_PATH", db_path), \
+                 mock.patch.object(srv, "DB_PATH", db_path):
+                db.init_db(db_path)
+                httpd = ThreadingHTTPServer(("127.0.0.1", 0), ComiketRequestHandler)
+                port = httpd.server_address[1]
+                t = threading.Thread(target=httpd.serve_forever, daemon=True)
+                t.start()
+                try:
+                    statuses = []
+                    for i in range(srv.AUTH_RATE_LIMIT[0] + 2):
+                        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        conn.request(
+                            "POST",
+                            "/api/auth/login",
+                            body=json.dumps({"email": f"user{i}@example.com", "password": "wrongpassword"}).encode("utf-8"),
+                            headers={
+                                "Content-Type": "application/json",
+                                # Client spoofs leftmost IP every request; GFE appends real rightmost IP 203.0.113.9
+                                "X-Forwarded-For": f"198.51.100.{i}, 203.0.113.9",
+                            },
+                        )
+                        resp = conn.getresponse()
+                        resp.read()
+                        statuses.append(resp.status)
+                        conn.close()
+                    self.assertIn(429, statuses)
+
+                    # 3. Distributed multi-IP brute force against the SAME target email is ALSO blocked
+                    srv.reset_rate_limits()
+                    email_statuses = []
+                    for i in range(srv.AUTH_RATE_LIMIT[0] + 2):
+                        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        conn.request(
+                            "POST",
+                            "/api/auth/login",
+                            body=json.dumps({"email": "t.a.r.g.e.t@gmail.com", "password": "wrongpassword"}).encode("utf-8"),
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-Forwarded-For": f"203.0.113.{10 + i}",
+                            },
+                        )
+                        resp = conn.getresponse()
+                        resp.read()
+                        email_statuses.append(resp.status)
+                        conn.close()
+                    self.assertIn(429, email_statuses)
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
 
     def test_http_security_headers_csrf_limits_and_get_password_404(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

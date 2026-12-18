@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -15,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .auth import (
     SESSION_COOKIE,
     SESSION_DAYS,
+    canonical_email,
     delete_session,
     get_user_by_session,
     login_email_user,
@@ -54,7 +56,8 @@ from .x_fetcher import fetch_and_parse_x_url, parse_comiket_metadata
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
 MAX_BODY_BYTES = 2 * 1024 * 1024        # 2 MiB max request body (protects 256Mi container)
 MAX_AUTH_BODY_BYTES = 64 * 1024         # 64 KiB max body for auth endpoints
-AUTH_RATE_LIMIT = (10, 60.0)            # 10 requests / 60s per IP on auth endpoints
+AUTH_RATE_LIMIT = (10, 60.0)            # 10 requests / 60s per IP (and per target email) on auth endpoints
+GLOBAL_AUTH_RATE_LIMIT = (60, 60.0)     # 60 requests / 60s global PBKDF2 CPU protection cap
 EXTERNAL_RATE_LIMIT = (20, 60.0)        # 20 requests / 60s per IP on X fetch & Sheets sync
 
 CSP_POLICY = (
@@ -79,24 +82,32 @@ class UnsupportedMediaTypeError(Exception):
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-memory sliding-window rate limiter with bounded key count."""
+    """Thread-safe in-memory sliding-window rate limiter with LRU eviction (never wipes all buckets)."""
 
     def __init__(self, max_keys: int = 4096) -> None:
         self._lock = threading.Lock()
-        self._buckets: dict[str, deque[float]] = {}
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
         self._max_keys = max_keys
 
     def check(self, key: str, limit: int, window_sec: float) -> tuple[bool, int]:
         now = time.monotonic()
         cutoff = now - window_sec
         with self._lock:
-            if len(self._buckets) > self._max_keys:
-                stale = [k for k, q in self._buckets.items() if not q or q[-1] <= cutoff]
-                for k in stale:
-                    del self._buckets[k]
-                if len(self._buckets) > self._max_keys:
-                    self._buckets.clear()
-            q = self._buckets.setdefault(key, deque())
+            q = self._buckets.get(key)
+            if q is not None:
+                self._buckets.move_to_end(key)
+            else:
+                if len(self._buckets) >= self._max_keys:
+                    # First prune expired buckets
+                    stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
+                    for k in stale:
+                        del self._buckets[k]
+                    # If still at capacity, evict only the least-recently-used key (never clear all!)
+                    while len(self._buckets) >= self._max_keys:
+                        self._buckets.popitem(last=False)
+                q = deque()
+                self._buckets[key] = q
+
             while q and q[0] <= cutoff:
                 q.popleft()
             if len(q) >= limit:
@@ -152,16 +163,25 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         proto = self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
         return proto == "https"
 
+    def _trust_proxy(self) -> bool:
+        return bool(os.environ.get("K_SERVICE", "").strip()) or (
+            os.environ.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
+        )
+
     def _client_ip(self) -> str:
-        xff = (self.headers.get("X-Forwarded-For") or "").strip()
-        if xff:
-            first = xff.split(",")[0].strip()
-            if first:
-                return first
+        # On Cloud Run (GFE) / trusted single-hop reverse proxy, the real client IP is appended
+        # as the RIGHTMOST entry of X-Forwarded-For (leftmost entries are client-spoofable).
+        if self._trust_proxy():
+            xff = (self.headers.get("X-Forwarded-For") or "").strip()
+            if xff:
+                parts = [p.strip() for p in xff.split(",") if p.strip()]
+                if parts:
+                    return parts[-1]
         return str(self.client_address[0]) if self.client_address else "unknown"
 
-    def _check_rate_limit(self, bucket: str, limit: int, window_sec: float) -> bool:
-        allowed, retry_after = _RATE_LIMITER.check(f"{bucket}:{self._client_ip()}", limit, window_sec)
+    def _check_rate_limit(self, bucket: str, limit: int, window_sec: float, key_suffix: str | None = None) -> bool:
+        suffix = key_suffix if key_suffix is not None else self._client_ip()
+        allowed, retry_after = _RATE_LIMITER.check(f"{bucket}:{suffix}", limit, window_sec)
         if not allowed:
             self._send_json(
                 {"error": f"请求过于频繁，请 {retry_after} 秒后再试"},
@@ -396,9 +416,17 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
 
         try:
             if path in ("/api/auth/register", "/api/auth/login", "/api/auth/google", "/api/auth/password"):
+                if not self._check_rate_limit("global:auth", *GLOBAL_AUTH_RATE_LIMIT, key_suffix="all"):
+                    return
                 if not self._check_rate_limit(f"auth:{path}", *AUTH_RATE_LIMIT):
                     return
                 body = self._read_json_body(max_bytes=MAX_AUTH_BODY_BYTES)
+                if path in ("/api/auth/login", "/api/auth/register"):
+                    target_email = canonical_email(str(body.get("email", "")))
+                    if target_email and not self._check_rate_limit(
+                        f"auth_email:{path}", *AUTH_RATE_LIMIT, key_suffix=target_email
+                    ):
+                        return
             elif path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull"):
                 if not self._check_rate_limit(f"ext:{path}", *EXTERNAL_RATE_LIMIT):
                     return
