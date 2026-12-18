@@ -58,6 +58,20 @@ updated_at: 2026-12-18T21:57:00+08:00
 
 测试：在 335b12f 上运行 `python3 -m unittest discover -s tests` → Ran 56 tests, OK。
 
+#### 合入说明（给 jing）
+- **改了什么**：
+  - 修了治理测试的一个 bug：在独立工作目录里推送 main 时，测试会把真实仓库的配置改坏（今晚 21:44 出过一次，已手工恢复）。
+  - 推送检查脚本和测试在调用 git 之前，都会清掉 git 传给钩子的环境变量。
+  - 新增一个回归测试，专门验证这种情况下真实仓库一个字节都不会被改动。
+  - 顺带记录了 M6 的线上地址和版本（cmk-4cac2839-00010-gpj）。
+- **为什么**：不修的话，以后每次在独立目录推送 main，都会把你和 Gemini 的主目录弄坏。
+- **影响范围**：只改了 `scripts/agent_guard.py`、`tests/test_agent_guard.py` 和两份文档。不涉及网站功能，不需要重新部署。
+- **风险**：低。已经装在本地的旧检查钩子需要重装一次，才能拿到新的防护；不重装也不会再出事，因为检查脚本本身已经修好了。
+- **测试**：
+  - 56 个测试全绿。
+  - 按事故时的场景复现对比：修复前配置被改坏，修复后配置的哈希前后一致。
+- **合入后要做的**：让 AG 运行一次 `python3 scripts/agent_guard.py install-hooks --force`。
+
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
 
 ---
