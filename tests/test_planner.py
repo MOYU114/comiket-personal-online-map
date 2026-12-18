@@ -925,8 +925,9 @@ class TestSecurityHardening(unittest.TestCase):
                     self.assertEqual(resp.getheader("X-Content-Type-Options"), "nosniff")
                     self.assertEqual(resp.getheader("X-Frame-Options"), "DENY")
                     csp = resp.getheader("Content-Security-Policy") or ""
-                    self.assertIn("script-src 'self' https://accounts.google.com/gsi/client;", csp)
+                    self.assertIn("script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com;", csp)
                     self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
+                    self.assertNotIn("'unsafe-eval'", csp)
                     conn.close()
 
                     # 2. Cross-origin POST rejected with 403

@@ -190,6 +190,7 @@ def init_db(db_path: Path | None = None) -> None:
                     auto_sync_sheet INTEGER NOT NULL DEFAULT 0,
                     sheet_verified INTEGER NOT NULL DEFAULT 0,
                     sheet_verify_code TEXT NOT NULL DEFAULT '',
+                    sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa',
                     updated_at TEXT NOT NULL
                 );
 
@@ -244,6 +245,8 @@ def init_db(db_path: Path | None = None) -> None:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verified INTEGER NOT NULL DEFAULT 0")
             if "sheet_verify_code" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verify_code TEXT NOT NULL DEFAULT ''")
+            if "sheet_auth_mode" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa'")
 
             booth_cols = {r["name"] for r in conn.execute("PRAGMA table_info(booths)").fetchall()}
             booth_migrations = [
@@ -596,6 +599,101 @@ def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_pat
     return list_user_booths(user_id, db_path=db_path)
 
 
+def merge_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Merge remote rows (e.g. Google Sheets pull mode='merge') into user's existing SQLite booths.
+
+    Match priority within user_id:
+      1. Exact `id` match
+      2. `(lower(handle), day)` match when handle is non-empty
+      3. `(lower(artist), lower(booth), day)` fallback (covers booths without @handle)
+    Conflict policy:
+      - Remote non-empty fields update the matched booth
+      - Links are deduplicated union (new remote links prepended)
+      - `bought` is preserved as `local.bought OR remote.bought` (never unchecks bought booths)
+      - Unmatched local booths stay untouched; unmatched remote booths are inserted with new user-scoped IDs.
+    """
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        existing_rows = conn.execute("SELECT * FROM booths WHERE user_id = ?", (user_id,)).fetchall()
+        by_id: dict[str, dict[str, Any]] = {}
+        by_handle_day: dict[tuple[str, int], dict[str, Any]] = {}
+        by_artist_booth_day: dict[tuple[str, str, int], dict[str, Any]] = {}
+
+        def _index(b: dict[str, Any]) -> None:
+            by_id[b["id"]] = b
+            h = (b.get("handle") or "").strip().lower()
+            d = int(b.get("day") or 1)
+            if h:
+                by_handle_day[(h, d)] = b
+            ak = (b.get("artist") or "").strip().lower()
+            bk = (b.get("booth") or "").strip().lower()
+            if ak or bk:
+                by_artist_booth_day[(ak, bk, d)] = b
+
+        for r in existing_rows:
+            _index(_row_to_booth(r))
+
+        for raw in raw_rows:
+            if not (raw.get("artist") or raw.get("booth")):
+                continue
+            day = int(raw.get("day") or 1)
+            raw_id = str(raw.get("id") or "").strip()
+            raw_handle = str(raw.get("handle") or "").strip()
+            if raw_handle.startswith("'@"):
+                raw_handle = raw_handle[1:]
+            if raw_handle and not raw_handle.startswith("@"):
+                raw_handle = f"@{raw_handle}"
+            raw_artist = str(raw.get("artist") or "").strip()
+            raw_booth = str(raw.get("booth") or "").strip()
+
+            matched = None
+            if raw_id and raw_id in by_id:
+                matched = by_id[raw_id]
+            elif raw_handle and (raw_handle.lower(), day) in by_handle_day:
+                matched = by_handle_day[(raw_handle.lower(), day)]
+            elif (raw_artist.lower(), raw_booth.lower(), day) in by_artist_booth_day:
+                matched = by_artist_booth_day[(raw_artist.lower(), raw_booth.lower(), day)]
+
+            if matched is not None:
+                merged_links = list(matched["links"])
+                for lnk in parse_links(raw.get("links") if "links" in raw else raw.get("links_json")):
+                    if lnk["url"] and not any(x["url"] == lnk["url"] for x in merged_links):
+                        merged_links.insert(0, lnk)
+
+                patch: dict[str, Any] = {}
+                for k, v in raw.items():
+                    if k in ("id", "user_id", "links", "links_json", "bought"):
+                        continue
+                    if isinstance(v, str) and v.strip() == "":
+                        continue
+                    if v is not None:
+                        patch[k] = v
+
+                merged_bought = bool(matched["bought"]) or _parse_bool(raw.get("bought", False))
+                nb = normalize_booth_dict(
+                    {
+                        **matched,
+                        **patch,
+                        "id": matched["id"],
+                        "bought": merged_bought,
+                        "links": merged_links,
+                        "is_custom": matched["is_custom"],
+                    },
+                    user_id,
+                )
+                _insert_or_replace_booth(conn, nb)
+                _index({k: v for k, v in nb.items() if k != "user_id"})
+            else:
+                new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
+                while new_id in by_id:
+                    new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
+                nb = normalize_booth_dict({**raw, "id": new_id}, user_id)
+                _insert_or_replace_booth(conn, nb)
+                _index({k: v for k, v in nb.items() if k != "user_id"})
+
+    return list_user_booths(user_id, db_path=db_path)
+
+
 def import_csv_text_for_user(user_id: str, csv_text: str, replace: bool = True, db_path: Path | None = None) -> list[dict[str, Any]]:
     reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
     rows = [
@@ -710,6 +808,7 @@ def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, An
             "auto_sync_sheet": bool(row["auto_sync_sheet"]) if row else False,
             "sheet_verified": bool(row["sheet_verified"]) if row else False,
             "sheet_verify_code": code,
+            "sheet_auth_mode": (row["sheet_auth_mode"] if (row and "sheet_auth_mode" in row.keys() and row["sheet_auth_mode"]) else "legacy_sa"),
         }
 
 
@@ -719,6 +818,8 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
     sheet_id = str(settings.get("google_sheet_id", cur["google_sheet_id"])).strip()
     sheet_tab = str(settings.get("google_sheet_tab", cur["google_sheet_tab"])).strip() or "booths"
     auto_sync = _parse_bool(settings.get("auto_sync_sheet", cur["auto_sync_sheet"]))
+    raw_mode = str(settings.get("sheet_auth_mode", cur.get("sheet_auth_mode", "legacy_sa"))).strip().lower()
+    sheet_auth_mode = raw_mode if raw_mode in ("legacy_sa", "user_oauth") else "legacy_sa"
 
     if sheet_id and not _SHEET_ID_RE.match(sheet_id):
         raise ValueError("Google Sheet ID 格式无效")
@@ -729,8 +830,12 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
     if sheet_id == "":
         sheet_verified = False
         verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
+    elif sheet_auth_mode == "user_oauth":
+        # User OAuth drive.file enforces per-user Google file isolation directly
+        sheet_verified = True
+        verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
     elif sheet_changed:
-        # Changing to a new sheet ID requires fresh ownership verification
+        # Changing to a new sheet ID under legacy_sa requires fresh ownership verification
         sheet_verified = False
         verify_code = generate_sheet_verify_code()
     else:
@@ -738,11 +843,11 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
         verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
 
     with _DB_LOCK, get_conn(db_path) as conn:
-        if sheet_id:
+        if sheet_id and sheet_auth_mode == "legacy_sa":
             # Only block if another user has ALREADY verified ownership of this Sheet ID
             # (prevents unverified squatting / DoS against the real sheet owner).
             other = conn.execute(
-                "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 1 LIMIT 1",
+                "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 1 AND sheet_auth_mode = 'legacy_sa' LIMIT 1",
                 (sheet_id, user_id),
             ).fetchone()
             if other:
@@ -750,17 +855,18 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
 
         conn.execute(
             """
-            INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, sheet_verified, sheet_verify_code, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, sheet_verified, sheet_verify_code, sheet_auth_mode, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 google_sheet_id=excluded.google_sheet_id,
                 google_sheet_tab=excluded.google_sheet_tab,
                 auto_sync_sheet=excluded.auto_sync_sheet,
                 sheet_verified=excluded.sheet_verified,
                 sheet_verify_code=excluded.sheet_verify_code,
+                sheet_auth_mode=excluded.sheet_auth_mode,
                 updated_at=excluded.updated_at
             """,
-            (user_id, sheet_id, sheet_tab, int(auto_sync), int(sheet_verified), verify_code, _utcnow()),
+            (user_id, sheet_id, sheet_tab, int(auto_sync), int(sheet_verified), verify_code, sheet_auth_mode, _utcnow()),
         )
     return {
         "google_sheet_id": sheet_id,
@@ -768,6 +874,7 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
         "auto_sync_sheet": auto_sync,
         "sheet_verified": sheet_verified,
         "sheet_verify_code": verify_code,
+        "sheet_auth_mode": sheet_auth_mode,
     }
 
 

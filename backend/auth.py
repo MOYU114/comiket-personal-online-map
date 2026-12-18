@@ -95,8 +95,17 @@ def _user_dict(row: Any) -> dict[str, Any]:
         "avatar_url": row["avatar_url"],
         "has_password": bool(row["password_hash"]),
         "email_verified": bool(row["email_verified"]) if "email_verified" in row.keys() else bool(row["google_sub"]),
+        "google_linked": bool(row["google_sub"]),
         "created_at": row["created_at"],
     }
+
+
+def get_user_google_sub(user_id: str, db_path: Path | None = None) -> str:
+    """Return the verified Google subject ID bound to user_id, or empty string if unlinked."""
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT google_sub FROM users WHERE id = ?", (user_id,)).fetchone()
+        return str(row["google_sub"] or "").strip() if row else ""
 
 
 def _onboard_new_user(user: dict[str, Any], db_path: Path | None = None) -> None:

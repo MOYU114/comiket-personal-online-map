@@ -99,11 +99,22 @@ async function api(url, opts = {}) {
     ...fetchOpts,
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.code === "DRIVE_AUTH_REQUIRED") {
+    ui.googleDriveToken = null;
+    ui.googleDriveTokenExp = 0;
+    const err = new Error(data.error || "请先授权您的 Google 云盘");
+    err.code = "DRIVE_AUTH_REQUIRED";
+    throw err;
+  }
   if (res.status === 401 && !skipAuthRedirect) {
     handleUnauthorized();
     throw new Error(data.error || "请先登录后继续");
   }
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    if (data.code) err.code = data.code;
+    throw err;
+  }
   return data;
 }
 
@@ -265,6 +276,7 @@ async function applyCustomOrder(orderedIds) {
   ui.booths = res.booths;
   ui.route = res.route;
   renderAll();
+  scheduleFrontendAutoSync();
   showToast("已更新自定义路径并重算走廊路线");
 }
 
@@ -275,6 +287,7 @@ async function patchBooth(id, patch) {
   });
   ui.booths = res.booths;
   if (patch.priority && patch.priority !== "NONE") ui.lastPrioById[id] = patch.priority;
+  scheduleFrontendAutoSync();
   await refreshRouteAndRender();
 }
 
@@ -1467,7 +1480,140 @@ document.getElementById("csvModalBackdrop").addEventListener("click", (e) => {
   if (e.target.id === "csvModalBackdrop") closeCsvModal();
 });
 
-// ========== PER-USER CLOUD SYNC MODAL ==========
+// ========== PER-USER CLOUD SYNC MODAL (USER DRIVE OAUTH + PICKER + PULL PREVIEW) ==========
+let gapiPickerLoaded = false;
+let frontendAutoSyncTimer = null;
+
+function hasValidDriveToken() {
+  return !!(ui.googleDriveToken && Date.now() < (ui.googleDriveTokenExp || 0) - 30000);
+}
+
+function driveAuthHeaders() {
+  return hasValidDriveToken() ? { "X-Google-Access-Token": ui.googleDriveToken } : {};
+}
+
+function scheduleFrontendAutoSync() {
+  const st = ui.cloudStatus;
+  if (!st || !st.auto_sync_sheet || st.sheet_auth_mode !== "user_oauth" || !st.google_sheet_id) return;
+  if (!hasValidDriveToken()) return;
+  clearTimeout(frontendAutoSyncTimer);
+  frontendAutoSyncTimer = setTimeout(async () => {
+    if (!hasValidDriveToken()) return;
+    try {
+      const res = await api("/api/cloud/push", {
+        method: "POST",
+        headers: driveAuthHeaders(),
+      });
+      if (res.status) ui.cloudStatus = res.status;
+    } catch {
+      // Silently pause auto-sync if token expired/network failed (never interrupt browsing)
+    }
+  }, 2500);
+}
+
+function ensureGsiClientLoaded() {
+  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener("error", () => reject(new Error("无法加载 Google 授权脚本")), { once: true });
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client";
+    s.async = true;
+    s.defer = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("无法加载 Google 授权脚本"));
+    document.head.appendChild(s);
+  });
+}
+
+function ensureGooglePickerLoaded() {
+  if (gapiPickerLoaded && window.google && window.google.picker) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onApiReady = () => {
+      if (!window.gapi) { reject(new Error("Google Picker 加载失败")); return; }
+      window.gapi.load("picker", {
+        callback: () => { gapiPickerLoaded = true; resolve(); },
+        onerror: () => reject(new Error("Google Picker 组件加载失败")),
+      });
+    };
+    if (window.gapi) { onApiReady(); return; }
+    const existing = document.querySelector('script[src="https://apis.google.com/js/api.js"]');
+    if (existing) {
+      existing.addEventListener("load", onApiReady, { once: true });
+      existing.addEventListener("error", () => reject(new Error("无法加载 Google Picker 脚本")), { once: true });
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = "https://apis.google.com/js/api.js";
+    s.async = true;
+    s.defer = true;
+    s.onload = onApiReady;
+    s.onerror = () => reject(new Error("无法加载 Google Picker 脚本"));
+    document.head.appendChild(s);
+  });
+}
+
+async function requestGoogleDriveToken(forceConsent = false) {
+  const clientId = (ui.authConfig.google_client_id || (ui.config && ui.config.google_client_id) || "").trim();
+  if (!clientId) throw new Error("服务端未配置 GOOGLE_OAUTH_CLIENT_ID");
+  if (!ui.user || !ui.user.google_linked) {
+    throw new Error("当前账号未绑定 Google 登录，请改用 Google 账号登录或使用本地 CSV 导入导出");
+  }
+  await ensureGsiClientLoaded();
+  return new Promise((resolve, reject) => {
+    const tokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: "openid https://www.googleapis.com/auth/drive.file",
+      hint: ui.user.email || "",
+      callback: (resp) => {
+        if (!resp || resp.error || !resp.access_token) {
+          reject(new Error(resp && resp.error === "access_denied" ? "已取消 Google 云盘授权" : "Google 云盘授权失败，请重试"));
+          return;
+        }
+        const expiresIn = Math.max(300, Number(resp.expires_in) || 3500);
+        ui.googleDriveToken = resp.access_token;
+        ui.googleDriveTokenExp = Date.now() + expiresIn * 1000;
+        resolve(resp.access_token);
+      },
+    });
+    tokenClient.requestAccessToken({ prompt: forceConsent ? "consent" : "" });
+  });
+}
+
+async function openGoogleSheetPicker() {
+  const apiKey = ((ui.config && ui.config.google_picker_api_key) || "").trim();
+  const appId = ((ui.config && ui.config.google_app_id) || "").trim();
+  if (!apiKey) {
+    throw new Error("服务端未配置 GOOGLE_PICKER_API_KEY，请点击「一键新建我的 Comiket 表格」");
+  }
+  const tok = hasValidDriveToken() ? ui.googleDriveToken : await requestGoogleDriveToken(false);
+  await ensureGooglePickerLoaded();
+  return new Promise((resolve, reject) => {
+    const view = new window.google.picker.DocsView(window.google.picker.ViewId.SPREADSHEETS)
+      .setIncludeFolders(false)
+      .setMimeTypes("application/vnd.google-apps.spreadsheet");
+    const builder = new window.google.picker.PickerBuilder()
+      .setOAuthToken(tok)
+      .setDeveloperKey(apiKey)
+      .addView(view)
+      .setCallback((data) => {
+        if (data.action === window.google.picker.Action.PICKED && data.docs && data.docs[0]) {
+          resolve({ id: data.docs[0].id, name: data.docs[0].name || "" });
+        } else if (data.action === window.google.picker.Action.CANCEL) {
+          reject(new Error("已取消选择表格"));
+        }
+      });
+    if (appId) builder.setAppId(appId);
+    builder.build().setVisible(true);
+  });
+}
+
 function normalizeSheetId(raw) {
   const val = (raw || "").trim();
   const m = val.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
@@ -1481,8 +1627,18 @@ function setCloudStatusMsg(msg, cls = "") {
   el.textContent = msg;
 }
 
+function hidePullPreviewBox() {
+  const box = document.getElementById("cloudPullPreviewBox");
+  if (box) box.style.display = "none";
+}
+
 function renderCloudModal(st) {
   ui.cloudStatus = st || {};
+  const isGoogleUser = !!(ui.user && ui.user.google_linked);
+  const isUserOauthMode = st.sheet_auth_mode === "user_oauth";
+  const authed = hasValidDriveToken();
+  const hasPickerKey = !!((ui.config && ui.config.google_picker_api_key) || "").trim();
+
   const badge = document.getElementById("cloudGcsBadge");
   if (st.gcs_configured) {
     badge.className = "cloud-badge ok";
@@ -1491,6 +1647,32 @@ function renderCloudModal(st) {
     badge.className = "cloud-badge local";
     badge.textContent = "本地 SQLite";
   }
+
+  const modeBadge = document.getElementById("cloudAuthModeBadge");
+  if (modeBadge) {
+    if (isUserOauthMode) {
+      modeBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
+      modeBadge.textContent = authed ? "✅ 本人 Google 授权（在线）" : "⏸ 本人 Google 授权（需重新授权）";
+    } else if (st.sheets_configured) {
+      modeBadge.className = "cloud-badge local";
+      modeBadge.textContent = "旧版服务账号模式（建议升级本人授权）";
+    } else {
+      modeBadge.className = "cloud-badge local";
+      modeBadge.textContent = isGoogleUser ? "待授权 Google 云盘" : "本地 CSV 离线模式";
+    }
+  }
+
+  const oauthBox = document.getElementById("cloudOauthBox");
+  const nonGoogleBox = document.getElementById("cloudNonGoogleBox");
+  const tokenBadge = document.getElementById("cloudDriveTokenBadge");
+  const pickBtn = document.getElementById("btnPickGoogleSheet");
+  if (oauthBox) oauthBox.style.display = isGoogleUser ? "block" : "none";
+  if (nonGoogleBox) nonGoogleBox.style.display = isGoogleUser ? "none" : "block";
+  if (tokenBadge) {
+    tokenBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
+    tokenBadge.textContent = authed ? "✅ 本会话已授权" : "未授权";
+  }
+  if (pickBtn) pickBtn.style.display = (isGoogleUser && hasPickerKey) ? "inline-flex" : "none";
 
   document.getElementById("cloudLastSync").textContent =
     (st.last_sync_at || "尚未同步") + (st.last_action ? ` (${st.last_action})` : "");
@@ -1510,7 +1692,10 @@ function renderCloudModal(st) {
   const verifyBox = document.getElementById("cloudVerifyBox");
   const verifyCodeEl = document.getElementById("cloudVerifyCode");
   if (verifyCodeEl) verifyCodeEl.textContent = st.sheet_verify_code || "";
-  if (st.sheets_configured) {
+  if (isUserOauthMode) {
+    if (verifyRow) verifyRow.style.display = "none";
+    if (verifyBox) verifyBox.style.display = "none";
+  } else if (st.sheets_configured) {
     if (verifyRow) verifyRow.style.display = "flex";
     if (st.sheet_verified) {
       if (verifyBadge) { verifyBadge.className = "cloud-badge ok"; verifyBadge.textContent = "✅ 已验证归属"; }
@@ -1521,7 +1706,7 @@ function renderCloudModal(st) {
     }
   } else {
     if (verifyRow) verifyRow.style.display = "none";
-    if (verifyBox) verifyBox.style.display = st.sheet_verify_code ? "block" : "none";
+    if (verifyBox) verifyBox.style.display = "none";
   }
 
   const errBox = document.getElementById("cloudLastError");
@@ -1539,6 +1724,7 @@ function renderCloudModal(st) {
 
 function closeCloudModal() {
   document.getElementById("cloudModalBackdrop").classList.remove("open");
+  hidePullPreviewBox();
   setCloudStatusMsg("");
 }
 
@@ -1560,10 +1746,11 @@ function isCloudFormDirty() {
   );
 }
 
-async function saveCloudSettings(silentToast = false) {
-  const payload = readCloudFormPayload();
+async function saveCloudSettings(silentToast = false, extraFields = {}) {
+  const payload = { ...readCloudFormPayload(), ...extraFields };
   const res = await api("/api/cloud/settings", {
     method: "POST",
+    headers: driveAuthHeaders(),
     body: JSON.stringify(payload),
   });
   const nextStatus = res.status || res;
@@ -1578,6 +1765,7 @@ async function saveCloudSettings(silentToast = false) {
 document.getElementById("btnCloudSync").onclick = async () => {
   try {
     setCloudStatusMsg("");
+    hidePullPreviewBox();
     const st = await api("/api/cloud/status");
     renderCloudModal(st);
     document.getElementById("cloudModalBackdrop").classList.add("open");
@@ -1585,6 +1773,76 @@ document.getElementById("btnCloudSync").onclick = async () => {
     showToast("获取云盘状态失败：" + err.message);
   }
 };
+
+const btnAuthGoogleDrive = document.getElementById("btnAuthGoogleDrive");
+if (btnAuthGoogleDrive) {
+  btnAuthGoogleDrive.onclick = async () => {
+    btnAuthGoogleDrive.disabled = true;
+    setCloudStatusMsg("正在打开 Google 云盘单文件授权（drive.file）...");
+    try {
+      await requestGoogleDriveToken(false);
+      renderCloudModal(ui.cloudStatus || {});
+      setCloudStatusMsg("✅ 本人 Google 云盘授权成功（仅当前会话内存持有）", "ok");
+      showToast("✅ 已授权本人 Google 云盘");
+    } catch (err) {
+      setCloudStatusMsg(err.message || "Google 云盘授权失败", "err");
+    } finally {
+      btnAuthGoogleDrive.disabled = false;
+    }
+  };
+}
+
+const btnCreateGoogleSheet = document.getElementById("btnCreateGoogleSheet");
+if (btnCreateGoogleSheet) {
+  btnCreateGoogleSheet.onclick = async () => {
+    btnCreateGoogleSheet.disabled = true;
+    setCloudStatusMsg("正在为您新建专属 Comiket Google 表格...");
+    try {
+      if (!hasValidDriveToken()) await requestGoogleDriveToken(false);
+      const tab = document.getElementById("cloudSheetTab").value.trim() || "booths";
+      const eventName = (ui.config && ui.config.event_name) ? ui.config.event_name : "Comiket";
+      const res = await api("/api/cloud/create-sheet", {
+        method: "POST",
+        headers: driveAuthHeaders(),
+        body: JSON.stringify({ title: `${eventName} Planner Booths`, tab }),
+      });
+      if (res.status) renderCloudModal(res.status);
+      setCloudStatusMsg(`✅ 已新建并绑定专属表格（已写入 ${res.result ? res.result.rows : 0} 条摊位）`, "ok");
+      showToast("✅ 已一键新建并绑定你的专属 Google 表格");
+    } catch (err) {
+      setCloudStatusMsg("新建表格失败：" + err.message, "err");
+    } finally {
+      btnCreateGoogleSheet.disabled = false;
+    }
+  };
+}
+
+const btnPickGoogleSheet = document.getElementById("btnPickGoogleSheet");
+if (btnPickGoogleSheet) {
+  btnPickGoogleSheet.onclick = async () => {
+    btnPickGoogleSheet.disabled = true;
+    setCloudStatusMsg("正在打开 Google 云盘文件选择器...");
+    try {
+      const picked = await openGoogleSheetPicker();
+      document.getElementById("cloudSheetId").value = picked.id;
+      await saveCloudSettings(true, { google_sheet_id: picked.id, sheet_auth_mode: "user_oauth" });
+      setCloudStatusMsg(`✅ 已通过云盘绑定表格：${picked.name || picked.id}`, "ok");
+      showToast("✅ 已绑定选中的 Google 表格");
+    } catch (err) {
+      setCloudStatusMsg(err.message || "选择表格失败", "warn");
+    } finally {
+      btnPickGoogleSheet.disabled = false;
+    }
+  };
+}
+
+const btnCloudQuickImportCsv = document.getElementById("btnCloudQuickImportCsv");
+if (btnCloudQuickImportCsv) {
+  btnCloudQuickImportCsv.onclick = () => {
+    closeCloudModal();
+    document.getElementById("btnImportCsv").click();
+  };
+}
 
 document.getElementById("btnCloudSave").onclick = async () => {
   const btn = document.getElementById("btnCloudSave");
@@ -1602,15 +1860,18 @@ document.getElementById("btnCloudSave").onclick = async () => {
 document.getElementById("btnCloudPush").onclick = async () => {
   const form = readCloudFormPayload();
   if (!form.google_sheet_id) {
-    setCloudStatusMsg("请先填写你的 Google Sheet ID 并保存配置", "warn");
+    setCloudStatusMsg("请先一键新建、选择或填写你的 Google Sheet ID", "warn");
     return;
   }
   const btn = document.getElementById("btnCloudPush");
   btn.disabled = true;
   setCloudStatusMsg("正在推送到你的 Google Sheets...");
   try {
+    if ((ui.cloudStatus && ui.cloudStatus.sheet_auth_mode === "user_oauth") && !hasValidDriveToken()) {
+      await requestGoogleDriveToken(false);
+    }
     if (isCloudFormDirty()) await saveCloudSettings(true);
-    const res = await api("/api/cloud/push", { method: "POST" });
+    const res = await api("/api/cloud/push", { method: "POST", headers: driveAuthHeaders() });
     if (res.status) renderCloudModal(res.status);
     setCloudStatusMsg(`✅ 已成功推送到我的表格 (${res.synced_at || "刚刚"})`, "ok");
     showToast(`✅ 已推送到我的表格 (${res.synced_at || "刚刚"})`);
@@ -1621,29 +1882,65 @@ document.getElementById("btnCloudPush").onclick = async () => {
   }
 };
 
-document.getElementById("btnCloudPull").onclick = async () => {
-  const form = readCloudFormPayload();
-  if (!form.google_sheet_id) {
-    setCloudStatusMsg("请先填写你的 Google Sheet ID 并保存配置", "warn");
-    return;
-  }
-  if (!confirm("从我的 Google Sheets 拉取将覆盖当前账号的本地摊位数据，确定继续吗？")) return;
-  const btn = document.getElementById("btnCloudPull");
-  btn.disabled = true;
-  setCloudStatusMsg("正在从你的 Google Sheets 拉取最新表格...");
+async function executeCloudPull(mode) {
+  const mBtn = document.getElementById("btnCloudPullConfirmMerge");
+  const rBtn = document.getElementById("btnCloudPullConfirmReplace");
+  if (mBtn) mBtn.disabled = true;
+  if (rBtn) rBtn.disabled = true;
+  setCloudStatusMsg(mode === "merge" ? "正在合并云端表格到本地..." : "正在用云端表格覆盖本地...");
   try {
-    if (isCloudFormDirty()) await saveCloudSettings(true);
-    const res = await api("/api/cloud/pull", { method: "POST" });
+    const res = await api("/api/cloud/pull", {
+      method: "POST",
+      headers: driveAuthHeaders(),
+      body: JSON.stringify({ mode }),
+    });
     if (res.booths) ui.booths = res.booths;
     if (res.status) renderCloudModal(res.status);
+    hidePullPreviewBox();
     await refreshRouteAndRender();
-    setCloudStatusMsg(`✅ 已从我的表格拉取最新数据 (${res.synced_at || "刚刚"})`, "ok");
-    showToast(`✅ 已从我的表格拉取最新数据 (${res.synced_at || "刚刚"})`);
+    const label = mode === "merge" ? "合并拉取" : "覆盖拉取";
+    setCloudStatusMsg(`✅ 已完成${label} (${res.synced_at || "刚刚"})`, "ok");
+    showToast(`✅ 已从我的表格完成${label}`);
   } catch (err) {
     setCloudStatusMsg("拉取失败：" + err.message, "err");
   } finally {
+    if (mBtn) mBtn.disabled = false;
+    if (rBtn) rBtn.disabled = false;
+  }
+}
+
+document.getElementById("btnCloudPull").onclick = async () => {
+  const form = readCloudFormPayload();
+  if (!form.google_sheet_id) {
+    setCloudStatusMsg("请先一键新建、选择或填写你的 Google Sheet ID", "warn");
+    return;
+  }
+  const btn = document.getElementById("btnCloudPull");
+  btn.disabled = true;
+  hidePullPreviewBox();
+  setCloudStatusMsg("正在预览云端表格行数（只读）...");
+  try {
+    if ((ui.cloudStatus && ui.cloudStatus.sheet_auth_mode === "user_oauth") && !hasValidDriveToken()) {
+      await requestGoogleDriveToken(false);
+    }
+    if (isCloudFormDirty()) await saveCloudSettings(true);
+    const prev = await api("/api/cloud/pull/preview", { method: "POST", headers: driveAuthHeaders() });
+    document.getElementById("cloudPullPreviewText").textContent =
+      `📊 云端表格共 ${Number(prev.remote_rows || 0)} 条摊位，当前本地已有 ${Number(prev.local_rows || 0)} 条摊位，请选择拉取方式：`;
+    document.getElementById("cloudPullPreviewBox").style.display = "block";
+    setCloudStatusMsg("请确认下方的合并或覆盖方式", "ok");
+  } catch (err) {
+    setCloudStatusMsg("预览失败：" + err.message, "err");
+  } finally {
     btn.disabled = false;
   }
+};
+
+document.getElementById("btnCloudPullConfirmMerge").onclick = () => executeCloudPull("merge");
+document.getElementById("btnCloudPullConfirmReplace").onclick = () => executeCloudPull("replace");
+document.getElementById("btnCloudPullPreviewCancel").onclick = () => {
+  hidePullPreviewBox();
+  setCloudStatusMsg("已取消拉取");
 };
 
 document.getElementById("cloudModalClose").onclick = closeCloudModal;

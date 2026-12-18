@@ -10,12 +10,12 @@
 - [x] 补充 Batch 1 单元测试（`tests/test_m6_batch1.py`：`google-token` `aud` 错配拒绝、未验证邮箱拒绝、A→登出→B 切换隔离、死配置回归）并更新 `specs/m6-google-auth-cloud-sync/testing.md`
 
 ## Batch 2 · 本人增量授权云盘 + Picker/一键建表 + 拉取预览合并（~1.8 人天）
-- [ ] **R2-1（后端 Drive Token 强校验）**：在 `backend/cloud_sync.py` 实现 `verify_user_drive_token(user, access_token)`（60s SHA-256 短缓存，强制核对 `aud == GOOGLE_OAUTH_CLIENT_ID`、`scope` 含 `drive.file`、**`sub == user["google_sub"]`**），拦截跨账号授权（403）与非 Google 用户
-- [ ] **R2-2（一键新建表格 + 用户凭证读写）**：新增 `POST /api/cloud/create-sheet`（用用户 Token 调用 Sheets API 建表并写 `sheet_auth_mode='user_oauth'`）；`/api/cloud/push`、`/api/cloud/pull/preview`、`/api/cloud/pull` 支持 `X-Google-Access-Token` 用户直连读写（推送保持 `valueInputOption=RAW`）
-- [ ] **R2-3（前端增量授权 + Google Picker）**：`/api/config` 暴露 `google_picker_api_key` 与 `google_app_id`；前端 `initTokenClient` 传 `hint: ui.user.email` 申请 `openid https://www.googleapis.com/auth/drive.file`（仅存 JS 内存）；接入 Google Picker 选表（无 `GOOGLE_PICKER_API_KEY` 时优雅降级为仅「一键新建表格」）
-- [ ] **R3（拉取预览与精确合并）**：实现只读 `POST /api/cloud/pull/preview` 与 `POST /api/cloud/pull` 的 `mode: "merge" | "replace"`（精确匹配优先级：`id` → `(handle, day)` → `(artist, booth, day)`，合并保留 `bought` 且不删本地独有摊位）；前端拉取前弹窗展示「云端 N 行 vs 本地 M 摊」三选一
-- [ ] **CSP 最小增量**：按 `design.md` 更新 `backend/server.py` CSP（放行 `apis.google.com` / `docs.google.com` / `oauth2.googleapis.com`，零 `'unsafe-inline'`）
-- [ ] 补充 Batch 2 单元测试（`sub` 不匹配 403、`aud` 不匹配 403、一键建表、预览零副作用、合并保留 `bought` 与无 handle 匹配、CSP 回归）并更新 `specs/m6-google-auth-cloud-sync/testing.md`
+- [x] **R2-1（后端 Drive Token 强校验）**：在 `backend/cloud_sync.py` 实现 `verify_user_drive_token(user_id, access_token)`（60s SHA-256 LRU 短缓存，强制核对 `aud == GOOGLE_OAUTH_CLIENT_ID`、`scope` 含 `drive.file`、**`sub == user["google_sub"]`**），拦截跨账号授权（403）与非 Google 用户
+- [x] **R2-2（一键新建表格 + 按 `sheet_auth_mode` 分流读写）**：新增 `POST /api/cloud/create-sheet`（用用户 Token 调用 Sheets API 建表并写 `sheet_auth_mode='user_oauth'`）；`/api/cloud/push`、`/api/cloud/pull/preview`、`/api/cloud/pull` 按 `sheet_auth_mode` 分流（`user_oauth` 强制走 `X-Google-Access-Token` 绝不回退 SA；推送保持 `valueInputOption=RAW`）
+- [x] **R2-3（前端增量授权 + Google Picker + 前端 `AUTO_SYNC` 防抖）**：`/api/config` 暴露 `google_picker_api_key` 与 `google_app_id`；前端 `initTokenClient` 传 `hint: ui.user.email` 申请 `openid https://www.googleapis.com/auth/drive.file`（仅存 JS 内存）；接入 Google Picker 选表（无 Key 优雅降级为仅一键建表）与前端 2.5s `AUTO_SYNC` 防抖自动推送
+- [x] **R3（拉取预览与精确合并）**：实现只读 `POST /api/cloud/pull/preview` 与 `POST /api/cloud/pull` 的 `mode: "merge" | "replace"`（精确匹配优先级：`id` → `(handle, day)` → `(artist, booth, day)`，合并保留 `bought` 且不删本地独有摊位）；前端拉取前弹窗展示「云端 N 行 vs 本地 M 摊」三选一
+- [x] **CSP 最小增量**：按 `design.md` 更新 `backend/server.py` CSP（放行 `apis.google.com` / `docs.google.com` / `oauth2.googleapis.com`，零 `'unsafe-inline'`）
+- [x] 补充 Batch 2 单元测试（`tests/test_m6_batch2.py`：`sub` 不匹配 403、`aud` 不匹配 403、一键建表、预览零副作用、合并保留 `bought` 与无 handle 匹配、CSP 回归）并更新 `specs/m6-google-auth-cloud-sync/testing.md`
 
 ## Batch 3 · 原子切换、老绑定迁移与下线旧 SA 同步（~1.0 人天）
 - [ ] **老绑定平滑迁移**：`backend/db.py` 新增 `user_settings.sheet_auth_mode`（默认 `'legacy_sa'`）；前端对 `'legacy_sa'` 且已有 `google_sheet_id` 的账号保留链接并展示一次性「重新通过 Picker 授权绑定 / 新建表格」迁移引导
