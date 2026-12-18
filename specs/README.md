@@ -17,6 +17,7 @@
 | **M10** | [m10-ai-research-skill-import](./m10-ai-research-skill-import/) | `feat/m10-ai-research-skill-import` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m10-review.md` |
 | **M12** | [m12-catalog-cell-highlight](./m12-catalog-cell-highlight/) | `feat/m12-catalog-cell-highlight` | 📋 Spec 定稿，待实现（依赖 M8/M9） | `docs/reviews/phase-m12-review.md` |
 | **M11** | [m11-export-map-pdf](./m11-export-map-pdf/) | `feat/m11-export-map-pdf` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m11-review.md` |
+| **M13** | [m13-corridor-nav-mesh](./m13-corridor-nav-mesh/) | `feat/m13-corridor-nav-mesh` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m13-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
