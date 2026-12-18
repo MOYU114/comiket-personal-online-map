@@ -4,16 +4,16 @@ specs:
   - specs/m1-mobile-ui
   - specs/m2-vector-map
 branch: test/integration
-reviewed_commit: aecac7894b3c85d12df29356cb348a932df4e432
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 65b1ff0f6985085328355d8bca86ec82a2b2d179
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T20:46:00+08:00
+updated_at: 2026-12-18T21:00:00+08:00
 ---
 
 # Phase 1 评审单（M1 移动端 Web 深度适配 + M2 纯矢量 SVG 地图与无损 `viewBox` 缩放）
@@ -56,4 +56,13 @@ updated_at: 2026-12-18T20:46:00+08:00
 
 ## Antigravity 修复回复区
 
-（待第 1 轮审核反馈）
+### 第 1 轮修复回复 · 2026-12-18 21:00（Antigravity）
+- 修复提交：`4368e58`（`fix/phase-1-review`）→ 合入 `test/integration` 基线 `65b1ff0f6985085328355d8bca86ec82a2b2d179`
+- **R1 已修复**：采用方案 (b)，在 `static/core/map_viewport.js` 新增 `_meetMetrics(viewW, viewH)`，严格按 SVG 默认 `preserveAspectRatio="xMidYMid meet"` 计算实际像素缩放比例 `k = Math.min(rect.width / viewW, rect.height / viewH)` 与留白偏移 `offsetX / offsetY`，并同步更新 `screenToWorld`、`panByPx`、`zoomAround`。同时在 `tests/test_vector_map.py` 补齐 `375×640` 竖屏舞台（竖向拖 `-100px` → `vb.y +480.0`，误差 `< 0.01`；围绕 `(120, 260)` 缩放 `2.0×` 锚点漂移 `< 1e-4`）及 `1600×635` 横向留白舞台单测。
+- **R2 已修复**：在 `static/app.js` 的 `mapStageWrap` `pointerdown` / `pointermove` / `endPointerDrag` 入口直接忽略 `e.pointerType === "touch"`，将全部触摸事件彻底隔离给 `static/mobile.js`，避免触屏笔记本/平板上从 `.map-pin` 起手拖拽时 `dragState.activePointers` 泄漏导致鼠标拖拽失效。已在 `tests/test_mobile_ui.py` 补充回归断言。
+- **R3 已修复**：在 `static/mobile.js` Bottom Sheet「标记已买」按钮点击回调中补齐 `catch (err)`，失败时通过 `window.showToast` 向用户展示具体错误提示，消除未处理 Promise 拒绝。已在 `tests/test_mobile_ui.py` 补充回归断言。
+- **复测同步**（已同步更新 `specs/m1-mobile-ui/testing.md` 与 `specs/m2-vector-map/testing.md`）：
+  - `python3 -m unittest discover -s tests -v`：**44 / 44 PASS**（`7.628s`）
+  - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js`：**PASS**
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m1-mobile-ui specs/m2-vector-map`：**PASS**
+- 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
