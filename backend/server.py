@@ -269,9 +269,15 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             return auth[7:].strip() or None
         return None
 
-    def _get_google_drive_token(self) -> str | None:
-        tok = (self.headers.get("X-Google-Access-Token") or "").strip()
-        return tok or None
+    def _read_drive_access_token(self) -> str | None:
+        # Prefer X-Drive-Access-Token because Google Front End (GFE) / Cloud Run
+        # strips external X-Google-* HTTP request headers before reaching the container.
+        # Keep X-Google-Access-Token fallback for backward compatibility.
+        for header_name in ("X-Drive-Access-Token", "X-Google-Access-Token"):
+            tok = (self.headers.get(header_name) or "").strip()
+            if tok:
+                return tok
+        return None
 
     def _current_user(self) -> dict[str, Any] | None:
         return get_user_by_session(self._get_session_token())
@@ -734,7 +740,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 if "sheet_auth_mode" in body:
                     req_mode = str(body.get("sheet_auth_mode", "")).strip().lower()
                     if req_mode == "user_oauth":
-                        verify_user_drive_token(uid, self._get_google_drive_token())
+                        verify_user_drive_token(uid, self._read_drive_access_token())
                         settings_in["sheet_auth_mode"] = "user_oauth"
                     elif req_mode == "legacy_sa":
                         raise ValueError("旧版共享服务账号模式已下线，请使用本人 Google 云盘授权")
@@ -748,7 +754,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/cloud/create-sheet":
                 title = str(body.get("title") or "Comiket Planner Booths").strip()
                 tab = str(body.get("google_sheet_tab") or body.get("tab") or "booths").strip() or "booths"
-                res = create_user_sheet(uid, self._get_google_drive_token(), title=title, tab=tab)
+                res = create_user_sheet(uid, self._read_drive_access_token(), title=title, tab=tab)
                 schedule_gcs_backup()
                 self._send_json({
                     "ok": True,
@@ -759,7 +765,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/cloud/push":
-                res = push_user_sheet(uid, user_access_token=self._get_google_drive_token())
+                res = push_user_sheet(uid, user_access_token=self._read_drive_access_token())
                 if is_gcs_configured():
                     push_db_to_gcs()
                 self._send_json({
@@ -771,13 +777,13 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/cloud/pull/preview":
-                res = preview_pull_user_sheet(uid, user_access_token=self._get_google_drive_token())
+                res = preview_pull_user_sheet(uid, user_access_token=self._read_drive_access_token())
                 self._send_json(res)
                 return
 
             if path == "/api/cloud/pull":
                 mode = str(body.get("mode") or "merge").strip().lower()
-                res = pull_user_sheet(uid, user_access_token=self._get_google_drive_token(), mode=mode)
+                res = pull_user_sheet(uid, user_access_token=self._read_drive_access_token(), mode=mode)
                 schedule_gcs_backup()
                 self._send_json({
                     "ok": True,
