@@ -18,6 +18,7 @@
 | **M12** | [m12-catalog-cell-highlight](./m12-catalog-cell-highlight/) | `feat/m12-catalog-cell-highlight` | 📋 Spec 定稿，待实现（依赖 M8/M9） | `docs/reviews/phase-m12-review.md` |
 | **M11** | [m11-export-map-pdf](./m11-export-map-pdf/) | `feat/m11-export-map-pdf` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m11-review.md` |
 | **M13** | [m13-corridor-nav-mesh](./m13-corridor-nav-mesh/) | `feat/m13-corridor-nav-mesh` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m13-review.md` |
+| **Hotfix** | [fix-ci-android-sdk](./fix-ci-android-sdk/) | `fix/ci-android-sdk` | 🔧 修复 CI Android SDK 与 Py3.12 浮点一致 | `docs/reviews/phase-fix-ci-android-sdk-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
