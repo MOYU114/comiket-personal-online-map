@@ -23,7 +23,6 @@
 | **M14** | [m14-circle-csv-import](./m14-circle-csv-import/) | `feat/m14-circle-csv-import` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m14-review.md` |
 | **M16** | [m16-heat-weight-settings](./m16-heat-weight-settings/) | `feat/m16-heat-weight-settings` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m16-review.md` |
 | **M15** | [m15-map-first-editing](./m15-map-first-editing/) | `feat/m15-map-first-editing` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m15-review.md` |
-
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）

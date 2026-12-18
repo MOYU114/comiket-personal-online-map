@@ -27,3 +27,8 @@
   - 矢量与体积：单份体积 `1240.6 KB`（~1.21 MB），地图页矢量图形数 `10025` / `9604`，零引线画师名重叠；
   - 字体与字符：子集嵌入 PyMuPDF 内置 `Droid Sans Fallback Regular`（`fitz.Font("cjk")`），中文（`规划动线图`、`跨馆移动`、`企业摊（西3/4）`、`中文画师乙`）与日文假名/汉字（`東1 ア-04a`、`蒼井テスト`、`お品書き確認済み`）全部清晰渲染且可提取、零豆腐块；
   - 热缓存性能：预定位 B4 矢量模板缓存命中后，多馆 Day 1 耗时 **`310.1 ms`**（`< 0.5s`），34 摊自动分页导出同样 `< 0.5s`。
+- **CI PyMuPDF 依赖修复与无 `fitz` 降级验证（`2026-12-19 00:55 +08:00`，分支 `fix/ci-pymupdf`）**：
+  - `.github/workflows/ci-release.yml`：`verify` job 新增 `Install Python Cloud Dependencies`（`pip install -r requirements-cloud.txt`），确保 CI 运行全量单测时已安装 `pymupdf`；
+  - `tests/test_m11_pdf_export.py`：顶部改为 `try: import fitz except ImportError: fitz = None`，对 5 项依赖 `fitz` 的测试方法添加 `@unittest.skipUnless(fitz is not None, "PyMuPDF (fitz) is not installed")`；
+  - 无 `fitz` 实测（`sys.modules['fitz'] = None`）：`Ran 8 tests — OK (skipped=5)`，其中 3 项非 `fitz` 测试（401 鉴权、缺 `fitz` 503 降级、前端按钮/CSP/Markdown 兼容）照常通过，零导入崩溃；
+  - 全量实测（`python3 -m unittest discover -s tests -v` + `agent_guard.py check-branch && check-privacy && check-spec specs/m11-export-map-pdf`）：**Ran 108 tests — OK**（20.781s，0 skips / 0 failures），全部门禁通过。

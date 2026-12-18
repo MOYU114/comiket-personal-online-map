@@ -14,7 +14,10 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-import fitz
+try:
+    import fitz  # type: ignore
+except ImportError:
+    fitz = None
 
 from backend import auth, cell_geometry, db, pdf_exporter, server as srv
 from backend.server import ComiketRequestHandler
@@ -175,6 +178,7 @@ class TestM11PdfExport(unittest.TestCase):
         self.assertIn("error", data)
         self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
 
+    @unittest.skipUnless(fitz is not None, "PyMuPDF (fitz) is not installed")
     def test_empty_day_and_invalid_day_return_400_json(self) -> None:
         self._seed_sample_booths()
         # Day 2 has zero selected booths
@@ -192,6 +196,7 @@ class TestM11PdfExport(unittest.TestCase):
         st_nan, _, _ = self._get("/api/export/pdf?day=abc")
         self.assertEqual(st_nan, 400)
 
+    @unittest.skipUnless(fitz is not None, "PyMuPDF (fitz) is not installed")
     def test_http_export_pdf_multi_hall_cjk_catalog_layout(self) -> None:
         self._seed_sample_booths()
         st, hdrs, body = self._get("/api/export/pdf?day=1&mode=smart&ticket=early&entry_1=e1_galleria")
@@ -244,6 +249,7 @@ class TestM11PdfExport(unittest.TestCase):
         finally:
             doc.close()
 
+    @unittest.skipUnless(fitz is not None, "PyMuPDF (fitz) is not installed")
     def test_all_days_export_skips_empty_day(self) -> None:
         self._seed_sample_booths()
         st, hdrs, body = self._get("/api/export/pdf?day=0&mode=smart&ticket=early")
@@ -264,6 +270,7 @@ class TestM11PdfExport(unittest.TestCase):
         finally:
             doc.close()
 
+    @unittest.skipUnless(fitz is not None, "PyMuPDF (fitz) is not installed")
     def test_large_checklist_auto_paginates_and_uses_base_map_cache(self) -> None:
         # 34 booths on day 1 in e123 -> exceeds 1 checklist page, verifies multi-page table header repeat
         booths = []
@@ -385,6 +392,7 @@ class TestM11PdfExport(unittest.TestCase):
         reqs = (REPO_ROOT / "requirements-cloud.txt").read_text(encoding="utf-8").lower()
         self.assertIn("pymupdf", reqs)
 
+    @unittest.skipUnless(fitz is not None, "PyMuPDF (fitz) is not installed")
     def test_reuses_m12_cell_geometry_and_handles_estimated_exact_false_booth(self) -> None:
         # Directly reuses M12 backend.cell_geometry functions (zero duplication)
         self.assertIs(pdf_exporter.compute_half_cell_polygon, cell_geometry.compute_half_cell_polygon)
