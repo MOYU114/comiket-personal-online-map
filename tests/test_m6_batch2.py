@@ -265,7 +265,7 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
         self.assertNotIn("unsafe-inline", script_src)
 
     def test_frontend_api_preserves_content_type_with_custom_headers(self) -> None:
-        """Regression: passing opts.headers (e.g. X-Google-Access-Token) must NOT wipe Content-Type: application/json."""
+        """Regression: passing opts.headers (e.g. X-Drive-Access-Token) must NOT wipe Content-Type: application/json."""
         app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
         m = re.search(r"async function api\(url,\s*opts\s*=\s*\{\}\)\s*\{.*?\n\}", app_js, re.S)
         self.assertIsNotNone(m, "api() helper not found in static/app.js")
@@ -282,7 +282,7 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
             "(async () => {\n"
             "  await api('/api/cloud/create-sheet', {\n"
             "    method: 'POST',\n"
-            "    headers: { 'X-Google-Access-Token': 'drive-tok-123' },\n"
+            "    headers: { 'X-Drive-Access-Token': 'drive-tok-123' },\n"
             "    body: JSON.stringify({ title: 'Comiket', tab: 'booths' }),\n"
             "  });\n"
             "  await api('/api/cloud/status');\n"
@@ -294,13 +294,13 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
         calls = json.loads(res.stdout)
         self.assertEqual(len(calls), 3)
 
-        # 1. Drive OAuth POST preserves both Content-Type: application/json and X-Google-Access-Token
+        # 1. Drive OAuth POST preserves both Content-Type: application/json and X-Drive-Access-Token
         c0 = calls[0]
         self.assertEqual(c0["url"], "/api/cloud/create-sheet")
         self.assertEqual(c0["opts"]["method"], "POST")
         self.assertEqual(c0["opts"]["credentials"], "same-origin")
         self.assertEqual(c0["opts"]["headers"]["Content-Type"], "application/json")
-        self.assertEqual(c0["opts"]["headers"]["X-Google-Access-Token"], "drive-tok-123")
+        self.assertEqual(c0["opts"]["headers"]["X-Drive-Access-Token"], "drive-tok-123")
 
         # 2. Default GET without opts.headers still sets Content-Type: application/json
         self.assertEqual(calls[1]["opts"]["headers"]["Content-Type"], "application/json")
@@ -308,6 +308,219 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
         # 3. Explicit Content-Type override still works
         self.assertEqual(calls[2]["opts"]["headers"]["Content-Type"], "text/plain")
         self.assertEqual(calls[2]["opts"]["headers"]["X-Test"], "1")
+
+    def test_http_drive_access_token_header_end_to_end_and_fallback(self) -> None:
+        """Cloud Run / GFE strips X-Google-* headers; X-Drive-Access-Token must work end-to-end with legacy fallback."""
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "drive_hdr_http.db"
+            srv.reset_rate_limits()
+            env = {
+                "GOOGLE_OAUTH_CLIENT_ID": "8473605476-web.apps.googleusercontent.com",
+                "GCS_BUCKET": "",
+            }
+            fake_a = {"sub": "sub-alice-hdr", "email": "alice-hdr@gmail.com", "name": "AliceHdr", "picture": ""}
+
+            def fake_tokeninfo(tok: str) -> dict:
+                if tok == "tok-bob-wrong":
+                    return {"aud": env["GOOGLE_OAUTH_CLIENT_ID"], "sub": "sub-bob-wrong", "scope": f"openid {cloud_sync.DRIVE_FILE_SCOPE}", "expires_in": "3600"}
+                return {"aud": env["GOOGLE_OAUTH_CLIENT_ID"], "sub": "sub-alice-hdr", "scope": f"openid {cloud_sync.DRIVE_FILE_SCOPE}", "expires_in": "3600"}
+
+            sheets_store: dict[str, list[list[str]]] = {}
+
+            def fake_google_api(url: str, method: str = "GET", body: bytes | None = None, content_type: str = "", token: str = "") -> bytes:
+                if url.endswith("/v4/spreadsheets") and method == "POST":
+                    return json.dumps({"spreadsheetId": "hdr_sheet_001"}).encode("utf-8")
+                if ":clear" in url and method == "POST":
+                    return b"{}"
+                if "spreadsheets/hdr_sheet_001/values/" in url and method == "PUT":
+                    payload = json.loads((body or b"{}").decode("utf-8"))
+                    sheets_store["hdr_sheet_001"] = payload["values"]
+                    return b"{}"
+                if "spreadsheets/hdr_sheet_001/values/" in url and method == "GET":
+                    return json.dumps({"values": sheets_store.get("hdr_sheet_001", [])}).encode("utf-8")
+                return b"{}"
+
+            with mock.patch.dict(os.environ, env, clear=False), \
+                 mock.patch.object(db, "DB_PATH", db_path), \
+                 mock.patch.object(srv, "DB_PATH", db_path), \
+                 mock.patch.object(auth, "verify_google_id_token", return_value=fake_a), \
+                 mock.patch.object(cloud_sync, "_fetch_drive_tokeninfo", side_effect=fake_tokeninfo), \
+                 mock.patch.object(cloud_sync, "_api_request", side_effect=fake_google_api):
+                db.init_db(db_path)
+                httpd = ThreadingHTTPServer(("127.0.0.1", 0), ComiketRequestHandler)
+                port = httpd.server_address[1]
+                t = threading.Thread(target=httpd.serve_forever, daemon=True)
+                t.start()
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request("POST", "/api/auth/google", body=b'{"credential":"jwt-alice-hdr"}', headers={"Content-Type": "application/json"})
+                    r_login = conn.getresponse()
+                    u_data = json.loads(r_login.read().decode("utf-8"))["user"]
+                    cookie = r_login.getheader("Set-Cookie").split(";", 1)[0]
+                    conn.close()
+
+                    # 1. /api/cloud/create-sheet with X-Drive-Access-Token -> 201
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request(
+                        "POST",
+                        "/api/cloud/create-sheet",
+                        body=b'{"title":"My Cloud Run Sheet","tab":"booths"}',
+                        headers={"Content-Type": "application/json", "Cookie": cookie, "X-Drive-Access-Token": "tok-alice-ok"},
+                    )
+                    r_cr = conn.getresponse()
+                    d_cr = json.loads(r_cr.read().decode("utf-8"))
+                    self.assertEqual(r_cr.status, 201)
+                    self.assertEqual(d_cr["status"]["sheet_auth_mode"], "user_oauth")
+                    self.assertEqual(d_cr["status"]["google_sheet_id"], "hdr_sheet_001")
+                    conn.close()
+
+                    # 2. /api/cloud/settings with X-Drive-Access-Token -> 200
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request(
+                        "POST",
+                        "/api/cloud/settings",
+                        body=b'{"sheet_auth_mode":"user_oauth","google_sheet_tab":"booths"}',
+                        headers={"Content-Type": "application/json", "Cookie": cookie, "X-Drive-Access-Token": "tok-alice-ok"},
+                    )
+                    r_set = conn.getresponse()
+                    r_set.read()
+                    self.assertEqual(r_set.status, 200)
+                    conn.close()
+
+                    # 3. /api/cloud/push with X-Drive-Access-Token -> 200
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request("POST", "/api/cloud/push", headers={"Cookie": cookie, "X-Drive-Access-Token": "tok-alice-ok"})
+                    r_push = conn.getresponse()
+                    d_push = json.loads(r_push.read().decode("utf-8"))
+                    self.assertEqual(r_push.status, 200)
+                    self.assertTrue(d_push["ok"])
+                    conn.close()
+
+                    # 4. /api/cloud/pull/preview with X-Drive-Access-Token -> 200
+                    local_before = db.list_user_booths(u_data["id"], db_path=db_path)
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request("POST", "/api/cloud/pull/preview", headers={"Cookie": cookie, "X-Drive-Access-Token": "tok-alice-ok"})
+                    r_prev = conn.getresponse()
+                    d_prev = json.loads(r_prev.read().decode("utf-8"))
+                    self.assertEqual(r_prev.status, 200)
+                    self.assertEqual(d_prev["local_rows"], len(local_before))
+                    self.assertEqual(d_prev["remote_rows"], len(local_before))
+                    conn.close()
+
+                    # 5. /api/cloud/pull with X-Drive-Access-Token -> 200
+                    db.upsert_user_booth(u_data["id"], {"day": 1, "artist": "HdrLocalBooth", "booth": "東1 ア-04ab"}, db_path=db_path)
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request(
+                        "POST",
+                        "/api/cloud/pull",
+                        body=b'{"mode":"merge"}',
+                        headers={"Content-Type": "application/json", "Cookie": cookie, "X-Drive-Access-Token": "tok-alice-ok"},
+                    )
+                    r_pull = conn.getresponse()
+                    d_pull = json.loads(r_pull.read().decode("utf-8"))
+                    self.assertEqual(r_pull.status, 200)
+                    self.assertEqual(d_pull["result"]["mode"], "merge")
+                    self.assertTrue(any(b["artist"] == "HdrLocalBooth" for b in d_pull["booths"]))
+                    conn.close()
+
+                    # 6. X-Drive-Access-Token takes precedence over X-Google-Access-Token
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request(
+                        "POST",
+                        "/api/cloud/push",
+                        headers={
+                            "Cookie": cookie,
+                            "X-Drive-Access-Token": "tok-alice-ok",
+                            "X-Google-Access-Token": "tok-bob-wrong",
+                        },
+                    )
+                    r_prio = conn.getresponse()
+                    r_prio.read()
+                    self.assertEqual(r_prio.status, 200)
+                    conn.close()
+
+                    # 7. Blank X-Drive-Access-Token falls back to legacy X-Google-Access-Token
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request(
+                        "POST",
+                        "/api/cloud/push",
+                        headers={
+                            "Cookie": cookie,
+                            "X-Drive-Access-Token": "   ",
+                            "X-Google-Access-Token": "tok-alice-ok",
+                        },
+                    )
+                    r_fb = conn.getresponse()
+                    r_fb.read()
+                    self.assertEqual(r_fb.status, 200)
+                    conn.close()
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+
+    def test_frontend_uses_drive_access_token_header_and_refreshes_badges_on_401(self) -> None:
+        """Frontend must send X-Drive-Access-Token (never X-Google-Access-Token) and reset modal badges on 401 DRIVE_AUTH_REQUIRED."""
+        app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("X-Google-Access-Token", app_js)
+        self.assertIn("X-Drive-Access-Token", app_js)
+
+        m_api = re.search(r"async function api\(url,\s*opts\s*=\s*\{\}\)\s*\{.*?\n\}", app_js, re.S)
+        m_valid = re.search(r"function hasValidDriveToken\(\)\s*\{.*?\n\}", app_js, re.S)
+        m_hdr = re.search(r"function driveAuthHeaders\(\)\s*\{.*?\n\}", app_js, re.S)
+        m_badge = re.search(r"function refreshCloudAuthBadges\(.*?\)\s*\{.*?\n\}", app_js, re.S)
+        self.assertIsNotNone(m_api)
+        self.assertIsNotNone(m_valid)
+        self.assertIsNotNone(m_hdr)
+        self.assertIsNotNone(m_badge)
+
+        node_script = (
+            "const els = {\n"
+            "  cloudAuthModeBadge: { className: 'cloud-badge ok', textContent: '✅ 本人 Google 授权（在线）' },\n"
+            "  cloudDriveTokenBadge: { className: 'cloud-badge ok', textContent: '✅ 本会话已授权' },\n"
+            "};\n"
+            "const document = { getElementById(id) { return els[id] || null; } };\n"
+            "const ui = {\n"
+            "  user: { google_linked: true },\n"
+            "  cloudStatus: { sheet_auth_mode: 'user_oauth' },\n"
+            "  googleDriveToken: 'live-tok-abc',\n"
+            "  googleDriveTokenExp: Date.now() + 3600000,\n"
+            "};\n"
+            "function handleUnauthorized() { throw new Error('must not redirect on DRIVE_AUTH_REQUIRED'); }\n"
+            "async function fetch() {\n"
+            "  return { ok: false, status: 401, async json() { return { code: 'DRIVE_AUTH_REQUIRED', error: '请先授权' }; } };\n"
+            "}\n"
+            f"{m_valid.group(0)}\n"
+            f"{m_hdr.group(0)}\n"
+            f"{m_badge.group(0)}\n"
+            f"{m_api.group(0)}\n"
+            "(async () => {\n"
+            "  const hdrs = driveAuthHeaders();\n"
+            "  let caughtCode = null;\n"
+            "  try {\n"
+            "    await api('/api/cloud/create-sheet', { method: 'POST', headers: hdrs, body: '{}' });\n"
+            "  } catch (err) {\n"
+            "    caughtCode = err.code;\n"
+            "  }\n"
+            "  console.log(JSON.stringify({\n"
+            "    hdrs,\n"
+            "    caughtCode,\n"
+            "    tokenAfter: ui.googleDriveToken,\n"
+            "    expAfter: ui.googleDriveTokenExp,\n"
+            "    tokenBadge: els.cloudDriveTokenBadge,\n"
+            "    modeBadge: els.cloudAuthModeBadge,\n"
+            "  }));\n"
+            "})().catch(err => { console.error(err); process.exit(1); });\n"
+        )
+        res = subprocess.run(["node", "-e", node_script], text=True, capture_output=True, check=True)
+        out = json.loads(res.stdout)
+        self.assertEqual(out["hdrs"], {"X-Drive-Access-Token": "live-tok-abc"})
+        self.assertEqual(out["caughtCode"], "DRIVE_AUTH_REQUIRED")
+        self.assertIsNone(out["tokenAfter"])
+        self.assertEqual(out["expAfter"], 0)
+        self.assertEqual(out["tokenBadge"]["className"], "cloud-badge local")
+        self.assertEqual(out["tokenBadge"]["textContent"], "未授权")
+        self.assertEqual(out["modeBadge"]["className"], "cloud-badge local")
+        self.assertEqual(out["modeBadge"]["textContent"], "⏸ 本人 Google 授权（需重新授权）")
 
 
 if __name__ == "__main__":
