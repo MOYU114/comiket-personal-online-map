@@ -1,0 +1,4 @@
+﻿id,day,priority,bought,route_order,artist,handle,circle,hall,map_id,booth,is_wall,is_r18,menu_ready,genre,characters,budget,budget_confirmed,notes,memo,links,x,y,ax,ay,is_custom
+sample_d1_1,1,S,false,0,Sample Artist A,@sample_artist_a,Sample Circle A,東1,e123,東1 ア-04ab,true,false,true,Original,Character A,3000,true,Sample wall booth artbook set (replace with your own artists or import via X URL),,お品書き|https://x.com/sample_artist_a,,,,false
+sample_d1_2,1,A,false,0,Sample Artist B,@sample_artist_b,Sample Circle B,東2,e123,東2 ス-27ab,false,false,false,Game Fanart,Character B,1500,false,Leave x/y/ax/ay blank to auto-resolve exact map coordinates from booth code,,告知|https://x.com/sample_artist_b,,,,false
+sample_d3_1,3,A,false,0,Sample Artist C,@sample_artist_c,Sample Circle C,西1,w12,西1 ひ-04a,false,false,true,Design Book,Original Design,2000,true,Sample West Hall Day 3 booth,,新刊告知|https://x.com/sample_artist_c,,,,false

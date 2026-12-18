@@ -1,0 +1,34 @@
+# Google Cloud Build -> Cloud Run CI/CD pipeline
+# Trigger with: gcloud builds submit --config cloudbuild.yaml
+substitutions:
+  _SERVICE_NAME: comiket-planner
+  _REGION: asia-northeast1
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - gcr.io/$PROJECT_ID/${_SERVICE_NAME}:$SHORT_SHA
+      - -t
+      - gcr.io/$PROJECT_ID/${_SERVICE_NAME}:latest
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    args: ["push", "--all-tags", "gcr.io/$PROJECT_ID/${_SERVICE_NAME}"]
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image=gcr.io/$PROJECT_ID/${_SERVICE_NAME}:latest
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --max-instances=1
+      - --memory=256Mi
+
+images:
+  - gcr.io/$PROJECT_ID/${_SERVICE_NAME}:latest

@@ -1,0 +1,307 @@
+"""Tokyo Big Sight Comiket booth-code -> exact map coordinate resolver."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .config import load_event_config
+
+
+def to_half_width(text: str) -> str:
+    """Normalize full-width ASCII digits/letters, spaces, and Japanese dashes."""
+    if not text:
+        return ""
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if 0xFF01 <= code <= 0xFF5E:
+            out.append(chr(code - 0xFEE0))
+        elif ch == "\u3000":
+            out.append(" ")
+        elif ch in "−ー―‐–—":
+            out.append("-")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _nearest(val: float, candidates: list[float]) -> float:
+    return min(candidates, key=lambda v: abs(v - val))
+
+
+def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Resolve a Comiket booth string (e.g. '東1 ア-04ab', '東7 I-13ab', '西1 ひ-04a')
+    into normalized hall, map_id, booth code, wall flag, pin (x, y)%, and facing aisle (ax, ay)%.
+    """
+    s = to_half_width(raw_booth).strip()
+    if not s:
+        return None
+
+    cfg = config or load_event_config()
+    grids = cfg["corridor_grids"]
+
+    # Corporate West 3/4
+    if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
+        return {
+            "hall": "西3",
+            "map_id": "w3",
+            "booth": raw_booth.strip(),
+            "is_wall": False,
+            "x": 50.0,
+            "y": 50.0,
+            "ax": 50.0,
+            "ay": 50.0,
+            "exact": True,
+            "note": "西3・4 企业摊（全体总览定位）",
+        }
+
+    # East 7: 東7 A-22ab / 東7 G-10a
+    m = re.search(r"東\s*7\s*[-]?\s*([A-W])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})", s, re.IGNORECASE)
+    if m:
+        blk = m.group(1).upper()
+        num = max(1, min(48, int(m.group(2))))
+        ab = (m.group(3) or "").lower()
+        formatted = f"東7 {blk}-{num:02d}{ab}"
+        is_wall = blk == "A"
+        x, y, ax, ay = 28.0, 40.0, 28.3, 40.0
+        g = grids["e7"]
+
+        if blk == "A":
+            if 19 <= num <= 34:
+                x = 38.6 - ((num - 19) / 15.0) * 28.8
+                y = 13.6
+                ax = _nearest(x, g["xs"])
+                ay = 15.8
+            elif num >= 35:
+                x = 9.2
+                y = 58.0 + ((num - 35) / 13.0) * 26.0
+                ax = 10.5
+                ay = y
+            else:
+                x = 37.5 + ((num - 1) / 17.0) * 12.5
+                y = 82.0 - ((num - 1) / 17.0) * 26.0
+                ax = 43.8
+                ay = _nearest(y, g["ys"])
+        else:
+            upper_cols = {
+                "B": 48.2, "C": 45.4, "D": 42.6, "E": 39.8, "F": 37.0,
+                "G": 32.2, "H": 29.4, "I": 26.6, "J": 22.4, "K": 19.6, "L": 16.8, "M": 14.0,
+            }
+            lower_cols = {
+                "N": 42.8, "O": 39.5, "P": 36.7, "Q": 32.2, "R": 29.4,
+                "S": 26.6, "T": 22.4, "U": 19.6, "V": 16.8, "W": 14.0,
+            }
+            if blk in upper_cols:
+                cx = upper_cols[blk]
+                is_right = num <= 24
+                x = cx + 0.5 if is_right else cx - 0.5
+                if is_right:
+                    y = (48.8 - ((num - 1) / 11.0) * 13.0) if num <= 12 else (31.3 - ((num - 13) / 11.0) * 13.1)
+                else:
+                    y = (18.2 + ((num - 25) / 11.0) * 13.1) if num <= 36 else (35.8 + ((num - 37) / 11.0) * 13.0)
+                ax = _nearest(x + (1.2 if is_right else -1.2), g["xs"])
+                ay = y
+            elif blk in lower_cols:
+                cx = lower_cols[blk]
+                is_right = num <= 24
+                x = cx + 0.5 if is_right else cx - 0.5
+                y = (84.0 - ((num - 1) / 23.0) * 30.5) if is_right else (53.5 + ((num - 25) / 23.0) * 30.5)
+                ax = _nearest(x + (1.2 if is_right else -1.2), g["xs"])
+                ay = y
+
+        return {
+            "hall": "東7",
+            "map_id": "e7",
+            "booth": formatted,
+            "is_wall": is_wall,
+            "x": round(x, 1),
+            "y": round(y, 1),
+            "ax": round(ax, 1),
+            "ay": round(ay, 1),
+            "exact": True,
+            "note": "東7 官方图精确定位",
+        }
+
+    # East 1-3: 東1/2/3 (or 東) + Katakana ア..ユ
+    m = re.search(r"東\s*([123])?\s*[-]?\s*([ア-ユ])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})", s, re.IGNORECASE)
+    if m:
+        hall_num = m.group(1) or ""
+        blk = m.group(2)
+        num = max(1, min(88, int(m.group(3))))
+        ab = (m.group(4) or "").lower()
+        is_wall = blk == "ア"
+        g = grids["e123"]
+
+        e1_blks = {"イ": 92.8, "ウ": 90.7, "エ": 88.5, "オ": 86.2, "カ": 84.0, "キ": 81.7, "ク": 79.5, "ケ": 75.9, "コ": 73.7, "サ": 71.5, "シ": 69.2}
+        e2_blks = {"ス": 66.5, "セ": 63.9, "ソ": 61.7, "タ": 59.5, "チ": 57.2, "ツ": 55.0, "テ": 52.8, "ト": 50.5, "ナ": 47.0, "ニ": 44.8, "ヌ": 42.6, "ネ": 40.3, "ノ": 38.1, "ハ": 35.5}
+        e3_blks = {"ヒ": 32.8, "フ": 30.6, "ヘ": 28.4, "ホ": 26.1, "マ": 23.9, "ミ": 21.7, "ム": 19.5, "メ": 15.9, "モ": 13.7, "ヤ": 11.5, "ユ": 9.2}
+
+        if not hall_num:
+            if is_wall:
+                hall_num = "1" if num <= 32 else ("2" if num <= 56 else "3")
+            elif blk in e1_blks:
+                hall_num = "1"
+            elif blk in e2_blks:
+                hall_num = "2"
+            else:
+                hall_num = "3"
+
+        hall = f"東{hall_num}"
+        formatted = f"{hall} {blk}-{num:02d}{ab}"
+
+        if is_wall:
+            if num <= 22:
+                x = 95.8
+                if num <= 3:
+                    y = 65.2 - (num - 1) * 1.5
+                elif num <= 7:
+                    y = 59.5 - (num - 4) * 1.25
+                elif num <= 11:
+                    y = 53.8 - (num - 8) * 1.3
+                elif num <= 15:
+                    y = 42.3 - (num - 12) * 1.3
+                elif num <= 19:
+                    y = 36.4 - (num - 16) * 1.3
+                else:
+                    y = 29.7 - (num - 20) * 1.35
+                ax, ay = 94.6, y
+            elif num <= 32:
+                x = 92.8 - ((num - 23) / 9.0) * 9.8
+                y = 22.0
+                ax, ay = _nearest(x, g["xs"]), 24.5
+            elif num <= 56:
+                x = 75.0 - ((num - 33) / 23.0) * 35.5
+                y = 22.8
+                ax, ay = _nearest(x, g["xs"]), 24.5
+            elif num <= 74:
+                x = 33.6 - ((num - 57) / 17.0) * 25.4
+                y = 22.4
+                ax, ay = _nearest(x, g["xs"]), 24.5
+            else:
+                x = 4.6
+                y = 27.5 + ((num - 75) / 13.0) * 37.0
+                ax, ay = 5.5, y
+        else:
+            cx = e1_blks.get(blk, e2_blks.get(blk, e3_blks.get(blk, 75.9)))
+            is_short = blk in ("ス", "セ", "ハ")
+            half = 24 if is_short else 30
+            is_right = num <= half
+            x = cx + 0.4 if is_right else cx - 0.4
+            if is_short:
+                idx = num if is_right else (49 - num)
+                if idx <= 5:
+                    y = 61.5 - (idx - 1) * 1.15
+                elif idx <= 12:
+                    y = 54.0 - (idx - 6) * 1.15
+                elif idx <= 19:
+                    y = 42.5 - (idx - 13) * 1.15
+                else:
+                    y = 33.4 - (idx - 20) * 1.15
+            else:
+                idx = num if is_right else (61 - num)
+                if idx <= 7:
+                    y = 63.8 - (idx - 1) * 1.15
+                elif idx <= 15:
+                    y = 54.8 - (idx - 8) * 1.15
+                elif idx <= 23:
+                    y = 43.2 - (idx - 16) * 1.15
+                else:
+                    y = 33.4 - (idx - 24) * 1.15
+            ax = _nearest(x + (1.1 if is_right else -1.1), g["xs"])
+            ay = y
+
+        return {
+            "hall": hall,
+            "map_id": "e123",
+            "booth": formatted,
+            "is_wall": is_wall,
+            "x": round(x, 1),
+            "y": round(y, 1),
+            "ax": round(ax, 1),
+            "ay": round(ay, 1),
+            "exact": True,
+            "note": f"{hall} 官方图精确定位",
+        }
+
+    # West 1-2: 西1/2 + Hiragana あ..む/め
+    m = re.search(r"西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,2})\s*([ab]{0,2})", s, re.IGNORECASE)
+    if m:
+        hall_num = m.group(1) or ""
+        blk = m.group(2)
+        num = max(1, min(73, int(m.group(3))))
+        ab = (m.group(4) or "").lower()
+        is_wall = blk in ("あ", "め")
+        g = grids["w12"]
+
+        w2_upper = {"き": 88.8, "く": 85.7, "け": 82.6, "こ": 79.5, "さ": 76.4, "し": 73.2, "す": 70.3, "せ": 67.2, "そ": 64.2, "た": 59.0, "ち": 55.6}
+        w2_lower = {"い": 88.8, "う": 85.7, "え": 82.6, "お": 79.5, "か": 76.4}
+        w1_upper = {"つ": 44.3, "て": 41.0, "と": 36.2, "な": 33.2, "に": 30.2, "ぬ": 27.1, "ね": 24.0, "の": 21.0, "は": 18.0, "ひ": 14.8, "ふ": 11.7}
+        w1_lower = {"へ": 24.0, "ほ": 21.0, "ま": 18.0, "み": 14.8, "む": 11.7}
+
+        if not hall_num:
+            hall_num = "2" if (blk == "あ" or blk in w2_upper or blk in w2_lower) else "1"
+        hall = f"西{hall_num}"
+        formatted = f"{hall} {blk}-{num:02d}{ab}"
+        x, y, ax, ay = 50.0, 30.0, 53.6, 25.7
+
+        if blk == "あ":
+            if 58 <= num <= 61:
+                x, y, ax, ay = 65.5 + (num - 58) * 1.4, 38.7, 65.5, 35.8
+            elif 40 <= num <= 57:
+                x, y = 89.5 - ((num - 40) / 17.0) * 35.0, 10.6
+                ax, ay = _nearest(x, g["xs"]), 13.0
+            elif 16 <= num <= 39:
+                x, y = 92.5, 84.0 - ((num - 16) / 23.0) * 68.0
+                ax, ay = 72.0, _nearest(y, g["ys"])
+            else:
+                x, y, ax, ay = 75.0 + (num / 15.0) * 15.0, 92.2, 72.0, 50.5
+        elif blk == "め":
+            if 58 <= num <= 61:
+                x, y, ax, ay = 36.2 - (num - 58) * 1.4, 38.7, 39.8, 35.8
+            elif 40 <= num <= 57:
+                x, y = 10.5 + ((num - 40) / 17.0) * 35.0, 10.6
+                ax, ay = _nearest(x, g["xs"]), 13.0
+            else:
+                x, y = 7.8, 84.0 - (min(39, num) / 39.0) * 68.0
+                ax, ay = 16.4, _nearest(y, g["ys"])
+        elif blk in w2_upper or blk in w1_upper:
+            cx = w2_upper.get(blk, w1_upper.get(blk, 50.0))
+            is_short = blk in ("し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ")
+            half = 14 if is_short else 26
+            is_right = num <= half
+            x = cx + 0.4 if is_right else cx - 0.4
+            if is_short:
+                idx = num if is_right else (29 - num)
+                y = (33.4 - (idx - 1) * 1.2) if idx <= 6 else (23.8 - (idx - 7) * 1.15)
+            else:
+                idx = num if is_right else (53 - num)
+                if idx <= 11:
+                    y = 49.2 - (idx - 1) * 1.12
+                elif idx <= 18:
+                    y = 34.8 - (idx - 12) * 1.15
+                else:
+                    y = 24.0 - (idx - 19) * 1.15
+            ax = _nearest(x + (1.2 if is_right else -1.2), g["xs"])
+            ay = y
+        elif blk in w2_lower or blk in w1_lower:
+            cx = w2_lower.get(blk, w1_lower.get(blk, 50.0))
+            is_right = num <= 26
+            x = cx + 0.4 if is_right else cx - 0.4
+            idx = num if is_right else (53 - num)
+            y = 89.0 - ((idx - 1) / 25.0) * 36.0
+            ax, ay = _nearest(x, g["xs"]), 50.5
+
+        return {
+            "hall": hall,
+            "map_id": "w12",
+            "booth": formatted,
+            "is_wall": is_wall,
+            "x": round(x, 1),
+            "y": round(y, 1),
+            "ax": round(ax, 1),
+            "ay": round(ay, 1),
+            "exact": True,
+            "note": f"{hall} 官方图精确定位",
+        }
+
+    return None

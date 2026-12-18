@@ -1,0 +1,27 @@
+"""Configuration loader for Comiket Planner."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT_DIR / "data"
+STATIC_DIR = ROOT_DIR / "static"
+CONFIG_PATH = DATA_DIR / "event_config.json"
+BOOTHS_CSV_PATH = DATA_DIR / "booths.csv"
+
+PRIO_META: dict[str, dict[str, Any]] = {
+    "S":    {"label": "S 必去", "rank": 1, "color": "#e11d48", "bg": "#fff1f2"},
+    "A":    {"label": "A 优先", "rank": 2, "color": "#d97706", "bg": "#fffbeb"},
+    "B":    {"label": "B 顺路", "rank": 3, "color": "#0284c7", "bg": "#f0f9ff"},
+    "C":    {"label": "C 备选", "rank": 4, "color": "#7c3aed", "bg": "#f5f3ff"},
+    "NONE": {"label": "不去",   "rank": 9, "color": "#94a3b8", "bg": "#f1f5f9"},
+}
+
+
+def load_event_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    cfg["prio_meta"] = PRIO_META
+    return cfg

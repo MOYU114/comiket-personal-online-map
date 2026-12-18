@@ -1,0 +1,124 @@
+"""Export synced Obsidian Markdown checklist + planned routes from data/booths.csv."""
+from __future__ import annotations
+
+import argparse
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from .config import load_event_config
+from .router import plan_route
+from .storage import load_booths
+
+
+def generate_markdown(
+    booths: list[dict[str, Any]] | None = None,
+    entries_by_day: dict[int, str] | None = None,
+    mode: str = "strict",
+    config: dict[str, Any] | None = None,
+) -> str:
+    cfg = config or load_event_config()
+    items = booths if booths is not None else load_booths()
+    entries = entries_by_day or {int(k): v for k, v in cfg["default_entries"].items()}
+
+    selected_all = [b for b in items if b["priority"] != "NONE"]
+    total_budget = sum(b["budget"] for b in selected_all)
+    cny_rate = float(cfg.get("jpy_to_cny", 0.048))
+    today = date.today().isoformat()
+    code = cfg["event_code"]
+
+    lines = [
+        "---",
+        f"title: {code} 关注画师参展清单",
+        f"account: \"{cfg.get('account', '')}\"",
+        f"event: {cfg['event_name']}",
+        f"updated: {today}",
+        f"budget_jpy: {total_budget}",
+        "tags:",
+        "  - Comiket",
+        f"  - {code}",
+        "  - 画师清单",
+        "---",
+        "",
+        f"# {cfg['event_name']} 关注画师参展清单 & 路线规划",
+        "",
+        f"> 已选 **{len(selected_all)}** 摊次 ｜ 预估总预算：**¥{total_budget:,}**（约 ¥{round(total_budget * cny_rate):,} RMB）",
+        f"> 数据源：`data/booths.csv`（由 Comiket Planner Python 后端自动导出）",
+        "",
+    ]
+
+    for day_info in cfg["days"]:
+        d = int(day_info["day"])
+        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, config=cfg)
+        day_booths = [b for b in items if b["day"] == d]
+        day_budget = sum(b["budget"] for b in day_booths if b["priority"] != "NONE")
+
+        lines.append(f"## {day_info['full_label']}")
+        lines.append("")
+        lines.append(f"- **入口**：{r['entry']['label']}")
+        lines.append(
+            f"- **已选**：{len(r['steps'])} 摊 ｜ **预估步行**：约 {r['total_meters']}m（约 {r['total_mins']} 分钟）｜ **当日预算**：¥{day_budget:,}"
+        )
+        lines.append("")
+
+        if r["steps"]:
+            lines.append("### 推荐逛展顺序（按优先级路径规划）")
+            for s in r["steps"]:
+                b = s["booth"]
+                if s["cross_hall"]:
+                    lines.append(f"> 🚶 跨馆移动：{s['via']}（约 {s['leg_meters']}m / {s['leg_mins']}分）")
+                    lines.append("")
+                chk = "x" if b["bought"] else " "
+                wall = "（壁）" if b["is_wall"] else ""
+                links_md = " · ".join(f"[{l['label']}]({l['url']})" for l in b["links"])
+                memo_part = f" ｜ 个人备注：{b['memo']}" if b["memo"] else ""
+                lines.append(
+                    f"- [{chk}] **#{s['order']} [{b['priority']}] {b['booth']}**{wall} ｜ **{b['artist']}**（`{b['handle']}` / {b['circle']}）｜ {b['genre']}（{b['characters']}）｜ ¥{b['budget']:,} ｜ {b['notes']}{memo_part} ｜ {links_md}"
+                )
+            lines.append("")
+
+        skipped = [b for b in day_booths if b["priority"] == "NONE"]
+        if skipped:
+            lines.append("### 暂不前往（未勾选）")
+            for b in skipped:
+                lines.append(f"- [ ] ~~{b['booth']} ｜ {b['artist']}（{b['circle']}）｜ {b['genre']}~~")
+            lines.append("")
+
+    lines.append("## 全量同步总表")
+    lines.append("")
+    lines.append("| 状态 | 优先级 | 路线顺 | 日期 | 展位号 | 画师（社团） | 领域 + 角色 | 预算(¥) | 备注 | 宣传推文 |")
+    lines.append("| :---: | :---: | :---: | :--- | :--- | :--- | :--- | ---: | :--- | :--- |")
+    for day_info in cfg["days"]:
+        d = int(day_info["day"])
+        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, config=cfg)
+        ord_map = {s["booth_id"]: s["order"] for s in r["steps"]}
+        for b in [x for x in items if x["day"] == d]:
+            status = "✅已买" if b["bought"] else ("☑️要去" if b["priority"] != "NONE" else "☐不去")
+            pr = "-" if b["priority"] == "NONE" else b["priority"]
+            ord_s = f"#{ord_map[b['id']]}" if b["id"] in ord_map else "-"
+            wall = "(壁)" if b["is_wall"] else ""
+            links_md = " / ".join(f"[{l['label']}]({l['url']})" for l in b["links"])
+            note = f"{b['notes']}；{b['memo']}" if b["memo"] else b["notes"]
+            lines.append(
+                f"| {status} | {pr} | {ord_s} | {d}日目 | `{b['booth']}`{wall} | **{b['artist']}** ({b['circle']}) | {b['genre']}（{b['characters']}） | {b['budget']:,} | {note} | {links_md} |"
+            )
+
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Export Comiket CSV checklist to synced Obsidian Markdown.")
+    parser.add_argument("--out", type=Path, help="Output Markdown file path (prints to stdout if omitted)")
+    parser.add_argument("--mode", default="strict", choices=["strict", "smart", "shortest"])
+    args = parser.parse_args()
+
+    md = generate_markdown(mode=args.mode)
+    if args.out:
+        args.out.write_text(md, encoding="utf-8")
+        print(f"Exported Markdown to {args.out}")
+    else:
+        print(md)
+
+
+if __name__ == "__main__":
+    main()

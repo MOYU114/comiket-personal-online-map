@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.DS_Store
+.env
+*.sa.json
+credentials*.json
+service-account*.json
+data/booths.csv
+*.csv.tmp
+.pytest_cache/
+.idea/
+.vscode/

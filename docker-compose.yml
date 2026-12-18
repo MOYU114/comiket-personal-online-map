@@ -1,0 +1,19 @@
+services:
+  comiket-planner:
+    build: .
+    image: comiket-planner:latest
+    container_name: comiket-planner
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8780}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8080
+    volumes:
+      # Persist CSV edits across container restarts on VPS / NAS
+      - ./data:/app/data
+      # Optional: mount a local Google Service Account key file if syncing from non-GCP server
+      # - ./service-account.json:/app/service-account.json:ro

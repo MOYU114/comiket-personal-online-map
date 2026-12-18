@@ -1,0 +1,4 @@
+# Optional dependencies for Service Account JSON auth outside GCP Metadata Server.
+# Core local server (`python3 app.py`) requires zero third-party packages.
+google-auth>=2.29.0
+requests>=2.31.0

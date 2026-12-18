@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+*.sa.json
+credentials*.json
+data/booths.csv
+__pycache__
+*.pyc
+tests
+scripts
+deploy
+README.md
+LICENSE
+.DS_Store

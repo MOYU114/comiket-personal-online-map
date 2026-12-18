@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Comiket Planner · 参展清单 & 官方地图路径规划</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-badge" id="eventBadge">C109</span>
+    <div>
+      <h1 id="eventTitle">Comiket 参展助手 & 官方地图路径规划</h1>
+      <small id="eventSub">数据存储：data/booths.csv · Python 走廊寻路引擎</small>
+    </div>
+  </div>
+
+  <div class="day-tabs" id="dayTabs"></div>
+
+  <div class="top-actions">
+    <button class="btn btn-success" id="btnAddFromX">➕ 从 X 链接添加</button>
+    <button class="btn btn-primary" id="btnExportMd">📋 导出 Obsidian MD</button>
+    <button class="btn" id="btnCloudSync">☁️ 云盘同步</button>
+    <a class="btn" href="/api/export/csv" download="booths.csv">📥 导出 CSV</a>
+    <button class="btn" id="btnReloadCsv" title="如在 Excel/Numbers 中修改了 data/booths.csv，点此重新加载">🔄 重载表格</button>
+  </div>
+</header>
+
+<section class="kpi-strip">
+  <div class="kpi">
+    <div class="kpi-label">当前视图已选摊位</div>
+    <div class="kpi-val"><span id="kpiSelected">0</span><span class="kpi-sub">/ <span id="kpiTotal">0</span> 摊</span></div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">优先级分布（实时写回 CSV）</div>
+    <div class="prio-pills-inline" id="kpiPrios"></div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">当前视图预估预算</div>
+    <div class="kpi-val" style="color:#2563eb;">¥<span id="kpiBudget">0</span><span class="kpi-sub" id="kpiCny">≈ ¥0</span></div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">全日程总预算 / 已买完</div>
+    <div class="kpi-val">¥<span id="kpiAllBudget">0</span><span class="kpi-sub">已买 <span id="kpiBought">0</span> 摊</span></div>
+  </div>
+</section>
+
+<main class="workspace">
+  <!-- LEFT: MAP VISUALIZER & PYTHON ROUTE PLANNER -->
+  <section class="panel">
+    <div class="panel-header">
+      <div class="panel-title">🗺️ 官方地图可视化 & 路径规划</div>
+      <div class="map-tabs" id="mapTabs">
+        <button class="map-tab" data-map="overview">全体总览<span class="dot-cnt" id="mc_overview">0</span></button>
+        <button class="map-tab active" data-map="e123">東1・2・3<span class="dot-cnt" id="mc_e123">0</span></button>
+        <button class="map-tab" data-map="e7">東7<span class="dot-cnt" id="mc_e7">0</span></button>
+        <button class="map-tab" data-map="w12">西1・2<span class="dot-cnt" id="mc_w12">0</span></button>
+      </div>
+    </div>
+
+    <div class="route-bar">
+      <div class="ctrl-group">
+        <label for="entrySelect">🚪 当日入口</label>
+        <select id="entrySelect"></select>
+      </div>
+      <div class="ctrl-group">
+        <label for="modeSelect">🧭 规划策略</label>
+        <select id="modeSelect">
+          <option value="strict">严格优先级 (S→A→B→C 组内最短)</option>
+          <option value="smart">智能顺路 (优先高优 + 顺手扫隔壁摊)</option>
+          <option value="shortest">最短步行距离 (无视优先级)</option>
+          <option value="custom">✋ 自定义顺序 (拖拽 / ↑↓ 调整)</option>
+        </select>
+      </div>
+      <div class="ctrl-group" style="margin-left:auto;">
+        <label class="inline-chk"><input type="checkbox" id="chkShowRoute" checked /> 显示动线</label>
+        <label class="inline-chk"><input type="checkbox" id="chkShowUnselected" checked /> 显示未选</label>
+        <button class="btn btn-sm btn-success" id="btnAnimate">▶ 演示路线</button>
+      </div>
+    </div>
+
+    <div class="map-stage-wrap" id="mapStageWrap">
+      <div class="map-viewport" id="mapViewport">
+        <svg class="map-svg" id="mapSvg" viewBox="0 0 1800 1270" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+
+      <div class="map-floating-tools">
+        <button class="icon-btn" id="btnZoomIn" title="放大">+</button>
+        <button class="icon-btn" id="btnZoomOut" title="缩小">−</button>
+        <button class="icon-btn" id="btnZoomFit" title="复位视图" style="font-size:12px;">1:1</button>
+      </div>
+
+      <div class="map-popover" id="mapPopover"></div>
+
+      <div class="map-legend">
+        <span class="legend-item"><span class="legend-dot" style="background:var(--prio-S)"></span>S 必去</span>
+        <span class="legend-item"><span class="legend-dot" style="background:var(--prio-A)"></span>A 优先</span>
+        <span class="legend-item"><span class="legend-dot" style="background:var(--prio-B)"></span>B 顺路</span>
+        <span class="legend-item"><span class="legend-dot" style="background:var(--prio-C)"></span>C 备选</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#059669"></span>入口起点</span>
+        <span style="color:var(--muted);">滚轮缩放（动线自适应缩放）· 拖拽平移 · 点击图钉改优先级</span>
+      </div>
+    </div>
+
+    <div class="itinerary-section">
+      <div class="itinerary-header">
+        <div class="panel-title">
+          👣 动线规划（拖拽 ⋮⋮ 或点 ↑↓ 调序 · 点击定位）
+          <button class="btn btn-sm" id="btnResetOrder" style="display:none;margin-left:4px;">↺ 重置自动排序</button>
+        </div>
+        <div class="itinerary-stats" id="itineraryStats"></div>
+      </div>
+      <div class="itinerary-list" id="itineraryList"></div>
+    </div>
+  </section>
+
+  <!-- RIGHT: INTERACTIVE CHECKLIST & SYNCED TABLE -->
+  <section class="panel">
+    <div class="panel-header">
+      <div class="panel-title">✅ 参展清单 & 优先级同步表</div>
+      <div style="display:flex;gap:5px;align-items:center;">
+        <button class="btn btn-sm" id="btnViewCard">卡片视图</button>
+        <button class="btn btn-sm" id="btnViewTable">表格视图</button>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <div class="filter-row">
+        <input type="text" id="searchInput" placeholder="搜索画师 / 社团 / 角色 / 展位号..." />
+        <select id="hallFilter">
+          <option value="ALL">全部展馆</option>
+          <option value="東1">東1</option>
+          <option value="東2">東2</option>
+          <option value="東3">東3</option>
+          <option value="東7">東7</option>
+          <option value="西1">西1</option>
+          <option value="西2">西2</option>
+          <option value="西3">西3 (企业)</option>
+        </select>
+        <select id="sortSelect">
+          <option value="route">按规划路线排序</option>
+          <option value="priority">按优先级排序</option>
+          <option value="booth">按展位号排序</option>
+        </select>
+      </div>
+      <div class="filter-row">
+        <button class="chip-toggle active" data-pfilter="ALL">全部</button>
+        <button class="chip-toggle" data-pfilter="SELECTED">仅已选</button>
+        <button class="chip-toggle" data-pfilter="SA">仅 S+A</button>
+        <button class="chip-toggle" data-pfilter="WALL">仅壁摊</button>
+        <button class="chip-toggle" data-pfilter="R18">仅 R18</button>
+        <span style="flex:1"></span>
+        <button class="btn btn-sm" id="btnBatchWallS" title="将当前视图的全部壁摊设为S">壁摊→S</button>
+        <button class="btn btn-sm" id="btnBatchClear" title="取消当前视图全部勾选">清空当日</button>
+      </div>
+    </div>
+
+    <div class="list-scroll" id="listContainer"></div>
+  </section>
+</main>
+
+<!-- Modal: Add / Edit Booth from X URL -->
+<div class="modal-backdrop" id="xModalBackdrop">
+  <div class="modal" style="width:min(780px, 100%);">
+    <div class="modal-head">
+      <span id="xModalTitle">➕ 从 X (Twitter) 链接添加 / 更新画师</span>
+      <button class="pop-close" id="xModalClose">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="x-fetch-row">
+        <input type="text" id="xUrlInput" placeholder="粘贴 X 推文或主页链接，如 https://x.com/handle/status/... 或 @handle" />
+        <button class="btn btn-primary" id="btnFetchX">🔍 自动抓取解析</button>
+      </div>
+      <div class="x-status" id="xFetchStatus"></div>
+      <div class="x-media-strip" id="xMediaStrip" style="display:none;"></div>
+      <div class="x-dup-banner" id="xDupBanner">
+        <span id="xDupText"></span>
+        <label class="inline-chk"><input type="checkbox" id="xForceNew" /> 另增一条（不合并）</label>
+      </div>
+
+      <details id="xRawDetails" style="margin-bottom:10px;">
+        <summary style="font-size:12px;color:var(--muted);cursor:pointer;font-weight:600;">📝 查看 / 手动粘贴推文原文辅助解析（锁推或离线时可用）</summary>
+        <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+          <textarea id="xRawText" style="min-height:76px;font-size:12px;" placeholder="可粘贴画师昵称或推文内容，点击下方按钮交由 Python 后端重新提取..."></textarea>
+          <div style="display:flex;justify-content:flex-end;">
+            <button class="btn btn-sm" id="btnReparseRaw">⚡ 从上方文本重新提取</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="form-grid">
+        <div class="form-field">
+          <label for="xfArtist">画师名称 *</label>
+          <input type="text" id="xfArtist" placeholder="例：画师名" />
+        </div>
+        <div class="form-field">
+          <label for="xfHandle">X 账号 (@handle)</label>
+          <input type="text" id="xfHandle" placeholder="例：@artist_handle" />
+        </div>
+        <div class="form-field">
+          <label for="xfCircle">社团名（サークル名）</label>
+          <input type="text" id="xfCircle" placeholder="例：社团名" />
+        </div>
+        <div class="form-field">
+          <label for="xfDay">参展日期 *</label>
+          <select id="xfDay">
+            <option value="1">1日目 12/29(火)</option>
+            <option value="2">2日目 12/30(水)</option>
+            <option value="3">3日目 12/31(木)</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="xfBooth">展位号 *（Python 自动解析官方坐标）</label>
+          <input type="text" id="xfBooth" placeholder="例：東1 カ-15a / 東7 G-10a / 西1 は-22b" />
+          <div id="xfCoordHint" style="font-size:11px;color:var(--muted);"></div>
+        </div>
+        <div class="form-field">
+          <label for="xfPrio">优先级 & 预估预算 (¥)</label>
+          <div style="display:flex;gap:6px;">
+            <select id="xfPrio" style="flex:1;">
+              <option value="S">S 必去</option>
+              <option value="A" selected>A 优先</option>
+              <option value="B">B 顺路</option>
+              <option value="C">C 备选</option>
+              <option value="NONE">暂不去</option>
+            </select>
+            <input type="number" id="xfBudget" step="500" min="0" value="2000" style="width:96px;" />
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="xfGenre">领域 / 作品</label>
+          <input type="text" id="xfGenre" placeholder="例：蔚蓝档案 / 原创 / VTuber" />
+        </div>
+        <div class="form-field">
+          <label for="xfChars">角色 / 内容关键词</label>
+          <input type="text" id="xfChars" placeholder="例：普拉娜、优香" />
+        </div>
+        <div class="form-field full">
+          <label for="xfNotes">备注（新刊 / 套组 / 通贩 / 菜单详情）</label>
+          <input type="text" id="xfNotes" placeholder="例：新刊套组¥3,000，会场限定纸袋..." />
+        </div>
+        <div class="form-field">
+          <label for="xfUrl">宣传推文 / 主页 URL</label>
+          <input type="text" id="xfUrl" placeholder="https://x.com/..." />
+        </div>
+        <div class="form-field">
+          <label for="xfLinkLabel">链接标签 & 属性标记</label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:3px;font-size:12px;">
+            <input type="text" id="xfLinkLabel" value="宣传推文" style="width:95px;" />
+            <label class="inline-chk"><input type="checkbox" id="xfWall" /> 壁摊</label>
+            <label class="inline-chk"><input type="checkbox" id="xfR18" /> 🔞R18</label>
+            <label class="inline-chk"><input type="checkbox" id="xfMenu" /> 已出菜单</label>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
+      <div>
+        <button class="btn btn-sm" id="btnDeleteBooth" style="display:none;color:#dc2626;border-color:#fca5a5;">🗑 删除此摊位</button>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn" id="xModalCancel">取消</button>
+        <button class="btn btn-success" id="btnSaveXArtist">✅ 写入 CSV 并规划路线</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Markdown Export -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <span id="modalTitle">导出 Obsidian Markdown</span>
+      <button class="pop-close" id="modalClose">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="modalDesc" style="margin:0 0 8px;font-size:12px;color:var(--muted);"></p>
+      <textarea id="modalTextarea"></textarea>
+    </div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
