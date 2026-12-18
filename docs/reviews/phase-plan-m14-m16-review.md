@@ -55,3 +55,5 @@ jing 2026-12-18 提出的需求，整理为 4 份 Spec 四件套，并在 `specs
 5. M14 引用的仕様書链接是官方公开页面，字段编号我核对过与文中一致；第 23 列以后按“只收链接”宽松处理是稳妥的。
 
 测试：纯文档；`check-privacy` OK（真实账号不在门禁扫描范围内，所以门禁没拦住）。
+
+> 2026-12-19 · Claude：按 jing 拍板，本单已由 `phase-plan-manual-import-review.md`（分支 `chore/plan-manual-import-specs`）取代，R1/R2 在新单中处理。本单不再合入，`chore/plan-m14-m16-specs` 分支可删除。
