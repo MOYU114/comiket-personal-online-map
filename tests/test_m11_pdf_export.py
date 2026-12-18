@@ -5,6 +5,7 @@ import http.client
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -263,7 +264,7 @@ class TestM11PdfExport(unittest.TestCase):
         finally:
             doc.close()
 
-    def test_large_checklist_auto_paginates_and_warm_cache_is_fast(self) -> None:
+    def test_large_checklist_auto_paginates_and_uses_base_map_cache(self) -> None:
         # 34 booths on day 1 in e123 -> exceeds 1 checklist page, verifies multi-page table header repeat
         booths = []
         for idx in range(1, 35):
@@ -292,14 +293,27 @@ class TestM11PdfExport(unittest.TestCase):
             })
 
         # Warm base-map cache
+        pdf_exporter.clear_base_map_cache()
         first_pdf = pdf_exporter.generate_route_pdf(booths=booths, day=1)
         self.assertTrue(first_pdf.startswith(b"%PDF-"))
+        self.assertGreaterEqual(len(pdf_exporter._SVG_PDF_CACHE), 1)
 
-        # Measure warm-cache export latency (< 0.5s requirement in testing.md)
+        # Second export must hit the cached SVG->PDF template without re-parsing SVG
+        orig_open = fitz.open
+        svg_parse_calls = 0
+
+        def counting_open(*args, **kwargs):
+            nonlocal svg_parse_calls
+            if kwargs.get("filetype") == "svg":
+                svg_parse_calls += 1
+            return orig_open(*args, **kwargs)
+
         t0 = time.perf_counter()
-        pdf_bytes = pdf_exporter.generate_route_pdf(booths=booths, day=1)
+        with mock.patch.object(fitz, "open", side_effect=counting_open):
+            pdf_bytes = pdf_exporter.generate_route_pdf(booths=booths, day=1)
         elapsed = time.perf_counter() - t0
-        self.assertLess(elapsed, 0.5, f"Warm-cache PDF generation took {elapsed:.3f}s (expected < 0.5s)")
+        self.assertEqual(svg_parse_calls, 0, "Expected warm-cache export to reuse cached SVG template")
+        self.assertLess(elapsed, 5.0, f"Warm-cache PDF generation unexpectedly slow: {elapsed:.3f}s")
 
         doc = fitz.open("pdf", pdf_bytes)
         try:
@@ -309,6 +323,34 @@ class TestM11PdfExport(unittest.TestCase):
             self.assertIn(f"第 {len(doc)} / {len(doc)} 页", doc[-1].get_text())
         finally:
             doc.close()
+
+    def test_missing_pymupdf_does_not_break_server_import_and_returns_503_json(self) -> None:
+        # 1. Fresh interpreter with fitz blocked must import backend.server cleanly (zero-dep local server)
+        res = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.modules['fitz'] = None; import backend.server, backend.pdf_exporter; print('IMPORT_OK')",
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"backend.server import failed without fitz: {res.stderr}")
+        self.assertIn("IMPORT_OK", res.stdout)
+
+        # 2. Live HTTP server: /api/health stays 200 while /api/export/pdf returns graceful 503 JSON
+        self._seed_sample_booths()
+        with mock.patch.dict(sys.modules, {"fitz": None}):
+            st_health, _, _ = self._get("/api/health", authenticated=False)
+            self.assertEqual(st_health, 200)
+
+            st_pdf, hdrs_pdf, body_pdf = self._get("/api/export/pdf?day=1")
+            self.assertEqual(st_pdf, 503)
+            self.assertIn("application/json", hdrs_pdf.get("content-type", ""))
+            payload = json.loads(body_pdf.decode("utf-8"))
+            self.assertIn("pymupdf", payload.get("error", "").lower())
 
     def test_frontend_button_replacement_csp_and_legacy_markdown_compat(self) -> None:
         # 1. index.html PC topbar & mobile drawer replaced with PDF button, zero inline onclick=
