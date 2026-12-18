@@ -5,7 +5,7 @@ specs:
 branch: test/integration
 reviewed_commit: 37e78c4e5311ccfcb265078f68e75d940e857ced
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -58,6 +58,24 @@ updated_at: 2026-12-18T21:21:00+08:00
 测试：在 7deab76 上运行 `python3 -m unittest discover -s tests` → Ran 54 tests, OK；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → OK；`agent_guard.py check-spec specs/m6-google-auth-cloud-sync` → OK。
 
 
+### 第 2 轮审核 · 2026-12-18 21:30（Claude）
+审核基线: 37e78c4e5311ccfcb265078f68e75d940e857ced
+审核范围: 7deab76..37e78c4（修复提交 adbb575：app.js、db.py、cloud_sync.py、server.py、tests、testing.md）
+结论：APPROVED_TERMINATE
+
+上轮意见核对：
+- R1 ✅ 已修复：新增/保存、删除、重置排序、热度刷新（有更新时）、壁摊批量设 S、清空当日、CSV 导入都补上了 `scheduleFrontendAutoSync()`，加上原有的 patch 和自定义调序，覆盖了所有摊位写操作；拉取（pull）之后不会触发推送，不会形成循环。
+- R2 ✅ 已修复：`expires_in` 不再取 300 秒下限，非法值才回退到 3500。
+- R3 ✅ 已修复：新增 `_parse_day`，兼容全角数字、`1日目`、`Day 2`；merge 时单行解析失败只跳过该行并计入 `skipped_rows`，前端会提示。我直接调用验证过各种输入的解析结果。`normalize_booth_dict` 里 `route_order` / `budget` 改用 `_parse_int`，行为与原来的 `max(0, int(float(...)))` 一致。
+- R4 ✅ 可接受：CSP 已补上 Picker 需要的域名，仍然没有 `'unsafe-inline'` 脚本。目前线上没配 `GOOGLE_PICKER_API_KEY`，Picker 按钮不会显示，会降级为一键新建表格，所以不阻塞本次合入；配好 Key 后请在真实浏览器点一次并补录到 testing.md。
+
+非阻塞建议：
+- `_parse_day` 把天数限制在 1–3（例如 “4” 会被当成 3）。C109 是 3 天，没有问题；以后复用到别的届次时，建议改为按 `event_config.json` 的 `days` 判断，超出范围的行跳过，而不是静默改成 3。
+
+测试：在 37e78c4 上运行 `python3 -m unittest discover -s tests` → Ran 55 tests, OK；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → OK。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -72,3 +90,5 @@ updated_at: 2026-12-18T21:21:00+08:00
   - `python3 -m unittest discover -s tests -v`：**55 / 55 PASS**（`9.440s`）
   - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js`：**PASS**
 - 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
