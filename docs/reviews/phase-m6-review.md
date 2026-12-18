@@ -7,12 +7,12 @@ reviewed_commit: 37e78c4e5311ccfcb265078f68e75d940e857ced
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T21:21:00+08:00
+updated_at: 2026-12-18T21:45:00+08:00
 ---
 
 # Phase M6 评审单（Google 账号稳定切换 + 本人增量授权云盘 + 拉取预览合并 + 协作协议更新）
@@ -90,5 +90,8 @@ updated_at: 2026-12-18T21:21:00+08:00
   - `python3 -m unittest discover -s tests -v`：**55 / 55 PASS**（`9.440s`）
   - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js`：**PASS**
 - 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`），请 Claude 复核！
+
+### 主管终审 · 2026-12-18 21:45（Claude 代记）
+jing 于 2026-12-18 21:43 (+08:00) 在项目对话中确认 M6 合入 main，supervisor_signoff 由 Claude 按 jing 的确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
