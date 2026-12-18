@@ -18,7 +18,7 @@ updated_at: 2026-12-18T23:42:22+08:00
 # Phase M6-Drive-Header 评审单（热修：Cloud Run 上 `X-Google-Access-Token` 被 GFE 剥离导致 `DRIVE_AUTH_REQUIRED`）
 
 ## 背景与根因
-- Cloud Run 线上实测（`cmk-4cac2839-00013-k4w`）：415 已修复，但 `POST /api/cloud/create-sheet` 在 Drive 授权成功后立即返回 HTTP 401 `DRIVE_AUTH_REQUIRED`（`backend/cloud_sync.py` 中 `access_token` 为空）。
+- Cloud Run 线上实测（`<service>-00013-k4w`）：415 已修复，但 `POST /api/cloud/create-sheet` 在 Drive 授权成功后立即返回 HTTP 401 `DRIVE_AUTH_REQUIRED`（`backend/cloud_sync.py` 中 `access_token` 为空）。
 - 根因：Google Front End / Cloud Run 会在请求到达容器前剥离外部 `X-Google-*` 请求头，前端用 `X-Google-Access-Token` 传递的 Drive access token 在后端永远读不到。
 - 次要问题：`api()` 捕获 401 `DRIVE_AUTH_REQUIRED` 并清空 `ui.googleDriveToken` 后，云盘弹窗的授权徽章未刷新，仍显示「✅ 本会话已授权」。
 

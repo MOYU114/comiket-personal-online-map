@@ -117,7 +117,7 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
             db_path = Path(td) / "batch2_http.db"
             srv.reset_rate_limits()
             env = {
-                "GOOGLE_OAUTH_CLIENT_ID": "8473605476-web.apps.googleusercontent.com",
+                "GOOGLE_OAUTH_CLIENT_ID": "123456789012-web.apps.googleusercontent.com",
                 "GOOGLE_PICKER_API_KEY": "AIzaFakePickerKey123",
                 "GCS_BUCKET": "",
             }
@@ -153,7 +153,7 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
                 # Config exposes Picker API key and extracted app ID
                 cfg = load_event_config()
                 self.assertEqual(cfg["google_picker_api_key"], "AIzaFakePickerKey123")
-                self.assertEqual(cfg["google_app_id"], "8473605476")
+                self.assertEqual(cfg["google_app_id"], "123456789012")
 
                 db.init_db(db_path)
                 httpd = ThreadingHTTPServer(("127.0.0.1", 0), ComiketRequestHandler)
@@ -315,7 +315,7 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
             db_path = Path(td) / "drive_hdr_http.db"
             srv.reset_rate_limits()
             env = {
-                "GOOGLE_OAUTH_CLIENT_ID": "8473605476-web.apps.googleusercontent.com",
+                "GOOGLE_OAUTH_CLIENT_ID": "123456789012-web.apps.googleusercontent.com",
                 "GCS_BUCKET": "",
             }
             fake_a = {"sub": "sub-alice-hdr", "email": "alice-hdr@gmail.com", "name": "AliceHdr", "picture": ""}

@@ -10,8 +10,8 @@ tests_synced: true
 supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
-release_revision: "cmk-4cac2839-00010-gpj"
-release_url: "https://cmk-4cac2839-8473605476.asia-northeast1.run.app"
+release_revision: "<service>-00010-gpj"
+release_url: "<线上地址已隐去>"
 updated_at: 2026-12-18T21:55:00+08:00
 ---
 
