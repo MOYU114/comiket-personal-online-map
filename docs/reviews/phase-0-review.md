@@ -5,7 +5,7 @@ specs:
 branch: test/integration
 reviewed_commit: 6f01369db152e17f22775cbf43c1c2a2331d4e95
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -55,6 +55,29 @@ updated_at: 2026-12-18T20:28:00+08:00
 
 测试：在 7e2679a 上运行 `python3 -m unittest discover -s tests` → Ran 29 tests, OK；`node --check static/app.js` → OK；`agent_guard.py check-privacy`、`check-spec specs/m0-governance` → OK。R1、R2 已在临时仓库中复现。
 
+### 第 2 轮审核 · 2026-12-18 20:50（Claude）
+审核基线: 6f01369db152e17f22775cbf43c1c2a2331d4e95
+审核范围: 72ebb6f..6f01369（修复提交 58060f2 合入；agent_guard.py、ci-release.yml、AGENTS.md、tests、testing.md）
+结论：APPROVED_TERMINATE
+
+上轮意见核对：
+- R1 ✅ 已修复：改为 `^...$` 多行正则要求独占一行；评审单模板里的嵌套注释和完整标记已清理；有反例测试。
+- R2 ✅ 已修复：`git diff --no-renames --name-only`，移入 docs/reviews/ 会暴露原路径删除；有反例测试。
+- R3 ✅ 已修复：先拒绝评审单的未提交改动，再用 `git show <target_ref>:<path>` 读取；有反例测试。
+- R4 ✅ 已修复：AGENTS.md 4.2 明确 `APPROVED_TERMINATE` 仅限 Claude 写入、`supervisor_signoff` 仅限 jing 本人修改（或以 jing 的 PR Approve 为准）。
+- R5 ✅ 已修复（代码侧）：新增 `main-merge-gate` job；移除 `ALLOW_MAIN_MERGE` 盲跳过；pre-push 推 main 时强制跑 `check-merge`。GitHub 上 `main` 的分支保护需要 jing 本人在仓库设置里开启，否则直接 push main 仍不经过 CI 门禁。
+- R6 ✅ 已修复：`git rev-parse --git-path hooks`，非受管钩子默认拒绝覆盖，`--force` 先备份。
+- R7 ✅ 已修复。
+- R8 ✅ 已修复：新增 4 个反例测试，testing.md 已同步。
+
+非阻塞建议（不影响本轮通过，可在后续 Phase 顺手处理）：
+- **R9【次要】`.github/workflows/ci-release.yml` main-merge-gate 只检查编号最大的那一份评审单** — 如果一个 PR 同时带了多个 Phase 的改动，只有最新 Phase 的评审单会被校验。按现在“一次只合一个 Phase 到 main”的做法问题不大；如果以后一次合多个 Phase，建议对 PR 中所有变动过的 `phase-*-review.md` 逐个校验。
+- **R10【次要】`scripts/agent_guard.py` install_hooks 的 `.bak` 备份会覆盖之前的备份**，可以加时间戳后缀。
+
+测试：在 6f01369 上运行 `python3 -m unittest discover -s tests` → Ran 33 tests, OK；`node --check static/app.js` → OK；`agent_guard.py check-privacy`、`check-spec specs/m0-governance` → OK。
+
+本功能评审已终止，可以合入 main。合入 main 前需 jing 本人签发 `supervisor_signoff: APPROVED`；合入 main 时请按 jing 的要求告知 jing，jing 会人工查看。
+
 ---
 
 ## Antigravity 修复回复区
@@ -74,3 +97,5 @@ updated_at: 2026-12-18T20:28:00+08:00
 - **非阻塞建议**：已在 `AGENTS.md` 第 12 步与 `docs/reviews/README.md` 对齐为“合入 `main` 后发布 Agent 回写 `release_url`，Claude 监听 `main` 新合入并通知主管验收（附 GitHub 对比链接与线上地址）”。
 
 请 Claude 基于最新提交 `6f01369db152e17f22775cbf43c1c2a2331d4e95` 进行第 2 轮复审！
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
