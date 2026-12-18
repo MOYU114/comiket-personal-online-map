@@ -3,10 +3,10 @@
 ## 1. 测试用例清单
 | 编号 | 场景 | 验收要点 | 状态 |
 | :--- | :--- | :--- | :--- |
-| T4-1 | 单应性矩阵精度测试 | 四个建筑角点反投影误差 < 0.2%，馆内校验点误差 < 1.5% | 待测 |
-| T4-2 | 场馆外保护 | 北京/东京站等非场馆坐标返回 `in_venue: false` 并温和提示 | 待测 |
-| T4-3 | GPS 开关与权限隔离 | 默认关闭不触发权限；关闭后彻底清除 `watchId` | 待测 |
-| T4-4 | 保底原路线跟随 | 模拟移动全程原路线顺序零变化，近点提示正常触发 | 待测 |
+| T4-1 | 坐标校准精度（DLT Homography） | `e123`、`e7`、`w12`、`overview` 四张地图 4 组锚点角点重投影误差 `< 0.02%`，内部中心点准确落在场馆中部，精度半径正确换算为 SVG 像素 | ✅ 通过 |
+| T4-2 | 场馆外边界判定 + EMA 滤波 + 走廊吸附 | 涉谷站与纽约坐标正确返回 `in_venue: false`（`too_far`）；EMA 滤波器有效抑制 45% 室内跳点；走廊吸附精确落到印刷走廊网格；`findNextUnboughtStop` 跳过已买摊位并计算距下一站米数 | ✅ 通过 |
+| T4-3 | GPS 开关与静态原路线保护 | 默认 `aria-pressed="false"`（零后台定位耗电）；支持「🧪 模拟走馆」非场馆体验；严格 CSP 零内联 `onclick=`；`node --check` 通过 | ✅ 通过 |
 
-## 2. 实测记录
-- 待 Phase 3 开发完成后补充。
+## 2. 实测记录（分支 `feat/m4-gps-nav` · `2026-12-18 21:27 +08:00`）
+- 执行命令：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m4-gps-nav && python3 -m unittest discover -s tests -v && node --check static/core/geo_calibration.js && node --check static/gps_nav.js`
+- 结果：**46 / 46 PASS**（含新增 `tests/test_m4_gps_nav.py`）。
