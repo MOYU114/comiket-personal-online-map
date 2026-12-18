@@ -7,12 +7,12 @@ reviewed_commit: e432e6a65e6664c54436130249fbf34c2857a364
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T02:50:00+08:00
+updated_at: 2026-12-19T02:40:59+08:00
 ---
 
 # Phase M14 评审单（Comiket Web Catalog 社团清单 CSV 批量导入与预览确认）
@@ -71,5 +71,8 @@ updated_at: 2026-12-19T02:50:00+08:00
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+### 主管终审 · 2026-12-19 02:40（看板按钮）
+jing 于 2026-12-19 02:40 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
