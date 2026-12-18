@@ -7,12 +7,12 @@ reviewed_commit: 0f49b2c3636191d8de120f8d9e4abff5dddce30e
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T01:30:00+08:00
+updated_at: 2026-12-19T01:19:09+08:00
 ---
 
 ## X 展位解析与错误分类
@@ -49,5 +49,8 @@ updated_at: 2026-12-19T01:30:00+08:00
 - **合入后要做的**：部署后在“添加摊位”里粘贴一段画师的告知文字试试。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 01:19（看板按钮）
+jing 于 2026-12-19 01:19 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
