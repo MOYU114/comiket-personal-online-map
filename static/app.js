@@ -272,6 +272,43 @@ async function refreshRouteAndRender() {
   renderAll();
 }
 
+const PFILTER_LABELS = {
+  ALL: "全部",
+  SELECTED: "仅已选",
+  SA: "仅 S+A",
+  WALL: "仅壁摊",
+  R18: "仅 R18",
+};
+
+function resetListFilters(rerender = false) {
+  ui.search = "";
+  ui.hallFilter = "ALL";
+  ui.pfilter = "ALL";
+  const searchEl = document.getElementById("searchInput");
+  if (searchEl) searchEl.value = "";
+  const hallEl = document.getElementById("hallFilter");
+  if (hallEl) hallEl.value = "ALL";
+  document.querySelectorAll("[data-pfilter]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.pfilter === "ALL");
+  });
+  if (rerender) renderList();
+}
+
+function clearAutofilledSearchIfNeeded() {
+  const searchEl = document.getElementById("searchInput");
+  const userEmail = ((ui.user && ui.user.email) || "").trim().toLowerCase();
+  if (!searchEl || !userEmail) return false;
+  if (document.activeElement === searchEl) return false;
+  const domVal = (searchEl.value || "").trim().toLowerCase();
+  const stateVal = (ui.search || "").trim().toLowerCase();
+  if (domVal === userEmail || stateVal === userEmail) {
+    searchEl.value = "";
+    ui.search = "";
+    return true;
+  }
+  return false;
+}
+
 async function loadUserData() {
   if (!ui.config) {
     const cfg = await api("/api/config", { skipAuthRedirect: true });
@@ -287,8 +324,17 @@ async function loadUserData() {
   if (ui.booths.some(b => b.day === effDay && b.route_order > 0)) {
     ui.routeMode = "custom";
   }
+  clearAutofilledSearchIfNeeded();
   buildDayTabs();
   await refreshRouteAndRender();
+  if (clearAutofilledSearchIfNeeded()) {
+    renderList();
+  }
+  setTimeout(() => {
+    if (clearAutofilledSearchIfNeeded()) {
+      renderList();
+    }
+  }, 350);
 }
 
 async function reloadFromServer() {
@@ -849,10 +895,38 @@ function renderList() {
   });
 
   if (rows.length === 0) {
-    const emptyMsg = ui.booths.length === 0
-      ? `你的参展清单还是空的，点击顶部「➕ 从 X 链接添加」或「📤 导入 CSV」即可开始规划！`
-      : `没有符合当前筛选条件的摊位`;
-    container.innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);font-size:13px;">${emptyMsg}</div>`;
+    if (ui.booths.length === 0) {
+      container.innerHTML = `<div class="list-empty-state">你的参展清单还是空的，点击顶部「➕ 添加摊位」或「📤 导入 CSV」即可开始规划！</div>`;
+      return;
+    }
+    const activeFilters = [];
+    const rawQuery = ui.search.trim();
+    if (rawQuery) {
+      activeFilters.push(`搜索词「${escapeHtml(rawQuery)}」`);
+    }
+    if (ui.hallFilter !== "ALL") {
+      activeFilters.push(`展馆「${escapeHtml(ui.hallFilter)}」`);
+    }
+    if (ui.pfilter !== "ALL") {
+      activeFilters.push(`筛选「${escapeHtml(PFILTER_LABELS[ui.pfilter] || ui.pfilter)}」`);
+    }
+    if (activeFilters.length > 0) {
+      container.innerHTML = `
+        <div class="list-empty-state">
+          <div class="list-empty-title">没有符合当前筛选条件的摊位</div>
+          <div class="list-empty-filters">当前生效筛选：${activeFilters.join(" · ")}</div>
+          <div class="list-empty-actions">
+            <button type="button" class="btn btn-sm btn-primary" id="btnResetListFilters">清空筛选条件</button>
+          </div>
+        </div>
+      `;
+      const resetBtn = document.getElementById("btnResetListFilters");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => resetListFilters(true));
+      }
+      return;
+    }
+    container.innerHTML = `<div class="list-empty-state">当前日期暂无摊位，可切换顶部日期标签或点击「➕ 添加摊位」</div>`;
     return;
   }
 
@@ -1672,7 +1746,17 @@ document.querySelectorAll("[data-sim-speed]").forEach(btn => {
 });
 document.getElementById("btnViewCard").onclick = () => { ui.viewMode = "card"; renderAll(); };
 document.getElementById("btnViewTable").onclick = () => { ui.viewMode = "table"; renderAll(); };
-document.getElementById("searchInput").addEventListener("input", (e) => { ui.search = e.target.value; renderList(); });
+function onSearchInputChange(e) {
+  if (clearAutofilledSearchIfNeeded()) {
+    renderList();
+    return;
+  }
+  ui.search = e.target.value;
+  renderList();
+}
+const searchInputEl = document.getElementById("searchInput");
+searchInputEl.addEventListener("input", onSearchInputChange);
+searchInputEl.addEventListener("search", onSearchInputChange);
 document.getElementById("hallFilter").addEventListener("change", (e) => { ui.hallFilter = e.target.value; renderList(); });
 document.getElementById("sortSelect").addEventListener("change", (e) => { ui.sortBy = e.target.value; renderList(); });
 
@@ -2555,6 +2639,9 @@ function clearSessionState() {
   ui.cloudStatus = null;
   ui.routeMode = "smart";
   ui.ticketType = "early";
+  resetListFilters(false);
+  const trapEl = document.getElementById("pwdUsernameTrap");
+  if (trapEl) trapEl.value = "";
   closeAllModalsAndPopovers();
   renderUserArea();
 
@@ -2607,6 +2694,7 @@ async function onAuthSuccess(user) {
   ui.mapId = "e123";
   ui.selectedBoothId = null;
   ui.routeMode = "smart";
+  resetListFilters(false);
   resetZoom();
   await loadUserData();
   if (user.password_reset_for_security) {
@@ -2711,6 +2799,8 @@ function openPasswordModal() {
     ? `当前账号：${ui.user.email}。修改后可用新密码登录（如已绑定 Google，仍可同时使用 Google 一键登录）。`
     : `当前账号（${ui.user.email}）是通过 Google 登录创建的，设置密码后即可同时使用「邮箱 + 密码」和「Google 一键登录」访问同一份数据。`;
   document.getElementById("pwdCurrentField").style.display = hasPw ? "flex" : "none";
+  const usernameTrap = document.getElementById("pwdUsernameTrap");
+  if (usernameTrap) usernameTrap.value = ui.user.email || "";
   document.getElementById("pwdCurrent").value = "";
   document.getElementById("pwdNew").value = "";
   document.getElementById("pwdConfirm").value = "";
@@ -2721,6 +2811,9 @@ function openPasswordModal() {
 
 function closePasswordModal() {
   document.getElementById("pwdModalBackdrop").classList.remove("open");
+  document.getElementById("pwdCurrent").value = "";
+  document.getElementById("pwdNew").value = "";
+  document.getElementById("pwdConfirm").value = "";
 }
 
 document.getElementById("btnPasswordModal").onclick = openPasswordModal;
@@ -2730,7 +2823,7 @@ document.getElementById("pwdModalBackdrop").addEventListener("click", (e) => {
   if (e.target.id === "pwdModalBackdrop") closePasswordModal();
 });
 
-document.getElementById("btnPwdSave").onclick = async () => {
+async function submitPasswordForm() {
   if (!ui.user) return;
   const hasPw = !!ui.user.has_password;
   const current_password = document.getElementById("pwdCurrent").value;
@@ -2757,7 +2850,12 @@ document.getElementById("btnPwdSave").onclick = async () => {
   } finally {
     btn.disabled = false;
   }
-};
+}
+
+document.getElementById("pwdForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await submitPasswordForm();
+});
 
 // ========== BOOT ==========
 async function boot() {
