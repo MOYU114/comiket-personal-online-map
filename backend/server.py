@@ -57,6 +57,7 @@ from .db import (
     upsert_user_booth,
 )
 from .exporter import generate_markdown
+from .pdf_exporter import PdfDependencyError, generate_route_pdf
 from .router import plan_route
 from .x_fetcher import fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
@@ -485,6 +486,41 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"markdown": md})
                 return
 
+            if path == "/api/export/pdf":
+                raw_day = (qs.get("day") or ["1"])[0]
+                try:
+                    day = int(raw_day)
+                except ValueError as exc:
+                    raise ValueError(f"无效的日程参数：day={raw_day}") from exc
+                mode = (qs.get("mode") or ["smart"])[0]
+                ticket_type = (qs.get("ticket") or ["early"])[0]
+                entries: dict[int, str] = {}
+                for d in (1, 2, 3):
+                    val = (qs.get(f"entry_{d}") or [None])[0]
+                    if val:
+                        entries[d] = val
+                single_entry = (qs.get("entry") or [None])[0]
+                if single_entry and day in (1, 2, 3) and day not in entries:
+                    entries[day] = single_entry
+                cfg = load_event_config()
+                pdf_bytes = generate_route_pdf(
+                    booths=list_user_booths(uid),
+                    day=day,
+                    entries_by_day=entries or None,
+                    mode=mode,
+                    ticket_type=ticket_type,
+                    config=cfg,
+                )
+                event_code = re.sub(r"[^A-Za-z0-9_-]+", "", str(cfg.get("event_code") or "C109")) or "C109"
+                day_tag = "AllDays" if day == 0 else f"Day{day}"
+                self._send_bytes(
+                    pdf_bytes,
+                    "application/pdf",
+                    filename=f"Comiket_{event_code}_{day_tag}_Route.pdf",
+                    cache="no-store",
+                )
+                return
+
             if path == "/api/export/csv":
                 data = export_user_booths_csv(uid)
                 self._send_bytes(data, "text/csv; charset=utf-8", filename="booths.csv")
@@ -495,6 +531,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except PdfDependencyError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
