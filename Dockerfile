@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install lightweight Google auth library for Service Account JSON support
+# Install Cloud Run dependencies (Google auth + PyMuPDF with built-in CJK font for vector PDF export)
 COPY requirements-cloud.txt ./
 RUN pip install --no-cache-dir -r requirements-cloud.txt
 
