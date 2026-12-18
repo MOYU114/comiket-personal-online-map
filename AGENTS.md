@@ -146,6 +146,7 @@ updated_at: 2026-12-18T20:20:00+08:00
 
 - 严禁提交或打包进镜像的任何文件：`.env`、`data/booths.csv`、`data/*.db*`、`*.sa.json`、`credentials*.json`。
 - 严禁在公开代码、配置、测试、Spec 或评审文档中写入真实个人邮箱、X 账号、私人 Google Sheet ID 或 GCP 密钥。
+- 严禁在任何文件（含评审单 `release_url`、Spec、测试）中写入线上部署地址（`*.run.app`）、Cloud Run 服务名或 GCP 项目编号；评审单 `release_url` 留空，版本号用 `<service>-000NN-xxx` 形式，`check-privacy` 会扫描文件内容拦截。
 - 所有前端动态文本插值必须经过 `escapeHtml()`，所有外链必须经过 `http:/https:` 协议白名单校验，禁止新增内联 `onclick=` 以维持严格 CSP。
 
 ---

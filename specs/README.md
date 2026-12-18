@@ -8,11 +8,11 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m8-official-booth-cells](./m8-official-booth-cells/) | `feat/m8-official-booth-cells` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m9-route-style-playback](./m9-route-style-playback/) | `feat/m9-route-style-playback` | ✅ 已合入 `main`（`cmk-4cac2839-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m8-official-booth-cells](./m8-official-booth-cells/) | `feat/m8-official-booth-cells` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [m9-route-style-playback](./m9-route-style-playback/) | `feat/m9-route-style-playback` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
 | **Hotfix** | [fix-search-autofill](./fix-search-autofill/) | `fix/search-autofill` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-fix-search-autofill-review.md` |
 | **M10** | [m10-ai-research-skill-import](./m10-ai-research-skill-import/) | `feat/m10-ai-research-skill-import` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m10-review.md` |
 | **M12** | [m12-catalog-cell-highlight](./m12-catalog-cell-highlight/) | `feat/m12-catalog-cell-highlight` | 📋 Spec 定稿，待实现（依赖 M8/M9） | `docs/reviews/phase-m12-review.md` |
@@ -24,9 +24,9 @@
 | 阶段 | 归档目录 | 合并基线 / 线上版本 | 状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | [archive/m0-governance](./archive/m0-governance/) | 已合入 `main` | ✅ 已归档 | [phase-0-review.md](../docs/reviews/phase-0-review.md) |
-| **Phase 1** | [archive/m1-mobile-ui](./archive/m1-mobile-ui/) | 已合入 `main`（`cmk-4cac2839-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
-| **Phase 1** | [archive/m2-vector-map](./archive/m2-vector-map/) | 已合入 `main`（`cmk-4cac2839-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
-| **M6** | [archive/m6-google-auth-cloud-sync](./archive/m6-google-auth-cloud-sync/) | 已合入 `main`（`cmk-4cac2839-00009-m75`） | ✅ 已归档 | [phase-m6-review.md](../docs/reviews/phase-m6-review.md) |
+| **Phase 1** | [archive/m1-mobile-ui](./archive/m1-mobile-ui/) | 已合入 `main`（`<service>-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
+| **Phase 1** | [archive/m2-vector-map](./archive/m2-vector-map/) | 已合入 `main`（`<service>-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
+| **M6** | [archive/m6-google-auth-cloud-sync](./archive/m6-google-auth-cloud-sync/) | 已合入 `main`（`<service>-00009-m75`） | ✅ 已归档 | [phase-m6-review.md](../docs/reviews/phase-m6-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)

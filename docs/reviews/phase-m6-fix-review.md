@@ -18,7 +18,7 @@ updated_at: 2026-12-18T22:58:56+08:00
 # Phase M6-Fix 评审单（修复 `api()` 自定义 headers 覆盖 `Content-Type` 导致云盘接口 HTTP 415）
 
 ## 背景与根因
-- 在 Cloud Run 线上环境（`cmk-4cac2839-00010-gpj`，`https://cmk-4cac2839-8473605476.asia-northeast1.run.app`）完成真实浏览器实测时：邮箱登录、Google 登录、连接本人云盘（`drive.file` 授权）均正常通过，但点击「一键新建我的 Comiket 表格」调用 `POST /api/cloud/create-sheet` 返回 **HTTP 415**（`Content-Type 必须为 application/json`）。
+- 在 Cloud Run 线上环境（`<service>-00010-gpj`，`<线上地址已隐去>`）完成真实浏览器实测时：邮箱登录、Google 登录、连接本人云盘（`drive.file` 授权）均正常通过，但点击「一键新建我的 Comiket 表格」调用 `POST /api/cloud/create-sheet` 返回 **HTTP 415**（`Content-Type 必须为 application/json`）。
 - 根因：[static/app.js](../../static/app.js) 中 `api(url, opts = {})` 将 `...fetchOpts` 放在了 `headers` 之后，导致凡传入 `opts.headers`（如 `headers: driveAuthHeaders()` 携带 `X-Google-Access-Token`）的 M6 云盘写接口，默认 `"Content-Type": "application/json"` 被 `...fetchOpts` 整体覆盖抹除，浏览器改发 `text/plain;charset=UTF-8` 从而触发后端严格 JSON 校验 415。
 
 ## 提审范围（独立热修分支 `fix/m6-api-headers` `45ac401`，已 rebase 至最新 `main` `94d5b66`）

@@ -77,6 +77,19 @@ class TestAgentGuard(unittest.TestCase):
             errs = agent_guard.check_privacy(cwd=repo)
             self.assertEqual(len(errs), 2)
 
+    def test_check_privacy_blocks_cloud_run_url_in_content(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_temp_repo(Path(td))
+            url = "https://" + "svc-abc-" + "123456789012" + ".asia-northeast1.run" + ".app"
+            (repo / "notes.md").write_text(f"deployed at {url}\n", encoding="utf-8")
+            _git(repo, "add", "notes.md")
+            errs = agent_guard.check_privacy(cwd=repo)
+            self.assertEqual(len(errs), 1)
+            self.assertIn("notes.md", errs[0])
+            (repo / "notes.md").write_text("deployed at <线上地址已隐去>\n", encoding="utf-8")
+            _git(repo, "add", "notes.md")
+            self.assertEqual(agent_guard.check_privacy(cwd=repo), [])
+
     def test_check_spec_dir_validates_four_piece_files(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = _init_temp_repo(Path(td))

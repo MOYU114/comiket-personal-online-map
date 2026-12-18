@@ -44,6 +44,13 @@ FORBIDDEN_FILE_PATTERNS = (
     re.compile(r"(^|/)credentials.*\.json$"),
 )
 
+# 线上部署地址不得写进仓库（Cloud Run 默认域名会暴露服务名与 GCP 项目编号）
+FORBIDDEN_CONTENT_PATTERNS = (
+    re.compile(r"[a-z0-9-]+-\d{6,}\.[a-z0-9-]+\.run\.app", re.IGNORECASE),
+    re.compile(r"[a-z0-9-]+-[a-z0-9]{10}-[a-z]{2}\.a\.run\.app", re.IGNORECASE),
+)
+MAX_CONTENT_SCAN_BYTES = 2_000_000
+
 
 GIT_ENV_VARS_TO_STRIP = (
     "GIT_DIR",
@@ -151,6 +158,17 @@ def check_privacy(cwd: Path = ROOT_DIR) -> list[str]:
         for pat in FORBIDDEN_FILE_PATTERNS:
             if pat.search(norm):
                 errors.append(f"隐私红线违规：敏感/本地数据文件被 Git 跟踪或暂存 -> {norm}")
+                break
+        fp = cwd / norm
+        try:
+            if not fp.is_file() or fp.stat().st_size > MAX_CONTENT_SCAN_BYTES:
+                continue
+            text = fp.read_bytes().decode("utf-8", errors="ignore")
+        except OSError:
+            continue
+        for pat in FORBIDDEN_CONTENT_PATTERNS:
+            if pat.search(text):
+                errors.append(f"隐私红线违规：文件中写入了线上部署地址（*.run.app），请改用占位符 -> {norm}")
                 break
     return errors
 
