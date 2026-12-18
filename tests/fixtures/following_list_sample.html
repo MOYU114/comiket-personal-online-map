@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>Fictional Following Fixture (M19)</title>
+</head>
+<body>
+  <main aria-label="Following Timeline">
+    <!-- Confirmed from nickname -->
+    <div data-testid="UserCell">
+      <div><span>サンプル🐾C109 1日目(火)東1【ア31ab】</span></div>
+      <div><span>@sample_art_1</span></div>
+      <div><span>Following</span></div>
+      <div><span>原创插画 / 告知は固定ポスト参照</span></div>
+    </div>
+
+    <!-- Duplicate card of @sample_art_1 (virtual scroll overlap, shorter bio) -->
+    <div data-testid="UserCell">
+      <div><span>サンプル🐾C109 1日目(火)東1【ア31ab】</span></div>
+      <div><span>@sample_art_1</span></div>
+      <div><span>フォロー中</span></div>
+      <div><span>原创插画</span></div>
+    </div>
+
+    <!-- Confirmed from bio -->
+    <div data-testid="UserCell">
+      <div><span>Sample Artist Two</span></div>
+      <div><span>@sample_art_2</span></div>
+      <div><span>Following</span></div>
+      <div><span>C109 2日目 東7 A-10b サークル「サンプル堂B」新刊予定</span></div>
+    </div>
+
+    <!-- Candidate needing profile deep-dive (mentions C109 but no booth yet) -->
+    <div data-testid="UserCell">
+      <div><span>Sample Artist Three</span></div>
+      <div><span>@sample_art_3</span></div>
+      <div><span>Follows you</span></div>
+      <div><span>冬コミC109参加予定です！スペース詳細は固定ツイートにて</span></div>
+    </div>
+
+    <!-- Non-Comiket account (should be filtered out by filter_candidates) -->
+    <div data-testid="UserCell">
+      <div><span>Sample Everyday Cat</span></div>
+      <div><span>@sample_cat_1</span></div>
+      <div><span>Following</span></div>
+      <div><span>毎日ねこの写真を載せます</span></div>
+    </div>
+
+    <!-- Duplicate card of @sample_art_2 with different casing -->
+    <div data-testid="UserCell">
+      <div><span>Sample Artist Two</span></div>
+      <div><span>@SAMPLE_ART_2</span></div>
+      <div><span>Following</span></div>
+      <div><span>C109 2日目 東7 A-10b サークル「サンプル堂B」新刊予定</span></div>
+    </div>
+  </main>
+</body>
+</html>
