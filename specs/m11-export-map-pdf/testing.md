@@ -17,4 +17,13 @@
 
 ## 2. 实测记录
 - **Spec 定稿时间**：`2026-12-18 23:02 +08:00`（Planner）
-- **实现验证记录**：待实现 Agent 在 `feat/m11-export-map-pdf` 分支完成开发与全量测试后补充。
+- **实现验证时间**：`2026-12-18 23:36 +08:00`（分支 `feat/m11-export-map-pdf`，基于已核验的 `feat/m12-catalog-cell-highlight` `460e9e9`）
+- **实测命令与结果**：
+  - `python3 -m unittest discover -s tests -v`：**Ran 91 tests — OK**（23.356s，0 skips / 0 failures，含新增 `tests/test_m11_pdf_export.py` 7 项测试及 M12 全部 5 项测试）
+  - `node --check static/app.js static/mobile.js static/core/cell_geometry.js`：OK
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m11-export-map-pdf`：全部 OK
+- **导出 PDF 实测核验（多馆 Day 1：`e123` 同格双摊 `a/b` + `e7` 斜壁 `A-05a` + `w3` 企业摊）**：
+  - 页数与分页：`3 页`（第 1 页 `e123` 矢量地图、第 2 页 `e7` 矢量地图、第 3 页顺序清单附页；自动跳过空馆 `w12`，不为 `w3` 生成空白地图页）；
+  - 矢量与体积：单份体积 `1240.6 KB`（~1.21 MB），地图页矢量图形数 `10025` / `9604`，零引线画师名重叠；
+  - 字体与字符：子集嵌入 PyMuPDF 内置 `Droid Sans Fallback Regular`（`fitz.Font("cjk")`），中文（`规划动线图`、`跨馆移动`、`企业摊（西3/4）`、`中文画师乙`）与日文假名/汉字（`東1 ア-04a`、`蒼井テスト`、`お品書き確認済み`）全部清晰渲染且可提取、零豆腐块；
+  - 热缓存性能：预定位 B4 矢量模板缓存命中后，多馆 Day 1 耗时 **`310.1 ms`**（`< 0.5s`），34 摊自动分页导出同样 `< 0.5s`。

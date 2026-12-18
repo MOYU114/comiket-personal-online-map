@@ -2697,28 +2697,125 @@ document.getElementById("cloudModalBackdrop").addEventListener("click", (e) => {
   if (e.target.id === "cloudModalBackdrop") closeCloudModal();
 });
 
-document.getElementById("btnExportMd").onclick = async () => {
-  const qs = new URLSearchParams({ mode: ui.routeMode, ticket: ui.ticketType });
-  for (const d of [1, 2, 3]) if (ui.entryByDay[d]) qs.set(`entry_${d}`, ui.entryByDay[d]);
-  const { markdown } = await api(`/api/export/markdown?${qs.toString()}`);
+function _parseDownloadFilename(contentDisposition, fallback) {
+  const m = /filename="?([^";\r\n]+)"?/i.exec(contentDisposition || "");
+  return (m && m[1]) ? m[1].trim() : fallback;
+}
 
-  document.getElementById("modalTitle").textContent = "📋 导出同步后的 Obsidian Markdown";
-  document.getElementById("modalDesc").textContent = "由 Python 后端直接从当前账号的摊位数据与规划路线生成，可直接复制或下载。";
-  document.getElementById("modalTextarea").value = markdown;
+async function downloadRoutePdf(targetDay, statusEl, modalFoot) {
+  const qs = new URLSearchParams({
+    day: String(targetDay),
+    mode: ui.routeMode,
+    ticket: ui.ticketType,
+  });
+  for (const d of [1, 2, 3]) {
+    if (ui.entryByDay[d]) qs.set(`entry_${d}`, ui.entryByDay[d]);
+  }
+  const btns = Array.from(modalFoot.querySelectorAll("button"));
+  btns.forEach((b) => { b.disabled = true; });
+  if (statusEl) {
+    statusEl.style.color = "var(--primary)";
+    statusEl.textContent = "⏳ 正在生成 Comiket Web Catalog 高清矢量 PDF...";
+  }
+  try {
+    const res = await fetch(`/api/export/pdf?${qs.toString()}`, {
+      method: "GET",
+      credentials: "same-origin",
+    });
+    if (res.status === 401) {
+      document.getElementById("modalBackdrop").classList.remove("open");
+      if (typeof handleUnauthorized === "function") handleUnauthorized();
+      return;
+    }
+    if (!res.ok) {
+      let msg = `导出失败（HTTP ${res.status}）`;
+      try {
+        const errData = await res.json();
+        if (errData && errData.error) msg = errData.error;
+      } catch (_) {}
+      if (statusEl) {
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = `⚠️ ${msg}`;
+      }
+      showToast(msg);
+      return;
+    }
+    const blob = await res.blob();
+    const code = (ui.config && ui.config.event_code) ? ui.config.event_code : "C109";
+    const fallbackName = targetDay === 0
+      ? `Comiket_${code}_AllDays_Route.pdf`
+      : `Comiket_${code}_Day${targetDay}_Route.pdf`;
+    const filename = _parseDownloadFilename(res.headers.get("Content-Disposition"), fallbackName);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    document.getElementById("modalBackdrop").classList.remove("open");
+    showToast(`📄 已开始下载 ${filename}`);
+  } catch (err) {
+    const msg = "PDF 导出失败：" + (err && err.message ? err.message : "网络错误");
+    if (statusEl) {
+      statusEl.style.color = "#dc2626";
+      statusEl.textContent = `⚠️ ${msg}`;
+    }
+    showToast(msg);
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+document.getElementById("btnExportPdf").addEventListener("click", () => {
+  const modalTitle = document.getElementById("modalTitle");
+  const modalDesc = document.getElementById("modalDesc");
+  const statusEl = document.getElementById("pdfExportStatus");
   const foot = document.getElementById("modalFoot");
+
+  const currentDay = Number(ui.day) || 0;
+  const dayInfo = (ui.config && Array.isArray(ui.config.days))
+    ? ui.config.days.find((d) => Number(d.day) === currentDay)
+    : null;
+  const dayLabel = dayInfo ? dayInfo.label : `${currentDay}日目`;
+  const curSelectedCount = currentDay > 0
+    ? ui.booths.filter((b) => Number(b.day) === currentDay && b.priority !== "NONE").length
+    : ui.booths.filter((b) => b.priority !== "NONE").length;
+  const allSelectedCount = ui.booths.filter((b) => b.priority !== "NONE").length;
+
+  modalTitle.textContent = "📄 导出路线图 PDF（Web Catalog 打印版）";
+  modalDesc.textContent = currentDay > 0
+    ? `当前视图：${dayLabel}（已选 ${curSelectedCount} 摊）｜全日程共已选 ${allSelectedCount} 摊。矢量底图含半格色块 + 动线箭头 + 纯 #序号，附页按序完整列出参展清单。`
+    : `全日程共已选 ${allSelectedCount} 摊（自动跳过无选中摊位的日程与空展馆）。矢量底图含半格色块 + 动线箭头 + 纯 #序号，附页按序完整列出参展清单。`;
+  if (statusEl) {
+    statusEl.textContent = "";
+    statusEl.style.color = "var(--primary)";
+  }
+
   foot.innerHTML = "";
   const addBtn = (label, cls, fn) => {
     const b = document.createElement("button");
-    b.className = `btn ${cls}`; b.textContent = label; b.onclick = fn;
+    b.type = "button";
+    b.className = `btn ${cls}`.trim();
+    b.textContent = label;
+    b.addEventListener("click", fn);
     foot.appendChild(b);
   };
-  addBtn("复制到剪贴板", "btn-primary", () => { navigator.clipboard.writeText(markdown); showToast("已复制 Markdown"); });
-  addBtn("下载 .md 文件", "btn-success", () => { window.location.href = `/api/export/markdown?${qs.toString()}&download=1`; });
-  addBtn("关闭", "", () => document.getElementById("modalBackdrop").classList.remove("open"));
-  document.getElementById("modalBackdrop").classList.add("open");
-};
 
-document.getElementById("modalClose").onclick = () => document.getElementById("modalBackdrop").classList.remove("open");
+  if (currentDay > 0) {
+    addBtn(`📄 导出当前日程（${dayLabel}）`, "btn-primary", () => downloadRoutePdf(currentDay, statusEl, foot));
+    addBtn("📚 导出全日程合集", "btn-success", () => downloadRoutePdf(0, statusEl, foot));
+  } else {
+    addBtn("📄 导出全日程合集 PDF", "btn-primary", () => downloadRoutePdf(0, statusEl, foot));
+  }
+  addBtn("取消", "", () => document.getElementById("modalBackdrop").classList.remove("open"));
+  document.getElementById("modalBackdrop").classList.add("open");
+});
+
+document.getElementById("modalClose").addEventListener("click", () => {
+  document.getElementById("modalBackdrop").classList.remove("open");
+});
 document.getElementById("modalBackdrop").addEventListener("click", (e) => {
   if (e.target.id === "modalBackdrop") document.getElementById("modalBackdrop").classList.remove("open");
 });

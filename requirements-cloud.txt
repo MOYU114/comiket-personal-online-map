@@ -1,4 +1,6 @@
-# Optional dependencies for Service Account JSON auth outside GCP Metadata Server.
-# Core local server (`python3 app.py`) requires zero third-party packages.
+# Dependencies for Cloud Run / PDF export & Google Sheets sync.
+# PyMuPDF (fitz) bundles MuPDF + built-in CJK font for pure-Python vector PDF export
+# with zero headless Chrome/Puppeteer dependency.
 google-auth>=2.29.0
 requests>=2.31.0
+pymupdf>=1.24.0
