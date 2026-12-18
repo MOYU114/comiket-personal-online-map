@@ -1,0 +1,33 @@
+# M6 · 测试文档（v2 修订版 · 与 Claude 评审同步）
+
+## 1. 测试用例清单
+
+| 编号 | 场景 | 验收要点 | 状态 |
+| :--- | :--- | :--- | :--- |
+| T6-1 | 账号切换 `POST /api/auth/google-token`（R1） | 校验 `tokeninfo.aud != client_id` 被拒、`email_verified != true` 被拒；有效 token 走 `userinfo` 正常切换；登出调用 `disableAutoSelect()` 并清内存 Drive Token；账号 A→B 会话与数据完全隔离 | ✅ 通过（Batch 1） |
+| T6-2 | Drive 授权账号核对 `sub`/`aud`/`scope`（R2） | 账号 A 登录但用账号 B 授权的 Drive Token 调用 `/api/cloud/*` 必须返回 **403 账号不一致**；缺少 `drive.file` scope 或 `aud` 不匹配返回 403；非 Google 用户返回 403 | ✅ 通过（Batch 2） |
+| T6-3 | Picker 配置与无 Key 降级（R2） | `/api/config` 正确返回 `google_picker_api_key` 与 `google_app_id`；未配置 Key 时一键建表仍完整可用，Picker 按钮优雅降级不报错 | ✅ 通过（Batch 2） |
+| T6-4 | 一键建表与用户凭证推拉（R2） | `POST /api/cloud/create-sheet` 写入 `sheet_auth_mode='user_oauth'` 与表头；推送强制 `valueInputOption=RAW`；Token 仅内存流转不入库/不写日志 | ✅ 通过（Batch 2） |
+| T6-5 | 拉取预览与合并精确规则（R3） | `pull/preview` 零写副作用；`merge` 按 `id` → `(handle, day)` → `(artist, booth, day)` 正确匹配（含无 handle 摊位），保留本地独有摊位且 `local.bought=True` 不被远端 `false` 冲掉；`replace` 整表替换；取消零改动 | ✅ 通过（Batch 2） |
+| T6-6 | 老绑定迁移与旧 SA 下线（Batch 3 + R4） | `sheet_auth_mode='legacy_sa'` 老绑定保留原 Sheet 链接并提示一次性重新授权；无 `X-Google-Access-Token` 绝不回退 SA；`cloud_sync.SCOPES` 仅剩 `devstorage.read_write`；`.env.example`/`auth.py` 零死配置死导入 | ✅ 通过（Batch 3） |
+| T6-7 | CSP、安全与 GCS 全量回归 | 严格 CSP 无 `'unsafe-inline'`、无内联 `onclick=`、GCS 快照推拉与全量单测绿灯 | ✅ 通过（Batch 3） |
+
+## 2. 实测记录
+- **Batch 1（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 20:42 +08:00`**：
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m6-google-auth-cloud-sync` → **OK**
+  - `python3 -m unittest discover -s tests -v` → **37 / 37 PASS**（新增 `tests/test_m6_batch1.py` 4 项测试：双校验 `tokeninfo.aud` + `userinfo`、防抢注一致性、A→登出→B HTTP 端到端切换隔离与 413 体积限制、前端 `disableAutoSelect()` + 死配置清理回归）
+  - `node --check static/app.js` → **OK**
+- **Batch 2（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 20:49 +08:00`**：
+  - `python3 -m unittest discover -s tests -v` → **40 / 40 PASS**（新增 `tests/test_m6_batch2.py` 3 组端到端与安全测试：`sub`/`aud`/`scope` 403 拦截、无 handle 摊位匹配 + `bought` 保留合并、`create-sheet` + `user_oauth` 禁回退 SA 401 + `pull/preview` 零副作用 + Picker 配置与 CSP 校验）
+  - `node --check static/app.js` → **OK**
+- **Batch 3（分支 `feat/m6-google-auth-cloud-sync`）· `2026-12-18 21:03 +08:00`**：
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m6-google-auth-cloud-sync` → **OK**
+  - `python3 -m unittest discover -s tests -v` → **43 / 43 PASS**（`6.207s`，新增 `tests/test_m6_batch3.py` 3 组测试：服务端 `SCOPES` 收紧仅剩 `devstorage.read_write`、彻底移除 `_ensure_sheet_verified`/`schedule_user_sheet_push`、`_schedule_user_sync` 仅触达 GCS、`legacy_sa` 老绑定 401 零回退 + 保留原链接 + 平滑迁移 `user_oauth`、前端迁移指引与移除旧验证码 UI + 零内联 `onclick=` 回归，同步更新 `tests/test_planner.py` 为本人 OAuth 隔离测试）
+  - `node --check static/app.js` → **OK**
+- **集成回归（`feat/m6-google-auth-cloud-sync` 合入 `test/integration`，叠加 Phase 1 M1+M2）· `2026-12-18 21:08 +08:00`**：
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m1-mobile-ui specs/m2-vector-map specs/m6-google-auth-cloud-sync` → **OK**
+  - `python3 -m unittest discover -s tests -v` → **54 / 54 PASS**（`9.540s`，M0 门禁 + M1 移动端 + M2 矢量地图 + M6 Batch 1–3 全量绿灯）
+  - `node --check static/app.js && node --check static/mobile.js && node --check static/core/map_viewport.js` → **OK**
+- **Round 2 评审修复复测（`fix/m6-review` → `test/integration`）· `2026-12-18 21:20 +08:00`**：
+  - 修复 Claude 第 1 轮评审 **R1**（`static/app.js` 全部 9 类摊位写操作：新增/保存、删除、patch、自定义调序、重置排序、热度刷新有更新时、壁摊批量设 S、清空当日、CSV 导入均触发 2.5s 防抖 `scheduleFrontendAutoSync()`，避免删除/清空后被 `merge` 回弹）、**R2**（去掉 `expires_in` 的 300s 人工下限）、**R3**（`backend/db.py` 新增 `_parse_day` 兼容 `1日目`/`Day 2` 并跳过单行不可解析异常行，`pull_user_sheet` 返回 `skipped_rows` 并在前端提示）、**R4**（对齐 Google Picker 官方 CSP 域清单：`script-src`/`style-src` 放行 `https://www.gstatic.com`，`frame-src` 放行 `https://drive.google.com`，`connect-src` 放行 `https://apis.google.com` 与 `https://www.googleapis.com`，保持 `script-src` 零 `'unsafe-inline'`；注：真实浏览器配置 `GOOGLE_PICKER_API_KEY` 的实点验收待 Cloud Run 配置 Key 后补充，当前未配 Key 时优雅降级为一键建表）。
+  - 全量复测：`python3 -m unittest discover -s tests -v` → **55 / 55 PASS**；`node --check static/app.js static/mobile.js static/core/map_viewport.js` → **OK**。

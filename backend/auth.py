@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .db import _DB_LOCK, get_conn, init_db, list_user_booths, save_user_settings, seed_example_booths_for_user
+from .db import _DB_LOCK, get_conn, init_db, seed_example_booths_for_user
 
 SESSION_COOKIE = "cmk_session"
 SESSION_DAYS = 30
@@ -95,8 +95,17 @@ def _user_dict(row: Any) -> dict[str, Any]:
         "avatar_url": row["avatar_url"],
         "has_password": bool(row["password_hash"]),
         "email_verified": bool(row["email_verified"]) if "email_verified" in row.keys() else bool(row["google_sub"]),
+        "google_linked": bool(row["google_sub"]),
         "created_at": row["created_at"],
     }
+
+
+def get_user_google_sub(user_id: str, db_path: Path | None = None) -> str:
+    """Return the verified Google subject ID bound to user_id, or empty string if unlinked."""
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT google_sub FROM users WHERE id = ?", (user_id,)).fetchone()
+        return str(row["google_sub"] or "").strip() if row else ""
 
 
 def _onboard_new_user(user: dict[str, Any], db_path: Path | None = None) -> None:
@@ -265,8 +274,69 @@ def verify_google_id_token(id_token: str) -> dict[str, Any]:
     }
 
 
-def login_or_register_google_user(id_token: str, db_path: Path | None = None) -> tuple[dict[str, Any], str]:
-    info = verify_google_id_token(id_token)
+def verify_google_access_token(access_token: str) -> dict[str, Any]:
+    """Verify a Google OAuth2 access token via tokeninfo (strict aud check) + OIDC userinfo."""
+    client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    if not client_id:
+        raise ValueError("服务端未配置 GOOGLE_OAUTH_CLIENT_ID，请改用邮箱注册登录")
+    tok = (access_token or "").strip()
+    if not tok or len(tok) > 4096:
+        raise ValueError("缺少有效的 Google 授权令牌")
+
+    # 1. Verify token audience against our own OAuth Client ID (prevents cross-app token substitution)
+    tinfo_url = "https://oauth2.googleapis.com/tokeninfo?" + urllib.parse.urlencode({"access_token": tok})
+    try:
+        with urllib.request.urlopen(tinfo_url, timeout=8.0) as resp:
+            tinfo = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        raise ValueError(f"Google 访问令牌校验失败 ({err.code})") from err
+    except Exception as exc:
+        raise ValueError("无法连接 Google 校验令牌，请稍后重试") from exc
+
+    if str(tinfo.get("aud", "")).strip() != client_id:
+        raise ValueError("Google 令牌 Client ID 不匹配")
+    exp_in = tinfo.get("expires_in")
+    if exp_in is not None:
+        try:
+            if int(exp_in) <= 0:
+                raise ValueError("Google 令牌已过期，请重新登录")
+        except ValueError as exc:
+            if "过期" in str(exc):
+                raise
+            raise ValueError("Google 令牌有效期无效") from exc
+
+    # 2. Fetch verified identity from Google OIDC userinfo endpoint
+    req = urllib.request.Request(
+        "https://openidconnect.googleapis.com/v1/userinfo",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            uinfo = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        raise ValueError(f"获取 Google 账号信息失败 ({err.code})") from err
+    except Exception as exc:
+        raise ValueError("无法获取 Google 账号信息，请稍后重试") from exc
+
+    if str(uinfo.get("email_verified", "")).lower() not in ("true", "1"):
+        raise ValueError("Google 账号邮箱未验证")
+    sub = str(uinfo.get("sub") or "").strip()
+    email = str(uinfo.get("email") or "").strip().lower()
+    if not sub or not email:
+        raise ValueError("Google 账号缺少必需的身份信息")
+    tinfo_sub = str(tinfo.get("sub") or "").strip()
+    if tinfo_sub and tinfo_sub != sub:
+        raise ValueError("Google 令牌主体不一致")
+
+    return {
+        "sub": sub,
+        "email": email,
+        "name": str(uinfo.get("name") or email.split("@")[0]),
+        "picture": str(uinfo.get("picture") or ""),
+    }
+
+
+def _login_or_register_google_identity(info: dict[str, Any], db_path: Path | None = None) -> tuple[dict[str, Any], str]:
     init_db(db_path)
     created = False
     password_reset_for_security = False
@@ -336,3 +406,13 @@ def login_or_register_google_user(id_token: str, db_path: Path | None = None) ->
         user["password_reset_for_security"] = True
     token = create_session(user["id"], db_path=db_path)
     return user, token
+
+
+def login_or_register_google_user(id_token: str, db_path: Path | None = None) -> tuple[dict[str, Any], str]:
+    info = verify_google_id_token(id_token)
+    return _login_or_register_google_identity(info, db_path=db_path)
+
+
+def login_or_register_google_access_token(access_token: str, db_path: Path | None = None) -> tuple[dict[str, Any], str]:
+    info = verify_google_access_token(access_token)
+    return _login_or_register_google_identity(info, db_path=db_path)
