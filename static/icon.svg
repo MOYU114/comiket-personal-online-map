@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Comiket Planner">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+    <linearGradient id="pinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fb7185" />
+      <stop offset="100%" stop-color="#e11d48" />
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bgGrad)" />
+  <rect x="76" y="100" width="360" height="312" rx="34" fill="#ffffff" fill-opacity="0.16" stroke="#ffffff" stroke-opacity="0.35" stroke-width="6" />
+  <!-- Subtle hall grid lines -->
+  <path d="M 196 106 L 196 406 M 316 106 L 316 406 M 82 256 L 430 256" stroke="#ffffff" stroke-opacity="0.22" stroke-width="5" stroke-dasharray="10 10" />
+  <!-- Corridor route path -->
+  <path d="M 134 344 L 134 256 L 256 256 L 256 176 L 368 176" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Start entry dot -->
+  <circle cx="134" cy="344" r="24" fill="#10b981" stroke="#ffffff" stroke-width="8" />
+  <!-- Mid waypoint -->
+  <circle cx="256" cy="256" r="18" fill="#f59e0b" stroke="#ffffff" stroke-width="7" />
+  <!-- Priority S destination pin -->
+  <path d="M 368 104 C 330 104 300 134 300 172 C 300 220 368 286 368 286 C 368 286 436 220 436 172 C 436 134 406 104 368 104 Z" fill="url(#pinGrad)" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" />
+  <circle cx="368" cy="170" r="26" fill="#ffffff" />
+</svg>

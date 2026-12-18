@@ -1,0 +1,20 @@
+{
+  "name": "Comiket Planner · 参展清单 & 官方地图路径规划",
+  "short_name": "Comiket",
+  "description": "Comiket 参展摊位管理、官方地图可视化与走廊路径规划助手",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#2563eb",
+  "background_color": "#f4f6fa",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
