@@ -1,0 +1,23 @@
+{
+  "name": "comiket-planner-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-first Android Capacitor wrapper for Comiket Planner (pure vector SVG + native SQLite)",
+  "scripts": {
+    "sync:assets": "python3 ../scripts/sync_mobile_assets.py",
+    "cap:add:android": "npx cap add android",
+    "cap:sync": "npm run sync:assets && npx cap sync android",
+    "android:debug": "cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor-community/sqlite": "^6.0.2",
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/filesystem": "^6.0.2",
+    "@capacitor/preferences": "^6.0.3",
+    "@capacitor/share": "^6.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}
