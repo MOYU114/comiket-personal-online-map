@@ -8,11 +8,13 @@ from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
+DOCS_DIR = ROOT_DIR / "docs"
 STATIC_DIR = ROOT_DIR / "static"
 CONFIG_PATH = DATA_DIR / "event_config.json"
 DB_PATH = Path(os.environ.get("DB_PATH") or (DATA_DIR / "comiket.db"))
 EXAMPLE_CSV_PATH = DATA_DIR / "booths.example.csv"
 LEGACY_CSV_PATH = DATA_DIR / "booths.csv"
+COMIKET_X_RESEARCH_SKILL_PATH = DOCS_DIR / "skills" / "comiket-x-research" / "SKILL.md"
 
 PRIO_META: dict[str, dict[str, Any]] = {
     "S":    {"label": "S 必去", "rank": 1, "color": "#e11d48", "bg": "#fff1f2"},
