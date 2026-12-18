@@ -28,6 +28,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Python Cloud Dependencies
+        run: python3 -m pip install --upgrade pip && pip install -r requirements-cloud.txt
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v6
         with:
