@@ -2089,15 +2089,36 @@ async function fetchXViaPython() {
 }
 
 function captureShareTargetParams() {
-  if (typeof window === "undefined" || !window.location || !window.location.search) return;
-  const params = new URLSearchParams(window.location.search);
-  const parts = ["share_title", "share_text", "share_url"]
-    .map((k) => (params.get(k) || "").trim())
-    .filter(Boolean);
-  if (!parts.length) return;
-  pendingShareText = parts.join("\n");
+  if (typeof window === "undefined" || !window.location) return;
+  const shareKeys = ["share_title", "share_text", "share_url"];
+  const rawHash = (window.location.hash || "").replace(/^#/, "");
+  const hashParams = new URLSearchParams(rawHash);
+  const searchParams = new URLSearchParams(window.location.search || "");
+  const hasHashShare = shareKeys.some((k) => hashParams.has(k));
+  const hasSearchShare = shareKeys.some((k) => searchParams.has(k));
+  if (!hasHashShare && !hasSearchShare) return;
+  const parts = [];
+  for (const k of shareKeys) {
+    const v = (hashParams.get(k) || searchParams.get(k) || "").trim();
+    if (v && !parts.includes(v)) parts.push(v);
+  }
+  if (parts.length) {
+    pendingShareText = parts.join("\n");
+  }
   try {
-    const cleanUrl = window.location.pathname + (window.location.hash || "");
+    let cleanSearch = window.location.search || "";
+    if (hasSearchShare) {
+      for (const k of shareKeys) searchParams.delete(k);
+      const rest = searchParams.toString();
+      cleanSearch = rest ? `?${rest}` : "";
+    }
+    let cleanHash = window.location.hash || "";
+    if (hasHashShare) {
+      for (const k of shareKeys) hashParams.delete(k);
+      const restHash = hashParams.toString();
+      cleanHash = restHash ? `#${restHash}` : "";
+    }
+    const cleanUrl = (window.location.pathname || "/") + cleanSearch + cleanHash;
     window.history.replaceState(null, "", cleanUrl);
   } catch (_) {}
 }

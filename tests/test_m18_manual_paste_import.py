@@ -186,8 +186,72 @@ class TestM18ManualPasteImport(unittest.TestCase):
         self.assertEqual(st["params"], {"title": "share_title", "text": "share_text", "url": "share_url"})
 
         doc = (ROOT / "docs/ios-share-shortcut.md").read_text(encoding="utf-8")
-        self.assertIn("share_text", doc)
+        self.assertIn("/#share_text=", doc)
+        self.assertNotIn("https://<your-comiket-host>/?share_text=", doc)
+        self.assertIn("不会随 HTTP 请求发送到服务器", doc)
+        self.assertIn("经过服务器访问日志", doc)
         self.assertNotIn(".run.app", doc)
+
+    def test_share_hash_and_search_ingestion_and_cleanup(self):
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync('./static/app.js', 'utf8');
+const match = src.match(/function captureShareTargetParams\(\)\s*\{[\s\S]*?\n\}/);
+if (!match) throw new Error('captureShareTargetParams not found');
+const fnSrc = match[0];
+
+function runCase(loc) {
+  const replaced = [];
+  const ctx = {
+    pendingShareText: null,
+    URLSearchParams,
+    window: {
+      location: { pathname: '/', search: '', hash: '', ...loc },
+      history: {
+        replaceState: (_s, _t, url) => replaced.push(url),
+      },
+    },
+  };
+  vm.runInNewContext(fnSrc + '\ncaptureShareTargetParams();', ctx);
+  return { pendingShareText: ctx.pendingShareText, replaced };
+}
+
+const out = {
+  hashOnly: runCase({
+    hash: '#share_text=' + encodeURIComponent('サンプル🐾C109 1日目 東1 ア31ab') + '&share_url=' + encodeURIComponent('https://x.com/sample_artist/status/1'),
+  }),
+  searchOnly: runCase({
+    search: '?share_title=T&share_text=' + encodeURIComponent('東1 ア31ab'),
+  }),
+  preserveOther: runCase({
+    pathname: '/app',
+    search: '?foo=1&share_text=hello',
+    hash: '#share_url=https%3A%2F%2Fx.com%2Fa&keep=2',
+  }),
+  unrelatedHash: runCase({
+    hash: '#section-2',
+  }),
+};
+console.log(JSON.stringify(out));
+"""
+        raw = subprocess.check_output(["node", "-e", script], cwd=str(ROOT), text=True)
+        res = json.loads(raw)
+
+        self.assertEqual(
+            res["hashOnly"]["pendingShareText"],
+            "サンプル🐾C109 1日目 東1 ア31ab\nhttps://x.com/sample_artist/status/1",
+        )
+        self.assertEqual(res["hashOnly"]["replaced"], ["/"])
+
+        self.assertEqual(res["searchOnly"]["pendingShareText"], "T\n東1 ア31ab")
+        self.assertEqual(res["searchOnly"]["replaced"], ["/"])
+
+        self.assertEqual(res["preserveOther"]["pendingShareText"], "hello\nhttps://x.com/a")
+        self.assertEqual(res["preserveOther"]["replaced"], ["/app?foo=1#keep=2"])
+
+        self.assertIsNone(res["unrelatedHash"]["pendingShareText"])
+        self.assertEqual(res["unrelatedHash"]["replaced"], [])
 
     def test_frontend_markup_csp_and_js_syntax(self):
         for rel in ("static/core/booth_text_parser.js", "static/core/x_parser.js", "static/app.js"):
