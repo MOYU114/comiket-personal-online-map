@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/mobile.css" />
+  <link rel="stylesheet" href="/realtime_reroute.css" />
 </head>
 <body>
 
@@ -105,6 +106,15 @@
         <label class="inline-chk"><input type="checkbox" id="chkShowRoute" checked /> 显示动线</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowUnselected" checked /> 显示未选</label>
         <button class="btn btn-sm btn-success" id="btnAnimate">▶ 演示路线</button>
+        <button type="button" class="reroute-toggle-btn" id="btnRerouteToggle" aria-pressed="false">⚡ 实时重算(Beta)：关</button>
+      </div>
+    </div>
+    <div class="reroute-banner" id="rerouteBanner" role="status" aria-live="polite">
+      <span id="rerouteBannerText"></span>
+      <div class="reroute-banner-actions">
+        <button type="button" class="btn btn-sm btn-primary" id="btnRerouteAccept">✅ 采纳新路线</button>
+        <button type="button" class="btn btn-sm" id="btnRerouteDismiss">保持原路线</button>
+        <button type="button" class="btn btn-sm btn-danger" id="btnRerouteRestore" style="display:none;">↩️ 一键还原原路线</button>
       </div>
     </div>
 
@@ -549,7 +559,9 @@
 
 <div class="toast" id="toast"></div>
 <script src="/core/map_viewport.js"></script>
+<script src="/core/realtime_reroute.js"></script>
 <script src="/app.js"></script>
 <script src="/mobile.js"></script>
+<script src="/realtime_reroute_ui.js"></script>
 </body>
 </html>

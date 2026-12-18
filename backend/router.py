@@ -657,19 +657,45 @@ def plan_route(
     mode: str = "smart",
     ticket_type: str = "early",
     config: dict[str, Any] | None = None,
+    start_override: dict[str, Any] | None = None,
+    start_min_override: float | None = None,
+    exclude_bought: bool = False,
 ) -> dict[str, Any]:
-    """Plan an ordered Comiket route with HeatScore, timeline simulation, and risk warnings."""
+    """Plan an ordered Comiket route with HeatScore, timeline simulation, and risk warnings.
+
+    Optional M5 dynamic-start parameters:
+    - `start_override`: arbitrary dynamic start point `{map_id, hall, x, y, ax, ay, label}`
+    - `start_min_override`: real-time elapsed minutes since 10:30
+    - `exclude_bought`: skip booths already marked `bought=True`
+    """
     cfg = config or load_event_config()
     effective_day = 1 if day == 0 else day
     entrances = cfg["entrances"]
     default_entry_id = cfg["default_entries"].get(str(effective_day), "e1_galleria")
-    entry = entrances.get(entry_id or default_entry_id) or entrances[default_entry_id]
+    if start_override and start_override.get("map_id"):
+        sx = float(start_override.get("x", 50.0))
+        sy = float(start_override.get("y", 50.0))
+        entry = {
+            "id": str(start_override.get("id") or "dynamic_gps"),
+            "label": str(start_override.get("label") or "当前实时位置"),
+            "map_id": str(start_override["map_id"]),
+            "hall": str(start_override.get("hall") or start_override["map_id"]),
+            "x": sx,
+            "y": sy,
+            "ax": float(start_override.get("ax", sx)),
+            "ay": float(start_override.get("ay", sy)),
+        }
+    else:
+        entry = entrances.get(entry_id or default_entry_id) or entrances[default_entry_id]
 
     t_type = ticket_type if ticket_type in TICKET_META else "early"
     ticket_info = TICKET_META[t_type]
-    start_min = float(ticket_info["start_min"])
+    start_min = float(start_min_override) if start_min_override is not None else float(ticket_info["start_min"])
 
-    selected = [b for b in booths if b["day"] == effective_day and b["priority"] != "NONE"]
+    selected = [
+        b for b in booths
+        if b["day"] == effective_day and b["priority"] != "NONE" and (not exclude_bought or not b.get("bought"))
+    ]
     if not selected:
         return {
             "day": effective_day,
