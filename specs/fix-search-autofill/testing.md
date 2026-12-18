@@ -15,4 +15,17 @@
 
 ## 2. 实测记录
 - **Spec 定稿时间**：`2026-12-18 23:02 +08:00`（Planner）
-- **实现验证记录**：待实现 Agent 在 `fix/search-autofill` 分支完成开发与全量测试后补充。
+- **实现分支**：`fix/search-autofill`（基于 `origin/main` `cb016e1`）
+- **新增回归用例**：`tests/test_fix_search_autofill.py`（3 项测试）
+  - `test_search_input_and_password_form_isolation_in_html`：解析 `static/index.html` DOM 树，断言 `#searchInput` 具备 `type="search"`、`name="booth_filter_query"`、`autocomplete="off"`、`autocorrect="off"`、`autocapitalize="off"`、`spellcheck="false"`、`data-lpignore="true"`、`data-1p-ignore="true"`、`data-form-type="other"`；断言 `#pwdUsernameTrap`、`#pwdCurrent`、`#pwdNew`、`#pwdConfirm`、`#btnPwdSave` 均隔离在 `#pwdForm`（`autocomplete="off"` + `novalidate`）内且零内联 `onclick=`；
+  - `test_css_supports_type_search_on_desktop_and_mobile`：断言 `static/styles.css` 与 `static/mobile.css` 均覆盖 `input[type="search"]`、`.list-empty-state` 与 `.sr-only-autofill`；
+  - `test_app_js_syntax_and_runtime_behavior_in_node`：通过 `node --check static/app.js` 语法检查，并在 Node `vm` 沙箱执行 `static/app.js` 实际函数验证：
+    1. 未聚焦状态下邮箱自动填充被 `clearAutofilledSearchIfNeeded()` 与 `onSearchInputChange()` 自动清空，已聚焦手动输入不被误清；
+    2. `clearSessionState()`、`onAuthSuccess()` 与 `loadUserData()` 均正确调用 `resetListFilters(false)` / `clearAutofilledSearchIfNeeded()`；
+    3. 空筛选状态对 XSS 载荷执行 `escapeHtml()` 转义、展示当前搜索词/展馆/筛选标签、渲染 CSP 安全的 `#btnResetListFilters` 且点击后立即恢复全部摊位列表。
+- **执行命令与结果**：
+  - `python3 -m unittest discover -s tests -v` → **82 tests OK**（0 failures, 0 errors, 0 skipped）
+  - `node --check static/app.js` → **PASS**（exit 0）
+  - `python3 scripts/agent_guard.py check-branch` → **`[agent_guard] OK (check-branch)`**
+  - `python3 scripts/agent_guard.py check-privacy` → **`[agent_guard] OK (check-privacy)`**
+  - `python3 scripts/agent_guard.py check-spec specs/fix-search-autofill` → **`[agent_guard] OK (check-spec)`**

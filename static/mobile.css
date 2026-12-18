@@ -544,13 +544,15 @@
   }
 
   body[data-mobile-tab="list"] .filter-row input[type="text"],
+  body[data-mobile-tab="list"] .filter-row input[type="search"],
   body[data-mobile-tab="list"] .filter-row select {
     font-size: 16px;
     min-height: 44px;
     min-width: 0;
   }
 
-  body[data-mobile-tab="list"] .filter-row input[type="text"] {
+  body[data-mobile-tab="list"] .filter-row input[type="text"],
+  body[data-mobile-tab="list"] .filter-row input[type="search"] {
     flex: 1 1 100%;
   }
 
