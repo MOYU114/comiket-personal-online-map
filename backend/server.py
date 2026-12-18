@@ -316,11 +316,19 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
-        ctype, _ = mimetypes.guess_type(str(target))
-        if not ctype:
-            ctype = "application/octet-stream"
-        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
-            ctype = f"{ctype}; charset=utf-8"
+        suffix = target.suffix.lower()
+        if target.name == "manifest.json" or suffix == ".webmanifest":
+            ctype = "application/manifest+json; charset=utf-8"
+        elif suffix == ".json":
+            ctype = "application/json; charset=utf-8"
+        elif suffix == ".svg":
+            ctype = "image/svg+xml"
+        else:
+            ctype, _ = mimetypes.guess_type(str(target))
+            if not ctype:
+                ctype = "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype = f"{ctype}; charset=utf-8"
         cache = "public, max-age=86400" if clean.startswith("maps/") else "no-cache"
         self._send_bytes(target.read_bytes(), ctype, cache=cache)
 
