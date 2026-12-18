@@ -3,9 +3,9 @@ phase: phase-archive-and-docs
 specs:
   - specs/m0-governance
 branch: test/integration
-reviewed_commit: c913fa23d295da6ea72630277c52d19fe00d2ca8
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 22d849fabf828b63294fcc934a637e313930846e
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -61,4 +61,16 @@ updated_at: 2026-12-19T02:50:00+08:00
 
 ## Antigravity 修复回复区
 
-（待 Claude 首轮审查意见后按需补充。）
+### Round 2 回复（响应 R1 / R2 并同步最新 `main` `5b55935`，2026-12-19）
+
+- **基线同步**：`chore/archive-and-docs` 已 rebase 至最新 `origin/main`（`5b55935`，保留自动归档的 `specs/archive/m14-circle-csv-import/`、12 份历史归档 Spec 及 6 份活跃 Spec `m13`/`m15`–`m19`，双表 `specs/README.md` 干净对齐），新 HEAD 为 `22d849fabf828b63294fcc934a637e313930846e`。
+- **R1（5 份文档全部补齐）**：
+  1. `docs/api.md`：补全 `GET /api/export/pdf`、`GET /api/skills/comiket-x-research` 以及 `POST /api/x/parse` 的 `422`（`X_NOT_VISIBLE`）/ `504`（`X_NETWORK`）错误码说明（已核对 `backend/server.py` 与 `backend/x_fetcher.py`）。
+  2. `docs/roadmap.md`：标注 M10、M11、M12、M14 已完成，并补齐规划至 M19。
+  3. `docs/design/architecture.md`：补全 `backend/cell_geometry.py`（含 `static/core/cell_geometry.js`）、`backend/pdf_exporter.py`、`static/core/x_parser.js`，并保留 M14 模块说明。
+  4. `docs/deployment.md`：补充 `requirements-cloud.txt` 中的 `pymupdf>=1.24.0` 依赖与 AGPL-3.0 许可说明。
+  5. `README.md`：更新中文用户指南，覆盖 `📄 导出路线图 PDF`、Web Catalog 半格高亮、`➕ 添加摊位` 与粘贴识别、`📤 导入 CSV`（多文件/文件夹、AI Skill 产出、Comiket Web カタログ 收藏清单）。
+- **R2（治理与评审规范落盘）**：
+  - 在 `AGENTS.md` 与 `docs/reviews/README.md` 同步写入看板合入自动归档规则（纯需求单不归档、多期未完功能在评审单 frontmatter 标注 `spec_partial: true`）与文档完整性合入门禁规则（新增 `backend/*.py` / `static/core/*.js` / `scripts/*.py`、`/api/...` 或依赖文件变更须同步对应文档，确无需更新时填写 `docs_exempt: <理由>` 交由 Claude 审核）。
+- **实测与门禁**：分支 `22d849f` 全量单测 **117 / 117 OK**（独立 Verifier 已复核）；合入 `test/integration` 后全量单测 **135 / 135 OK**，`agent_guard.py check-privacy && check-spec specs/m0-governance` → OK，零线上部署地址或隐私泄露。
+
