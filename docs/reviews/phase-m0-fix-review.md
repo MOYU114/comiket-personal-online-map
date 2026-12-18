@@ -7,12 +7,12 @@ reviewed_commit: 335b12f90796f277fa2c626df855f7b444a1b831
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-18T21:57:00+08:00
+updated_at: 2026-12-18T22:31:46+08:00
 ---
 
 # Phase M0-Fix 评审单（治理门禁与单测 Git 环境变量隔离修复）
@@ -77,5 +77,8 @@ updated_at: 2026-12-18T21:57:00+08:00
 ---
 
 ## Antigravity 修复回复区
+
+### 主管终审 · 2026-12-18 22:31（看板按钮）
+jing 于 2026-12-18 22:31 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
