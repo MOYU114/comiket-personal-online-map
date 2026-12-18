@@ -2193,7 +2193,8 @@ function renderCsvPreview() {
   for (const file of pendingCsvImport.files) {
     const preview = file.preview;
     const title = document.createElement('strong');
-    title.textContent = [file.shortName, preview.event_name, preview.event_mismatch ? `⚠ 届次不一致，当前 ${ui.config.event_code}` : ''].filter(Boolean).join(' · ');
+    const types = { planner: '本网站格式', generic: '通用表格', comiket_checklist: 'Comiket Web カタログ 收藏导出' };
+    title.textContent = [file.shortName, `已识别为：${types[preview.format]}`, preview.event_name, preview.event_mismatch ? `⚠ 届次不一致，当前 ${ui.config.event_code}` : ''].filter(Boolean).join(' · ');
     if (preview.event_mismatch) title.className = 'csv-warning';
     container.append(title);
     if (preview.format === 'generic') {
