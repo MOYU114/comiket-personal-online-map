@@ -1,0 +1,44 @@
+name: CI & Multi-Platform Gate
+
+on:
+  push:
+    branches:
+      - main
+      - test/integration
+      - "feat/**"
+      - "fix/**"
+      - "chore/**"
+  pull_request:
+    branches:
+      - main
+      - test/integration
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Governance & Privacy Gate
+        run: |
+          python3 scripts/agent_guard.py check-privacy
+          python3 scripts/agent_guard.py check-spec specs/m0-governance
+
+      - name: Backend Unit & Security Tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Frontend JS Syntax Check
+        run: node --check static/app.js
