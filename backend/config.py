@@ -27,6 +27,9 @@ def load_event_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         cfg = json.load(f)
     cfg["prio_meta"] = PRIO_META
-    cfg["google_client_id"] = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    cfg["google_client_id"] = client_id
+    cfg["google_app_id"] = client_id.split("-", 1)[0] if ("-" in client_id and client_id.split("-", 1)[0].isdigit()) else ""
+    cfg["google_picker_api_key"] = os.environ.get("GOOGLE_PICKER_API_KEY", "").strip()
     cfg["allow_registration"] = os.environ.get("ALLOW_REGISTRATION", "true").strip().lower() not in ("0", "false", "no")
     return cfg

@@ -22,20 +22,25 @@ from .auth import (
     delete_session,
     get_user_by_session,
     login_email_user,
+    login_or_register_google_access_token,
     login_or_register_google_user,
     register_email_user,
     set_or_change_password,
 )
 from .cloud_sync import (
     CloudAPIError,
+    DriveAuthRequiredError,
+    DrivePermissionError,
+    create_user_sheet,
     get_user_cloud_status,
     is_gcs_configured,
+    preview_pull_user_sheet,
     pull_db_from_gcs,
     pull_user_sheet,
     push_db_to_gcs,
     push_user_sheet,
     schedule_gcs_backup,
-    schedule_user_sheet_push,
+    verify_user_drive_token,
 )
 from .config import DB_PATH, STATIC_DIR, load_event_config
 from .coords import resolve_booth_coords
@@ -64,10 +69,10 @@ EXTERNAL_RATE_LIMIT = (20, 60.0)        # 20 requests / 60s per IP on X fetch & 
 
 CSP_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' https://accounts.google.com/gsi/client; "
+    "script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com; "
     "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; "
-    "frame-src https://accounts.google.com/gsi/; "
-    "connect-src 'self' https://accounts.google.com/gsi/; "
+    "frame-src https://accounts.google.com/gsi/ https://docs.google.com; "
+    "connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com; "
     "img-src 'self' data: https:; "
     "base-uri 'self'; "
     "frame-ancestors 'none'; "
@@ -159,8 +164,9 @@ def _get_gzipped_static(target: Path, raw: bytes) -> bytes:
 
 
 def _schedule_user_sync(user_id: str) -> None:
+    """Schedule GCS SQLite snapshot backup only (user Sheets auto-sync runs on frontend with memory OAuth token)."""
+    _ = user_id
     schedule_gcs_backup()
-    schedule_user_sheet_push(user_id)
 
 
 def parse_cookie_value(raw_cookie: str | None, name: str) -> str | None:
@@ -261,6 +267,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if auth.lower().startswith("bearer "):
             return auth[7:].strip() or None
         return None
+
+    def _get_google_drive_token(self) -> str | None:
+        tok = (self.headers.get("X-Google-Access-Token") or "").strip()
+        return tok or None
 
     def _current_user(self) -> dict[str, Any] | None:
         return get_user_by_session(self._get_session_token())
@@ -464,7 +474,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            if path in ("/api/auth/register", "/api/auth/login", "/api/auth/google", "/api/auth/password"):
+            if path in ("/api/auth/register", "/api/auth/login", "/api/auth/google", "/api/auth/google-token", "/api/auth/password"):
                 if not self._check_rate_limit("global:auth", *GLOBAL_AUTH_RATE_LIMIT, key_suffix="all"):
                     return
                 if not self._check_rate_limit(f"auth:{path}", *AUTH_RATE_LIMIT):
@@ -476,7 +486,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                         f"auth_email:{path}", *AUTH_RATE_LIMIT, key_suffix=target_email
                     ):
                         return
-            elif path in ("/api/x/parse", "/api/booths/refresh-heat", "/api/cloud/push", "/api/cloud/pull"):
+            elif path in ("/api/x/parse", "/api/booths/refresh-heat", "/api/cloud/push", "/api/cloud/pull", "/api/cloud/pull/preview", "/api/cloud/create-sheet"):
                 if not self._check_rate_limit(f"ext:{path}", *EXTERNAL_RATE_LIMIT):
                     return
                 body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
@@ -514,6 +524,17 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/auth/google":
                 credential = str(body.get("credential") or body.get("id_token") or "").strip()
                 user, token = login_or_register_google_user(credential)
+                schedule_gcs_backup()
+                self._send_json(
+                    {"user": user},
+                    HTTPStatus.OK,
+                    extra_headers=[("Set-Cookie", self._session_cookie_header(token))],
+                )
+                return
+
+            if path == "/api/auth/google-token":
+                access_token = str(body.get("access_token") or "").strip()
+                user, token = login_or_register_google_access_token(access_token)
                 schedule_gcs_backup()
                 self._send_json(
                     {"user": user},
@@ -672,13 +693,35 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     settings_in["google_sheet_tab"] = str(body.get("google_sheet_tab", "")).strip() or "booths"
                 if "auto_sync_sheet" in body:
                     settings_in["auto_sync_sheet"] = body.get("auto_sync_sheet")
+                if "sheet_auth_mode" in body:
+                    req_mode = str(body.get("sheet_auth_mode", "")).strip().lower()
+                    if req_mode == "user_oauth":
+                        verify_user_drive_token(uid, self._get_google_drive_token())
+                        settings_in["sheet_auth_mode"] = "user_oauth"
+                    elif req_mode == "legacy_sa":
+                        raise ValueError("旧版共享服务账号模式已下线，请使用本人 Google 云盘授权")
+                    elif req_mode:
+                        raise ValueError("无效的云盘授权模式")
                 save_user_settings(uid, settings_in)
                 schedule_gcs_backup()
                 self._send_json(get_user_cloud_status(uid))
                 return
 
+            if path == "/api/cloud/create-sheet":
+                title = str(body.get("title") or "Comiket Planner Booths").strip()
+                tab = str(body.get("google_sheet_tab") or body.get("tab") or "booths").strip() or "booths"
+                res = create_user_sheet(uid, self._get_google_drive_token(), title=title, tab=tab)
+                schedule_gcs_backup()
+                self._send_json({
+                    "ok": True,
+                    "synced_at": res["synced_at"],
+                    "result": res,
+                    "status": get_user_cloud_status(uid),
+                }, HTTPStatus.CREATED)
+                return
+
             if path == "/api/cloud/push":
-                res = push_user_sheet(uid)
+                res = push_user_sheet(uid, user_access_token=self._get_google_drive_token())
                 if is_gcs_configured():
                     push_db_to_gcs()
                 self._send_json({
@@ -689,8 +732,14 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path == "/api/cloud/pull/preview":
+                res = preview_pull_user_sheet(uid, user_access_token=self._get_google_drive_token())
+                self._send_json(res)
+                return
+
             if path == "/api/cloud/pull":
-                res = pull_user_sheet(uid)
+                mode = str(body.get("mode") or "merge").strip().lower()
+                res = pull_user_sheet(uid, user_access_token=self._get_google_drive_token(), mode=mode)
                 schedule_gcs_backup()
                 self._send_json({
                     "ok": True,
@@ -706,13 +755,17 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         except UnsupportedMediaTypeError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        except DriveAuthRequiredError as exc:
+            self._send_json({"error": str(exc), "code": "DRIVE_AUTH_REQUIRED"}, HTTPStatus.UNAUTHORIZED)
+        except DrivePermissionError as exc:
+            self._send_json({"error": str(exc), "code": "DRIVE_PERMISSION_DENIED"}, HTTPStatus.FORBIDDEN)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except CloudAPIError as exc:
             self._send_json({"error": exc.user_message}, HTTPStatus.BAD_GATEWAY)
         except Exception as exc:
             print(f"[server] POST {path} error: {exc}")
-            if path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull"):
+            if path in ("/api/x/parse", "/api/cloud/push", "/api/cloud/pull", "/api/cloud/pull/preview", "/api/cloud/create-sheet"):
                 self._send_json({"error": "上游服务请求失败，请稍后重试"}, HTTPStatus.BAD_GATEWAY)
             else:
                 self._send_json({"error": "服务器内部错误"}, HTTPStatus.INTERNAL_SERVER_ERROR)
