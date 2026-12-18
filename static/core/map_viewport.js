@@ -180,6 +180,31 @@
       return apply();
     }
 
+    /**
+     * Smoothly interpolate viewport center & zoom toward world coordinates (xWorld, yWorld).
+     * Unless `forceScale` is true, never zooms out if the user is already zoomed closer than `targetScale`.
+     */
+    function lerpToWorldPoint(xWorld, yWorld, targetScale, alpha, forceScale) {
+      if (!Number.isFinite(xWorld) || !Number.isFinite(yWorld)) return getViewBox();
+      const t = clamp(Number.isFinite(alpha) ? alpha : 0.18, 0.01, 1.0);
+      const curScale = getScale();
+      const desiredScale = clamp(Number.isFinite(targetScale) ? targetScale : curScale, MIN_SCALE, MAX_SCALE);
+      const goalScale = forceScale ? desiredScale : Math.max(curScale, desiredScale);
+      const nextScale = curScale + (goalScale - curScale) * t;
+
+      const curCx = vb.x + vb.w / 2;
+      const curCy = vb.y + vb.h / 2;
+      const nextCx = curCx + (clamp(xWorld, 0, BASE_W) - curCx) * t;
+      const nextCy = curCy + (clamp(yWorld, 0, BASE_H) - curCy) * t;
+
+      vb.w = BASE_W / nextScale;
+      vb.h = BASE_H / nextScale;
+      vb.x = nextCx - vb.w / 2;
+      vb.y = nextCy - vb.h / 2;
+      _clampViewBox();
+      return apply();
+    }
+
     return {
       BASE_W,
       BASE_H,
@@ -191,6 +216,7 @@
       zoomAround,
       panByPx,
       focusPoint,
+      lerpToWorldPoint,
       getScale,
       getViewBox,
       screenToWorld,

@@ -861,6 +861,41 @@
     border-radius: 16px;
   }
 
+  /* Mobile fixed-pixel route thickness: 5px stroke + 10px 2x white halo */
+  #mapSvg {
+    --route-stroke-px: 5px;
+    --route-halo-px: 10px;
+  }
+
+  .sim-recenter-btn {
+    top: 10px;
+    min-height: 38px;
+    padding: 8px 16px;
+    font-size: 13px;
+  }
+
+  .sim-control-bar {
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    min-width: 0;
+    max-width: none;
+    padding: 8px 10px;
+  }
+
+  .sim-control-bar .btn-sm,
+  .sim-speed-btn {
+    min-height: 34px;
+    padding: 5px 9px;
+    font-size: 12.5px;
+  }
+
+  .sim-follow-toggle {
+    min-height: 34px;
+    font-size: 12.5px;
+  }
+
   /* Keep toast visible above bottom tab bar */
   .toast {
     bottom: calc(var(--mobile-tabbar-h) + 12px);

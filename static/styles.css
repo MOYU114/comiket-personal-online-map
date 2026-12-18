@@ -365,22 +365,124 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
 }
 .memo-input { width: 100%; margin-top: 5px; font-size: 11.5px !important; padding: 4px 7px !important; background: #f8fafc !important; }
 
-/* Zoom-Responsive Route & Pin Scaling */
+/* Screen-Pixel Fixed Route Stroke (non-scaling-stroke) & Pin LOD Scaling */
 #mapSvg {
   --map-scale: 1;
   --pin-scale: 1;
-  --route-halo: 5px;
-  --route-stroke: 2.6px;
-  --route-dash: 8.5px 5.5px;
-  --route-dash-end: -28px;
+  --route-stroke-px: 4px;
+  --route-halo-px: 8px;
   --leader-stroke: 1.5px;
 }
-@keyframes dashFlow { to { stroke-dashoffset: var(--route-dash-end); } }
-.route-halo { stroke-width: var(--route-halo); }
-.route-line { stroke-width: var(--route-stroke); }
-.route-anim { stroke-dasharray: var(--route-dash); animation: dashFlow 1.2s linear infinite; }
-.pin-leader { stroke-width: var(--leader-stroke); }
+.route-halo {
+  vector-effect: non-scaling-stroke;
+  stroke: #ffffff;
+  stroke-width: var(--route-halo-px);
+  opacity: 0.94;
+}
+.route-line {
+  vector-effect: non-scaling-stroke;
+  stroke-width: var(--route-stroke-px);
+}
+.route-seg--visited.route-halo { opacity: 0.72; }
+.route-seg--visited.route-line { stroke: #94a3b8; opacity: 0.54; }
+.route-seg--upcoming.route-line { stroke: #2563eb; opacity: 0.9; }
+.route-seg--next.route-halo {
+  stroke: #ffffff;
+  stroke-width: calc(var(--route-halo-px) + 2.4px);
+  opacity: 0.98;
+}
+.route-seg--next.route-line {
+  stroke: #f97316;
+  stroke-width: calc(var(--route-stroke-px) + 1.2px);
+  opacity: 0.98;
+}
+.route-arrow--visited path { fill: #94a3b8; stroke: #ffffff; stroke-width: 1.2; opacity: 0.65; }
+.route-arrow--upcoming path { fill: #1d4ed8; stroke: #ffffff; stroke-width: 1.3; opacity: 0.95; }
+.route-arrow--next path { fill: #ea580c; stroke: #ffffff; stroke-width: 1.5; opacity: 1; }
+.pin-leader { vector-effect: non-scaling-stroke; stroke-width: 1.6px; }
 .pin-anchor-scale { transform: scale(var(--pin-scale)); }
+
+/* Constant-Speed Playback Control Bar & Recenter Button */
+.sim-recenter-btn {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  border: 1px solid #1d4ed8;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
+  cursor: pointer;
+}
+.sim-recenter-btn:hover { background: #1d4ed8; }
+.sim-recenter-btn[hidden] { display: none; }
+
+.sim-control-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  transform: translateX(-50%);
+  z-index: 16;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 7px 12px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 340px;
+  max-width: calc(100% - 24px);
+}
+.sim-control-bar[hidden] { display: none; }
+.sim-ctrl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sim-speed-seg {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  overflow: hidden;
+  background: #f8fafc;
+}
+.sim-speed-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sim-speed-btn + .sim-speed-btn { border-left: 1px solid var(--border); }
+.sim-speed-btn.active { background: var(--primary); color: #ffffff; }
+.sim-follow-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-left: auto;
+  cursor: pointer;
+  user-select: none;
+}
+.sim-status-text {
+  font-size: 11.5px;
+  color: #334155;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* Modals */
 .modal-backdrop {

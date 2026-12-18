@@ -29,6 +29,16 @@ const ui = {
   selectedBoothId: null,
 };
 
+const simState = {
+  ctrl: null,
+  timeline: null,
+  rafId: null,
+  lastTs: 0,
+  active: false,
+  autoFollow: true,
+  speed: 1,
+};
+
 const OVERVIEW_ZONES = {
   e123: { x: 760,  y: 780, w: 490, h: 250, label: "東1・2・3ホール", sub: "1日目主战场 · 東1ア壁摊集中" },
   e7:   { x: 260,  y: 760, w: 300, h: 270, label: "東7ホール",       sub: "2/3日目 · 男性向/原创" },
@@ -166,6 +176,7 @@ window.resetZoom = resetZoom;
 
 mapStageWrap.addEventListener("wheel", (e) => {
   e.preventDefault();
+  notifyMapUserInteraction();
   const rect = mapStageWrap.getBoundingClientRect();
   zoomAround(e.deltaY < 0 ? 1.18 : 0.85, e.clientX - rect.left, e.clientY - rect.top);
 }, { passive: false });
@@ -181,7 +192,13 @@ mapStageWrap.addEventListener("pointerdown", (e) => {
     return;
   }
   if (!e.isPrimary) return;
-  if (e.target.closest(".map-pin") || e.target.closest(".map-popover") || e.target.closest(".icon-btn")) return;
+  if (
+    e.target.closest(".map-pin") ||
+    e.target.closest(".map-popover") ||
+    e.target.closest(".icon-btn") ||
+    e.target.closest(".sim-control-bar") ||
+    e.target.closest(".sim-recenter-btn")
+  ) return;
   dragState.dragging = true;
   dragState.pointerId = e.pointerId;
   dragState.lastX = e.clientX;
@@ -198,6 +215,7 @@ mapStageWrap.addEventListener("pointermove", (e) => {
   const dy = e.clientY - dragState.lastY;
   dragState.lastX = e.clientX;
   dragState.lastY = e.clientY;
+  if (Math.hypot(dx, dy) > 0.5) notifyMapUserInteraction();
   window.panByPx(dx, dy);
 });
 function endPointerDrag(e) {
@@ -213,14 +231,19 @@ mapStageWrap.addEventListener("pointerup", endPointerDrag);
 mapStageWrap.addEventListener("pointercancel", endPointerDrag);
 
 document.getElementById("btnZoomIn").onclick = () => {
+  notifyMapUserInteraction();
   const r = mapStageWrap.getBoundingClientRect();
   zoomAround(1.3, r.width / 2, r.height / 2);
 };
 document.getElementById("btnZoomOut").onclick = () => {
+  notifyMapUserInteraction();
   const r = mapStageWrap.getBoundingClientRect();
   zoomAround(0.77, r.width / 2, r.height / 2);
 };
-document.getElementById("btnZoomFit").onclick = resetZoom;
+document.getElementById("btnZoomFit").onclick = () => {
+  notifyMapUserInteraction();
+  resetZoom();
+};
 
 // ========== DATA SYNC WITH PYTHON BACKEND ==========
 function applyConfig(cfg) {
@@ -239,6 +262,7 @@ function applyConfig(cfg) {
 
 async function refreshRouteAndRender() {
   if (!ui.config) return;
+  stopRouteSimulation(true);
   const effDay = ui.day === 0 ? 1 : ui.day;
   const entry = ui.entryByDay[effDay] || ui.config.default_entries[String(effDay)] || "e1_galleria";
   const qs = new URLSearchParams({ day: String(effDay), entry, mode: ui.routeMode, ticket: ui.ticketType });
@@ -404,9 +428,6 @@ function renderMap() {
 
   let html = `
     <defs>
-      <marker id="arrowHead" viewBox="0 0 10 10" refX="7" refY="5" markerUnits="strokeWidth" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
-        <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563eb" />
-      </marker>
       <filter id="pinShadow" x="-40%" y="-40%" width="180%" height="180%">
         <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.28" />
       </filter>
@@ -414,20 +435,48 @@ function renderMap() {
     <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
   `;
 
+  // Classify every route step into visited / next / upcoming (reflecting playback or bought status)
+  const allSteps = route?.steps || [];
+  const simActive = Boolean(simState.ctrl && simState.active);
+  const simSnap = simActive ? simState.ctrl.getSnapshot() : null;
+  const simActiveOrder = simSnap && simSnap.currentStep ? simSnap.currentStep.order : null;
+  let globalStates = [];
+  if (window.RoutePlayback && typeof window.RoutePlayback.classifyStepStates === "function") {
+    const activeGlobalIdx = simActiveOrder != null ? allSteps.findIndex(s => s.order === simActiveOrder) : -1;
+    globalStates = window.RoutePlayback.classifyStepStates(allSteps, activeGlobalIdx, simActive && activeGlobalIdx >= 0);
+  }
+  const stateByOrder = new Map();
+  allSteps.forEach((s, idx) => stateByOrder.set(s.order, globalStates[idx] || "upcoming"));
+
   let animPathPts = [];
+  const routeLayers = { visited: [], upcoming: [], next: [] };
   for (const s of mapSteps) {
     if (s.corridor_pts && s.corridor_pts.length >= 2) {
+      const worldPts = s.corridor_pts.map(p => ({ x: p.x / 100 * W, y: p.y / 100 * H }));
+      animPathPts.push(...worldPts);
       if (ui.showRoute) {
-        const dStr = s.corridor_pts.map((p, i) =>
-          `${i === 0 ? "M" : "L"} ${(p.x / 100 * W).toFixed(1)} ${(p.y / 100 * H).toFixed(1)}`
-        ).join(" ");
-        html += `
-          <path d="${dStr}" fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" opacity="0.82" class="route-halo" />
-          <path d="${dStr}" fill="none" stroke="#2563eb" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" class="route-line route-anim" marker-mid="url(#arrowHead)" />
-        `;
+        const segState = stateByOrder.get(s.order) || "upcoming";
+        const dStr = worldPts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+        const arrows = (window.RoutePlayback && typeof window.RoutePlayback.sampleRouteArrows === "function")
+          ? window.RoutePlayback.sampleRouteArrows(worldPts, 82, 20)
+          : [];
+        const arrowMarkup = arrows.map(a =>
+          `<g class="route-arrow route-arrow--${segState}" data-sim-step-order="${Number(s.order)}" transform="translate(${a.x.toFixed(1)}, ${a.y.toFixed(1)}) rotate(${a.angleDeg.toFixed(1)})">` +
+            `<g class="pin-anchor-scale"><path d="M -5.5 -4 L 5.2 0 L -5.5 4 L -2.6 0 Z" /></g>` +
+          `</g>`
+        ).join("");
+        routeLayers[segState].push(`
+          <g class="route-seg-group" data-sim-step-order="${Number(s.order)}">
+            <path d="${dStr}" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" class="route-halo route-seg--${segState}" />
+            <path d="${dStr}" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" class="route-line route-seg--${segState}" />
+            ${arrowMarkup}
+          </g>
+        `);
       }
-      animPathPts.push(...s.corridor_pts.map(p => ({ x: p.x / 100 * W, y: p.y / 100 * H })));
     }
+  }
+  if (ui.showRoute) {
+    html += routeLayers.visited.join("") + routeLayers.upcoming.join("") + routeLayers.next.join("");
   }
 
   if (route?.entry && route.entry.map_id === ui.mapId) {
@@ -515,7 +564,10 @@ function renderMap() {
     `;
   }
 
-  html += `<circle id="travelerDot" r="9" fill="#facc15" stroke="#0f172a" stroke-width="2.4" opacity="0" />`;
+  html += `
+    <circle id="travelerDot" r="9" fill="#facc15" stroke="#0f172a" stroke-width="2.4" opacity="0" />
+    <g id="travelerCallout" opacity="0" style="pointer-events:none;"></g>
+  `;
   svg.innerHTML = html;
   svg._animPts = animPathPts;
   applyTransform();
@@ -609,8 +661,8 @@ function renderOverviewMap(svg, route) {
       const bx = 0.25 * p1.x + 0.5 * mx + 0.25 * p2.x;
       const by = 0.25 * p1.y + 0.5 * my + 0.25 * p2.y;
       html += `
-        <path d="M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}" fill="none" stroke="#ffffff" stroke-width="9" opacity="0.85" />
-        <path d="M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}" fill="none" stroke="#2563eb" stroke-width="4.5" class="route-anim" marker-end="url(#ovArrow)" />
+        <path d="M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}" fill="none" stroke="#ffffff" stroke-width="9" opacity="0.85" vector-effect="non-scaling-stroke" />
+        <path d="M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}" fill="none" stroke="#2563eb" stroke-width="4.5" vector-effect="non-scaling-stroke" marker-end="url(#ovArrow)" />
         <circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="17" fill="#2563eb" stroke="#fff" stroke-width="3" />
         <text x="${bx.toFixed(1)}" y="${(by + 5.5).toFixed(1)}" text-anchor="middle" font-size="14" font-weight="800" fill="#fff">${i + 1}</text>
       `;
@@ -1012,37 +1064,268 @@ function focusBooth(id) {
   openBoothPopover(id);
 }
 
-let animRaf = null;
-function animateRoute() {
-  const svg = document.getElementById("mapSvg");
-  const pts = svg._animPts;
-  if (!pts || pts.length < 2) { showToast("当前地图页暂无馆内路线可演示"); return; }
-  if (animRaf) cancelAnimationFrame(animRaf);
+function _simTargetScale() {
+  return window.innerWidth <= 768 ? 3.2 : 2.4;
+}
+
+function _syncSimUI() {
+  const bar = document.getElementById("simControlBar");
+  const playPauseBtn = document.getElementById("btnSimPlayPause");
+  const recenterBtn = document.getElementById("btnSimRecenter");
+  const statusEl = document.getElementById("simStatusText");
+  const followChk = document.getElementById("chkSimFollow");
+
+  if (followChk) followChk.checked = simState.autoFollow;
+  document.querySelectorAll("[data-sim-speed]").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.dataset.simSpeed) === simState.speed);
+  });
+
+  if (!simState.active || !simState.ctrl) {
+    if (bar) bar.hidden = true;
+    if (recenterBtn) recenterBtn.hidden = true;
+    return;
+  }
+
+  if (bar) bar.hidden = false;
+  const snap = simState.ctrl.getSnapshot();
+  if (playPauseBtn) {
+    if (snap.status === "playing") playPauseBtn.textContent = "⏸ 暂停";
+    else if (snap.status === "paused") playPauseBtn.textContent = "▶ 继续";
+    else playPauseBtn.textContent = "▶ 重播";
+  }
+  if (recenterBtn) {
+    recenterBtn.hidden = !(snap.status === "playing" && snap.autoFollow && snap.followPausedByUser);
+  }
+  if (statusEl && snap.currentStep) {
+    const st = snap.currentStep;
+    const prefix = snap.status === "finished"
+      ? "✅ 演示完成"
+      : (snap.phase === "dwelling" ? "📍 到达" : "🚶 前往");
+    const shortArtist = st.artist.length > 10 ? st.artist.slice(0, 10) + "…" : st.artist;
+    statusEl.textContent = `${prefix} #${st.order} · ${st.booth} ${shortArtist} (${snap.stepIndex + 1}/${snap.totalSteps})`;
+  }
+}
+
+function _renderTravelerCallout(step, x, y, visible) {
+  const callout = document.getElementById("travelerCallout");
+  if (!callout) return;
+  if (!visible || !step) {
+    callout.setAttribute("opacity", "0");
+    callout.innerHTML = "";
+    return;
+  }
+  const shortArtist = step.artist.length > 9 ? step.artist.slice(0, 9) + "…" : step.artist;
+  const text = `#${step.order} ${step.booth} · ${shortArtist}`;
+  const w = Math.max(126, text.length * 10.2 + 22);
+  callout.setAttribute("transform", `translate(${x.toFixed(1)}, ${y.toFixed(1)})`);
+  callout.innerHTML = `
+    <g class="pin-anchor-scale" transform="translate(0, -34)" filter="url(#pinShadow)">
+      <rect x="${(-w / 2).toFixed(1)}" y="-14" width="${w.toFixed(1)}" height="27" rx="13.5" fill="#0f172a" fill-opacity="0.93" stroke="#facc15" stroke-width="2" />
+      <text x="0" y="4" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="800">${escapeHtml(text)}</text>
+    </g>
+  `;
+  callout.setAttribute("opacity", "1");
+}
+
+function _updateTravelerVisual(snap) {
   const dot = document.getElementById("travelerDot");
   if (!dot) return;
-
-  const segs = [];
-  let total = 0;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-    if (len > 0.1) { segs.push({ a: pts[i], b: pts[i + 1], start: total, len }); total += len; }
+  if (!simState.active || !snap || snap.status === "idle") {
+    dot.setAttribute("opacity", "0");
+    _renderTravelerCallout(null, 0, 0, false);
+    return;
   }
-  if (!total) return;
-
-  const duration = Math.min(7500, Math.max(2400, total * 2.2));
-  const t0 = performance.now();
   dot.setAttribute("opacity", "1");
-  function frame(now) {
-    const prog = Math.min(1, (now - t0) / duration);
-    const target = prog * total;
-    const seg = segs.find(s => target <= s.start + s.len) || segs[segs.length - 1];
-    const t = seg.len > 0 ? (target - seg.start) / seg.len : 1;
-    dot.setAttribute("cx", (seg.a.x + (seg.b.x - seg.a.x) * t).toFixed(1));
-    dot.setAttribute("cy", (seg.a.y + (seg.b.y - seg.a.y) * t).toFixed(1));
-    if (prog < 1) animRaf = requestAnimationFrame(frame);
-    else setTimeout(() => dot.setAttribute("opacity", "0"), 700);
+  dot.setAttribute("cx", snap.x.toFixed(1));
+  dot.setAttribute("cy", snap.y.toFixed(1));
+  if (snap.phase === "dwelling" && snap.currentStep) {
+    _renderTravelerCallout(snap.currentStep, snap.x, snap.y, true);
+  } else {
+    _renderTravelerCallout(null, 0, 0, false);
   }
-  animRaf = requestAnimationFrame(frame);
+}
+
+function notifyMapUserInteraction() {
+  if (!simState.active || !simState.ctrl) return;
+  const before = simState.ctrl.getSnapshot();
+  if (before.status === "playing" && before.autoFollow && !before.followPausedByUser) {
+    simState.ctrl.pauseFollowByUser();
+    _syncSimUI();
+  }
+}
+window.notifyMapUserInteraction = notifyMapUserInteraction;
+
+function stopRouteSimulation(silent) {
+  if (simState.rafId) {
+    cancelAnimationFrame(simState.rafId);
+    simState.rafId = null;
+  }
+  if (simState.ctrl) {
+    simState.ctrl.stop();
+  }
+  const wasActive = simState.active;
+  simState.active = false;
+  simState.ctrl = null;
+  simState.timeline = null;
+  _syncSimUI();
+  if (wasActive && !silent) {
+    renderMap();
+  }
+}
+
+function _simTick(now) {
+  if (!simState.active || !simState.ctrl) return;
+  const dtMs = simState.lastTs ? Math.min(100, Math.max(0, now - simState.lastTs)) : 16;
+  simState.lastTs = now;
+
+  const { snapshot: snap, events } = simState.ctrl.tick(dtMs);
+
+  let needMapRerender = false;
+  let switchedMap = false;
+  for (const ev of events) {
+    if (ev.type === "mapChange") {
+      ui.mapId = ev.toMapId;
+      switchedMap = true;
+      needMapRerender = true;
+      showToast(`🚶 跨馆移动：切换至 ${ev.step.hall || ev.toMapId} 继续演示`);
+    } else if (ev.type === "stepChange") {
+      needMapRerender = true;
+    }
+  }
+
+  if (needMapRerender) {
+    if (switchedMap) renderTopAndKpis();
+    renderMap();
+    if (switchedMap && snap.isFollowing && window.MapViewport) {
+      window.MapViewport.focusPoint(
+        (snap.x / window.MapViewport.BASE_W) * 100,
+        (snap.y / window.MapViewport.BASE_H) * 100,
+        _simTargetScale()
+      );
+    }
+  }
+
+  _updateTravelerVisual(snap);
+
+  if (snap.isFollowing && window.MapViewport && typeof window.MapViewport.lerpToWorldPoint === "function") {
+    const alpha = 1 - Math.exp(-(dtMs / 1000) * 6.5);
+    window.MapViewport.lerpToWorldPoint(snap.x, snap.y, _simTargetScale(), alpha, false);
+  }
+
+  _syncSimUI();
+
+  if (snap.status === "playing") {
+    simState.rafId = requestAnimationFrame(_simTick);
+  } else {
+    simState.rafId = null;
+    if (snap.status === "finished") {
+      showToast("🎉 全程动线演示完成");
+    }
+  }
+}
+
+function animateRoute() {
+  if (!window.RoutePlayback) return;
+  const timeline = window.RoutePlayback.buildPlaybackTimeline(ui.route, { dwellMs: 600 });
+  if (!timeline.steps.length) {
+    showToast("当前日程暂无馆内路线可演示");
+    return;
+  }
+
+  stopRouteSimulation(true);
+
+  let startIdx = 0;
+  if (ui.mapId !== "overview") {
+    const found = timeline.steps.findIndex(s => s.mapId === ui.mapId);
+    if (found >= 0) startIdx = found;
+  }
+
+  const ctrl = window.RoutePlayback.createPlaybackController(timeline, {
+    autoFollow: simState.autoFollow,
+  });
+  ctrl.setSpeed(simState.speed);
+  const snap = ctrl.start(startIdx);
+
+  simState.timeline = timeline;
+  simState.ctrl = ctrl;
+  simState.active = true;
+  simState.lastTs = performance.now();
+
+  if (snap.mapId && ui.mapId !== snap.mapId) {
+    ui.mapId = snap.mapId;
+    renderTopAndKpis();
+  }
+  renderMap();
+  _updateTravelerVisual(snap);
+
+  if (snap.isFollowing && window.MapViewport) {
+    window.MapViewport.focusPoint(
+      (snap.x / window.MapViewport.BASE_W) * 100,
+      (snap.y / window.MapViewport.BASE_H) * 100,
+      _simTargetScale()
+    );
+  }
+  _syncSimUI();
+  simState.rafId = requestAnimationFrame(_simTick);
+}
+
+function toggleSimPause() {
+  if (!simState.active || !simState.ctrl) {
+    animateRoute();
+    return;
+  }
+  const snap = simState.ctrl.getSnapshot();
+  if (snap.status === "playing") {
+    simState.ctrl.pause();
+    if (simState.rafId) {
+      cancelAnimationFrame(simState.rafId);
+      simState.rafId = null;
+    }
+  } else if (snap.status === "paused") {
+    simState.ctrl.resume();
+    simState.lastTs = performance.now();
+    simState.rafId = requestAnimationFrame(_simTick);
+  } else {
+    animateRoute();
+    return;
+  }
+  _syncSimUI();
+}
+
+function setSimSpeed(nextSpeed) {
+  if (nextSpeed !== 0.5 && nextSpeed !== 1 && nextSpeed !== 2) return;
+  simState.speed = nextSpeed;
+  if (simState.ctrl) simState.ctrl.setSpeed(nextSpeed);
+  _syncSimUI();
+}
+
+function setSimAutoFollow(enabled) {
+  simState.autoFollow = Boolean(enabled);
+  if (simState.ctrl) {
+    const snap = simState.ctrl.setAutoFollow(simState.autoFollow);
+    if (snap.isFollowing && window.MapViewport) {
+      window.MapViewport.lerpToWorldPoint(snap.x, snap.y, _simTargetScale(), 0.35, false);
+    }
+  }
+  _syncSimUI();
+}
+
+function recenterSimFollow() {
+  if (!simState.active || !simState.ctrl) return;
+  const snap = simState.ctrl.recenterFollow();
+  if (snap.mapId && ui.mapId !== snap.mapId) {
+    ui.mapId = snap.mapId;
+    renderTopAndKpis();
+    renderMap();
+  }
+  if (window.MapViewport) {
+    window.MapViewport.focusPoint(
+      (snap.x / window.MapViewport.BASE_W) * 100,
+      (snap.y / window.MapViewport.BASE_H) * 100,
+      _simTargetScale()
+    );
+  }
+  _syncSimUI();
 }
 
 function renderAll() {
@@ -1329,6 +1612,7 @@ document.getElementById("btnDeleteBooth").onclick = async () => {
 
 document.querySelectorAll(".map-tab").forEach(btn => {
   btn.addEventListener("click", () => {
+    stopRouteSimulation(true);
     ui.mapId = btn.dataset.map;
     document.getElementById("mapPopover").classList.remove("open");
     resetZoom();
@@ -1364,7 +1648,14 @@ document.getElementById("btnResetOrder").onclick = async () => {
 
 document.getElementById("chkShowRoute").addEventListener("change", (e) => { ui.showRoute = e.target.checked; renderMap(); });
 document.getElementById("chkShowUnselected").addEventListener("change", (e) => { ui.showUnselected = e.target.checked; renderMap(); });
-document.getElementById("btnAnimate").onclick = animateRoute;
+document.getElementById("btnAnimate").addEventListener("click", animateRoute);
+document.getElementById("btnSimPlayPause").addEventListener("click", toggleSimPause);
+document.getElementById("btnSimStop").addEventListener("click", () => stopRouteSimulation(false));
+document.getElementById("btnSimRecenter").addEventListener("click", recenterSimFollow);
+document.getElementById("chkSimFollow").addEventListener("change", (e) => setSimAutoFollow(e.target.checked));
+document.querySelectorAll("[data-sim-speed]").forEach(btn => {
+  btn.addEventListener("click", () => setSimSpeed(Number(btn.dataset.simSpeed)));
+});
 document.getElementById("btnViewCard").onclick = () => { ui.viewMode = "card"; renderAll(); };
 document.getElementById("btnViewTable").onclick = () => { ui.viewMode = "table"; renderAll(); };
 document.getElementById("searchInput").addEventListener("input", (e) => { ui.search = e.target.value; renderList(); });
