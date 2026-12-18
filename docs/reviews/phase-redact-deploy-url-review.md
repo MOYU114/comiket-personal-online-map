@@ -7,12 +7,12 @@ reviewed_commit: b7b9c047f1bbda0c93b3927bdcb120a6efac76f6
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: claude-thread
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T00:55:00+08:00
+updated_at: 2026-12-19T00:49:01+08:00
 ---
 
 # Phase Redact-Deploy-URL 评审单（隐去线上地址与 GCP 项目编号 + 门禁拦截）
@@ -64,5 +64,8 @@ updated_at: 2026-12-19T00:55:00+08:00
 - **合入后要做的**：旧的提交历史里仍然有这些信息。想彻底不暴露，最省事的是以后换一个新的线上服务地址；改写历史也行，但比较折腾，需要你决定。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 00:49（看板按钮）
+jing 于 2026-12-19 00:49 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
