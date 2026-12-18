@@ -105,6 +105,12 @@
         </select>
       </div>
       <div class="ctrl-group" style="margin-left:auto;">
+        <div class="map-mode-group" role="group" aria-label="地图交互模式">
+          <button type="button" class="btn btn-sm map-mode-btn active" id="btnModePan" data-map-mode="pan" aria-pressed="true" title="拖动平移与缩放 (Esc)">✋ 拖动</button>
+          <button type="button" class="btn btn-sm map-mode-btn" id="btnModeAdd" data-map-mode="add" aria-pressed="false" title="点击地图格子直接添加摊位">➕ 点地图添加</button>
+          <button type="button" class="btn btn-sm map-mode-btn" id="btnModeSelect" data-map-mode="select" aria-pressed="false" title="框选多个摊位批量修改（PC 也可按住 Shift 拖动）">⬚ 框选</button>
+        </div>
+        <label class="inline-chk"><input type="checkbox" id="chkShowCellGrid" /> ▦ 显示摊位格</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowRoute" checked /> 显示动线</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowUnselected" checked /> 显示未选</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowLabels" /> 显示文字标签</label>
@@ -138,6 +144,35 @@
         <button class="icon-btn" id="btnZoomIn" title="放大">+</button>
         <button class="icon-btn" id="btnZoomOut" title="缩小">−</button>
         <button class="icon-btn" id="btnZoomFit" title="复位视图" style="font-size:12px;">1:1</button>
+      </div>
+
+      <div class="map-mode-banner" id="mapModeBanner" hidden role="status" aria-live="polite">
+        <span id="mapModeBannerText"></span>
+        <button type="button" class="btn btn-sm" id="btnExitMapMode">退出 (Esc)</button>
+      </div>
+
+      <div class="map-select-box" id="mapSelectBox" hidden aria-hidden="true"></div>
+      <div class="map-hover-tooltip" id="mapHoverTooltip" hidden aria-hidden="true"></div>
+
+      <div class="map-batch-bar" id="mapBatchBar" hidden role="region" aria-label="框选批量操作">
+        <span class="map-batch-count" id="mapBatchCount">已框选 0 摊</span>
+        <div class="map-batch-actions">
+          <button type="button" class="btn btn-sm" data-batch-prio="S">设为 S</button>
+          <button type="button" class="btn btn-sm" data-batch-prio="A">设为 A</button>
+          <button type="button" class="btn btn-sm" data-batch-prio="B">设为 B</button>
+          <button type="button" class="btn btn-sm" data-batch-prio="C">设为 C</button>
+          <button type="button" class="btn btn-sm btn-success" id="btnBatchBoughtOn">✅ 标已买</button>
+          <button type="button" class="btn btn-sm" id="btnBatchBoughtOff">⬜ 取消已买</button>
+          <button type="button" class="btn btn-sm btn-danger" id="btnBatchRemoveRoute">✖ 移出路线</button>
+          <button type="button" class="btn btn-sm" id="btnBatchClearSelection">取消</button>
+        </div>
+      </div>
+
+      <div class="map-mobile-mode-fab" id="mapMobileModeFab" role="group" aria-label="手机地图快捷模式">
+        <button type="button" class="fab-mode-btn active" data-map-mode="pan" aria-label="拖动模式" title="拖动">✋</button>
+        <button type="button" class="fab-mode-btn" data-map-mode="add" aria-label="点地图添加" title="点地图添加">➕</button>
+        <button type="button" class="fab-mode-btn" data-map-mode="select" aria-label="框选批量" title="框选">⬚</button>
+        <button type="button" class="fab-mode-btn" id="btnMobileGridToggle" aria-label="显示摊位格" aria-pressed="false" title="显示摊位格">▦</button>
       </div>
 
       <button type="button" class="sim-recenter-btn" id="btnSimRecenter" hidden>🎯 回到当前位置</button>
@@ -675,6 +710,7 @@
 <script src="/core/coords.js"></script>
 <script src="/core/x_parser.js"></script>
 <script src="/core/cell_geometry.js"></script>
+<script src="/core/map_editor.js"></script>
 <script src="/core/router.js"></script>
 <script src="/core/data_provider.js"></script>
 <script src="/core/geo_calibration.js"></script>

@@ -615,21 +615,68 @@ def delete_user_booth(user_id: str, booth_id: str, db_path: Path | None = None) 
         return cur.rowcount > 0
 
 
-def batch_update_user_booths(user_id: str, action: str, day: int, db_path: Path | None = None) -> list[dict[str, Any]]:
+def batch_update_user_booths(
+    user_id: str,
+    action: str,
+    day: int,
+    db_path: Path | None = None,
+    booth_ids: list[str] | None = None,
+    priority: str | None = None,
+    bought: bool | None = None,
+) -> list[dict[str, Any]]:
     init_db(db_path)
+    clean_ids = [str(x).strip() for x in (booth_ids or []) if str(x).strip()]
     with _DB_LOCK, get_conn(db_path) as conn:
-        params: list[Any] = [_utcnow(), user_id]
-        day_clause = ""
-        if day != 0:
-            day_clause = " AND day = ?"
+        now = _utcnow()
+        params: list[Any] = [now, user_id]
+        scope_clause = ""
+        if clean_ids:
+            placeholders = ",".join("?" for _ in clean_ids)
+            scope_clause += f" AND id IN ({placeholders})"
+            params.extend(clean_ids)
+        elif day != 0:
+            scope_clause += " AND day = ?"
             params.append(day)
 
         if action == "wall_to_s":
-            conn.execute(f"UPDATE booths SET priority = 'S', updated_at = ? WHERE user_id = ? AND is_wall = 1{day_clause}", params)
+            conn.execute(f"UPDATE booths SET priority = 'S', updated_at = ? WHERE user_id = ? AND is_wall = 1{scope_clause}", params)
         elif action == "clear_day":
-            conn.execute(f"UPDATE booths SET priority = 'NONE', route_order = 0, updated_at = ? WHERE user_id = ?{day_clause}", params)
+            conn.execute(f"UPDATE booths SET priority = 'NONE', route_order = 0, updated_at = ? WHERE user_id = ?{scope_clause}", params)
         elif action == "reset_order":
-            conn.execute(f"UPDATE booths SET route_order = 0, updated_at = ? WHERE user_id = ?{day_clause}", params)
+            conn.execute(f"UPDATE booths SET route_order = 0, updated_at = ? WHERE user_id = ?{scope_clause}", params)
+        elif action == "set_priority":
+            prio = str(priority or "").strip().upper()
+            if prio not in ("S", "A", "B", "C", "NONE"):
+                raise ValueError(f"无效的优先级：{priority}")
+            if prio == "NONE":
+                conn.execute(
+                    f"UPDATE booths SET priority = 'NONE', route_order = 0, updated_at = ? WHERE user_id = ?{scope_clause}",
+                    params,
+                )
+            else:
+                conn.execute(
+                    f"UPDATE booths SET priority = ?, updated_at = ? WHERE user_id = ?{scope_clause}",
+                    [prio, *params],
+                )
+        elif action == "set_bought":
+            bought_int = 1 if bool(bought) else 0
+            conn.execute(
+                f"UPDATE booths SET bought = ?, updated_at = ? WHERE user_id = ?{scope_clause}",
+                [bought_int, *params],
+            )
+        elif action == "remove_from_route":
+            conn.execute(
+                f"UPDATE booths SET priority = 'NONE', route_order = 0, updated_at = ? WHERE user_id = ?{scope_clause}",
+                params,
+            )
+        elif action == "add_to_route":
+            prio = str(priority or "A").strip().upper()
+            if prio not in ("S", "A", "B", "C"):
+                prio = "A"
+            conn.execute(
+                f"UPDATE booths SET priority = ?, updated_at = ? WHERE user_id = ? AND priority = 'NONE'{scope_clause}",
+                [prio, *params],
+            )
     return list_user_booths(user_id, db_path=db_path)
 
 

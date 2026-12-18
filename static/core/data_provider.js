@@ -364,6 +364,10 @@
       isOffline: false,
       async init() { return { mode: "web" }; },
       async loadConfig() { return req("/api/config"); },
+      async loadBoothCells(mapId = "") {
+        const qs = mapId ? `?map_id=${encodeURIComponent(mapId)}` : "";
+        return req(`/api/booth-cells${qs}`);
+      },
       async listBooths() { const d = await req("/api/booths"); return d.booths || []; },
       async upsertBooth(payload, { forceNew = false } = {}) {
         return req("/api/booths", { method: "POST", body: JSON.stringify({ ...payload, force_new: forceNew }) });
@@ -374,8 +378,12 @@
       async deleteBooth(id) {
         return req(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
       },
-      async batchUpdateBooths(action, day) {
-        const d = await req("/api/booths/batch", { method: "POST", body: JSON.stringify({ action, day }) });
+      async batchUpdateBooths(action, day = 0, opts = {}) {
+        const payload = { action, day };
+        if (Array.isArray(opts.booth_ids)) payload.booth_ids = opts.booth_ids;
+        if (opts.priority !== undefined) payload.priority = opts.priority;
+        if (opts.bought !== undefined) payload.bought = Boolean(opts.bought);
+        const d = await req("/api/booths/batch", { method: "POST", body: JSON.stringify(payload) });
         return d.booths || [];
       },
       async saveRouteOrder(day, orderedIds, entry, ticket) {
@@ -635,18 +643,70 @@
       return { ok: true, booths: await listBooths(), sync_version: syncVersion };
     }
 
-    async function batchUpdateBooths(action, day = 0) {
+    async function loadBoothCells(mapId = "") {
+      await ensureInit();
+      const cfg = await loadConfig();
+      await loadBoothCellsForEvent(cfg);
+      const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
+      const rawTable = root && root.__COMIKET_BOOTH_CELLS__;
+      const allCells = (rawTable && rawTable.cells) || {};
+      const targetMap = String(mapId || "").trim().toLowerCase();
+      const filtered = {};
+      for (const [k, v] of Object.entries(allCells)) {
+        if (!targetMap || String(v.map_id || "").toLowerCase() === targetMap) {
+          filtered[k] = v;
+        }
+      }
+      return {
+        event: eventCode,
+        map_id: targetMap || "all",
+        count: Object.keys(filtered).length,
+        cells: filtered,
+        islands: null,
+      };
+    }
+
+    async function batchUpdateBooths(action, day = 0, opts = {}) {
       await ensureInit();
       const all = await listBooths();
       const now = utcNowIso();
+      const idSet = Array.isArray(opts && opts.booth_ids) && opts.booth_ids.length
+        ? new Set(opts.booth_ids.map((x) => String(x)))
+        : null;
       for (const b of all) {
-        if (day !== 0 && b.day !== day) continue;
-        if (action === "walls_s" && b.is_wall) {
+        if (idSet) {
+          if (!idSet.has(b.id)) continue;
+        } else if (day !== 0 && b.day !== day) {
+          continue;
+        }
+        if ((action === "walls_s" || action === "wall_to_s") && b.is_wall) {
           b.priority = "S";
           b.updated_at = now;
           await _saveBoothRow(b);
-        } else if (action === "clear_day") {
+        } else if (action === "clear_day" || action === "remove_from_route") {
           b.priority = "NONE";
+          b.route_order = 0;
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        } else if (action === "reset_order") {
+          b.route_order = 0;
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        } else if (action === "set_priority") {
+          const prio = String((opts && opts.priority) || "").trim().toUpperCase();
+          if (["S", "A", "B", "C", "NONE"].includes(prio)) {
+            b.priority = prio;
+            if (prio === "NONE") b.route_order = 0;
+            b.updated_at = now;
+            await _saveBoothRow(b);
+          }
+        } else if (action === "set_bought") {
+          b.bought = Boolean(opts && opts.bought);
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        } else if (action === "add_to_route" && b.priority === "NONE") {
+          const prio = String((opts && opts.priority) || "A").trim().toUpperCase();
+          b.priority = ["S", "A", "B", "C"].includes(prio) ? prio : "A";
           b.updated_at = now;
           await _saveBoothRow(b);
         }
@@ -804,6 +864,7 @@
       isOffline: true,
       init: ensureInit,
       loadConfig,
+      loadBoothCells,
       listBooths,
       upsertBooth,
       patchBooth,

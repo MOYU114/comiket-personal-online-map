@@ -8,6 +8,7 @@
 | :--- | :--- | :--- |
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
 | `GET` | `/api/config` | 届次配置、入口列表、优先级定义与登录能力配置 |
+| `GET` | `/api/booth-cells` | 官方摊位格库与预计算岛块外框（支持 `?map_id=e123\|e7\|w12&event=C109` 与 gzip 缓存） |
 | `GET` | `/api/auth/me` | 当前登录态与用户信息 |
 | `POST` | `/api/auth/register` | 邮箱注册并下发 Session Cookie |
 | `POST` | `/api/auth/login` | 邮箱密码登录 |
@@ -24,7 +25,7 @@
 | `POST` | `/api/booths` | 新增，或按 `@handle + day` 合并更新摊位 |
 | `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
 | `DELETE` | `/api/booths/<id>` | 删除指定摊位 |
-| `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`） |
+| `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`；以及按 `booth_ids` 定向的 `set_priority`、`set_bought`、`remove_from_route`、`add_to_route`） |
 | `POST` | `/api/booths/import-csv` | 导入 CSV 文本（覆盖或合并） |
 | `POST` | `/api/booths/refresh-heat` | 通过 X 公开接口批量补全画师热度数据 |
 | `GET` | `/api/route` | 计算路线（参数：`day`、`entry`、`mode`、`ticket`） |

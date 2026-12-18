@@ -905,3 +905,62 @@
     text-align: center;
   }
 }
+
+
+/* ========== M15: MOBILE FLOATING MODE FAB & BATCH BAR ========== */
+@media (max-width: 768px) {
+  .map-mode-group {
+    display: none;
+  }
+
+  .map-mobile-mode-fab {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    position: absolute;
+    right: 10px;
+    bottom: 50px;
+    z-index: 26;
+  }
+
+  .map-mobile-mode-fab .fab-mode-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--border-strong, #cbd5e1);
+    background: rgba(255, 255, 255, 0.96);
+    color: var(--text, #0f172a);
+    font-size: 17px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16);
+    cursor: pointer;
+  }
+
+  .map-mobile-mode-fab .fab-mode-btn.active {
+    background: var(--primary, #2563eb);
+    color: #ffffff;
+    border-color: var(--primary, #2563eb);
+  }
+
+  .map-batch-bar {
+    bottom: 10px;
+    left: 10px;
+    right: 64px;
+    transform: none;
+    max-width: none;
+    padding: 8px 10px;
+  }
+
+  .map-popover .pop-action-row .btn {
+    min-height: 38px;
+    font-size: 12.5px;
+    padding: 6px 10px;
+  }
+
+  .map-hover-tooltip {
+    display: none !important;
+  }
+}
