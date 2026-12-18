@@ -113,6 +113,9 @@ async function api(url, opts = {}) {
   if (res.status === 401 && data.code === "DRIVE_AUTH_REQUIRED") {
     ui.googleDriveToken = null;
     ui.googleDriveTokenExp = 0;
+    if (ui.cloudStatus && typeof refreshCloudAuthBadges === "function") {
+      refreshCloudAuthBadges(ui.cloudStatus);
+    }
     const err = new Error(data.error || "请先授权您的 Google 云盘");
     err.code = "DRIVE_AUTH_REQUIRED";
     throw err;
@@ -1808,7 +1811,7 @@ function hasValidDriveToken() {
 }
 
 function driveAuthHeaders() {
-  return hasValidDriveToken() ? { "X-Google-Access-Token": ui.googleDriveToken } : {};
+  return hasValidDriveToken() ? { "X-Drive-Access-Token": ui.googleDriveToken } : {};
 }
 
 function scheduleFrontendAutoSync() {
@@ -1952,11 +1955,36 @@ function hidePullPreviewBox() {
   if (box) box.style.display = "none";
 }
 
+function refreshCloudAuthBadges(st = ui.cloudStatus) {
+  const status = st || {};
+  const isGoogleUser = !!(ui.user && ui.user.google_linked);
+  const isUserOauthMode = status.sheet_auth_mode === "user_oauth";
+  const authed = hasValidDriveToken();
+
+  const modeBadge = document.getElementById("cloudAuthModeBadge");
+  if (modeBadge) {
+    if (isUserOauthMode) {
+      modeBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
+      modeBadge.textContent = authed ? "✅ 本人 Google 授权（在线）" : "⏸ 本人 Google 授权（需重新授权）";
+    } else if (status.needs_migration) {
+      modeBadge.className = "cloud-badge local";
+      modeBadge.textContent = "⚠️ 旧版绑定（需迁移本人授权）";
+    } else {
+      modeBadge.className = "cloud-badge local";
+      modeBadge.textContent = isGoogleUser ? "待授权 Google 云盘" : "本地 CSV 离线模式";
+    }
+  }
+
+  const tokenBadge = document.getElementById("cloudDriveTokenBadge");
+  if (tokenBadge) {
+    tokenBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
+    tokenBadge.textContent = authed ? "✅ 本会话已授权" : "未授权";
+  }
+}
+
 function renderCloudModal(st) {
   ui.cloudStatus = st || {};
   const isGoogleUser = !!(ui.user && ui.user.google_linked);
-  const isUserOauthMode = st.sheet_auth_mode === "user_oauth";
-  const authed = hasValidDriveToken();
   const hasPickerKey = !!((ui.config && ui.config.google_picker_api_key) || "").trim();
 
   const badge = document.getElementById("cloudGcsBadge");
@@ -1968,23 +1996,10 @@ function renderCloudModal(st) {
     badge.textContent = "本地 SQLite";
   }
 
-  const modeBadge = document.getElementById("cloudAuthModeBadge");
-  if (modeBadge) {
-    if (isUserOauthMode) {
-      modeBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
-      modeBadge.textContent = authed ? "✅ 本人 Google 授权（在线）" : "⏸ 本人 Google 授权（需重新授权）";
-    } else if (st.needs_migration) {
-      modeBadge.className = "cloud-badge local";
-      modeBadge.textContent = "⚠️ 旧版绑定（需迁移本人授权）";
-    } else {
-      modeBadge.className = "cloud-badge local";
-      modeBadge.textContent = isGoogleUser ? "待授权 Google 云盘" : "本地 CSV 离线模式";
-    }
-  }
+  refreshCloudAuthBadges(st);
 
   const oauthBox = document.getElementById("cloudOauthBox");
   const nonGoogleBox = document.getElementById("cloudNonGoogleBox");
-  const tokenBadge = document.getElementById("cloudDriveTokenBadge");
   const pickBtn = document.getElementById("btnPickGoogleSheet");
   const formWrap = document.getElementById("cloudSheetFormWrap");
   const saveBtn = document.getElementById("btnCloudSave");
@@ -1996,10 +2011,6 @@ function renderCloudModal(st) {
   if (saveBtn) saveBtn.style.display = isGoogleUser ? "inline-flex" : "none";
   if (pushBtn) pushBtn.style.display = isGoogleUser ? "inline-flex" : "none";
   if (pullBtn) pullBtn.style.display = isGoogleUser ? "inline-flex" : "none";
-  if (tokenBadge) {
-    tokenBadge.className = authed ? "cloud-badge ok" : "cloud-badge local";
-    tokenBadge.textContent = authed ? "✅ 本会话已授权" : "未授权";
-  }
   if (pickBtn) pickBtn.style.display = (isGoogleUser && hasPickerKey) ? "inline-flex" : "none";
 
   document.getElementById("cloudLastSync").textContent =
