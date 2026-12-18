@@ -11,31 +11,33 @@ flowchart TD
     Req["1. 需求梳理与模块拆分\n用户提出需求 → 拆解为独立 Feature"] --> Spec["2. Spec Coding 四件套落盘\nspecs/<feature>/\nrequirements.md · design.md · roadmap.md · testing.md\n(+ design/ 设计稿与 docs/design/ 总架构)"]
     Spec --> Branch["3. 独立特性分支开发\n从最新 main 切出 feat/<feature>\n(可由 Swarm 多 Worker 独立 workspace 并行开发)"]
     Branch --> SyncTest["4. 合并至测试分支 & 测试同步\n合入 test/integration\n运行全量测试并同步更新 specs/<feature>/testing.md"]
-    SyncTest --> SubmitReview["5. 提审给 Claude 独立审核\n写入 docs/reviews/phase-N-review.md\nstatus: READY_FOR_REVIEW + reviewed_commit + tests_synced: true\n推送至 origin/test/integration"]
+    SyncTest --> SubmitReview["5. 同次推送提审给 Claude 独立审核\n写入对应 docs/reviews/phase-*-review.md\nstatus: READY_FOR_REVIEW + reviewed_commit + tests_synced: true\n与合入改动同一次推送至 origin/test/integration\n（审核期间合新功能须另开新单，禁改旧单 reviewed_commit）"]
     SubmitReview --> ClaudeReview{"6. Claude 监听并审查\n对照代码 + Spec + testing.md"}
     ClaudeReview -->|"发现问题: status=CHANGES_REQUESTED"| AutoFix["7. Antigravity 监听并自主修复\n逐条修复 + 补测 + 更新 testing.md\n写入修复回复 + status=FIXED_READY_FOR_REVERIFY\n推送至 origin/test/integration"]
     AutoFix -->|"上限 5 轮防死循环"| ClaudeReview
     ClaudeReview -->|"全部通过: status=APPROVED_TERMINATE\n+ 独占一行终止标记"| GuardCheck["8. agent_guard.py 门禁校验\n--no-renames 仅比较代码变更(排除 docs/reviews/)\ngit show 读取 target_ref 评审单 + Spec + 隐私 + 单测"]
-    GuardCheck --> Supervisor{"9. 主管(jing)终审核对\n呈报 Spec + testing.md + Claude 评审记录"}
+    GuardCheck --> Supervisor{"9. 主管(jing)在看板终审核对\n呈报 Spec + testing.md + Claude 评审记录"}
     Supervisor -->|"有补充意见"| AutoFix
-    Supervisor -->|"jing 批准合入 main"| MergeMain["10. Claude（reviewer）执行 test/integration → main 合并\n(通过 agent_guard.py check-merge / CI main-merge-gate)\nAntigravity 不操作 main 也不修改 supervisor_signoff"]
-    MergeMain --> NotifyUser["11. Claude 通知主管（附 GitHub 对比链接）并通知 Antigravity\nAntigravity git fetch origin 同步 main 后继续下一阶段 / 按需触发发布 Agent"]
+    Supervisor -->|"jing 在看板点「同意合入 main」"| MergeMain["10. 看板触发合入脚本将评审单审过的 reviewed_commit 合入 main\n(通过 agent_guard.py check-merge / CI main-merge-gate)\nAG 任何情况下不推 main 也不改 supervisor_signoff"]
+    MergeMain --> NotifyUser["11. 合入完成后通知主管与 Antigravity\nAntigravity git fetch origin 同步 main 后继续下一阶段 / 按需触发发布 Agent"]
 ```
 
 ---
 
 ## 2. Git 分支治理硬约束（绝对红线）
 
-1. **禁止直接操作 `main` / `master`**：
-   - 任何 Agent **严禁**直接在 `main`（或 `master`）分支上进行开发提交或强制推送（`git push --force`）。
-   - 仅当某个 Phase 通过 **测试全绿 + Claude `APPROVED_TERMINATE` + 主管 `supervisor_signoff: APPROVED` + `scripts/agent_guard.py check-merge`** 后，才允许将 `test/integration` 合并至 `main`。
+1. **禁止直接操作 `main` / `master`（`main` 唯一合入通道）**：
+   - Antigravity（AG）在**任何情况下都严禁推送 `main`（或 `master`）、严禁在主分支提交或强推（`git push --force`）、严禁修改 `supervisor_signoff`**。
+   - **`main` 只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单已审核通过的 `reviewed_commit`**（前提为测试全绿 + Claude `APPROVED_TERMINATE` + `scripts/agent_guard.py check-merge` 门禁通过）。
 2. **一需求一分支**：
    - 必须从最新 `main` 拉出独立分支：
      - 功能分支：`feat/<module-id>-<short-name>`（例：`feat/m1-mobile-ui`、`feat/m2-vector-map`）
      - 缺陷修复：`fix/<short-name>`
      - 工程治理：`chore/<short-name>`（例：`chore/m0-agent-governance`）
-3. **集成测试分支（`test/integration`）**：
-   - 所有特性分支开发完成且本地自测通过后，统一合入 `test/integration` 做跨模块集成测试与回归，严禁跳过 `test/integration` 直接合并 `main`。
+3. **集成测试分支（`test/integration`）与同次推送带评审单硬约束**：
+   - 所有特性/修复分支开发完成且本地自测通过后，统一合入 `test/integration` 做跨模块集成测试与回归，严禁跳过 `test/integration` 直接合并 `main`。
+   - **合入必带评审单（同一次推送）**：往 `test/integration` 合入任何功能或修复，**必须在同一次 `git push` 中带上对应的 `docs/reviews/phase-*-review.md`**（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）；没有对应评审单的改动会被当作未审核，阻止其后的合入。
+   - **一单对一基线（禁止篡改待审单）**：一张评审单只对应它的 `reviewed_commit`；审核期间如果再往 `test/integration` 合入新功能或无关改动，**必须另开新的评审单，严禁修改已提审评审单的 `reviewed_commit`**（仅对同一评审单 `CHANGES_REQUESTED` 的定向修复才在原单更新为 `FIXED_READY_FOR_REVERIFY`）。
 4. **Swarm 并行隔离原则**：
    - 启动 Swarm 并行开发多个模块时，每个写代码 Worker 必须使用隔离工作区（`workspace: "share"`）并锁定各自的特性分支；
    - 由 Coordinator 统一负责将各特性分支合入 `test/integration`、解决冲突、跑全量回归并更新测试与评审文档。
@@ -103,9 +105,11 @@ updated_at: 2026-12-18T20:20:00+08:00
 | `FIXED_READY_FOR_REVERIFY` | Antigravity | 已逐条修复、补测、更新 `testing.md` 与修复回复区，推至 `test/integration` 等 Claude 复审 |
 | `APPROVED_TERMINATE` | **仅限 Claude** | 审查全部通过；必须同时在正文**独占一行**写入终止指令（格式：`<!-- TERMINATE_REVIEW_LOOP: APPROVED -->`，说明注释中禁止内嵌完整标记以免误匹配） |
 
-> **角色写权限硬隔离（严禁越权自签与越权合入 `main`）**：
-> - **Antigravity（implementer）职责边界**：仅负责功能分支开发 → 合入 `test/integration` → 测试全绿后提审（`status: READY_FOR_REVIEW`）→ 按 Claude 意见修复（`FIXED_READY_FOR_REVERIFY`）；**严禁执行 `test/integration → main` 合并，严禁自行写入 `APPROVED_TERMINATE`，严禁修改 `supervisor_signoff`**。
-> - **Claude（reviewer）职责边界**：负责独立审查、写入 `APPROVED_TERMINATE` + 独占一行终止标记；经主管（jing）同意后，**由 Claude 负责执行 `test/integration → main` 的合入**（并同步记录 `supervisor_signoff: APPROVED` / 通过 `check-merge` 门禁），随后通过 jing 通知 Antigravity。
+> **角色写权限硬隔离与评审单绑定红线（jing 拍板）**：
+> - **Antigravity（implementer / AG）职责边界**：仅负责特性/修复分支开发 → 合入 `test/integration` → 测试全绿并更新 `testing.md` → **在同一次推送里带上对应的 `docs/reviews/phase-*-review.md`（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）** → 若收到 `CHANGES_REQUESTED` 则按意见修复并标 `FIXED_READY_FOR_REVERIFY`。**AG 任何情况下都不推 `main`、不改 `supervisor_signoff`、不写 `APPROVED_TERMINATE`**。
+> - **一单对一基线**：一张评审单只对应它的 `reviewed_commit`；审核期间如果再往 `test/integration` 合入新功能，必须**另开新的评审单**，**严禁修改已提审评审单的 `reviewed_commit`**。没有对应评审单的 `test/integration` 改动会被视作未审核，阻止后续合入。
+> - **Claude（reviewer）职责边界**：负责独立审查、写入 `CHANGES_REQUESTED` 或 `APPROVED_TERMINATE` + 独占一行终止标记，将结果呈报至看板待主管（jing）终审。
+> - **`main` 唯一合入方式**：`main` **只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单审过的 `reviewed_commit`**（通过 `agent_guard.py check-merge` / CI `main-merge-gate`）。
 
 ### 4.3 `reviewed_commit` 代码一致性校验规则（关键门禁语义）
 > **为什么必须排除 `docs/reviews/`**：Claude 提交评审意见与 `APPROVED_TERMINATE` 到 `docs/reviews/phase-N-review.md` 时，Git `HEAD` 会前进一步。若直接比较 `reviewed_commit == HEAD` 会导致永远校验失败。
@@ -118,19 +122,20 @@ updated_at: 2026-12-18T20:20:00+08:00
   5. 推荐在 GitHub 仓库开启 `main` 分支保护（必须走 PR、必须通过 `verify` 与 `main-merge-gate` CI 校验、禁止强推）。
 
 ### 4.4 同步方式、监听、防死循环与主管终审
-1. **GitHub 远端同步约定（独立 Worktree 零冲突）**：
+1. **GitHub 远端同步约定（独立 Worktree + 同次推送带评审单）**：
    - Claude 在独立的审核 worktree 中**仅修改 `docs/reviews/`**，提交后推送至 `origin/test/integration`，不在实现方目录直接读写；
-   - Antigravity 每次代码/测试完成后必须先 `git push origin test/integration`；
+   - Antigravity 往 `test/integration` 合入任何功能或修复时，**必须在同一次 `git push origin test/integration` 中一并带上对应的 `docs/reviews/phase-*-review.md`（`status: READY_FOR_REVIEW` + `reviewed_commit`）**；禁止推送不带评审单的“裸改动”（否则被当作未审核，阻止后续合入）；
+   - 一张评审单只对应它的 `reviewed_commit`；审核期间若再向 `test/integration` 合入新功能，必须另开新评审单，不得修改已提审单子的 `reviewed_commit`；
    - Antigravity 每次读取或更新评审文档前，必须先执行 `git pull --rebase origin test/integration`，杜绝合并冲突。
 2. **监听方式**：使用 Antigravity 内置定时调度（`schedule`）定期 `git fetch origin` 检查 `origin/test/integration` 上 `docs/reviews/phase-<N>-review.md` 的状态变更，禁止空转 `sleep` 轮询。
 3. **轮次上限**：单 Phase 最多自动往返 **5 轮**；超限或存在架构分歧时立即暂停并上报主管（jing）仲裁。
-4. **主管终审、Claude 合入 `main` 与后续同步**：
-   - **谁合入 `main`**：经主管（jing）确认，**`test/integration → main` 的合入统一由 Claude（reviewer）负责**；Antigravity 不再执行向 `main` 的合并，也不修改 `supervisor_signoff`。
+4. **主管看板终审、脚本合入 `main` 与后续同步**：
+   - **谁合入 `main`**：经主管（jing）确定，**AG 任何情况下都不推 `main`、不改 `supervisor_signoff`；`main` 只由 jing 在看板上点「同意合入 main」后，由合入脚本合入评审单里审过的 `reviewed_commit`**。
    - **闭环步骤**：
-     1. Antigravity 完成功能分支开发 → 合入 `test/integration` → 跑全量单测并更新 `specs/<feature>/testing.md` → 提审（`status: READY_FOR_REVIEW`）→ 按 Claude 意见修复（`FIXED_READY_FOR_REVERIFY`）；
-     2. Claude 审核全部通过后签发 `APPROVED_TERMINATE` + 独占一行终止标记，并提请主管（jing）终审；
-     3. 经 jing 同意后，**Claude 自己执行 `test/integration → main` 的合入**（通过 `agent_guard.py check-merge` / CI `main-merge-gate`），并通过 jing 向双方发送通知（附 GitHub 对比链接）；
-     4. Antigravity 收到通知后，执行 `git fetch origin` 将 `main` 最新提交同步到工作分支（及 `test/integration`），再继续下一阶段开发（或按需调度发布 Agent 完成线上部署）。
+     1. Antigravity 完成分支开发 → 合入 `test/integration` → 跑全量单测并更新 `specs/<feature>/testing.md` → **在同一次推送里带上对应 `docs/reviews/phase-*-review.md`（`status: READY_FOR_REVIEW` + `reviewed_commit`）**；审核期间若另合新功能，则开新评审单不改旧单；
+     2. Claude 审核全部通过后签发 `APPROVED_TERMINATE` + 独占一行终止标记，看板展示待主管（jing）终审；
+     3. jing 在看板点击「同意合入 main」后，**由合入脚本记录签发并将该评审单已审过的 `reviewed_commit` 合入 `main`**（通过 `agent_guard.py check-merge` / CI `main-merge-gate`）；
+     4. 合入完成后，Antigravity 执行 `git fetch origin` 将 `main` 最新提交同步到工作分支（及 `test/integration`），再继续下一阶段开发（或按需触发发布流程）。
 
 ---
 
