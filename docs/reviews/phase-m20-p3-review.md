@@ -5,9 +5,9 @@ specs:
 branch: feat/m20-editor-ui
 integration_branch: test/integration
 scope: editor
-reviewed_commit: 7d353b247acaceacfc5a3e482d1d7387749bd69c
+reviewed_commit: 571c93a51a0ac7fcb661d9d2f49d43a4f111c7e4
 round: 1
-status: CHANGES_REQUESTED
+status: FIXED_READY_FOR_REVERIFY
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -15,17 +15,17 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T16:20:00+08:00
+updated_at: 2026-12-19T16:36:00+08:00
 ---
 
 # M20 动线编辑 · 第 3 期（全屏编辑弹窗、拖拽绕行、泳道与地图叠加）
 
 ## 1. 提审范围与依赖
 
-- **功能分支基线**：`feat/m20-editor-ui` 从 `origin/main`（`51145e7`）切出，本单审核最新提交 **`7d353b247acaceacfc5a3e482d1d7387749bd69c`**。前序提交：`06cb0de` 第 3 期规格与验收条件，`e262652` 功能实现，`09707f3` 实测与截图，`c1e318a` 浏览器测试兼容分馆面板隐藏起点下拉，`7d353b2` 暂合集成实测记录。
-- **依赖与合入顺序**：按主管指示，不等 `fix/hall-entrances` 合入 `main` 先提审。`test/integration` 当前同时含 hall 修复（`2101a1c`）与 M17 PWA Phase 1；暂合时仅 `static/index.html` 的 CSS 引用处发生冲突，已同时保留 `offline.css`、`hall_entrances.css` 与 `route_editor.css`。后续 M20 第 3 期与 hall 修复哪边后合入 `main`，由后合入的一方 rebase（主管 2026-12-19 指示）。功能分支本身不包含 hall 实现。
+- **功能分支基线**：`feat/m20-editor-ui` 原从 `origin/main`（`51145e7`）切出，首轮审核提交 `7d353b247acaceacfc5a3e482d1d7387749bd69c`。按 R1 评审的必须修改项，已先 **rebase 到最新 `origin/main` `942e994`**（其中已含 `fix/hall-entrances` 合入 `14468a6`），再在同一分支修复，本单当前审核最新提交 **`571c93a51a0ac7fcb661d9d2f49d43a4f111c7e4`**。rebase 后前序提交：`97cafc6` 规格、`65e4f1e` 实现、`c8dc55e` 实测截图、`3640a29` 浏览器测试兼容 hall 隐藏起点下拉、`ed246b1` 暂合实测记录，修复提交 `571c93a`。
+- **依赖与合入顺序**：按主管指示，不等 `fix/hall-entrances` 合入 `main` 先提审；R1 后 hall 修复已进 `main`（`942e994`），本次按评审要求 rebase 完成，仅 `static/index.html` 的 CSS 引用处冲突，同时保留 `offline.css`、`hall_entrances.css` 与 `route_editor.css`。`test/integration` 亦含 M17 PWA Phase 1 的最终集成（`82c0068`），本轮修复以合并提交 `354feb7` 合入。 venue 的入口、出口、馆间连接、单行/封路/隔离带仍归 `fix/hall-entrances`，编辑模块只读取其路线结果。
 - **scope**：`scope: editor`。相对 `origin/main` 的公共文件改动行数均低于 120 行上限：`static/app.js` 8 行、`static/index.html` 31 行、`static/styles.css` 0 行；编辑弹窗与叠加样式全部放在新文件 `static/route_editor.css`。未修改 `data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/map_viewport.js`、`static/core/data_provider.js`。
-- **规格**：`specs/m20-route-editor/{requirements,design,roadmap,testing}.md` 已同步第 3 期 P3-AC1～P3-AC6；`docs/api.md` 增加 `manual_paths` / `waypoints` 说明；`docs/design/architecture.md` 更新 M20 第 1～3 期模块说明。`tests_synced: true`。
+- **规格**：`specs/m20-route-editor/{requirements,design,roadmap,testing}.md` 已同步第 3 期 P3-AC1～P3-AC7 及 R1～R3 修复实测；`docs/api.md` 的 `manual_paths` / `waypoints` 说明已改为「服务端按 waypoints 重生 pts、逐段校验不穿格、重算里程与时间」；`docs/design/architecture.md` 更新 M20 第 1～3 期模块说明。`tests_synced: true`。
 
 ### 变更清单
 
@@ -52,12 +52,26 @@ updated_at: 2026-12-19T16:20:00+08:00
 | `node --check` 检查 `static/app.js`、`static/core/manual_route_editor.js`、`static/core/route_editor_map.js`、`static/core/route_editor_ui.js`、`static/core/route_editor.js`、`static/core/route_plan.js`、`tests/m20_browser.js`、`tests/test_m20_phase3.js` | 全部通过 |
 | `python3 -B scripts/agent_guard.py check-branch` / `check-spec specs/m20-route-editor` / `check-privacy` | 全部 OK |
 
-详细实测与新增回归覆盖见 [specs/m20-route-editor/testing.md](../../specs/m20-route-editor/testing.md)。
+**R1～R3 修复后复测**（功能分支 `571c93a`，rebase 到 `origin/main` `942e994`；集成树 `354feb7`；同样为虚构清单、临时账号与临时 SQLite）：
+
+| 命令 | 结果 |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests`（功能分支，不装 PyMuPDF） | **291 项通过，0 失败，9 跳过** |
+| `PYTHONPATH=/tmp/pymupdf python3 -B -m unittest discover -s tests`（功能分支，装 PyMuPDF） | **291 项通过，0 失败，1 跳过** |
+| `python3 -B -m unittest discover -s tests`（`test/integration` 合并树 `354feb7`，含 M17 PWA 与 venue） | **300 项通过，0 失败，8 跳过** |
+| `NODE_PATH=… node tests/m20_browser.js`（功能分支与集成树各一次） | 均为 `1440px HTTP + SQLite OK`、`375px Capacitor bridge + SQLite OK`、`1440px phase3 modal/lanes/waypoint/opacity OK`、`375px phase3 modal/lanes/waypoint/opacity OK`；离线端无 `/api/` 请求 |
+| `node tests/test_js_router_parity.js` | `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2152` |
+| `node --check` 逐个检查编辑器/路由/浏览器测试脚本；`git diff --cached --check` | 全部通过 |
+| `python3 -B scripts/agent_guard.py check-branch` / `check-spec specs/m20-route-editor` / `check-privacy` | 全部 OK |
+| 公共文件改动行数（相对 `origin/main` `942e994`） | `static/app.js` +5/-3（8 行）、`static/index.html` +31、`static/styles.css` 0 行（均 ≤120） |
+
+详细实测与新增回归覆盖见 [specs/m20-route-editor/testing.md](../../specs/m20-route-editor/testing.md) 末尾「第 3 期 R1～R3 修复实测」一节。
 
 ## 3. 请 Claude 重点核对
 
 - **弹窗与响应式**：桌面左地图右草稿栏、375px 底部抽屉；主页面无编辑面板；保存/取消/关闭/Esc 后地图与列表回原位；旧草稿/切日/失败保留逻辑未回归。
-- **手绘校验**：`manual_paths` 只接受有向相邻站点、同图、轴对齐折线与落在折线上的途经点；Python 与离线 Provider 同构；省略/显式 `[]` 与保留相邻手绘段的语义；确认后重开保留、清除恢复自动最短。
+- **手绘校验（R1 后）**：`manual_paths` 只接受有向相邻站点、同图、有限坐标与落在泳道上的途经点；`pts` 由服务端/离线 Provider 按 `waypoints` 用 M13 路网最短路重新生成并逐段校验不进入摊位格内部；Python 与离线 Provider 同构；省略/显式 `[]` 与保留相邻手绘段的语义；确认后重开保留、清除恢复自动最短。
+- **绕行代价（R3 后）**：手绘后本段 `leg_meters` / `leg_mins`、后续 `eta_min` / `leave_min`、全天里程/时间/结束时刻同步变化，清除手绘后回到原值；草稿条显示 `+N m`。
 - **拖拽交互**：地图点选/列表单选、线段拖出途经点、移动/删除/恢复最短、锁定段拦截、拖动中不写草稿；三策略只作初稿，切左右行不重排。
 - **叠加与标签**：着色格在摊位半格与动线下方；吸附不落进摊位格；每条过道两侧区块假名只标一次（侧道也标）、同区块不重复；灰色隔断；透明度默认与持久化。
 - **双向分线**：左行/右行切换只交换分线方向，不改站点顺序与里程；单行/封路/隔离带与出口/馆间连接仍归 venue，`data/event_config.json` 无本期新增。
@@ -66,7 +80,36 @@ updated_at: 2026-12-19T16:20:00+08:00
 
 ## 4. Antigravity 修复回复区
 
-（待 Claude 首轮审查意见后按需补充。）
+状态改为 `FIXED_READY_FOR_REVERIFY`，`reviewed_commit` 更新为功能分支修复提交 `571c93a51a0ac7fcb661d9d2f49d43a4f111c7e4`。已先 rebase 到最新 `origin/main` `942e994`（hall 修复已合入），再在 `feat/m20-editor-ui` 上修复，与代码在同一次推送里推到 `test/integration`（合并提交 `354feb7`）。`supervisor_signoff` 未改动，未推 `main`。
+
+### R1 · 自动补拐弯穿摊 → 改为 M13 路网最短路拼接 + 双端校验
+
+- `static/core/manual_route_editor.js` 的 `buildPath` 不再用 `appendConnection` 直角硬连：按「起点 → 各途经点 → 终点」逐段调用 `ComiketRouter.traceLeg`（即与自动最短同一套 `_find_nav_mesh_path`）求 M13 路网最短路后拼接；`dropBacktracks` 只去短距离附着尖刺（<0.8 底图单位），真实绕行折返保留。`snapPoint` 在合并泳道无候选时回退投影到真实 M13 边（容差 6），仍失败的自由点由 `addWaypoint` / `moveWaypoint` 直接拒绝，不再产生 `axis: free` 的途经点。
+- `backend/route_plan._manual_paths` 与 `static/core/route_plan.manualPaths` 把客户端 `pts` 只作格式/范围/不穿格检查，**按 `waypoints` 重新生成规范 `pts`**（起点与各途经点、终点之间逐段最短路，2～64 点、2 位小数），逐段用障碍矩形（覆盖全部官方摊位格）的 Liang–Barsky 校验不进入摊位格内部；`waypointOnLanes` / `_waypoint_on_lanes` 校验途经点落在可走泳道边上且不在摊位内，并保留「途经点必须落在手绘路径上」检查。斜穿摊位或任意直角硬连返回 400「手动路径穿过摊位格内部」/「途经点必须落在可走泳道上，不能进入摊位格」。
+- 补回归：`tests/test_m20_phase3.py` 用 300 个随机吸附途经点生成路径做摊位格相交检查（≥200 次有效样本、0 次穿格），并断言路径确实经过吸附点、绕行更长；`tests/m20_browser.js` 在 1440px / 375px 拖动后读取浏览器内已加载的官方摊位格，断言拖出的路径不穿格且经过途经点（取代原来的「必须正交」断言，因为路网接入段有正常的微小斜度）；另核对服务端规范路径逐段不与障碍相交。修复前审核方复现的 `x=70.4854` 竖线压 シ16～30、`y=48.05` 横线穿 カ/キ/ク 不再可生成，也不再可保存。
+
+### R2 · 区块假名大面积漏标 → 按路口/区块边界切成过道段
+
+- `blockLabelsForLanes` 改为**格子级邻接**（不再用区块外接矩形，否则横贯三馆的横向通道会把整列区块当成穿过它的障碍而漏标），`laneCuts` 按垂直泳道路口与区块边界把泳道切为过道段，`bestHit` 对每段按最大重叠/最小间距挑出两侧各一个相邻区块并标一次；同泳道内相同区块对去重，`start` / `end` 为过道段范围，地图 `.lane-block-label` 仍按段中点定位。横贯三馆的横向通道因此上下两侧都有标签；`h:65.35` 位于场馆边缘，只有上侧有相邻区块（符合实际）。
+- 结果：e123 / e7 / w12 的每个 `hall:block` 都出现在至少一个过道标签里（审核方指出的 ウ、エ、コ、サ、ソ、ツ、ヌ、ネ、ヒ、フ、ヘ、ホ、マ、モ、ヤ 全部覆盖）；e123 每条长横向通道有 36 个过道段、36 个不同区块标签，`h:44.785` / `h:45.5` / `h:56.35` 等两侧都有标签；侧道同样标注。
+- 补回归：`tests/test_m20_phase3.py` 断言三张底图 0 漏标、横向长通道标签数与两侧覆盖、段范围不越泳道、同泳道区块对不重复；`tests/m20_browser.js` 断言 `.block-kana-label` ≥100、横向泳道两侧都有标签、覆盖 ≥30 个区块。
+
+### R3 · 手绘后里程与时间不变 → 按 pts 重算并推移后续到达
+
+- `_apply_manual_paths` / `applyManualPaths` 按规范 `pts` 的加权长度（`scale_x` / `scale_y` + 路由器同样的 2 m 修正）重算本段 `leg_meters`，按出发时刻的 `_walk_speed_at` 重算 `leg_mins`，顺序推移本段及后续所有 `eta_min` / `eta_str` / `leave_min` / `leave_str`，按到达时刻用同一 `_queue_mins_at` / `queueMinsAt` 重算排队分档，并同步 `total_meters` / `total_walk_mins` / `total_queue_mins` / `total_mins` / `finish_clock`。Python 与离线 Provider 同构；清除手绘后路由器自动最短的值原样恢复。
+- 虚构样例实测：第 1→2 站由 9 m / 0.5 min 绕行变为 **223 m / 4.1 min**，到达 10:41 → **10:45**，全天 346 → **560 m**、282 → **289 min**、结束 15:12 → **15:19**；「恢复本段最短」后逐项回到原值。
+- 补回归：`tests/test_m20_phase3.py` 与 `tests/test_m20_phase3.js` 分别断言后端/离线 Provider 绕行后各项增加、恢复最短后逐项回到原值；`tests/m20_browser.js` 断言草稿条从 `+0 m` 变为 `+N m`、恢复最短后回到 `+0 m`；`tests/test_m20_phase3.js` 还断言离线规范 `pts` 与浏览器编辑器 `buildPath` 完全一致。
+
+### 不阻塞建议（一并处理）
+
+- 透明度滑块：打开规划设置时记录当时的值，点「取消」还原该值、`localStorage` 与地图（关闭 × 或保存则保留调整）；浏览器 1440px/375px 新增取消还原 + 刷新持久化断言。
+- `strategy: "explore"` 兼容别名已从后端 `_draft` 去掉，三端策略集合统一 `smart` / `strict` / `shortest`；新增 `explore` 被拒断言。「探索优先」留到第 4 期。
+- 入口 → 第 1 站不可手绘是有意为之，已写入 `requirements.md` / `design.md`：`manual_paths` 的 `pair` 只接受两个已选目标构成的有向相邻对，编辑地图跳过首段；入口/出口与馆间连接归 venue。
+- `fix/hall-entrances` 已随 `942e994` 合入 main，本分支按要求 rebase 完毕；`static/index.html` 的 CSS 引用冲突已同时保留 `offline.css`、`hall_entrances.css`、`route_editor.css`。
+
+### 复测结论
+
+功能分支：不装 PyMuPDF 291 通过/9 跳过，装 PyMuPDF 291 通过/1 跳过；集成树 `354feb7`：300 通过/8 跳过；`node tests/m20_browser.js` 四项在功能分支与集成树均 OK；`node tests/test_js_router_parity.js` 一致；`check-branch` / `check-spec specs/m20-route-editor` / `check-privacy` 全 OK。`specs/m20-route-editor/testing.md` 已追加「第 3 期 R1～R3 修复实测」一节，`docs/api.md` 与 `docs/design/architecture.md` 同步。仍为 `spec_partial: true`（第 4 期未做）。
 
 ## Claude 审核 R1（2026-12-19）
 
