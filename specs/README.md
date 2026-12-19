@@ -41,6 +41,7 @@
 | **M19** | [archive/m19-skill-following-batch](./archive/m19-skill-following-batch/) | 已合入 `main`（`fe90dff`） | ✅ 已归档（合入时自动） | [phase-m19-review.md](../docs/reviews/phase-m19-review.md) |
 | **Hotfix #3** | [archive/fix-planner-dialog](./archive/fix-planner-dialog/) | 已合入 `main`（`d0a5f47`） | ✅ 已归档（合入时自动） | [phase-fix-planner-dialog-review.md](../docs/reviews/phase-fix-planner-dialog-review.md) |
 | **—** | [archive/m21-booth-selector](./archive/m21-booth-selector/) | 已合入 `main`（`3501686`） | ✅ 已归档（合入时自动） | [phase-m21-review.md](../docs/reviews/phase-m21-review.md) |
+| **—** | [archive/fix-hall-entrances](./archive/fix-hall-entrances/) | 已合入 `main`（`14468a6`） | ✅ 已归档（合入时自动） | [phase-fix-hall-entrances-review.md](../docs/reviews/phase-fix-hall-entrances-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
