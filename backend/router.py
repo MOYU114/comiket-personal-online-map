@@ -2,11 +2,444 @@
 from __future__ import annotations
 
 import heapq
+import json
 import math
+import re
+from functools import lru_cache
 from typing import Any
 
-from .config import PRIO_META, load_event_config
+from .config import DATA_DIR, PRIO_META, load_event_config
 from .coords import resolve_booth_coords
+
+NAV_CHECK_RECT_EPS = 0.05
+_EVENT_CODE_RE = re.compile(r"^[A-Z0-9_-]{1,32}$")
+
+
+@lru_cache(maxsize=8)
+def load_nav_graph(event_code: str = "C109") -> dict[str, Any] | None:
+    """Load and cache the prebuilt corridor nav-mesh for `event_code` (None if missing).
+
+    Does NOT silently fall back to C109 for other events (e.g. C110) so future
+    unmodeled events cleanly degrade to legacy `corridor_grids`.
+    Strictly validates `event_code` to prevent path traversal.
+    """
+    code = (event_code or "C109").strip().upper()
+    if not _EVENT_CODE_RE.fullmatch(code):
+        return None
+    path = (DATA_DIR / f"nav_graph_{code}.json").resolve()
+    if path.parent != DATA_DIR.resolve() or not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and isinstance(payload.get("maps"), dict):
+            return payload
+        return None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _get_map_nav_graph(map_id: str, config: dict[str, Any]) -> dict[str, Any] | None:
+    """Return map nav-mesh dict from config override or cached disk file, else None."""
+    ng = config.get("nav_graph")
+    if ng is None:
+        ng = load_nav_graph(str(config.get("event_code") or "C109"))
+    if not isinstance(ng, dict):
+        return None
+    maps = ng.get("maps")
+    if not isinstance(maps, dict):
+        return None
+    m = maps.get(map_id)
+    if isinstance(m, dict) and isinstance(m.get("nodes"), list) and isinstance(m.get("edges"), list):
+        return m
+    return None
+
+
+def _segment_intersects_rect(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    rect: list[float],
+    pad: float = 0.0,
+) -> bool:
+    """Liang-Barsky segment vs axis-aligned rectangle intersection test."""
+    rx0 = rect[0] - pad
+    ry0 = rect[1] - pad
+    rx1 = rect[2] + pad
+    ry1 = rect[3] + pad
+    if rx0 > rx1 or ry0 > ry1:
+        return False
+    dx = x2 - x1
+    dy = y2 - y1
+    t0 = 0.0
+    t1 = 1.0
+    for p, q in (
+        (-dx, x1 - rx0),
+        (dx, rx1 - x1),
+        (-dy, y1 - ry0),
+        (dy, ry1 - y1),
+    ):
+        if abs(p) < 1e-12:
+            if q < 0.0:
+                return False
+        else:
+            r = q / p
+            if p < 0.0:
+                if r > t1:
+                    return False
+                if r > t0:
+                    t0 = r
+            else:
+                if r < t0:
+                    return False
+                if r < t1:
+                    t1 = r
+    return t0 <= t1
+
+
+def _project_point_to_segment(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> tuple[float, float, float]:
+    dx = bx - ax
+    dy = by - ay
+    len_sq = dx * dx + dy * dy
+    if len_sq <= 1e-12:
+        return ax, ay, 0.0
+    t = ((px - ax) * dx + (py - ay) * dy) / len_sq
+    if t < 0.0:
+        t = 0.0
+    elif t > 1.0:
+        t = 1.0
+    return ax + t * dx, ay + t * dy, t
+
+
+def _booth_face_point(pt: dict[str, Any], config: dict[str, Any]) -> tuple[float, float, float, float]:
+    """Return (face_x, face_y, normal_x, normal_y) for a booth or entrance point."""
+    bbox = pt.get("cell_bbox")
+    facing = str(pt.get("facing_aisle") or "")
+    if (not isinstance(bbox, (list, tuple)) or len(bbox) != 4 or not facing) and pt.get("booth"):
+        resolved = resolve_booth_coords(str(pt["booth"]), config=config)
+        if resolved and resolved.get("exact") and isinstance(resolved.get("cell_bbox"), (list, tuple)):
+            bbox = resolved["cell_bbox"]
+            facing = str(resolved.get("facing_aisle") or "")
+
+    if isinstance(bbox, (list, tuple)) and len(bbox) == 4 and facing:
+        x0, y0, x1, y1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+        px = float(pt["x"])
+        py = float(pt["y"])
+        if facing == "left":
+            return (x0, py, -1.0, 0.0)
+        if facing == "right":
+            return (x1, py, 1.0, 0.0)
+        if facing == "up":
+            return (px, y0, 0.0, -1.0)
+        if facing == "down":
+            return (px, y1, 0.0, 1.0)
+        if facing in ("up_left", "diag"):
+            return (x0, y0 + (y1 - y0) * 0.25, -0.9117, -0.4108)
+
+    ax = float(pt["ax"]) if pt.get("ax") is not None else float(pt["x"])
+    ay = float(pt["ay"]) if pt.get("ay") is not None else float(pt["y"])
+    return (ax, ay, 0.0, 0.0)
+
+
+def _segment_hits_any_obstacle(
+    x1: float, y1: float, x2: float, y2: float, obstacles: list[list[float]]
+) -> bool:
+    smin_x = x1 if x1 < x2 else x2
+    smax_x = x2 if x1 < x2 else x1
+    smin_y = y1 if y1 < y2 else y2
+    smax_y = y2 if y1 < y2 else y1
+    for r in obstacles:
+        if smax_x < r[0] + NAV_CHECK_RECT_EPS or smin_x > r[2] - NAV_CHECK_RECT_EPS:
+            continue
+        if smax_y < r[1] + NAV_CHECK_RECT_EPS or smin_y > r[3] - NAV_CHECK_RECT_EPS:
+            continue
+        if _segment_intersects_rect(x1, y1, x2, y2, r, pad=-NAV_CHECK_RECT_EPS):
+            return True
+    return False
+
+
+def _attach_point_to_nav_graph(
+    pt: dict[str, Any],
+    map_graph: dict[str, Any],
+    config: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Project `pt` onto the nearest collision-free corridor edge respecting `facing_aisle`."""
+    fx, fy, nx, ny = _booth_face_point(pt, config)
+    nodes = map_graph["nodes"]
+    edges = map_graph["edges"]
+    obstacles = map_graph.get("obstacles") or []
+    scale_x = float(map_graph["scale_x"])
+    scale_y = float(map_graph["scale_y"])
+    has_normal = (nx != 0.0 or ny != 0.0)
+
+    for require_facing in (True, False):
+        if require_facing and not has_normal:
+            continue
+        candidates: list[tuple[float, int, float, float, float, int, int]] = []
+        for ei, edge in enumerate(edges):
+            u, v = int(edge[0]), int(edge[1])
+            ax, ay = nodes[u][0], nodes[u][1]
+            bx, by = nodes[v][0], nodes[v][1]
+            qx, qy, t = _project_point_to_segment(fx, fy, ax, ay, bx, by)
+            vx, vy = qx - fx, qy - fy
+            if require_facing and (vx * nx + vy * ny) < -1e-6:
+                continue
+            d = math.hypot(vx * scale_x, vy * scale_y)
+            candidates.append((round(d, 6), ei, d, qx, qy, u, v))
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        for _rd, ei, d, qx, qy, u, v in candidates:
+            if not _segment_hits_any_obstacle(fx, fy, qx, qy, obstacles):
+                edge = edges[ei]
+                wm = float(edge[3]) if len(edge) > 3 else 1.0
+                ax, ay = nodes[u][0], nodes[u][1]
+                bx, by = nodes[v][0], nodes[v][1]
+                du = math.hypot((qx - ax) * scale_x, (qy - ay) * scale_y) * wm
+                dv = math.hypot((bx - qx) * scale_x, (by - qy) * scale_y) * wm
+                return {
+                    "face_x": fx,
+                    "face_y": fy,
+                    "proj_x": qx,
+                    "proj_y": qy,
+                    "edge_idx": ei,
+                    "u": u,
+                    "v": v,
+                    "du": du,
+                    "dv": dv,
+                    "wm": wm,
+                    "attach_m": d,
+                }
+    return None
+
+
+_BASE_ADJ_CACHE: dict[tuple[int, int, int], list[list[tuple[int, float]]]] = {}
+
+
+def _build_base_adj(map_graph: dict[str, Any]) -> list[list[tuple[int, float]]]:
+    nodes = map_graph["nodes"]
+    edges = map_graph["edges"]
+    key = (id(map_graph), len(nodes), len(edges))
+    cached = _BASE_ADJ_CACHE.get(key)
+    if cached is not None:
+        return cached
+    n = len(nodes)
+    adj: list[list[tuple[int, float]]] = [[] for _ in range(n)]
+    for edge in edges:
+        u, v = int(edge[0]), int(edge[1])
+        m = float(edge[2])
+        wm = float(edge[3]) if len(edge) > 3 else 1.0
+        w = m * wm
+        adj[u].append((v, w))
+        adj[v].append((u, w))
+    if len(_BASE_ADJ_CACHE) >= 16:
+        _BASE_ADJ_CACHE.clear()
+    _BASE_ADJ_CACHE[key] = adj
+    return adj
+
+
+def _clean_polyline(raw_pts: list[dict[str, float]]) -> list[dict[str, float]]:
+    if not raw_pts:
+        return []
+    dedup = [{"x": round(raw_pts[0]["x"], 2), "y": round(raw_pts[0]["y"], 2)}]
+    for pt in raw_pts[1:]:
+        rx, ry = round(pt["x"], 2), round(pt["y"], 2)
+        last = dedup[-1]
+        if math.hypot(rx - last["x"], ry - last["y"]) > 0.08:
+            dedup.append({"x": rx, "y": ry})
+    if len(dedup) <= 2:
+        return dedup
+    # Remove strictly collinear intermediate points
+    out = [dedup[0]]
+    for i in range(1, len(dedup) - 1):
+        a = out[-1]
+        b = dedup[i]
+        c = dedup[i + 1]
+        abx, aby = b["x"] - a["x"], b["y"] - a["y"]
+        acx, acy = c["x"] - a["x"], c["y"] - a["y"]
+        ac_len = math.hypot(acx, acy)
+        cross = abs(abx * acy - aby * acx)
+        dot = abx * acx + aby * acy
+        if ac_len > 1e-6 and cross <= 0.015 * ac_len and 0.0 <= dot <= ac_len * ac_len:
+            continue
+        out.append(b)
+    out.append(dedup[-1])
+    return out
+
+
+def _find_nav_mesh_path(
+    map_graph: dict[str, Any],
+    start_pt: dict[str, Any],
+    end_pt: dict[str, Any],
+    config: dict[str, Any],
+) -> dict[str, Any] | None:
+    att_s = _attach_point_to_nav_graph(start_pt, map_graph, config)
+    att_e = _attach_point_to_nav_graph(end_pt, map_graph, config)
+    if att_s is None or att_e is None:
+        return None
+
+    nodes = map_graph["nodes"]
+    base_adj = _build_base_adj(map_graph)
+    n_base = len(nodes)
+    scale_x = float(map_graph["scale_x"])
+    scale_y = float(map_graph["scale_y"])
+
+    s_idx = n_base
+    e_idx = n_base + 1
+    n_total = n_base + 2
+
+    # Extra dynamic adjacency for start & end projected points
+    extra_adj: dict[int, list[tuple[int, float]]] = {s_idx: [], e_idx: []}
+
+    def link_dyn(a: int, b: int, w: float) -> None:
+        extra_adj.setdefault(a, []).append((b, w))
+        extra_adj.setdefault(b, []).append((a, w))
+
+    link_dyn(s_idx, att_s["u"], att_s["du"])
+    link_dyn(s_idx, att_s["v"], att_s["dv"])
+    link_dyn(e_idx, att_e["u"], att_e["du"])
+    link_dyn(e_idx, att_e["v"], att_e["dv"])
+
+    # Direct connection only if projected onto the exact same corridor edge
+    if att_s["edge_idx"] == att_e["edge_idx"]:
+        direct_w = math.hypot(
+            (att_e["proj_x"] - att_s["proj_x"]) * scale_x,
+            (att_e["proj_y"] - att_s["proj_y"]) * scale_y,
+        ) * att_s["wm"]
+        link_dyn(s_idx, e_idx, direct_w)
+
+    dist = [float("inf")] * n_total
+    prev = [-1] * n_total
+    dist[s_idx] = 0.0
+    pq: list[tuple[float, int]] = [(0.0, s_idx)]
+
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > dist[u]:
+            continue
+        if u == e_idx:
+            break
+        if u < n_base:
+            for v, w in base_adj[u]:
+                nd = d + w
+                if nd < dist[v]:
+                    dist[v] = nd
+                    prev[v] = u
+                    heapq.heappush(pq, (nd, v))
+        if u in extra_adj:
+            for v, w in extra_adj[u]:
+                nd = d + w
+                if nd < dist[v]:
+                    dist[v] = nd
+                    prev[v] = u
+                    heapq.heappush(pq, (nd, v))
+
+    if not math.isfinite(dist[e_idx]):
+        return None
+
+    chain: list[dict[str, float]] = []
+    cur = e_idx
+    while cur != -1:
+        if cur == s_idx:
+            chain.append({"x": att_s["proj_x"], "y": att_s["proj_y"]})
+        elif cur == e_idx:
+            chain.append({"x": att_e["proj_x"], "y": att_e["proj_y"]})
+        else:
+            chain.append({"x": nodes[cur][0], "y": nodes[cur][1]})
+        cur = prev[cur]
+    chain.reverse()
+
+    raw_pts = [
+        {"x": att_s["face_x"], "y": att_s["face_y"]},
+        *chain,
+        {"x": att_e["face_x"], "y": att_e["face_y"]},
+    ]
+    cleaned = _clean_polyline(raw_pts)
+    meters = round(dist[e_idx] + att_s["attach_m"] + att_e["attach_m"] + 2.0)
+    return {"pts": cleaned, "meters": meters}
+
+
+def _point_cache_key(pt: dict[str, Any]) -> Any:
+    bid = pt.get("id")
+    if bid:
+        return bid
+    return (
+        "xy",
+        str(pt.get("map_id") or ""),
+        round(float(pt.get("x", 0.0)), 2),
+        round(float(pt.get("y", 0.0)), 2),
+        str(pt.get("booth") or ""),
+    )
+
+
+def _build_distance_cache(
+    points: list[dict[str, Any]],
+    config: dict[str, Any],
+) -> dict[tuple[tuple[Any, ...], tuple[Any, ...]], int]:
+    """Precompute exact same-map nav-mesh distances via one single-source Dijkstra per unique point."""
+    cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] = {}
+    by_map: dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]] = {}
+    seen_keys: set[tuple[Any, ...]] = set()
+    for pt in points:
+        mid = str(pt.get("map_id") or "")
+        if not mid:
+            continue
+        k = _point_cache_key(pt)
+        if k in seen_keys:
+            continue
+        seen_keys.add(k)
+        by_map.setdefault(mid, []).append((k, pt))
+
+    for mid, items in by_map.items():
+        if len(items) < 2:
+            continue
+        map_graph = _get_map_nav_graph(mid, config)
+        if map_graph is None:
+            continue
+        base_adj = _build_base_adj(map_graph)
+        n_base = len(map_graph["nodes"])
+        scale_x = float(map_graph["scale_x"])
+        scale_y = float(map_graph["scale_y"])
+
+        attached: list[tuple[tuple[Any, ...], dict[str, Any] | None]] = [
+            (k, _attach_point_to_nav_graph(pt, map_graph, config))
+            for k, pt in items
+        ]
+
+        for i, (ki, att_i) in enumerate(attached):
+            if att_i is None:
+                continue
+            dist = [float("inf")] * n_base
+            pq: list[tuple[float, int]] = []
+            for nb, w in ((att_i["u"], att_i["du"]), (att_i["v"], att_i["dv"])):
+                if w < dist[nb]:
+                    dist[nb] = w
+                    heapq.heappush(pq, (w, nb))
+            while pq:
+                d, u = heapq.heappop(pq)
+                if d > dist[u]:
+                    continue
+                for v, w in base_adj[u]:
+                    nd = d + w
+                    if nd < dist[v]:
+                        dist[v] = nd
+                        heapq.heappush(pq, (nd, v))
+
+            for j, (kj, att_j) in enumerate(attached):
+                if i == j or att_j is None:
+                    continue
+                best = min(dist[att_j["u"]] + att_j["du"], dist[att_j["v"]] + att_j["dv"])
+                if att_i["edge_idx"] == att_j["edge_idx"]:
+                    direct_w = math.hypot(
+                        (att_j["proj_x"] - att_i["proj_x"]) * scale_x,
+                        (att_j["proj_y"] - att_i["proj_y"]) * scale_y,
+                    ) * att_i["wm"]
+                    if direct_w < best:
+                        best = direct_w
+                if math.isfinite(best):
+                    cache[(ki, kj)] = round(best + att_i["attach_m"] + att_j["attach_m"] + 2.0)
+
+    return cache
 
 TICKET_META: dict[str, dict[str, Any]] = {
     "early": {"id": "early", "label": "早鸟票 (10:30)", "start_min": 0.0},
@@ -173,7 +606,13 @@ def find_corridor_path(
     end_pt: dict[str, Any],
     config: dict[str, Any],
 ) -> dict[str, Any]:
-    """Compute shortest walkable path snapped to actual printed hall aisles using Dijkstra."""
+    """Compute shortest walkable path via M13 Corridor Nav-Mesh (falls back to legacy corridor_grids)."""
+    map_graph = _get_map_nav_graph(map_id, config)
+    if map_graph is not None:
+        nav_res = _find_nav_mesh_path(map_graph, start_pt, end_pt, config)
+        if nav_res is not None:
+            return nav_res
+
     grids = config["corridor_grids"]
     grid = grids.get(map_id)
     if not grid:
@@ -323,15 +762,26 @@ def travel_cost(
     b: dict[str, Any],
     config: dict[str, Any],
     t_min: float = 0.0,
+    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
 ) -> dict[str, Any]:
     """Time-dependent walk / cross-hall travel cost (includes peak West->East congestion)."""
     if a["map_id"] == b["map_id"]:
-        grid = config["corridor_grids"].get(a["map_id"])
-        if not grid:
-            return {"meters": 20, "mins": 1.0, "cross_hall": False, "via": "", "peak_west_to_east": False}
-        dx = abs(float(a["ax"]) - float(b["ax"])) * grid["scale_x"]
-        dy = abs(float(a["ay"]) - float(b["ay"])) * grid["scale_y"]
-        meters = round(dx + dy + 4.0)
+        mid = a["map_id"]
+        cached_m: int | None = None
+        if dist_cache is not None:
+            cached_m = dist_cache.get((_point_cache_key(a), _point_cache_key(b)))
+        if cached_m is not None:
+            meters = cached_m
+        elif _get_map_nav_graph(mid, config) is not None:
+            cp = find_corridor_path(mid, a, b, config)
+            meters = int(cp["meters"])
+        else:
+            grid = config["corridor_grids"].get(mid)
+            if not grid:
+                return {"meters": 20, "mins": 1.0, "cross_hall": False, "via": "", "peak_west_to_east": False}
+            dx = abs(float(a["ax"]) - float(b["ax"])) * grid["scale_x"]
+            dy = abs(float(a["ay"]) - float(b["ay"])) * grid["scale_y"]
+            meters = round(dx + dy + 4.0)
         speed = _walk_speed_at(t_min)
         return {
             "meters": meters,
@@ -375,47 +825,102 @@ def _evaluate_route_cost(
     heat_map: dict[str, dict[str, Any]],
     start_min: float,
     config: dict[str, Any],
+    dist_cache: dict[tuple[Any, Any], int] | None = None,
 ) -> float:
     """Global objective J(route): walk/transfer time + urgency earliness + deadline lateness + backtrack penalty."""
     if not route:
         return 0.0
     cur = start_node
+    cur_id = cur.get("id")
+    cur_zone = str(cur.get("map_id") or "")
     t = start_min
     total_cost = 0.0
-    visited_zones: set[str] = {str(start_node.get("map_id") or "")}
-    prev_zone = str(start_node.get("map_id") or "")
+    visited_zones: set[str] = {cur_zone}
+    prev_zone = cur_zone
+    zone_transfers = config["zone_transfers"]
+    corridor_grids = config["corridor_grids"]
 
     for b in route:
-        tc = travel_cost(cur, b, config, t_min=t)
-        leg_mins = tc["mins"]
-        t += leg_mins
-        h = heat_map[b["id"]]
-        u = h["urgency"]
-        heat_sq = (h["heat_score"] / 100.0) ** 2
-
-        late = max(0.0, t - h["soft_deadline_min"])
-        total_cost += leg_mins
-        # Scale earliness pressure by heat^2 so cold island booths (no sellout risk)
-        # never jump ahead of shutter/wall booths due to shorter queue duration (WSPT).
-        total_cost += 1.60 * u * heat_sq * max(0.0, t - start_min)
-        total_cost += 2.40 * u * late
-
+        b_id = b["id"]
         z = str(b.get("map_id") or "")
+        peak_w2e = False
+        if cur_zone == z:
+            meters: int | None = None
+            if dist_cache is not None and cur_id is not None:
+                meters = dist_cache.get((cur_id, b_id))
+            if meters is None:
+                tc = travel_cost(cur, b, config, t_min=t, dist_cache=dist_cache)
+                leg_mins = tc["mins"]
+            else:
+                speed = 55.0 if t < 25.0 else (28.0 if t < 90.0 else 42.0)
+                leg_mins = round(meters / speed, 1)
+                if leg_mins < 0.5:
+                    leg_mins = 0.5
+        else:
+            tr = zone_transfers.get(f"{cur_zone}->{z}")
+            base_mins = float(tr["mins"]) if tr is not None else 10.0
+            if 25.0 <= t < 105.0:
+                if (cur_zone == "w12" or cur_zone == "w3") and (z == "e123" or z == "e7"):
+                    leg_mins = round(base_mins * 2.2, 1)
+                    if leg_mins < 32.0:
+                        leg_mins = 32.0
+                    peak_w2e = True
+                else:
+                    leg_mins = round(base_mins * 1.45, 1)
+            else:
+                leg_mins = base_mins
+
+        t += leg_mins
+        h = heat_map[b_id]
+        u = h["urgency"]
+        hs = h["heat_score"] * 0.01
+        heat_sq = hs * hs
+
+        late = t - h["soft_deadline_min"]
+        if late < 0.0:
+            late = 0.0
+        elapsed = t - start_min
+        if elapsed < 0.0:
+            elapsed = 0.0
+        total_cost += leg_mins + 1.60 * u * heat_sq * elapsed + 2.40 * u * late
+
         if z != prev_zone:
             if z in visited_zones:
                 total_cost += 45.0  # Strong anti-backtracking penalty
             visited_zones.add(z)
             prev_zone = z
-        if tc["peak_west_to_east"]:
+        if peak_w2e:
             total_cost += 28.0
 
-        t += _queue_mins_at(h, t)
+        # Inline _queue_mins_at(h, t)
+        tier = h["effective_tier"]
+        if t < 25.0:
+            q_mult = 1.0
+        elif t < 90.0:
+            if tier == "shutter" or tier == "wall":
+                q_mult = 1.35
+            elif tier == "corner" or tier == "corporate":
+                q_mult = 1.2
+            else:
+                q_mult = 1.1
+        else:
+            q_mult = 0.85
+        q_mins = round(h["base_queue_mins"] * q_mult, 1)
+        t += 1.0 if q_mins < 1.0 else q_mins
         cur = b
+        cur_id = b_id
+        cur_zone = z
 
+    _ = corridor_grids
     return total_cost
 
 
-def _optimize_group_geometric(start_node: dict[str, Any], group: list[dict[str, Any]], config: dict[str, Any]) -> list[dict[str, Any]]:
+def _optimize_group_geometric(
+    start_node: dict[str, Any],
+    group: list[dict[str, Any]],
+    config: dict[str, Any],
+    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
+) -> list[dict[str, Any]]:
     """Pure geometric shortest path (used for 'shortest' mode)."""
     if len(group) <= 1:
         return list(group)
@@ -424,16 +929,16 @@ def _optimize_group_geometric(start_node: dict[str, Any], group: list[dict[str, 
     route: list[dict[str, Any]] = []
     cur = start_node
     while remaining:
-        best_idx = min(range(len(remaining)), key=lambda i: travel_cost(cur, remaining[i], config, t_min=0.0)["meters"])
+        best_idx = min(range(len(remaining)), key=lambda i: travel_cost(cur, remaining[i], config, t_min=0.0, dist_cache=dist_cache)["meters"])
         nxt = remaining.pop(best_idx)
         route.append(nxt)
         cur = nxt
 
     if len(route) >= 3:
         def total_len(arr: list[dict[str, Any]]) -> float:
-            s = travel_cost(start_node, arr[0], config, t_min=0.0)["meters"]
+            s = travel_cost(start_node, arr[0], config, t_min=0.0, dist_cache=dist_cache)["meters"]
             for i in range(len(arr) - 1):
-                s += travel_cost(arr[i], arr[i + 1], config, t_min=0.0)["meters"]
+                s += travel_cost(arr[i], arr[i + 1], config, t_min=0.0, dist_cache=dist_cache)["meters"]
             return s
 
         improved = True
@@ -461,10 +966,11 @@ def _local_search_time_aware(
     heat_map: dict[str, dict[str, Any]],
     start_min: float,
     config: dict[str, Any],
+    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
 ) -> tuple[list[dict[str, Any]], float]:
     """Optimize route via Or-opt (single-node relocate) + 2-opt (segment reverse) under J(route)."""
     route = list(init_route)
-    best_cost = _evaluate_route_cost(start_node, route, heat_map, start_min, config)
+    best_cost = _evaluate_route_cost(start_node, route, heat_map, start_min, config, dist_cache=dist_cache)
     n = len(route)
     if n <= 1:
         return route, best_cost
@@ -485,7 +991,7 @@ def _local_search_time_aware(
                 if j == i:
                     continue
                 cand = base[:j] + [item] + base[j:]
-                c = _evaluate_route_cost(start_node, cand, heat_map, start_min, config)
+                c = _evaluate_route_cost(start_node, cand, heat_map, start_min, config, dist_cache=dist_cache)
                 if c + 0.05 < best_c:
                     best_c = c
                     best_pos = j
@@ -501,7 +1007,7 @@ def _local_search_time_aware(
         for i in range(n - 1):
             for k in range(i + 1, n):
                 cand = route[:i] + list(reversed(route[i : k + 1])) + route[k + 1 :]
-                c = _evaluate_route_cost(start_node, cand, heat_map, start_min, config)
+                c = _evaluate_route_cost(start_node, cand, heat_map, start_min, config, dist_cache=dist_cache)
                 if c + 0.05 < best_cost:
                     route = cand
                     best_cost = c
@@ -519,6 +1025,7 @@ def _optimize_time_aware(
     heat_map: dict[str, dict[str, Any]],
     start_min: float,
     config: dict[str, Any],
+    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
 ) -> list[dict[str, Any]]:
     """Multi-start construction + Or-opt/2-opt local search."""
     if len(group) <= 1:
@@ -530,7 +1037,7 @@ def _optimize_time_aware(
         key=lambda b: (
             -heat_map[b["id"]]["urgency"],
             heat_map[b["id"]]["soft_deadline_min"],
-            travel_cost(start_node, b, config, t_min=start_min)["mins"],
+            travel_cost(start_node, b, config, t_min=start_min, dist_cache=dist_cache)["mins"],
         ),
     )
 
@@ -564,14 +1071,14 @@ def _optimize_time_aware(
     t_cur = start_min
     while rem:
         def step_score(b: dict[str, Any]) -> float:
-            tc = travel_cost(cur, b, config, t_min=t_cur)
+            tc = travel_cost(cur, b, config, t_min=t_cur, dist_cache=dist_cache)
             h = heat_map[b["id"]]
             arr = t_cur + tc["mins"]
             return tc["mins"] - 22.0 * h["urgency"] + 1.5 * h["urgency"] * max(0.0, arr - h["soft_deadline_min"])
 
         best_i = min(range(len(rem)), key=lambda i: step_score(rem[i]))
         nxt = rem.pop(best_i)
-        tc = travel_cost(cur, nxt, config, t_min=t_cur)
+        tc = travel_cost(cur, nxt, config, t_min=t_cur, dist_cache=dist_cache)
         t_cur += tc["mins"] + _queue_mins_at(heat_map[nxt["id"]], t_cur + tc["mins"])
         s3.append(nxt)
         cur = nxt
@@ -584,7 +1091,9 @@ def _optimize_time_aware(
         if key in seen_orders:
             continue
         seen_orders.add(key)
-        opt_route, opt_cost = _local_search_time_aware(start_node, cand_init, heat_map, start_min, config)
+        opt_route, opt_cost = _local_search_time_aware(
+            start_node, cand_init, heat_map, start_min, config, dist_cache=dist_cache
+        )
         if opt_cost < best_cost:
             best_cost = opt_cost
             best_route = opt_route
@@ -718,6 +1227,7 @@ def plan_route(
         b["id"]: compute_booth_heat(b, ticket_type=t_type, config=cfg)
         for b in selected
     }
+    dist_cache = _build_distance_cache([entry, *selected], cfg)
 
     ordered: list[dict[str, Any]] = []
     if mode == "custom":
@@ -734,9 +1244,9 @@ def plan_route(
                 ),
             )
         else:
-            ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg)
+            ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache=dist_cache)
     elif mode == "shortest":
-        ordered = _optimize_group_geometric(entry, selected, cfg)
+        ordered = _optimize_group_geometric(entry, selected, cfg, dist_cache=dist_cache)
     elif mode == "strict":
         # Strict S -> A -> B -> C tiers, each tier optimized by heat + time + corridor distance
         cur = entry
@@ -744,15 +1254,15 @@ def plan_route(
         for pr in ("S", "A", "B", "C"):
             grp = [b for b in selected if b["priority"] == pr]
             if grp:
-                sub = _optimize_time_aware(cur, grp, heat_map, t_cur, cfg)
+                sub = _optimize_time_aware(cur, grp, heat_map, t_cur, cfg, dist_cache=dist_cache)
                 ordered.extend(sub)
                 for b in sub:
-                    tc = travel_cost(cur, b, cfg, t_min=t_cur)
+                    tc = travel_cost(cur, b, cfg, t_min=t_cur, dist_cache=dist_cache)
                     t_cur += tc["mins"] + _queue_mins_at(heat_map[b["id"]], t_cur + tc["mins"])
                     cur = b
     else:
         # Default 'smart': Comiket battle-tested heat + timeline + anti-backtrack optimization
-        ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg)
+        ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache=dist_cache)
 
     # Simulate exact timeline & build corridor SVG polylines
     steps: list[dict[str, Any]] = []
