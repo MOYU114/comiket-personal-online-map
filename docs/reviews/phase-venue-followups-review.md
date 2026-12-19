@@ -8,7 +8,7 @@ scope: venue
 scope_exempt: backend/route_plan.py, static/core/data_provider.js, static/core/route_plan.js  # 跨范围接线说明：backend/route_plan.py（editor）只在 _read 中用 normalize_entry_id / resolve_day_entry 迁移已保存的旧起点并 UPDATE route_plans，不改锁、版本与站序语义；static/core/data_provider.js（offline）只新增 loadVenueChoices / saveVenueChoices 两个 Provider 方法与 venue_choices:<event> 元数据键，不改离线同步/缓存/用户隔离；static/core/route_plan.js（editor）只在 read 中用 router.resolveDayEntry 校验入口并回写 saved.entry，不改锁对、草稿或版本冲突规则。
 reviewed_commit: 3d9571c67934ad06f926772359a2c837fa1d35a6
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: CHANGES_REQUESTED
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
@@ -17,10 +17,24 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T18:40:52+08:00
+updated_at: 2026-12-19T18:45:00+08:00
 ---
 
 # 评审单：Venue 后续三项（当天起点门位、账号级选择持久化、M20 第 4 期通行规则）
+
+## 第 2 轮复审 · 3d9571c · CHANGES_REQUESTED
+
+R1、R2 关闭。Web 断网及 Android SQLite 新测试通过。更正首轮：没有证据表明 Provider 自身存在直接守卫；317 与 341 是不同基线的总数，差异本身不是缺陷。本轮特性 329、集成 343 已分列。以下为本轮独立复现的阻塞项。
+
+### R3 — 临时入口覆盖离线确认版
+
+`static/core/route_plan.js::read` 把请求覆盖值当成迁移结果回写。内存 SQLite 预置 `route_plan:C109:1`（E1a、early、空站序、revision 5），仅调用 `planRoute({day:1,entryId:"W2a"})`，落盘已变 W2a，revision 仍为 5，`context_changed=false`。请独立迁移已存 ID，临时入口仅用于本次计算。补测临时换门后重读仍为 E1a、旧 ID 与临时值并存、失败读取不改确认版。
+
+### R4 — 迟到的远端读取覆盖新选择
+
+`static/core/hall_entrances.js::loadServerChoices/persistChoices` 的令牌只区分读取请求。Node 模拟同账号同届，挂起首次读取，本地选 W2a 后调用 `syncRoute`，再返回旧 E1a；观察到保存载荷 W2a，但 `flushChoices()` 后本地为 E1a。请用本地变更版本保护水合，并在排队写实际执行前重新核对账号、届次和会话；补延迟读取、快速连续写、切换账号和空远端首次上推回归。
+
+定向复测：Venue 14/14，JS parity 11 对、9 站、2159 m，M20 editor JS、check-branch、check-spec、check-privacy、diff --check 通过。全量数字来自实现方；本机 GitHub CLI 未登录，未独立确认 CI。
 
 ## 1. 提审范围与依赖
 
