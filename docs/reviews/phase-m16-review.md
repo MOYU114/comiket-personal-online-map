@@ -7,12 +7,12 @@ reviewed_commit: b15da28dc211aa0947563f780cac82af8d3d6ef1
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T09:30:00+08:00
+updated_at: 2026-12-19T09:00:17+08:00
 ---
 
 # Phase M16 评审单（热度档位、缺失值补全与用户规划权重设置）
@@ -86,5 +86,8 @@ updated_at: 2026-12-19T09:30:00+08:00
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+### 主管终审 · 2026-12-19 09:00（看板按钮）
+jing 于 2026-12-19 09:00 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
