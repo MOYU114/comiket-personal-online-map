@@ -47,6 +47,7 @@
 | **Venue 后续** | [archive/venue-followups](./archive/venue-followups/) | 已合入 `main`（`b81de46`） | ✅ 已归档（合入时自动） | [phase-venue-followups-review.md](../docs/reviews/phase-venue-followups-review.md) |
 | **M22** | [archive/m22-list-merge-order](./archive/m22-list-merge-order/) | 已合入 `main`（`8674861`） | ✅ 已归档（合入时自动） | [phase-m22-review.md](../docs/reviews/phase-m22-review.md) |
 | **M24** | [archive/m24-hall-fold](./archive/m24-hall-fold/) | 已合入 `main`（`2f7997f`） | ✅ 已归档（合入时自动） | [phase-m24-review.md](../docs/reviews/phase-m24-review.md) |
+| **—** | [archive/fix-p0-session-restore](./archive/fix-p0-session-restore/) | 已合入 `main`（`dae6932`） | ✅ 已归档（合入时自动） | [phase-fix-p0-session-restore-review.md](../docs/reviews/phase-fix-p0-session-restore-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
