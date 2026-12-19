@@ -202,8 +202,10 @@ def _schedule_user_sync(user_id: str) -> None:
     schedule_gcs_backup()
 
 
-def _booth_list_payload(user_id: str) -> dict[str, Any]:
+def _booth_list_payload(user_id: str, *, unassigned_only: bool = False) -> dict[str, Any]:
     rows = list_user_booths(user_id)
+    if unassigned_only:
+        return {"booths": [record for record in rows if record["event_code"] == ""]}
     current = [record for record in rows if record["event_code"]]
     return {"booths": current, "unassigned_count": len(rows) - len(current)}
 
@@ -539,7 +541,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             uid = user["id"]
 
             if path == "/api/booths":
-                self._send_json(_booth_list_payload(uid))
+                self._send_json(_booth_list_payload(uid, unassigned_only=qs.get("scope") == ["unassigned"]))
                 return
 
             if path == "/api/settings/planner":
@@ -776,6 +778,12 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     {"booth": booth, "updated": updated, **_booth_list_payload(uid)},
                     HTTPStatus.CREATED if not updated else HTTPStatus.OK,
                 )
+                return
+
+            if path == "/api/booths/confirm-event":
+                booths = db.confirm_user_booth_event(uid, body.get("event_code"), body.get("versions"))
+                _schedule_user_sync(uid)
+                self._send_json({"booths": booths, "unassigned_count": 0})
                 return
 
             if path == "/api/booths/batch":
