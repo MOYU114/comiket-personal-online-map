@@ -57,6 +57,7 @@
 | **M27** | [archive/m27-desktop-gate-fold](./archive/m27-desktop-gate-fold/) | 已合入 `main`（`76802a9`） | ✅ 已归档（合入时自动） | [phase-m27-review.md](../docs/reviews/phase-m27-review.md) |
 | **Fix M27** | [archive/fix-m27-mobile-panel](./archive/fix-m27-mobile-panel/) | 已合入 `main`（`411e28b`） | ✅ 已归档（合入时自动） | [phase-fix-m27-mobile-panel-review.md](../docs/reviews/phase-fix-m27-mobile-panel-review.md) |
 | **—** | [archive/m26-lane-snap-fix](./archive/m26-lane-snap-fix/) | 已合入 `main`（`fb00de6`） | ✅ 已归档（合入时自动） | [phase-m26-review.md](../docs/reviews/phase-m26-review.md) |
+| **—** | [archive/m28-pwa-startup-reliability](./archive/m28-pwa-startup-reliability/) | 已合入 `main`（`1d634ad`） | ✅ 已归档（合入时自动） | [phase-m28-review.md](../docs/reviews/phase-m28-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)

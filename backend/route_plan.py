@@ -180,6 +180,8 @@ def _manual_path_item(item, ids, targets, config, adjacent, seen):
     pair = item.get("pair")
     if (not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(key, str) and key for key in pair)
             or tuple(pair) not in adjacent or tuple(pair) in seen):
+        if item.get("visits"):
+            raise ValueError("重排会拆开有途经点的路段，请先移到其他路段或明确删除途经点。已保留草稿。")
         raise ValueError("手动路径必须对应当前顺序中的有向相邻站点")
     first, second = (targets.get(key) for key in pair)
     if not first or not second or first["map_id"] != second["map_id"]:
@@ -224,81 +226,9 @@ def _manual_paths(value, ids, targets, config, *, dropped=None):
         result.append(path)
     return result
 
-def _queue_factor(arrival, tier):
-    if arrival < 25.0:
-        return 1.0
-    if arrival < 90.0:
-        if tier in ("shutter", "wall"):
-            return 1.35
-        if tier in ("corner", "corporate"):
-            return 1.2
-        return 1.1
-    return 0.85
-
-
-def _clock_minutes(value):
-    hours, minutes = (int(part) for part in str(value).split(":"))
-    return hours * 60 + minutes - (10 * 60 + 30)
-
-
-def _apply_manual_paths(route, paths, config):
-    """Replace drawn legs and re-simulate meters, walking time and every later arrival."""
-    by_pair = {tuple(path["pair"]): path for path in paths}
-    route["manual_paths"] = paths
-    steps = route["steps"]
-    shift = 0.0
-    delta_meters = delta_walk = delta_queue = 0.0
-    route["total_stay_mins"] = 0
-    for index, step in enumerate(steps):
-        previous = route["entry"] if index == 0 else steps[index - 1]["booth"]
-        pair = (previous["id"], step["booth_id"])
-        path = by_pair.get(pair)
-        if path:
-            step["corridor_pts"] = path["pts"]
-            step["visits"] = path["visits"]
-            step["stay_mins"] = sum(p["stay_mins"] for p in path["visits"])
-            if not step["booth"].get("bought"):
-                route["total_stay_mins"] += step["stay_mins"]
-                shift += step["stay_mins"]
-        if path and step.get("eta_min") is not None:
-            graph = router._get_map_nav_graph(path["map_id"], config)
-            meters = _path_meters(path["pts"], graph)
-            depart = step["eta_min"] - step["leg_mins"] + shift - (0 if step["booth"].get("bought") else step["stay_mins"])
-            mins = max(0.5, round(meters / router._walk_speed_at(depart), 1))
-            delta_meters += meters - step["leg_meters"]
-            delta_walk += mins - step["leg_mins"]
-            shift += mins - step["leg_mins"]
-            step["leg_meters"] = meters
-            step["leg_mins"] = mins
-            step["corridor_pts"] = path["pts"]
-            step["manual_path"] = True
-        if step.get("eta_min") is None:
-            continue
-        old_eta = step["eta_min"]
-        new_eta = round(old_eta + shift, 1)
-        completed = bool(step["booth"].get("bought"))
-        old_q = new_q = 0.0
-        if not completed:
-            tier = step.get("effective_tier") or "island"
-            factor = _queue_factor(old_eta, tier)
-            heat = {"base_queue_mins": step["queue_mins"] / factor, "effective_tier": tier}
-            old_q = router._queue_mins_at(heat, old_eta)
-            new_q = router._queue_mins_at(heat, new_eta)
-            shift += new_q - old_q
-            delta_queue += new_q - old_q
-        step["eta_min"] = new_eta
-        step["eta_str"] = router.format_clock(new_eta)
-        step["queue_mins"] = round(new_q)
-        step["leave_min"] = round(new_eta + new_q, 1)
-        step["leave_str"] = router.format_clock(step["leave_min"])
-    route["total_meters"] = round(route["total_meters"] + delta_meters)
-    route["total_walk_mins"] = round(route["total_walk_mins"] + delta_walk)
-    route["total_queue_mins"] = round(route["total_queue_mins"] + delta_queue)
-    route["total_mins"] = round(route["total_mins"] + delta_walk + delta_queue + route["total_stay_mins"])
-    if route.get("finish_clock") not in (None, "待定"):
-        route["finish_clock"] = router.format_clock(_clock_minutes(route["finish_clock"]) + shift)
-    route["edit"]["manual_paths"] = paths
-    return route
+def _walk_legs(paths, config):
+    return {tuple(p["pair"]): (p, _path_meters(p["pts"], router._get_map_nav_graph(p["map_id"], config)))
+            for p in paths}
 
 
 def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot=None):
@@ -332,7 +262,13 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     fixed = bool(saved) or legacy
     options = dict(day=day, entry_id=entry, ticket_type=ticket, config=config,
                    planner_weights=weights, keep_completed=True)
-    route = router.plan_route(booths, mode="custom" if fixed else mode, **options)
+    paths, dropped = [], []
+
+    def saved_legs(order):
+        paths.extend(_manual_paths(saved.get("manual_paths", []), order, targets, config, dropped=dropped))
+        return _walk_legs(paths, config)
+
+    route = router.plan_route(booths, mode="custom" if fixed else mode, editor_legs=saved_legs, **options)
     ids = [step["booth_id"] for step in route["steps"]]
     first_pending = next((key for key in ids if not targets[key]["bought"]), None)
     adjacent = {(start, end) for start, end in zip(ids, ids[1:])
@@ -351,8 +287,6 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     route["preferred_side"] = side
     # A saved leg can go stale when a booth is removed/moved or the nav mesh changes.
     # Drop just that leg (back to the automatic shortest path) instead of failing the whole day.
-    dropped = []
-    paths = _manual_paths(saved.get("manual_paths", []), ids, targets, config, dropped=dropped)
     if dropped:
         ordinals = sorted({ids.index(pair[0]) + 1 for pair in dropped if len(pair) == 2 and pair[0] in ids})
         where = "第 " + "、".join(str(item) for item in ordinals) + " 段" if ordinals else "部分"
@@ -366,7 +300,7 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
         "locks": [leg["pair"] for leg in legs], "invalid_locks": invalid,
         "manual_paths": paths, "invalid_manual_paths": dropped,
     }
-    _apply_manual_paths(route, paths, config)
+    route["manual_paths"] = paths
     return booths, targets, options, route
 
 
@@ -450,7 +384,8 @@ def _draft(body, booths, targets, options, current):
             raise ValueError("无效的策略或选区")
         reorder = generator(strategy, pairs, set(selection), reports)
     requested_paths = _manual_paths(body.get("manual_paths", current.get("manual_paths", [])), ids, targets, options["config"])
-    route = router.plan_route(_order(booths, ids), mode="custom", reorder=reorder, strict_mesh=True, **options)
+    route = router.plan_route(_order(booths, ids), mode="custom", reorder=reorder, strict_mesh=True,
+                              editor_legs=lambda _: _walk_legs(requested_paths, options["config"]), **options)
     ids = [step["booth_id"] for step in route["steps"]]
     adjacent = set(zip(ids, ids[1:]))
     paths = [path for path in requested_paths if tuple(path["pair"]) in adjacent]
@@ -468,7 +403,7 @@ def _draft(body, booths, targets, options, current):
         raise ValueError("只能锁定有可达路网的同图相邻站")
     route["edit"] = dict(edit, locks=[leg["pair"] for leg in legs], invalid_locks=[], invalid_manual_paths=[])
     route["preferred_side"] = current["preferred_side"]
-    _apply_manual_paths(route, paths, options["config"])
+    route["manual_paths"] = route["edit"]["manual_paths"] = paths
     plan = dict(ordered_ids=ids, locked_legs=legs, manual_paths=paths,
                 entry=options["entry_id"], ticket=options["ticket_type"],
                 revision=edit["revision"] + 1, mesh=edit["mesh"])

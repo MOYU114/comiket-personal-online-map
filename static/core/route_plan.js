@@ -48,7 +48,6 @@
   }
 
   const round4 = value => Math.round(value * 10000) / 10000;
-  const walkSpeedAt = t => t < 25 ? 55 : t < 90 ? 28 : 42;
 
   function mapGraph(mapId, config) {
     const nav = (config && config.nav_graph) || router.loadNavGraph((config && config.event_code) || "C109");
@@ -157,7 +156,10 @@
     const pair = item.pair;
     const key = encode(pair);
     if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(id => typeof id === "string" && id) ||
-        !neighborKeys.has(key) || seen.has(key)) throw new Error("手动路径必须对应当前顺序中的有向相邻站点");
+        !neighborKeys.has(key) || seen.has(key)) {
+      if (item.visits?.length) throw new Error("重排会拆开有途经点的路段，请先移到其他路段或明确删除途经点。已保留草稿。");
+      throw new Error("手动路径必须对应当前顺序中的有向相邻站点");
+    }
     const first = targets.get(pair[0]);
     const second = targets.get(pair[1]);
     if (!first || !second || first.map_id !== second.map_id) throw new Error("手动路径不能跨地图或使用未知站点");
@@ -234,75 +236,10 @@
     return result;
   }
 
-  function queueFactor(arrival, tier) {
-    if (arrival < 25) return 1;
-    if (arrival < 90) return tier === "shutter" || tier === "wall" ? 1.35 : tier === "corner" || tier === "corporate" ? 1.2 : 1.1;
-    return 0.85;
-  }
-
-  function clockMinutes(value) {
-    const [hours, minutes] = String(value).split(":").map(part => Number(part));
-    return hours * 60 + minutes - 630;
-  }
-
-  /** Replace drawn legs and re-simulate meters, walking time and every later arrival (Python parity). */
-  function applyManualPaths(route, paths, config) {
-    const byPair = new Map(paths.map(path => [encode(path.pair), path]));
-    route.manual_paths = paths;
-    const steps = route.steps;
-    let shift = 0, deltaMeters = 0, deltaWalk = 0, deltaQueue = 0;
-    route.total_stay_mins = 0;
-    steps.forEach((step, index) => {
-      const previous = index === 0 ? route.entry : steps[index - 1].booth;
-      const path = byPair.get(encode([previous.id, step.booth_id]));
-      const depart = step.eta_min - step.leg_mins + shift;
-      if (path) {
-        step.corridor_pts = path.pts;
-        step.visits = path.visits;
-        step.stay_mins = path.visits.reduce((sum, v) => sum + v.stay_mins, 0);
-        if (!step.booth.bought) {
-          route.total_stay_mins += step.stay_mins;
-          shift += step.stay_mins;
-        }
-      }
-      if (path && step.eta_min !== null && step.eta_min !== undefined) {
-        const meters = pathMeters(path.pts, mapGraph(path.map_id, config));
-        const mins = Math.max(0.5, Math.round(meters / walkSpeedAt(depart) * 10) / 10);
-        deltaMeters += meters - step.leg_meters;
-        deltaWalk += mins - step.leg_mins;
-        shift += mins - step.leg_mins;
-        step.leg_meters = meters;
-        step.leg_mins = mins;
-        step.corridor_pts = path.pts;
-        step.manual_path = true;
-      }
-      if (step.eta_min === null || step.eta_min === undefined) return;
-      const oldEta = step.eta_min;
-      const newEta = Math.round((oldEta + shift) * 10) / 10;
-      let oldQ = 0, newQ = 0;
-      if (!step.booth.bought) {
-        const tier = step.effective_tier || "island";
-        const heat = { base_queue_mins: step.queue_mins / queueFactor(oldEta, tier), effective_tier: tier };
-        oldQ = router.queueMinsAt(heat, oldEta);
-        newQ = router.queueMinsAt(heat, newEta);
-        shift += newQ - oldQ;
-        deltaQueue += newQ - oldQ;
-      }
-      step.eta_min = newEta;
-      step.eta_str = router.formatClock(newEta);
-      step.queue_mins = Math.round(newQ);
-      step.leave_min = Math.round((newEta + newQ) * 10) / 10;
-      step.leave_str = router.formatClock(step.leave_min);
-    });
-    route.total_meters = Math.round(route.total_meters + deltaMeters);
-    route.total_walk_mins = Math.round(route.total_walk_mins + deltaWalk);
-    route.total_queue_mins = Math.round(route.total_queue_mins + deltaQueue);
-    route.total_mins = Math.round(route.total_mins + deltaWalk + deltaQueue + route.total_stay_mins);
-    if (route.finish_clock && route.finish_clock !== "待定") {
-      route.finish_clock = router.formatClock(clockMinutes(route.finish_clock) + shift);
-    }
-    route.edit.manual_paths = paths;
-    return route;
+  function walkLegs(paths, config) {
+    return new Map(paths.map(path => [encode(path.pair), {
+      path, meters: pathMeters(path.pts, mapGraph(path.map_id, config)),
+    }]));
   }
 
   function draft(body, { booths, targets, options, route: current }) {
@@ -338,7 +275,8 @@
       reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
     }
     const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets, options.config);
-    const route = router.planRoute(ordered(booths, ids), { ...options, mode: "custom", strictMesh: true, reorder });
+    const route = router.planRoute(ordered(booths, ids), { ...options, mode: "custom", strictMesh: true, reorder,
+      editorLegs: () => walkLegs(requestedPaths, options.config) });
     const result = route.steps.map(step => step.booth_id);
     const adjacentKeys = new Set(adjacent(result).map(pair => encode(pair)));
     const paths = requestedPaths.filter(path => adjacentKeys.has(encode(path.pair)));
@@ -356,7 +294,7 @@
     if (legs.length !== links.size || !legs.every(Boolean)) throw new Error("只能锁定有可达路网的同图相邻站");
     route.edit = { ...edit, locks: legs.map(leg => leg.pair), invalid_locks: [], invalid_manual_paths: [] };
     route.preferred_side = current.preferred_side;
-    applyManualPaths(route, paths, options.config);
+    route.manual_paths = route.edit.manual_paths = paths;
     const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, entry: options.entryId, ticket: options.ticketType,
       revision: edit.revision + 1, mesh: edit.mesh };
     return { route, groups: reports, plan };
@@ -415,7 +353,13 @@
         throw new Error("站序与已确认动线不符，请重新载入后再选择入口");
       }
       const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
-      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds });
+      const dropped = [];
+      let paths = [];
+      const editorLegs = order => {
+        paths = manualPaths(saved.manual_paths || [], order, targets, config, dropped);
+        return walkLegs(paths, config);
+      };
+      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
         end === firstPending || targets.get(start).bought === targets.get(end).bought));
@@ -433,8 +377,6 @@
       // A saved leg can go stale when a booth is removed/moved or the nav mesh changes.
       // Drop just that leg (back to the automatic shortest path) instead of failing the whole day.
       const ids = route.steps.map(step => step.booth_id);
-      const dropped = [];
-      const paths = manualPaths(saved.manual_paths || [], ids, targets, config, dropped);
       if (dropped.length) {
         const ordinals = [...new Set(dropped.filter(pair => pair.length === 2)
           .map(pair => ids.indexOf(pair[0]) + 1).filter(value => value > 0))].sort((a, b) => a - b);
@@ -450,7 +392,7 @@
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
         manual_paths: paths, invalid_manual_paths: dropped,
       };
-      applyManualPaths(route, paths, config);
+      route.manual_paths = paths;
       // Persist only a verified alias conversion after all read-time checks succeed.
       if (migrateEntry) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };

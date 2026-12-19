@@ -78,7 +78,13 @@ class Waypoints(unittest.TestCase):
         zero = self.case.edit(baseline)['route']
         saved = self.case.edit(body, True)['route']
         self.assertEqual(m20.ids(saved), m20.ids(self.route))
-        self.assertEqual(saved['total_walk_mins'], zero['total_walk_mins'])
+        # Dwell is separate from walking. An exit or later leg can cross the speed cutoff.
+        self.assertEqual(saved['steps'][2]['leg_mins'], zero['steps'][2]['leg_mins'])
+        self.assertEqual(saved['total_meters'], zero['total_meters'])
+        for result in (saved, zero):
+            walking = sum(s['leg_mins'] + (s.get('exit_mins') or 0) for s in result['steps'])
+            self.assertEqual(result['total_walk_mins'], round(walking))
+        self.assertEqual((zero['total_walk_mins'], saved['total_walk_mins']), (4, 5))
         self.assertEqual(saved['total_stay_mins'], 7)
         self.assertAlmostEqual(saved['steps'][2]['eta_min'] - zero['steps'][2]['eta_min'], 7)
         self.assertGreater(saved['steps'][3]['eta_min'], zero['steps'][3]['eta_min'])
@@ -93,6 +99,74 @@ class Waypoints(unittest.TestCase):
         reset = self.case.edit(m20.payload(saved, locks=[], unlocked=[path['pair']], manual_paths=[path]), True)['route']
         self.assertEqual(reset['steps'][2]['visits'], path['visits'])
         self.assertEqual(reset['manual_paths'][0]['controls'], [])
+
+    def test_time_windows_and_exports(self):
+        self.load(['東1 カ-18a', '東1 カ-13a', '東1 カ-48a', '東3 ヒ-02a'])
+        path = self.path(1)
+        path['visits'][0].update(x=85.15, y=53.6)
+        # Fixed expectations, not a comparison of two potentially wrong implementations.
+        # stay, third leave, walk, ETA, displayed queue, leave, total, finish, late
+        cases = [[0, 15.0, 3.3, 18.3, 4, 22.6, 23, '10:53', False],
+                 [25, 40.4, 6.5, 46.9, 5, 51.6, 53, '11:23', False],
+                 [75, 90.4, 4.3, 94.7, 4, 98.4, 99, '12:09', False],
+                 [90, 104.4, 4.3, 108.7, 4, 112.4, 113, '12:23', False],
+                 [1440, 1454.4, 4.3, 1458.7, 4, 1462.4, 1462, '第2天 10:52', True]]
+        for expected in cases:
+            path['visits'][0]['stay_mins'] = expected[0]
+            body = m20.payload(route_plan.read_route(self.uid), manual_paths=[path])
+            for r in [self.case.edit(body)['route'], self.case.edit(body, True)['route'],
+                      route_plan.read_route(self.uid), route_plan.read_route(self.uid, export=True)]:
+                third, last = r['steps'][2:]
+                self.assertEqual(last['leg_meters'], 181)
+                self.assertEqual([r['total_stay_mins'], third['leave_min'], last['leg_mins'], last['eta_min'],
+                                  last['queue_mins'], last['leave_min'], r['total_mins'], r['finish_clock'],
+                                  last['late_risk']], expected)
+                if expected[0] == 1440:
+                    self.assertTrue(last['eta_str'].startswith('第2天 '))
+        script = r'''
+const {DatabaseSync}=require('node:sqlite'), assert=require('node:assert/strict');
+const {rows,path,cases}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const db=new DatabaseSync(':memory:');
+const driver={async open(){},async execute(s){db.exec(s)},async query(s,a){return db.prepare(s).all(...a)},async run(s,a){return db.prepare(s).run(...a)}};
+const provider=require('./static/core/data_provider.js').createAndroidSqliteProvider({driver,config:require('./data/event_config.json')});
+(async()=>{
+ await provider.importRows(rows);
+ for(const expected of cases){
+   const r=await provider.planRoute({day:1});
+   const ordered_ids=r.steps.map(s=>s.booth_id);
+   path.pair=path.visits[0].pair=ordered_ids.slice(1,3);
+   path.visits[0].stay_mins=expected[0];
+   const body={day:1,entry:r.entry.id,ticket:r.ticket_type,version:r.edit.version,ordered_ids,locks:[],manual_paths:[path]};
+   for(const out of [(await provider.previewRoute(body)).route,(await provider.confirmRoute(body)).route,await provider.planRoute({day:1})]){
+     const [third,last]=out.steps.slice(2);
+     assert.equal(last.leg_meters,181);
+     assert.deepEqual([out.total_stay_mins,third.leave_min,last.leg_mins,last.eta_min,last.queue_mins,last.leave_min,
+                       out.total_mins,out.finish_clock,last.late_risk],expected);
+   }
+   assert((await provider.exportMarkdown({})).includes(expected[7]));
+ }
+ db.close();
+})().catch(e=>{console.error(e);process.exitCode=1});'''
+        subprocess.run(['node', '-e', script], input=json.dumps(dict(rows=self.rows, path=path, cases=cases)),
+                       text=True, cwd=m20.ROOT, check=True)
+
+    def test_late_warning_and_reorder(self):
+        self.rows[-1].update(booth='東1 ア-01a', followers=500000, post_likes=20000)
+        db.replace_user_booths(self.uid, self.rows)
+        self.route = route_plan.read_route(self.uid)
+        path = self.path(1)
+        path['visits'][0].update(x=85.15, y=53.6, stay_mins=0)
+        early = self.case.edit(m20.payload(self.route, manual_paths=[path]))['route']
+        self.assertFalse(early['steps'][-1]['late_risk'])
+        path['visits'][0]['stay_mins'] = 180
+        late = self.case.edit(m20.payload(self.route, manual_paths=[path]))['route']
+        self.assertTrue(late['steps'][-1]['late_risk'])
+        self.assertTrue(any(w['code'] == 'late_sellout' and late['steps'][-1]['eta_str'] in w['message']
+                            for w in late['warnings']))
+        ids = m20.ids(self.route)
+        ids[1], ids[2] = ids[2], ids[1]
+        with self.assertRaisesRegex(ValueError, '已保留草稿'):
+            self.case.edit(m20.payload(self.route, ordered_ids=ids, manual_paths=[path]))
 
     def test_js_parity(self):
         path = self.path()
