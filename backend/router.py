@@ -1252,11 +1252,15 @@ def _optimize_group_geometric(
         indices = {id(stop): i for i, stop in enumerate(stops)}
         order = [indices[id(stop)] for stop in route]
 
-        def total_len(arr: list[int]) -> float:
+        def total_len(arr: list[int], incumbent: float = math.inf) -> float:
             clock, known, previous, total = start_min, True, 0, 0
             for target in arr:
                 meters, clock, known = transition(previous, target, clock, known)
                 total += meters
+                # All remaining walks are nonnegative. Preserve the exact 1 m
+                # improvement rule and never approximate a clock or door window.
+                if total + 1 >= incumbent:
+                    return math.inf
                 previous = target
             return total
 
@@ -1269,7 +1273,7 @@ def _optimize_group_geometric(
             for i in range(len(order) - 1):
                 for k in range(i + 1, len(order)):
                     cand = order[:i] + list(reversed(order[i : k + 1])) + order[k + 1 :]
-                    if total_len(cand) + 1 < cur_len:
+                    if total_len(cand, cur_len) + 1 < cur_len:
                         order = cand
                         improved = True
                         break
