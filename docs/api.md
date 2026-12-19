@@ -1,5 +1,9 @@
 # 接口文档（REST API）
 
+### M30 · POST /api/regions
+
+登录后传 `{user_id,event_code,map_id,changes}`。身份由会话决定，user_id 仅作一致性断言。空 changes 读取，最多 16 个同图变更，实体含 id、event_code、map_id、name（1–80）、note（最多4000）、color（#RRGGBB）、opacity（0.1–0.85）、visible、z、cell_keys（官方键）。删除传 `{id,deleted:true}`。整批校验后事务写入；返回 `{regions:[...]}`，含 version 和 updated_at。同一 ID 最后收到的版本生效，不按日拆分。错误请求 400，未登录 401。
+
 后端是基于 Python 标准库的 HTTP 服务（`backend/server.py`；仅 PDF 矢量导出需要可选依赖 PyMuPDF）。写接口要求 `Content-Type: application/json`，登录态通过 HttpOnly Session Cookie 传递。
 
 ## 公开接口（无需登录）

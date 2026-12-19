@@ -620,7 +620,7 @@
     function isOverlayControl(target) {
       return !!(
         target instanceof Element &&
-        (target.closest(".map-popover") ||
+        (target.closest(".region-bar") || target.closest(".map-popover") ||
           target.closest(".icon-btn") ||
           target.closest(".map-legend") ||
           target.closest(".sim-control-bar") ||

@@ -1,5 +1,9 @@
 # 跨模块整体架构设计（PC Web / Mobile Web / Android Offline App）
 
+## M30 · 摊位区域标记
+
+`static/core/region_cells.js` 建立真实格键索引、手势历史与分组路径，`region_editor.js` 将选择、管理、预览接到 M15 视口和 M20 灰格之上，个人半格与路线仍在上层。`region_store.js` 在现有 IndexedDB meta 按用户/届次/地图保存快照及待同步变更，`backend/regions.py` 在已认证会话中校验官方键、逐 ID 合并到 map_regions；版本和时间由服务端生成。SW 预缓存模块，断网时读取本机副本，回网重传。区域不进入个人清单、路网或寻路输入。
+
 ## 1. 多端共享核心架构
 
 ```mermaid

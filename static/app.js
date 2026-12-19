@@ -165,6 +165,7 @@ let routeRefresh = 0;
 const routeEditor = window.ComiketRouteEditorUI.create({
   ui, provider: boothData, render: renderAll, toast: showToast, escapeHtml, reload: loadUserData, focus: focusBooth,
   prepare() {
+    if (regionEditor.active()) { showToast("请先完成或取消区域标记"); return false; }
     if (boothSession) {
       showToast("请先完成或取消展位编辑");
       return false;
@@ -305,6 +306,24 @@ const mapModeCtrl = window.ComiketMapEditor
       hasExternalPick: () => false,
     };
 
+const regionEditor = window.ComiketRegionEditor.create({
+  ui, stage: mapStageWrap, api, toast: showToast, focus: focusPointOnMap, zoom: zoomAround,
+  add: openXModalWithCell, escapeHtml,
+  prepare() {
+    if (ui.editingRoute || boothSession || mapModeCtrl.hasExternalPick()) {
+      showToast("请先完成当前编辑");
+      return false;
+    }
+    cancelPanInertia();
+    stopRouteSimulation(true);
+    mapModeCtrl.exitToPan();
+    clearBatchSelection(false);
+    document.getElementById("mapPopover").classList.remove("open");
+    clearCellHoverHighlight();
+    return true;
+  },
+});
+
 function syncMapModeUI(mode, hasExternal) {
   if (!hasExternal && pickingForForm) queueMicrotask(() => { if (pickingForForm) resumeBoothForm(); });
   mapStageWrap.classList.toggle("mode-pan", mode === "pan");
@@ -374,6 +393,7 @@ async function ensureBoothCellsLoaded(mapId) {
 }
 
 function updateCellGridLod(force = false) {
+  if (force) regionEditor.mount(cellGridCache.get(ui.mapId));
   const g = document.getElementById("cellGrid");
   if (!g) return;
   const visible = (ui.showCellGrid || ui.mapMode === "add") && ui.mapId !== "overview";
@@ -497,6 +517,7 @@ function finishMarqueeSelect(x0Px, y0Px, x1Px, y1Px) {
 async function handleMapTapAtClient(clientX, clientY) {
   if (ui.editingRoute) return false;
   if (ui.mapId === "overview") return false;
+  if (regionEditor.active()) return true;
   if (ui.mapMode !== "add" && !ui.showCellGrid) return false;
   const { mapId, day } = ui;
   const session = boothSession;
@@ -514,13 +535,14 @@ async function handleMapTapAtClient(clientX, clientY) {
 
 function openCellRecords(hit) {
   const records = window.ComiketMapEditor.findOccupyingBooths(ui.booths, hit, ui.day);
-  if (!records.length) return openXModalWithCell(hit);
+  if (!records.length) return regionEditor.inspect(hit) || openXModalWithCell(hit);
   if (records.length === 1 && ui.day) return openBoothPopover(records[0].id);
   const pop = document.getElementById("mapPopover");
   pop.innerHTML = `<div class="pop-head"><strong>此位置已添加 · 请选择记录</strong><button class="pop-close" type="button" aria-label="关闭">×</button></div>` +
     records.map(record => `<button type="button" class="btn cell-record" data-record="${escapeHtml(record.id)}">第 ${Number(record.day)} 天 · ${escapeHtml(record.booth)} · ${escapeHtml(record.artist || record.circle)}</button>`).join("") +
     (!ui.day ? '<button type="button" class="btn" data-other-day>添加其他日期</button>' : "");
   pop.querySelector(".pop-close").addEventListener("click", () => pop.classList.remove("open"));
+  regionEditor.link(pop, hit);
   pop.querySelector("[data-other-day]")?.addEventListener("click", () => openXModalWithCell(hit));
   for (const button of pop.querySelectorAll("[data-record]")) {
     button.addEventListener("click", () => openBoothPopover(button.dataset.record));
@@ -585,7 +607,7 @@ mapStageWrap.addEventListener("wheel", (e) => {
 }, { passive: false });
 
 mapStageWrap.addEventListener("pointerdown", (e) => {
-  if (e.pointerType === "touch") return;
+  if (e.pointerType === "touch" || e.target.closest(".region-bar")) return;
   cancelPanInertia();
   dragState.activePointers.add(e.pointerId);
   if (dragState.activePointers.size > 1) {
@@ -1066,6 +1088,7 @@ function renderMap() {
   const orderMap = new Map((route?.steps || []).map((s, index) => [s.booth_id, index + 1]));
   const cg = window.ComiketCellGeometry || null;
 
+  if (!ui.showCellGrid || ui.mapId === "overview" || ui.editingRoute) regionEditor.mount(null);
   if (ui.mapId === "overview") {
     renderOverviewMap(svg, route);
     return;
@@ -1935,6 +1958,7 @@ function openBoothPopover(id) {
     </div>
   `;
   pop.classList.add("open");
+  regionEditor.link(pop,b);
   document.getElementById("popCloseBtn").onclick = () => {
     pop.classList.remove("open");
     ui.selectedBoothId = null;
@@ -3180,6 +3204,7 @@ if (chkShowLabelsEl) {
 }
 
 function setShowCellGrid(enabled) {
+  if (regionEditor.active() && !enabled) { document.getElementById("chkShowCellGrid").checked = true; return showToast("请先完成或取消区域标记"); }
   ui.showCellGrid = Boolean(enabled);
   const chk = document.getElementById("chkShowCellGrid");
   if (chk) chk.checked = ui.showCellGrid;
@@ -3207,6 +3232,7 @@ if (btnMobileGridToggleEl) {
 }
 document.querySelectorAll("[data-map-mode]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (regionEditor.active()) return showToast("请先完成或取消区域标记");
     const mode = btn.dataset.mapMode;
     if (mode === "add" && ui.mapId === "overview") {
       showToast("请先切换到具体展馆分图（東1・2・3 / 東7 / 西1・2）再点选摊位格");
@@ -4592,6 +4618,7 @@ function clearSessionState() {
   cancelXFetch();
   clearTimeout(coordTimer);
   if (locationDialog.hasAttribute("open")) closeLocation();
+  regionEditor.reset();
   ui.user = null;
   ui.googleDriveToken = null;
   ui.googleDriveTokenExp = 0;
