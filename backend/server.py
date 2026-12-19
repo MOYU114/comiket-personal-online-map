@@ -921,6 +921,14 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
             uid = user["id"]
 
+            if path == "/api/regions":
+                from .regions import sync_regions
+                result = sync_regions(uid, load_event_config()["event_code"], body)
+                if body.get("changes"):
+                    schedule_gcs_backup()
+                self._send_json(result)
+                return
+
             if path == "/api/route":
                 self._send_json(self._user_route(uid, body))
                 return

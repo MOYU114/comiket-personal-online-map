@@ -242,6 +242,12 @@ def init_db(db_path: Path | None = None) -> None:
                 );
                 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+                CREATE TABLE IF NOT EXISTS map_regions (
+                    user_id TEXT NOT NULL, event_code TEXT NOT NULL, map_id TEXT NOT NULL,
+                    id TEXT NOT NULL, body TEXT NOT NULL,
+                    PRIMARY KEY (user_id, event_code, map_id, id),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS route_plans (
                     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     event TEXT NOT NULL,
