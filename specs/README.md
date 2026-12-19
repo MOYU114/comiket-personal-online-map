@@ -8,7 +8,6 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Fix M27** | [fix-m27-mobile-panel](./fix-m27-mobile-panel/requirements.md) | `fix/m27-mobile-panel` | 手机地图场馆面板与桌面外部收起 | `docs/reviews/phase-fix-m27-mobile-panel-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🧪 Phase 1（iOS PWA 离线增强）已实现待审；Phase 2 TestFlight 不做（`spec_partial: true`） | `docs/reviews/phase-m17-p1-review.md` |
@@ -51,6 +50,7 @@
 | **—** | [archive/fix-p0-session-restore](./archive/fix-p0-session-restore/) | 已合入 `main`（`dae6932`） | ✅ 已归档（合入时自动） | [phase-fix-p0-session-restore-review.md](../docs/reviews/phase-fix-p0-session-restore-review.md) |
 | **—** | [archive/m25-catalog-paste](./archive/m25-catalog-paste/) | 已合入 `main`（`72ab687`） | ✅ 已归档（合入时自动） | [phase-m25-review.md](../docs/reviews/phase-m25-review.md) |
 | **M27** | [archive/m27-desktop-gate-fold](./archive/m27-desktop-gate-fold/) | 已合入 `main`（`76802a9`） | ✅ 已归档（合入时自动） | [phase-m27-review.md](../docs/reviews/phase-m27-review.md) |
+| **Fix M27** | [archive/fix-m27-mobile-panel](./archive/fix-m27-mobile-panel/) | 已合入 `main`（`411e28b`） | ✅ 已归档（合入时自动） | [phase-fix-m27-mobile-panel-review.md](../docs/reviews/phase-fix-m27-mobile-panel-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
