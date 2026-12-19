@@ -8,16 +8,17 @@ scope: offline
 scope_exempt: backend/server.py, static/app.js, static/index.html  # hub 文件：server 只加构建号模板与 /api/auth/me 的 session_expired；app.js 只在 boot 成功/失败处上报启动守护并带过期提示；index.html 只加 cmk-build meta 与 startup_guard.js
 reviewed_commit: 35b76a1b39548f2d13b7ca39672520a50e8d1bb5
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: claude
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T22:05:00+08:00
+updated_at: 2026-12-19T22:07:13+08:00
+review_override: "jing 2026-12-19T22:07:13+08:00 (owner override, no Claude approval; status was READY_FOR_REVIEW)"
 ---
 
 # 评审单：P0 部署后手机端空白主界面
@@ -41,3 +42,9 @@ jing 已在项目线程授权本 P0 由 Claude 全权修复并在测试通过、
 
 #### 合入说明
 修复部署后手机 PWA 空白：Service Worker 缓存随每次部署自动换新、页面网络优先，启动失败自动修复或显示恢复提示；会话真过期时明确提示重新登录。
+
+### 主管 override 合入 · 2026-12-19 22:07（看板按钮）
+jing 于 2026-12-19 22:07 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `READY_FOR_REVIEW`（第 1 轮），由 jing 本人审核后合入 `reviewed_commit` 35b76a1。上面的状态与终止标记由合并脚本按 jing 的 override 写入，隐私检查照常执行；其他检查的结果只作提醒，见合入输出。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
