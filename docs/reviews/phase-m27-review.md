@@ -36,6 +36,11 @@ updated_at: 2026-12-19T23:03:00+08:00
   - 展开：`specs/m27-desktop-gate-fold/design/desktop-expanded.png`（1440×960）
   - 手机：`specs/m27-desktop-gate-fold/design/mobile-375.png`（375×812）
 
+#### 功能截图
+![desktop-1440 收起态真实应用界面](../specs/m27-desktop-gate-fold/design/desktop-collapsed.png)
+![desktop-1440 展开态真实应用界面](../specs/m27-desktop-gate-fold/design/desktop-expanded.png)
+![mobile-375 M24 真实应用界面](../specs/m27-desktop-gate-fold/design/mobile-375.png)
+
 ## 审核重点
 1. 1440px 收起态检查 `#venueGateToggle[aria-expanded="false"]`、地图/清单 panel 上沿。
 2. 1440px 展开态检查浮层、门选项和确认/取消按钮可见。
