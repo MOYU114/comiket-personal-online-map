@@ -145,17 +145,21 @@
 
 ## 2026-12-19 · 第 3 期独立实测
 
-实现提交 `e262652`（`feat/m20-editor-ui`，基于 `origin/main` `51145e7`；venue `fix/hall-entrances` 合入后 rebase 复测）。使用虚构清单、临时账号与临时 SQLite；未使用真实数据。环境：Python 3.13.12、Node 22.22.2、Playwright 1.62.1（本机 Chrome，`playwright` 安装在临时目录并通过 `NODE_PATH` 指定）。
+实现提交 `c1e318a`（功能分支 `feat/m20-editor-ui`，基于 `origin/main` `51145e7`；前序提交 `06cb0de` 规格、`e262652` 实现、`09707f3` 实测截图、`c1e318a` 浏览器测试兼容分馆面板隐藏起点下拉）。使用虚构清单、临时账号与临时 SQLite；未使用真实数据。环境：Python 3.13.12、Node 22.22.2、Playwright 1.62.1（本机 Chrome，`playwright` 安装在临时目录并通过 `NODE_PATH` 指定）。
 
 | 命令 | 结果 |
 | --- | --- |
-| `python3 -B -m unittest discover -s tests`（不装 PyMuPDF） | **264 项通过，0 失败，8 跳过**（PDF 依赖测试按设计跳过） |
-| `PYTHONPATH=/tmp/pymupdf python3 -B -m unittest discover -s tests`（装 PyMuPDF） | **264 项通过，0 失败，1 跳过** |
-| `NODE_PATH=… node tests/m20_browser.js` | `1440px HTTP + SQLite OK`、`375px Capacitor bridge + SQLite OK`、`1440px phase3 modal/lanes/waypoint/opacity OK`、`375px phase3 modal/lanes/waypoint/opacity OK`；离线端无 `/api/` 请求 |
+| `python3 -B -m unittest discover -s tests`（功能分支，不装 PyMuPDF） | **264 项通过，0 失败，8 跳过**（PDF 依赖测试按设计跳过） |
+| `PYTHONPATH=/tmp/pymupdf python3 -B -m unittest discover -s tests`（功能分支，装 PyMuPDF） | **264 项通过，0 失败，1 跳过** |
+| `NODE_PATH=… node tests/m20_browser.js`（功能分支） | `1440px HTTP + SQLite OK`、`375px Capacitor bridge + SQLite OK`、`1440px phase3 modal/lanes/waypoint/opacity OK`、`375px phase3 modal/lanes/waypoint/opacity OK`；离线端无 `/api/` 请求 |
+| `python3 -B -m unittest discover -s tests`（`test/integration` 暂合树 `39a6171`，含 hall 修复 `2101a1c` 与 M17 PWA，不装 PyMuPDF） | **296 项通过，0 失败，9 跳过** |
+| `NODE_PATH=… node tests/m20_browser.js`（`test/integration` 暂合树） | 同上四项全部 OK（关闭浏览器后服务端断开日志属正常退出噪声） |
 | `node --check` 检查 `static/app.js`、`static/core/manual_route_editor.js`、`static/core/route_editor_map.js`、`static/core/route_editor_ui.js`、`static/core/route_editor.js`、`static/core/route_plan.js`、`tests/m20_browser.js`、`tests/test_m20_phase3.js` | 全部通过 |
 | `python3 -B scripts/agent_guard.py check-branch` / `check-spec specs/m20-route-editor` / `check-privacy` | 全部 OK |
 | 公共文件改动行数（相对 `origin/main`） | `static/app.js` 8 行、`static/index.html` 31 行、`static/styles.css` 0 行（均 ≤120）；样式全部位于新文件 `static/route_editor.css` |
 | scope 核对 | 未修改 `data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/map_viewport.js`、`static/core/data_provider.js`；新增/修改均在 editor scope 与共享 docs/tests/specs |
+
+**与 venue / test/integration 的关系**：功能分支按 `origin/main` `51145e7` 切出，不包含 `fix/hall-entrances` 的实现；`test/integration` 当前已合入 hall 修复（`2101a1c`）与 M17 PWA。暂合时仅在 `static/index.html` 的 CSS 引用处做最小冲突合并（同时保留 `offline.css`、`hall_entrances.css` 与 `route_editor.css`），并在 `route_editor_map.js` 中跳过 `route-exit-seg`，避免把 venue 出口段误当可编辑站段；`m20_browser.js` 的起点选择改为派发 `change` 事件以兼容 hall 面板隐藏 `#entrySelect`。按主管指示不等 venue 合入 main 先提审；后续 M20 第 3 期与 hall 修复哪边后合入 `main`，由哪边 rebase 处理。
 
 ### 新增回归覆盖
 
@@ -171,4 +175,4 @@
 
 [桌面编辑弹窗](design/phase3-modal-1440.png) · [手机底部抽屉](design/phase3-modal-375.png) · [手机分组](design/groups-375.png) · [桌面锁链](design/locked-1440.png)
 
-**边界**：venue 的入口/出口与馆间连接尚未合入 `main` 前，本记录基于 `51145e7`；合入后需 rebase、复跑并更新本段与评审单。单行、封路、隔离带、局部靠侧与探索优先仍不在本期范围。
+**边界**：venue 的入口/出口、馆间连接、单行、封路、隔离带与局部靠侧不在本期实现，均由 venue 提供；本记录的功能分支基于 `51145e7`，暂合集成结果见上表。M20 第 4 期（探索优先、实走记录等）未做，评审单标记 `spec_partial: true`。
