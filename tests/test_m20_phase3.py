@@ -156,7 +156,7 @@ class ManualPathBackendAndOfflineTests(unittest.TestCase):
         preview = route_plan.edit_route(self.case.uid, body, confirm=False)
         saved_path = preview["route"]["manual_paths"][0]
         self.assertEqual(saved_path["pair"], pair)
-        self.assertEqual(saved_path["waypoints"][0]["axis"], "horizontal")
+        self.assertEqual(saved_path["controls"][0]["axis"], "horizontal")
         self.assertEqual(preview["route"]["steps"][1]["corridor_pts"], saved_path["pts"])
         self.assertTrue(preview["route"]["steps"][1]["manual_path"])
         self.assertNotEqual(saved_path["pts"], clean, "server must regenerate pts on the nav mesh")
@@ -164,7 +164,7 @@ class ManualPathBackendAndOfflineTests(unittest.TestCase):
         self.assertEqual(confirmed["route"]["manual_paths"][0]["pts"], saved_path["pts"])
         reopened = route_plan.read_route(self.case.uid)
         self.assertEqual(reopened["manual_paths"][0]["pts"], saved_path["pts"])
-        self.assertEqual(reopened["edit"]["manual_paths"][0]["waypoints"][0]["x"], waypoints[0]["x"])
+        self.assertEqual(reopened["edit"]["manual_paths"][0]["controls"][0]["x"], waypoints[0]["x"])
         # R1: arbitrary diagonal / block-crossing pts are rejected, waypoints must lie on the regenerated path
         with self.assertRaisesRegex(ValueError, "摊位格内部"):
             route_plan.edit_route(self.case.uid, m20.payload(reopened, manual_paths=[

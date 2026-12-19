@@ -51,7 +51,7 @@
 
     function begin(base, dynamic = false) {
       if (session || !base?.edit) return;
-      session = { base, route: base, history: [], selected: null, selectedLeg: null, dynamic, identity: getIdentity(),
+      session = { base, route: base, history: [], future: [], selected: null, selectedLeg: null, dynamic, identity: getIdentity(),
         previewing: false, saving: false, conflict: false, groups: [], error: "" };
       render();
     }
@@ -77,6 +77,7 @@
           render();
           return;
         }
+        session.future.length = 0;
         session.history.push({ route: previous, groups: session.groups });
         if (session.history.length > 50) session.history.shift();
       }
@@ -87,8 +88,19 @@
     function undo() {
       if (!updating()) return;
       sequence++;
-      if (!session.previewing && session.history.length) Object.assign(session, session.history.pop());
+      if (!session.previewing && session.history.length) {
+        session.future.push({ route: session.route, groups: session.groups });
+        Object.assign(session, session.history.pop());
+      }
       Object.assign(session, { previewing: false, error: "" });
+      render();
+    }
+
+    function redo() {
+      if (!updating() || session.previewing || !session.future.length || !checkBase()) return;
+      sequence++;
+      session.history.push({ route: session.route, groups: session.groups });
+      Object.assign(session, session.future.pop(), { error: "" });
       render();
     }
 
@@ -132,7 +144,7 @@
 
     function waypointsFor(route, pair) {
       const saved = pathsOf(route).find(path => same(path.pair, pair));
-      return Array.isArray(saved?.waypoints) ? saved.waypoints : [];
+      return saved?.visits || [];
     }
 
     function setPath(pair, points, { recordHistory = true, waypoints } = {}) {
@@ -289,7 +301,7 @@
       if (restoreFailed) onError("通行偏好已保存，未能恢复本次入口和票种预览");
     }
 
-    return { get state() { return session; }, begin, cancel, reset, undo, prefer, select, selectRange, selectLeg,
+    return { get state() { return session; }, begin, cancel, reset, undo, redo, prefer, select, selectRange, selectLeg,
       pathFor, waypointsFor, setPath, removePath, preview, move, toggleLock, save, changes, checkBase,
       get paths() { return pathsOf(session?.route); } };
   }

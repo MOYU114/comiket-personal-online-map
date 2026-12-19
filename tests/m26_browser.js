@@ -75,7 +75,10 @@ async function main() {
       await capture('drag');
       await page.mouse.up();
       await page.waitForFunction(()=>window.__COMIKET_UI__.routeDraft.manual_paths?.length===1);
-      const wp=await page.evaluate(()=>window.__COMIKET_UI__.routeDraft.manual_paths[0].waypoints[0]);
+      const leg=await page.evaluate(()=>window.__COMIKET_UI__.routeDraft.manual_paths[0]);
+      assert.deepEqual(leg.visits, []);
+      assert.equal(await page.locator('.route-waypoint,.route-waypoint-label').count(), 0);
+      const wp = leg.controls[0];
       console.log(wp);
       assert.equal(wp.x,36.95);
       assert(Math.abs(wp.y-52.1)<0.1);

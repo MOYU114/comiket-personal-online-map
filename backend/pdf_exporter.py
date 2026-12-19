@@ -708,6 +708,13 @@ def _draw_map_page(
 
     # Layer 2: Route polylines with white halo + direction arrows
     _draw_route_polylines(page, route, map_id, map_rect)
+    for step in hall_steps:
+        for visit in step.get("visits", []):
+            p = _pct_to_pt(visit["x"], visit["y"], map_rect)
+            page.draw_polyline([(p.x, p.y - 4), (p.x + 4, p.y), (p.x, p.y + 4), (p.x - 4, p.y)],
+                               color=(1, 1, 1), fill=(0.03, 0.48, 0.42), closePath=True, width=0.8)
+            label = visit["name"] or f"途经点 {visit['order']}"
+            page.add_text_annot(p, f"{label} · {visit['stay_mins']} 分钟\n{visit['note']}", icon="Comment")
 
     starts = [(step["arrival"], step["order"]) for step in hall_steps if step.get("arrival")]
     if not cfg.get("hall_entrances") and route.get("entry", {}).get("map_id") == map_id:
