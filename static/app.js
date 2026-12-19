@@ -1081,6 +1081,8 @@ function renderMap() {
       </pattern>
     </defs>
     <g id="layerMapBase">
+      <rect width="${W}" height="${H}" fill="#f8fafc" />
+      <text id="mapLoadingHint" x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="30" fill="#94a3b8">地图加载中…</text>
       <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
     </g>
     <g id="cellGrid" style="pointer-events:none;"></g>
@@ -1383,6 +1385,15 @@ function renderMap() {
   `;
   svg.innerHTML = html;
   svg._animPts = animPathPts;
+  if (svg.dataset) delete svg.dataset.mapReady;
+  const loadingHint = svg.querySelector("#mapLoadingHint");
+  if (loadingHint) {
+    const mapReady = () => { loadingHint.remove(); svg.dataset.mapReady = "1"; };
+    const probe = new Image();
+    probe.onload = mapReady;
+    probe.onerror = mapReady;
+    probe.src = mapCfg.image;
+  }
   window.ComiketGpsNav?.redraw?.();
   lastRenderedCellGridKey = "";
   applyTransform();

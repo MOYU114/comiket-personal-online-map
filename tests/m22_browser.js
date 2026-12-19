@@ -71,27 +71,117 @@ async function exercise(browser, data, mobile) {
   });
   const tab = name => page.evaluate(n => document.querySelector(`[data-mobile-tab-target="${n}"]`)?.click(), name);
   const wait = () => page.waitForFunction(() => !document.querySelector("#routeDraftDiff").textContent.includes("正在预览"));
+  const click = async selector => { await page.locator(selector).first().click(); await wait(); };
   const order = () => page.locator("#listContainer .route-step").evaluateAll(items => items.map(item => item.dataset.id));
+  const orderValues = () => page.locator("#listContainer .route-step .order-num-input").evaluateAll(items => items.map(item => item.value));
+  // The map is only "drawn" once booth_cells arrived, cells + station badges are in #mapSvg and the base SVG is painted.
+  const waitMap = () => page.waitForFunction(() => {
+    const ui = window.__COMIKET_UI__;
+    const svg = document.getElementById("mapSvg");
+    if (!svg || svg.dataset.mapReady !== "1" || !window.__COMIKET_BOOTH_CELLS__) return false;
+    const steps = (ui.routeDraft || ui.route)?.steps || [];
+    const onMap = steps.filter(step => step.booth.map_id === ui.mapId).length;
+    return svg.querySelectorAll("polygon.booth-cell-poly").length > 0 &&
+      svg.querySelectorAll(".map-order-badge").length === onMap && onMap > 0;
+  });
   const capture = async (name, showTable = true) => {
     if (!process.env.M22_SCREENSHOTS) return;
+    await waitMap();
     if (showTable) await page.locator("#listContainer .merged-list-table").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
     await page.screenshot({ path: path.join(process.env.M22_SCREENSHOTS, `${name}-${page.viewportSize().width}.png`) });
+  };
+  // R2: compact mode must fit the panel (no horizontal scroll) and keep every 已买 checkbox inside the viewport.
+  const assertCompactFits = async label => {
+    const metrics = await page.evaluate(() => {
+      const lc = document.getElementById("listContainer");
+      const rect = el => el.getBoundingClientRect();
+      return {
+        cls: lc.className, sw: lc.scrollWidth, cw: lc.clientWidth, sh: lc.scrollHeight, ch: lc.clientHeight,
+        vw: window.innerWidth, lcLeft: rect(lc).left, lcRight: rect(lc).right,
+        bought: [...lc.querySelectorAll(".chk-bought")].map(el => { const r = rect(el); return [r.left, r.right]; }),
+        rows: [...lc.querySelectorAll("tr.route-step")].map(r => rect(r).height),
+      };
+    });
+    assert(metrics.cls.includes("is-compact"), `${label}: compact mode is active`);
+    assert(metrics.sw <= metrics.cw, `${label}: #listContainer must not scroll horizontally (${metrics.sw} > ${metrics.cw})`);
+    assert(metrics.bought.length > 0, `${label}: bought checkboxes present`);
+    for (const [left, right] of metrics.bought) {
+      assert(left >= 0 && right <= metrics.vw, `${label}: .chk-bought must stay inside the viewport (${left}..${right})`);
+      assert(left >= metrics.lcLeft - 1 && right <= metrics.lcRight + 1, `${label}: .chk-bought must stay inside the list panel`);
+    }
+    return metrics;
   };
   try {
     await page.goto(url);
     if (mobile) await tab("route");
     await page.waitForSelector("#listContainer .route-step");
+    await waitMap();
     const initial = await order();
     assert.equal(initial.length, 6, "day-1 route stations");
     assert.equal(await page.locator("#itineraryList .route-step").count(), 0, "no second station table");
-    const heads = await page.locator("#listContainer thead th").allTextContents();
-    for (const label of ["顺序", "画师", "展位", "日期", "优先级", "已买", "备注"]) {
-      assert(heads.includes(label), `missing column ${label}`);
-    }
-    assert.deepEqual(await page.locator("#listContainer .route-step .step-num").allTextContents(),
-      ["1", "2", "3", "4", "5", "6"]);
+
+    // R1: one order control per row (badge input + drag handle), no duplicate widgets, one merged hint.
+    assert.equal(await page.locator("#listContainer .step-num").count(), 0, "no separate .step-num badge");
+    assert.equal(await page.locator("#listContainer .order-move-select").count(), 0, "no in-row move dropdown");
+    assert.equal(await page.locator("#listContainer .row-chk").count(), 0, "no 去 checkbox");
+    assert.equal(await page.locator("#listContainer .mini-pill").count(), 0, "no priority pill in 信息");
+    assert.equal(await page.locator(".itinerary-hint").count(), 0, "hint merged into the table header sentence");
+    assert.equal(await page.locator("#listContainer .route-step .drag-handle").count(), 6);
+    assert.equal(await page.locator("#listContainer .route-step .order-num-input").count(), 6);
+    assert.deepEqual(await orderValues(), ["1", "2", "3", "4", "5", "6"], "order values are index + 1");
     assert.deepEqual(await page.locator("#listContainer .route-step").evaluateAll(items => items.map(i => i.dataset.idx)),
       ["0", "1", "2", "3", "4", "5"]);
+    const heads = (await page.locator("#listContainer thead th").allTextContents()).map(text => text.trim());
+    for (const label of ["顺序", "画师 / 展位", "优先级", "已买", "备注"]) assert(heads.includes(label), `missing column ${label}`);
+    assert.equal(await page.locator("#listContainer .col-who .booth-code").count(), 6, "booth shown in merged cell");
+    assert.deepEqual(await page.locator("#listContainer .col-who .who-day").allTextContents(),
+      ["1日目", "1日目", "1日目", "1日目", "1日目", "1日目"], "date shown in merged cell");
+    const hintText = await page.locator("#listContainer tr.route-start").textContent();
+    assert.match(hintText, /按访问顺序排列（即优先级顺序）/);
+    assert.match(hintText, /草稿面板确认生效/);
+    const moveVisible = await page.locator("#listContainer .move-btns").first().isVisible();
+    assert.equal(moveVisible, mobile, "↑↓ only on phones");
+    if (mobile) {
+      const sameLine = await page.locator("#listContainer .route-step").first().evaluate(row => {
+        const input = row.querySelector(".order-num-input").getBoundingClientRect();
+        const mid = (input.top + input.bottom) / 2;
+        const buttons = [...row.querySelectorAll(".move-btn")].map(btn => btn.getBoundingClientRect());
+        return buttons.length === 2 && buttons.every(btn => Math.abs((btn.top + btn.bottom) / 2 - mid) < 6);
+      });
+      assert(sameLine, "↑↓ share the order input line on phones");
+    }
+
+    // R2: compact mode at both widths has no horizontal scroll; 已买 stays in view; 1440 rows <= 56px.
+    const compact = await assertCompactFits(`${page.viewportSize().width}px`);
+    if (!mobile) {
+      for (const height of compact.rows) assert(height <= 56, `1440 compact row height ${height} must be <= 56px`);
+    } else {
+      assert(compact.sh <= compact.ch + 1, "route tab list must not have an inner vertical scroll");
+      const twoLines = await page.locator("#listContainer .route-step").first().evaluate(row => {
+        const mid = sel => { const r = row.querySelector(sel).getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+        const artist = row.querySelector(".rs-name").getBoundingClientRect();
+        const booth = row.querySelector(".booth-code").getBoundingClientRect();
+        const orderMid = mid(".order-num-input"), artistMid = mid(".rs-name"), boughtMid = mid(".chk-bought"), prioMid = mid(".prio-select");
+        return booth.top >= artist.bottom - 2 && Math.abs(orderMid - artistMid) < 14 && Math.abs(boughtMid - artistMid) < 14 && prioMid > boughtMid + 8;
+      });
+      assert(twoLines, "375px compact rows are two lines: order + artist + bought / booth + priority");
+      assert(await page.locator("#listContainer .route-step .prio-select").first().isVisible(), "priority select visible on phones");
+    }
+
+    // R3: merged table render comes with a drawn map (booth cells + N station badges + painted base map).
+    const mapState = await page.evaluate(() => ({
+      cells: document.querySelectorAll("#mapSvg polygon.booth-cell-poly").length,
+      badges: document.querySelectorAll("#mapSvg .map-order-badge").length,
+      ready: document.querySelector("#mapSvg")?.dataset.mapReady,
+      hint: Boolean(document.querySelector("#mapLoadingHint")),
+      boothCells: Boolean(window.__COMIKET_BOOTH_CELLS__),
+    }));
+    assert(mapState.boothCells, "booth_cells loaded");
+    assert(mapState.cells >= 6, `map draws booth cells (${mapState.cells})`);
+    assert.equal(mapState.badges, 6, "map shows N station badges");
+    assert.equal(mapState.ready, "1", "base map image painted before assertions");
+    assert.equal(mapState.hint, false, "map loading hint cleared");
     await capture("merged-list");
 
     // Unified popover wording + current position, sharing the same destination logic.
@@ -100,19 +190,53 @@ async function exercise(browser, data, mobile) {
     assert.equal(options[0], "第 5 位（当前）");
     assert(options.slice(1).every(text => /^移到第 \d+ 位$/.test(text)), "no 之前/之后 wording");
     assert(options.includes("移到第 2 位"));
-    const rowSelect = page.locator(`#listContainer .route-step[data-idx="4"] .order-move-select`);
-    assert.deepEqual(await rowSelect.locator("option").allTextContents(), options);
     await capture("merged-popover", false);
     await page.click("#popCloseBtn");
     if (mobile) await tab("route");
 
-    // Insert at position 2: everyone shifts, list / popover / badges stay in sync, confirmed route untouched.
-    await rowSelect.selectOption("2");
+    // R4: an out-of-range position snaps back to the current position and only toasts once.
+    await page.evaluate(() => {
+      window.__toasts = 0;
+      const toast = document.getElementById("toast");
+      new MutationObserver(() => { window.__toasts += 1; }).observe(toast, { childList: true, characterData: true, subtree: true });
+    });
+    const secondInput = page.locator('#listContainer .route-step[data-idx="1"] .order-num-input');
+    await secondInput.fill("99");
+    await secondInput.press("Enter");
+    await page.waitForFunction(() => document.getElementById("toast").textContent.includes("请输入 1～6"));
+    assert.equal(await secondInput.inputValue(), "2", "invalid position restored to index + 1");
+    assert.deepEqual(await order(), initial, "invalid position never moves stations");
+    await secondInput.blur();
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(() => window.__toasts), 1, "blur does not toast again");
+
+    // R4: an in-range but unreachable position (locked chain) also restores + toasts once.
+    if (mobile) await page.click("#btnViewTable");
+    await click("#btnRouteEdit");
+    await click('[data-lock-index="1"]');
+    const lockedInput = page.locator('#listContainer .route-step[data-idx="1"] .order-num-input');
+    await lockedInput.fill("6");
+    await lockedInput.press("Enter");
+    await page.waitForFunction(() => /锁定段/.test(document.getElementById("toast").textContent));
+    assert.equal(await lockedInput.inputValue(), "2", "locked position restored to index + 1");
+    assert.equal(await page.evaluate(() => window.__toasts), 2, "one toast for the unreachable position");
+    await lockedInput.blur();
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(() => window.__toasts), 2, "blur does not toast again");
+    await click('[data-edit-action="cancel"]');
+    await page.waitForSelector("#routeEditControls", { state: "hidden" });
+    if (mobile) await page.click("#btnViewCard");
+    await waitMap();
+
+    // Insert at position 2 through the order input: everyone shifts, popover / badges stay in sync,
+    // confirmed route untouched until 确认生效.
+    const mover = page.locator('#listContainer .route-step[data-idx="4"] .order-num-input');
+    await mover.fill("2");
+    await mover.press("Enter");
     await wait();
     const shifted = [initial[0], initial[4], initial[1], initial[2], initial[3], initial[5]];
     assert.deepEqual(await order(), shifted);
-    assert.deepEqual(await page.locator("#listContainer .route-step .step-num").allTextContents(),
-      ["1", "2", "3", "4", "5", "6"]);
+    assert.deepEqual(await orderValues(), ["1", "2", "3", "4", "5", "6"]);
     assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.route.steps.map(s => s.booth_id)), initial,
       "confirmed route must not change before 确认生效");
     assert(await page.evaluate(() => Boolean(window.__COMIKET_UI__.routeDraft)), "进入 M20 草稿");
@@ -124,16 +248,16 @@ async function exercise(browser, data, mobile) {
     if (mobile) await tab("route");
     await capture("merged-draft");
 
-    // Undo / cancel keeps the confirmed route; then number input + confirm.
-    await page.click('[data-edit-action="undo"]');
-    await wait();
+    // Undo keeps the confirmed route; then move to head + confirm.
+    await click('[data-edit-action="undo"]');
     assert.deepEqual(await order(), initial);
-    await page.locator(`#listContainer .route-step[data-idx="5"] .order-num-input`).fill("1");
-    await page.locator(`#listContainer .route-step[data-idx="5"] .order-num-input`).dispatchEvent("change");
+    const tail = page.locator('#listContainer .route-step[data-idx="5"] .order-num-input');
+    await tail.fill("1");
+    await tail.press("Enter");
     await wait();
     const head = [initial[5], ...initial.slice(0, 5)];
     assert.deepEqual(await order(), head);
-    await page.click('[data-edit-action="save"]');
+    await click('[data-edit-action="save"]');
     await page.waitForSelector("#routeEditControls", { state: "hidden" });
     assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.route.steps.map(s => s.booth_id)), head);
     await page.reload();
@@ -141,7 +265,7 @@ async function exercise(browser, data, mobile) {
     await page.waitForSelector("#listContainer .route-step");
     assert.deepEqual(await order(), head, "confirmed order persists after reload");
 
-    // Bought station: no destinations, order controls disabled, check-in still works.
+    // Bought station: order input disabled, popover offers no move, check-in still works.
     const bought = head[3];
     await page.locator(`#listContainer .route-step[data-id="${bought}"] .chk-bought`).check();
     await page.waitForFunction(id => {
@@ -170,15 +294,15 @@ async function exercise(browser, data, mobile) {
   } catch (error) {
     console.error(errors, await page.locator("#toast, #routeDraftNotice, #routeDraftDiff").allTextContents(),
       await page.evaluate(() => {
-        const el = document.querySelector('#listContainer .route-step[data-idx="4"] .order-move-select');
-        if (!el) return "no select";
-        const box = el.getBoundingClientRect();
-        return { display: getComputedStyle(el).display, visibility: getComputedStyle(el).visibility,
-          box: [box.width, box.height, box.x, box.y], parent: el.parentElement.className,
-          panel: getComputedStyle(el.closest(".panel")).display,
-          scroll: getComputedStyle(document.getElementById("listContainer")).display,
-          tableMin: getComputedStyle(document.querySelector("#listContainer table")).minWidth,
-          tab: document.body.dataset.mobileTab,
+        const lc = document.getElementById("listContainer");
+        const el = document.querySelector('#listContainer .route-step[data-idx="1"] .order-num-input');
+        const box = el?.getBoundingClientRect();
+        return { lc: [lc.clientWidth, lc.scrollWidth, lc.clientHeight, lc.scrollHeight], cls: lc.className,
+          input: box ? [box.width, box.height, box.x, box.y, el.value, el.disabled] : "no input",
+          tab: document.body.dataset.mobileTab, viewMode: window.__COMIKET_UI__.viewMode,
+          mapReady: document.querySelector("#mapSvg")?.dataset.mapReady,
+          cells: document.querySelectorAll("#mapSvg polygon.booth-cell-poly").length,
+          badges: document.querySelectorAll("#mapSvg .map-order-badge").length,
           sheets: [...document.styleSheets].map(s => s.href).filter(Boolean) };
       }));
     throw error;

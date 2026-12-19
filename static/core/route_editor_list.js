@@ -8,7 +8,8 @@
   const boothOf = step => step.booth || step;
   const idsOf = steps => steps.map(step => step.booth_id || step.id);
 
-  // One source of truth for the map popover, the number input and the row dropdown.
+  // One source of truth for the map popover and the order input. Called on demand only
+  // (popover open / order commit), never during table render.
   function destinations({ steps, locks = [], selected = null, index }) {
     const ordered = steps.map(boothOf);
     const ids = idsOf(steps);
@@ -66,7 +67,7 @@
     }
   }
 
-  function renderItinerary({ route, ui, escapeHtml }) {
+  function renderItinerary({ route, escapeHtml }) {
     const esc = escapeHtml;
     const stats = document.getElementById("itineraryStats");
     const warnBox = document.getElementById("itineraryWarnings");
@@ -89,8 +90,7 @@
       return `<div class="route-warn ${level}">${icon} ${esc(w.message)}</div>`;
     }).join("");
     if (list) list.innerHTML = `
-      <div class="route-start">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)}（${esc(route.ticket_label || "")}）</div>
-      <div class="itinerary-hint">下方「参展清单」按访问顺序排列，顺序列可直接改，改完在上方草稿面板确认生效。</div>`;
+      <div class="route-start">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)}（${esc(route.ticket_label || "")}）</div>`;
   }
 
   function create({ container, state, actions, helpers }) {
@@ -100,6 +100,7 @@
     const details = (route, index) => ({ steps: route?.steps || [], locks: route?.edit?.locks || [],
       selected: actions.selected(), index, day: route?.day });
 
+    // Popover only: "移到第 N 位" dropdown shares destinations() with the order input.
     function fillMoveSelect(select, route, index) {
       if (!select) return false;
       select.replaceChildren();
@@ -113,14 +114,17 @@
       return true;
     }
 
-    function applyFrom(route, index, position) {
-      return apply({ details: details(route, index), position,
+    // Commits the order input; on failure the box snaps back to the current position.
+    function applyFrom(route, index, input) {
+      const ok = apply({ details: details(route, index), position: input?.value,
         move: (from, to, arrow) => actions.move(from, to, arrow), toast: actions.toast });
+      if (!ok && input) input.value = String(index + 1);
+      return ok;
     }
 
     function renderItineraryView() {
-      const { route, ui } = state();
-      renderItinerary({ route, ui, escapeHtml: esc });
+      const { route } = state();
+      renderItinerary({ route, escapeHtml: esc });
     }
 
     function orderRows(rows, route) {
@@ -130,80 +134,73 @@
         a.day - b.day || a.booth.localeCompare(b.booth, "ja"));
     }
 
-    function orderCell(ctx) {
-      const { b, safeId, info, ord, total, disabled, index } = ctx;
-      if (!info) return `<span class="order-na" title="不在当天动线">—</span>`;
+    function orderCell({ b, safeId, ord, total, index, disabled }) {
       return `
-        <span class="step-num"${b.bought ? ' style="background:#059669"' : ""}>${ord}</span>
-        <input type="number" class="order-num-input" data-id="${safeId}" min="1" max="${total}"
-          value="${ord}" aria-label="第 ${ord} 站，输入目标位次" ${disabled} />
-        <select class="order-move-select" data-id="${safeId}" aria-label="移到第 N 位" ${disabled}>
-          <option value="">第 ${info.current} 位（当前）</option>
-          ${info.options.map(o => `<option value="${o.position}">${esc(o.label)}</option>`).join("")}
-        </select>
-        <span class="drag-handle" title="按住拖拽调整顺序">⋮⋮</span>
-        <div class="move-btns">
-          <button class="move-btn" data-move="up" data-idx="${index}" ${b.bought || index === 0 || disabled ? "disabled" : ""} title="前移一位">↑</button>
-          <button class="move-btn" data-move="down" data-idx="${index}" ${b.bought || index === total - 1 || disabled ? "disabled" : ""} title="后移一位">↓</button>
-        </div>`;
+        <span class="drag-handle" title="按住拖拽调整顺序" aria-hidden="true">⋮⋮</span>
+        <input type="number" class="order-num-input" data-id="${safeId}" min="1" max="${total}" value="${ord}"
+          inputmode="numeric" title="输入位次后回车或失焦生效" aria-label="第 ${ord} 位，输入目标位次" ${disabled} />
+        <span class="move-btns">
+          <button type="button" class="move-btn" data-move="up" data-idx="${index}" ${b.bought || index === 0 || disabled ? "disabled" : ""} title="前移一位" aria-label="前移一位">↑</button>
+          <button type="button" class="move-btn" data-move="down" data-idx="${index}" ${b.bought || index === total - 1 || disabled ? "disabled" : ""} title="后移一位" aria-label="后移一位">↓</button>
+        </span>`;
     }
 
     function row(ctx) {
-      const { b, safeId, route, hit, info, ord, total, disabled, controls, ui, full } = ctx;
+      const { b, safeId, hit, ord, total, disabled, controls, ui, full } = ctx;
       const index = hit ? hit.index : -1;
       const isSel = b.priority !== "NONE";
-      const prio = helpers.prioMeta(b.priority);
       const m = hit?.step;
       const cells = `
-        <td class="col-order list-interactive">${orderCell({ ...ctx, index })}</td>
-        <td class="col-artist list-interactive">
-          <div class="rs-name">${esc(b.artist)}</div>
-          <div class="circle-sub">${esc(b.circle)} · ${esc(b.handle)}</div>
-          <div class="row-tags">
+        <td class="col-order list-interactive">${hit ? orderCell({ b, safeId, ord, total, index, disabled }) : `<span class="order-na" title="不在当天动线">—</span>`}</td>
+        <td class="col-who list-interactive">
+          <div class="who-top">
+            <span class="rs-name">${esc(b.artist)}</span>
             ${b.is_custom ? '<span class="tag tag-custom">新增</span>' : ""}
             ${b.exact === false ? '<span class="tag tag-est">估算位置</span>' : ""}
             ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
             ${b.venue_only ? '<span class="tag tag-venue">限定</span>' : ""}
-            <button class="mini-icon-btn" data-edit="${safeId}" title="编辑此摊位">✎</button>
+            <button type="button" class="mini-icon-btn" data-edit="${safeId}" title="编辑此摊位" aria-label="编辑此摊位">✎</button>
+          </div>
+          <div class="who-sub">
+            <span class="booth-code" data-focus="${safeId}">${esc(b.booth)}</span>${helpers.renderTierTag(b, true)}
+            <span class="who-day">${Number(b.day)}日目</span>
+            <span class="circle-sub">${esc(b.circle)} · ${esc(b.handle)}</span>
           </div>
         </td>
-        <td class="col-booth"><span class="booth-code" data-focus="${safeId}">${esc(b.booth)}</span>${helpers.renderTierTag(b, true)}</td>
-        <td class="col-day">${Number(b.day)}日目</td>
         <td class="col-prio list-interactive">
           <div class="prio-seg" data-id="${safeId}">
-            ${["S", "A", "B", "C", "NONE"].map(p => `<button class="prio-btn ${b.priority === p ? "active-" + p : ""}" data-prio="${p}" title="${esc(helpers.prioMeta(p).label)}">${p === "NONE" ? "不去" : p}</button>`).join("")}
+            ${["S", "A", "B", "C", "NONE"].map(p => `<button type="button" class="prio-btn ${b.priority === p ? "active-" + p : ""}" data-prio="${p}" title="${esc(helpers.prioMeta(p).label)}">${p === "NONE" ? "不去" : p}</button>`).join("")}
           </div>
           <select class="prio-select" data-id="${safeId}" aria-label="优先级">
             ${["S", "A", "B", "C", "NONE"].map(p => `<option value="${p}" ${b.priority === p ? "selected" : ""}>${p === "NONE" ? "不去" : p}</option>`).join("")}
           </select>
-          <label class="row-chk-lbl"><input type="checkbox" class="row-chk" data-id="${safeId}" ${isSel ? "checked" : ""} /> 去</label>
         </td>
         <td class="col-bought list-interactive">
           <label class="inline-chk route-bought-lbl"><input type="checkbox" class="chk-bought" data-id="${safeId}" ${b.bought ? "checked" : ""} /> 已买</label>
         </td>
         <td class="col-memo list-interactive">
-          <div class="memo-notes">${esc(b.notes)}</div>
-          <input type="text" class="memo-input" data-id="${safeId}" value="${esc(b.memo || "")}" placeholder="个人备忘…" />
+          ${b.notes ? `<div class="memo-notes" title="${esc(b.notes)}">${esc(b.notes)}</div>` : ""}
+          <input type="text" class="memo-input" data-id="${safeId}" value="${esc(b.memo || "")}" placeholder="个人备忘…" aria-label="个人备忘" />
         </td>
-        <td class="col-extra">
-          <div>${esc(b.genre)} <span class="circle-sub">${esc(b.characters)}</span></div>
+        ${full ? `
+        <td class="col-extra col-info">
+          <div class="extra-genre">${esc(b.genre)} <span class="circle-sub">${esc(b.characters)}</span></div>
           ${m?.eta_str ? `<span class="tag tag-eta">${esc(m.eta_str)}</span>` : ""}
           ${m ? `<span class="tag tag-heat">🔥${Number(m.heat_score ?? 0)}</span>` : ""}
           ${m?.late_risk ? '<span class="tag tag-late">偏晚</span>' : ""}
-          <span class="mini-pill" style="background:${esc(prio.bg)};color:${esc(prio.color)};">${esc(b.priority === "NONE" ? "不去" : b.priority)}</span>
         </td>
-        <td class="col-extra list-interactive">
-          <input type="number" step="500" min="0" class="budget-input" data-id="${safeId}" value="${Number(b.budget || 0)}" />
+        <td class="col-extra col-budget list-interactive">
+          <input type="number" step="500" min="0" class="budget-input" data-id="${safeId}" value="${Number(b.budget || 0)}" aria-label="预算" />
           <div class="circle-sub">${b.budget_confirmed ? "✅确认" : "预估"}</div>
         </td>
-        <td class="col-extra">${helpers.renderSafeLinks(b.links, "", " ↗", true)}</td>
+        <td class="col-extra col-links">${helpers.renderSafeLinks(b.links, "", " ↗", true)}</td>` : ""}
         <td class="col-edit list-interactive">${controls.checkbox}${controls.lock}</td>`;
       const classes = [hit ? "route-step" : "booth-row", b.bought ? "bought" : "", hit ? controls.classes : "",
         ui.selectedBoothId === b.id ? "selected-row" : "", isSel ? "" : "dimmed",
         !hit ? "data-other-day" : ""].filter(Boolean).join(" ");
       let transfer = "";
       if (hit && m?.cross_hall) {
-        transfer = `<tr class="route-transfer"><td colspan="11">🚶 跨馆移动：${esc(m.via)}（约 ${Number(m.leg_meters)}m / ${Number(m.leg_mins)}分钟）</td></tr>`;
+        transfer = `<tr class="route-transfer"><td colspan="9">🚶 跨馆移动：${esc(m.via)}（约 ${Number(m.leg_meters)}m / ${Number(m.leg_mins)}分钟）</td></tr>`;
       }
       return transfer + `<tr class="${classes}" data-id="${safeId}" data-idx="${index}" draggable="${!b.bought && !!hit}">${cells}</tr>`;
     }
@@ -212,30 +209,28 @@
       const { ui, route } = state();
       const steps = route?.steps || [];
       const total = steps.length;
-      const selectedActions = actions.selected();
       const busy = actions.busy() || (route?.edit?.invalid_locks.length || 0) > 0;
       const hitById = new Map(steps.map((step, index) => [step.booth_id, { step, index }]));
       const ordered = orderRows(rows, route);
+      const full = ui.viewMode === "table";
       const body = ordered.map(b => {
         const safeId = esc(b.id);
         const hit = b.day === route?.day ? hitById.get(b.id) : undefined;
         const controls = hit && actions.stationControls ? actions.stationControls(route, hit.index) : { checkbox: "", lock: "", classes: "" };
-        const info = hit ? destinations({ steps, locks: route.edit?.locks || [], selected: selectedActions, index: hit.index }) : null;
-        const ord = hit ? Number(hit.step.order) || hit.index + 1 : null;
-        return row({ b, safeId, route, hit, info, ord, total,
-          disabled: busy || !info?.options.length || !!b.bought ? "disabled" : "",
-          controls, ui, full: ui.viewMode === "table" });
+        return row({ b, safeId, route, hit, ord: hit ? hit.index + 1 : null, total,
+          disabled: busy || !!b.bought ? "disabled" : "", controls, ui, full });
       }).join("");
-      const cols = 11;
-      target.classList.toggle("is-compact", ui.viewMode !== "table");
+      const cols = full ? 9 : 6;
+      target.classList.toggle("is-compact", !full);
       target.innerHTML = `<table class="booth-table merged-list-table">
         <thead><tr>
-          <th class="col-order">顺序</th><th class="col-artist">画师</th><th class="col-booth">展位</th><th class="col-day">日期</th>
+          <th class="col-order">顺序</th><th class="col-who">画师 / 展位</th>
           <th class="col-prio">优先级</th><th class="col-bought">已买</th><th class="col-memo">备注</th>
-          <th class="col-extra">信息</th><th class="col-extra">预算</th><th class="col-extra">链接</th><th class="col-edit">动线</th>
+          ${full ? '<th class="col-extra">信息</th><th class="col-extra">预算</th><th class="col-extra">链接</th>' : ""}
+          <th class="col-edit">动线</th>
         </tr></thead>
         <tbody>
-          ${route?.steps?.length ? `<tr class="route-start"><td colspan="${cols}">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)} · 按访问顺序排列（即优先级顺序）</td></tr>` : ""}
+          ${total ? `<tr class="route-start"><td colspan="${cols}">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)} · 按访问顺序排列（即优先级顺序），顺序列可直接改数字，改完在草稿面板确认生效</td></tr>` : ""}
           ${body}
         </tbody></table>`;
     }
@@ -263,19 +258,14 @@
       const el = event.target;
       if (!(el instanceof Element)) return;
       const { route } = state();
-      if (el.matches(".order-num-input, .order-move-select")) {
+      if (el.matches(".order-num-input")) {
         const hit = (route?.steps || []).findIndex(step => step.booth_id === el.dataset.id);
         if (hit < 0) return actions.toast("跨天不混排，请先切换到该摊位所在的日期");
-        return applyFrom(route, hit, el.value);
+        // Same position (including a value restored after a failed edit) → no toast on blur.
+        if (Number(el.value) === hit + 1) { el.value = String(hit + 1); return; }
+        return applyFrom(route, hit, el);
       }
       if (el.matches(".prio-select")) return actions.patch(el.dataset.id, { priority: el.value });
-      if (el.matches(".row-chk")) {
-        const id = el.dataset.id;
-        const b = state().ui.booths.find(x => x.id === id);
-        const next = el.checked ? (state().ui.lastPrioById[id] || "A") : "NONE";
-        if (!el.checked && b && b.priority !== "NONE") state().ui.lastPrioById[id] = b.priority;
-        return actions.patch(id, { priority: next });
-      }
       if (el.matches(".chk-bought")) return actions.patch(el.dataset.id, { bought: el.checked });
       if (el.matches(".budget-input")) return actions.patch(el.dataset.id, { budget: Math.max(0, Number(el.value) || 0) });
       if (el.matches(".memo-input")) return actions.patch(el.dataset.id, { memo: el.value });
@@ -286,7 +276,7 @@
       if (!seg) return;
       event.stopPropagation();
       actions.patch(seg.closest("[data-id]").dataset.id, { priority: seg.dataset.prio });
-      });
+    });
 
     container.addEventListener("keydown", event => {
       if (event.key === "Enter" && event.target instanceof Element && event.target.matches(".order-num-input")) {
