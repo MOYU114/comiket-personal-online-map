@@ -8,7 +8,6 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **M13** | [m13-corridor-nav-mesh](./m13-corridor-nav-mesh/) | `feat/m13-corridor-nav-mesh` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m13-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M15** | [m15-map-first-editing](./m15-map-first-editing/) | `feat/m15-map-first-editing` | 📋 Spec 定稿，待实现（第 2 个：地图点选添加 + 地图编辑） | `docs/reviews/phase-m15-review.md` |
 | **M16** | [m16-heat-weight-settings](./m16-heat-weight-settings/) | `feat/m16-heat-weight-settings` | 📋 Spec 定稿，待实现（第 3 个：热度档位 + 缺省值补齐 + 权重设置） | `docs/reviews/phase-m16-review.md` |
@@ -36,6 +35,7 @@
 | **M11** | [archive/m11-export-map-pdf](./archive/m11-export-map-pdf/) | 已合入 `main`（`d32a368` / `fd11e0b`） | ✅ 已归档 | [phase-m11-review.md](../docs/reviews/phase-m11-review.md) / [phase-fix-m11-route-closepath-review.md](../docs/reviews/phase-fix-m11-route-closepath-review.md) |
 | **Hotfix** | [archive/fix-x-parse-booth](./archive/fix-x-parse-booth/) | 已合入 `main`（`ab0bcee`） | ✅ 已归档 | [phase-fix-x-parse-booth-review.md](../docs/reviews/phase-fix-x-parse-booth-review.md) |
 | **M14** | [archive/m14-circle-csv-import](./archive/m14-circle-csv-import/) | 已合入 `main`（`3176332`） | ✅ 已归档（合入时自动） | [phase-m14-review.md](../docs/reviews/phase-m14-review.md) |
+| **M13** | [archive/m13-corridor-nav-mesh](./archive/m13-corridor-nav-mesh/) | 已合入 `main`（`5f67d4f`） | ✅ 已归档（合入时自动） | [phase-m13-review.md](../docs/reviews/phase-m13-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
