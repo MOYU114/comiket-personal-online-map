@@ -14,7 +14,6 @@
 | **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | `docs/reviews/phase-m20-p1-p2-review.md` |
 | **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
 | **M23** | [m23-ab-half-cells](./m23-ab-half-cells/requirements.md) | `feat/m23-ab-half-cells` | scope: venue · 修正岛摊 a/b 半格逆时针划分方向（三图全量重算、四消费方同步、截图岛回归） | `docs/reviews/phase-m23-review.md` |
-| **M27** | [m27-desktop-gate-fold](./m27-desktop-gate-fold/requirements.md) | `feat/m27-desktop-gate-fold` | scope: venue · 桌面端入出馆折叠、地图/清单对齐、手机 M24 保持不变 | `docs/reviews/phase-m27-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
@@ -50,6 +49,7 @@
 | **M24** | [archive/m24-hall-fold](./archive/m24-hall-fold/) | 已合入 `main`（`2f7997f`） | ✅ 已归档（合入时自动） | [phase-m24-review.md](../docs/reviews/phase-m24-review.md) |
 | **—** | [archive/fix-p0-session-restore](./archive/fix-p0-session-restore/) | 已合入 `main`（`dae6932`） | ✅ 已归档（合入时自动） | [phase-fix-p0-session-restore-review.md](../docs/reviews/phase-fix-p0-session-restore-review.md) |
 | **—** | [archive/m25-catalog-paste](./archive/m25-catalog-paste/) | 已合入 `main`（`72ab687`） | ✅ 已归档（合入时自动） | [phase-m25-review.md](../docs/reviews/phase-m25-review.md) |
+| **M27** | [archive/m27-desktop-gate-fold](./archive/m27-desktop-gate-fold/) | 已合入 `main`（`76802a9`） | ✅ 已归档（合入时自动） | [phase-m27-review.md](../docs/reviews/phase-m27-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
