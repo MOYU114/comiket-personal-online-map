@@ -10,6 +10,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Hotfix #3** | [fix-planner-dialog](./fix-planner-dialog/) | `fix/planner-dialog` | 规划设置弹窗背景、关闭态与滚动修复，待独立评审 | `docs/reviews/phase-fix-planner-dialog-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
+| **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `chore/plan-m21-booth-selector` | 方案已确认 · 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-plan-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
