@@ -8,7 +8,7 @@ scope: venue
 scope_exempt: backend/route_plan.py, static/core/data_provider.js, static/core/route_plan.js  # 跨范围接线说明：backend/route_plan.py（editor）只在 _read 中用 normalize_entry_id / resolve_day_entry 迁移已保存的旧起点并 UPDATE route_plans，不改锁、版本与站序语义；static/core/data_provider.js（offline）只新增 loadVenueChoices / saveVenueChoices 两个 Provider 方法与 venue_choices:<event> 元数据键，不改离线同步/缓存/用户隔离；static/core/route_plan.js（editor）只在 read 中用 router.resolveDayEntry 校验入口并回写 saved.entry，不改锁对、草稿或版本冲突规则。
 reviewed_commit: d9143fcb41d17f896cce7c805b7dd82444e115df
 round: 3
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
@@ -17,10 +17,35 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T18:55:19+08:00
+updated_at: 2026-12-19T19:45:00+08:00
 ---
 
 # 评审单：Venue 后续三项（当天起点门位、账号级选择持久化、M20 第 4 期通行规则）
+
+## 第 3 轮复审 · d9143fc · APPROVED_TERMINATE
+
+按 jing 要求，本轮只核对代码逻辑与 GitHub CI，不重跑全量测试（Astra 已实测）。R3、R4 关闭。
+
+### R3 — 已修复
+
+`static/core/route_plan.js::read` 不再把请求入口写回确认版。迁移条件只看已存的 `saved.entry`：须在 `legacy_entries` 内，且 `resolveDayEntry` 的结果等于该别名的映射值，才改为新 ID。临时入口 `entryId` 只参与本次规划、`context_changed` 与 `version` 计算。回写移到全部读取校验和规划完成之后，任何一步抛错都不落盘。Provider 方法均经 `serialized(...)` 串行，读改写之间不会被另一次写入插队。Python `_read` 只迁移 `saved_entry`，与 JS 语义一致。
+
+### R4 — 已修复
+
+`static/core/hall_entrances.js` 用 `session`（`reset` 时递增）加 `localRevision`（每次 `persistChoices` 递增）保护水合：读取前记下两者，返回时任一变化即丢弃远端结果，迟到的旧 E1a 不会覆盖新选的 W2a。排队写入使用深拷贝快照，执行前经 `currentSession` 复核会话、账号与届次。`remember`、`syncRoute` 与空远端上推都走 `persistChoices`，未见绕过版本号的本地写入路径。
+
+### 非阻塞备注
+
+- `read` 中迁移分支的 `resolveDayEntry` 位于 try 外。若某旧 ID 对当天无效，会抛出原始错误而不是「该日入口或票种无效」，且不落盘，不影响数据。
+- 已排队但未执行的写入在切换账号后被丢弃。若用户在前一次保存仍挂起时切走再切回，回读可能拿到较旧的服务端值。触发条件很窄，可留作后续。
+
+### CI
+
+GitHub Actions「CI & Multi-Platform Gate」：特性提交 `d9143fc`（feat/venue-followups，run 50478469428）与集成提交 `efaae46`（test/integration，run 50478760204）均为 success；`verify (with-pymupdf)`、`verify (without-pymupdf)` 通过，`android-apk`、`main-merge-gate` 按 push 事件跳过。
+
+本轮只修改本评审文档；未修改业务代码与 `supervisor_signoff`，未推送 `main`。合入顺序请按 M22 → M23 → 本单。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
 
 ## 第 2 轮复审 · 3d9571c · CHANGES_REQUESTED
 
