@@ -6,6 +6,11 @@ set -euo pipefail
 # Usage:
 #   ./deploy/cloudrun.sh <GCP_PROJECT_ID> [REGION] [SERVICE_NAME]
 #
+# Min instances is NOT set here on purpose: set it once on the service with
+#   gcloud run services update <SERVICE> --region <REGION> --min=1
+# (service-level, survives every deploy). Passing --min-instances here would
+# override what the owner chose.
+#
 # Optional env vars passed through to Cloud Run:
 #   GCS_BUCKET, GCS_DB_OBJECT, GOOGLE_OAUTH_CLIENT_ID,
 #   ALLOW_REGISTRATION, CLOUD_RUN_SA
@@ -38,7 +43,6 @@ gcloud run deploy "${SERVICE_NAME}" \
   --source="." \
   --allow-unauthenticated \
   --max-instances=1 \
-  --min-instances=0 \
   --memory=256Mi \
   --set-env-vars="${ENV_STR}" \
   "${EXTRA_ARGS[@]}"
