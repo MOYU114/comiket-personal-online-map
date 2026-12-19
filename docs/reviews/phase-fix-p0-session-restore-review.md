@@ -6,7 +6,7 @@ branch: test/integration
 integration_branch: test/integration
 scope: offline
 scope_exempt: backend/server.py, static/app.js, static/index.html  # hub 文件：server 只加构建号模板与 /api/auth/me 的 session_expired；app.js 只在 boot 成功/失败处上报启动守护并带过期提示；index.html 只加 cmk-build meta 与 startup_guard.js
-reviewed_commit: 35b76a17
+reviewed_commit: 35b76a1b39548f2d13b7ca39672520a50e8d1bb5
 round: 1
 status: READY_FOR_REVIEW
 spec_partial: false
