@@ -7,15 +7,16 @@ reviewed_commit: e3f98926391e82fdcf69c6d3b6c75488147dd009
 scope: editor
 scope_exempt: "editor 新增独立路径：backend/regions.py 负责区域验证和存储，static/core/region_cells.js 负责真实格选择，static/core/region_editor.js 和 static/region_editor.css 负责编辑交互与样式，static/core/region_store.js 负责区域离线队列，避免侵入动线模块；offline: static/sw.js 仅预缓存区域模块和样式；venue: 未修改场馆文件，仅只读复用 MapViewport、booth_cells；共享 static/mobile.js 排除工具栏触摸。"
 round: 1
-status: CHANGES_REQUESTED
+status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: workbuddy-review
 implementer: workbuddy
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T01:46:02+08:00
+updated_at: 2026-12-20T02:21:53+08:00
+review_override: "jing 2026-12-20T02:21:53+08:00 (owner override, no Claude approval; status was CHANGES_REQUESTED)"
 ---
 
 # M30 · 摊位网格自由框选、区域染色与备注
@@ -91,3 +92,9 @@ updated_at: 2026-12-20T01:46:02+08:00
 
 ![手机 375px 再编辑](screenshots/phase-m30/mobile-375-06-reedit.png)
 ![桌面 1440px 再编辑](screenshots/phase-m30/desktop-1440-06-reedit.png)
+
+### 主管 override 合入 · 2026-12-20 02:21（看板按钮）
+jing 于 2026-12-20 02:21 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `CHANGES_REQUESTED`（第 1 轮），由 jing 本人审核后合入 `reviewed_commit` e3f9892。上面的状态与终止标记由合并脚本按 jing 的 override 写入，隐私检查照常执行；其他检查的结果只作提醒，见合入输出。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
