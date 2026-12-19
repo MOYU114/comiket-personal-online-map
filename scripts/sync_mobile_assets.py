@@ -36,6 +36,7 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
         ('src="/core/booth_text_parser.js"', 'src="./core/booth_text_parser.js"'),
         ('src="/core/x_parser.js"', 'src="./core/x_parser.js"'),
         ('src="/core/cell_geometry.js"', 'src="./core/cell_geometry.js"'),
+        ('src="/core/map_editor.js"', 'src="./core/map_editor.js"'),
         ('src="/core/router.js"', 'src="./core/router.js"'),
         ('src="/core/data_provider.js"', 'src="./core/data_provider.js"'),
         ('src="/core/geo_calibration.js"', 'src="./core/geo_calibration.js"'),

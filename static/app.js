@@ -27,6 +27,9 @@ const ui = {
   showUnselected: true,
   showRoute: true,
   showLabels: false,
+  showCellGrid: false,
+  mapMode: "pan",
+  batchSelectedIds: [],
   selectedBoothId: null,
 };
 window.__COMIKET_UI__ = ui;
@@ -149,30 +152,332 @@ if (window.MapViewport) {
   window.MapViewport.init(mapSvgEl, mapStageWrap, mapViewport);
 }
 
-const dragState = { dragging: false, pointerId: null, lastX: 0, lastY: 0, activePointers: new Set() };
+const dragState = {
+  dragging: false,
+  selecting: false,
+  pointerId: null,
+  startX: 0,
+  startY: 0,
+  lastX: 0,
+  lastY: 0,
+  lastTs: 0,
+  vx: 0,
+  vy: 0,
+  movedDist: 0,
+  activePointers: new Set(),
+};
+
+const inertiaState = { rafId: null, vx: 0, vy: 0, lastTs: 0 };
+
+function cancelPanInertia() {
+  if (inertiaState.rafId) {
+    cancelAnimationFrame(inertiaState.rafId);
+    inertiaState.rafId = null;
+  }
+  inertiaState.vx = 0;
+  inertiaState.vy = 0;
+}
+
+function startPanInertia(vx, vy) {
+  cancelPanInertia();
+  const me = window.ComiketMapEditor;
+  if (!me || typeof me.stepInertia !== "function") return;
+  const speed = Math.hypot(vx, vy);
+  if (speed < 0.12) return;
+  const maxSpeed = 2.8;
+  const scale = speed > maxSpeed ? maxSpeed / speed : 1;
+  inertiaState.vx = vx * scale;
+  inertiaState.vy = vy * scale;
+  inertiaState.lastTs = performance.now();
+  function tick(now) {
+    const dt = now - inertiaState.lastTs;
+    inertiaState.lastTs = now;
+    const step = me.stepInertia(inertiaState.vx, inertiaState.vy, dt);
+    if (step.done) {
+      inertiaState.rafId = null;
+      return;
+    }
+    inertiaState.vx = step.vx;
+    inertiaState.vy = step.vy;
+    window.panByPx(step.dx, step.dy);
+    inertiaState.rafId = requestAnimationFrame(tick);
+  }
+  inertiaState.rafId = requestAnimationFrame(tick);
+}
+
+// ========== M15: LAZY BOOTH CELL GRID, MODE CONTROLLER & HOVER/SELECT ==========
+const cellGridCache = new Map();
+let lastRenderedCellGridKey = "";
+
+const mapModeCtrl = window.ComiketMapEditor
+  ? window.ComiketMapEditor.createModeController((mode, hasExternal) => {
+      ui.mapMode = mode;
+      syncMapModeUI(mode, hasExternal);
+    })
+  : {
+      getMode: () => ui.mapMode,
+      setMode: (m) => { ui.mapMode = m; syncMapModeUI(m, false); return m; },
+      toggleMode: (m) => { ui.mapMode = ui.mapMode === m && m !== "pan" ? "pan" : m; syncMapModeUI(ui.mapMode, false); return ui.mapMode; },
+      exitToPan: () => { ui.mapMode = "pan"; syncMapModeUI("pan", false); return "pan"; },
+      startExternalPick: () => "add",
+      consumeExternalPick: () => false,
+      hasExternalPick: () => false,
+    };
+
+function syncMapModeUI(mode, hasExternal) {
+  mapStageWrap.classList.toggle("mode-pan", mode === "pan");
+  mapStageWrap.classList.toggle("mode-add", mode === "add");
+  mapStageWrap.classList.toggle("mode-select", mode === "select");
+  document.querySelectorAll("[data-map-mode]").forEach((btn) => {
+    const active = btn.dataset.mapMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  const banner = document.getElementById("mapModeBanner");
+  const bannerText = document.getElementById("mapModeBannerText");
+  if (banner && bannerText) {
+    if (mode === "add") {
+      bannerText.textContent = hasExternal
+        ? "➕ 请在地图上点击摊位格，选定后将自动回填展位号与坐标"
+        : "➕ 点地图添加模式：点击空格子自动预填展位号，点击已有摊位打开卡片";
+      banner.hidden = false;
+    } else if (mode === "select") {
+      bannerText.textContent = "⬚ 框选模式：拖动画框选中多个摊位进行批量操作";
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  }
+  if (mode === "add" && ui.mapId !== "overview") {
+    ensureBoothCellsLoaded(ui.mapId);
+  } else {
+    updateCellGridLod(true);
+  }
+  if (mode !== "add" && !ui.showCellGrid) {
+    clearCellHoverHighlight();
+  }
+}
+
+async function ensureBoothCellsLoaded(mapId) {
+  if (!mapId || mapId === "overview") return null;
+  const cached = cellGridCache.get(mapId);
+  if (cached && cached.index) {
+    updateCellGridLod(true);
+    return cached;
+  }
+  if (cached && cached.promise) {
+    return cached.promise;
+  }
+  const entry = { cells: null, islands: null, index: null, promise: null };
+  entry.promise = (async () => {
+    try {
+      const qs = `?map_id=${encodeURIComponent(mapId)}`;
+      const data = await api(`/api/booth-cells${qs}`, { skipAuthRedirect: true });
+      const cells = (data && data.cells) || {};
+      const islands = Array.isArray(data && data.islands) ? data.islands : null;
+      const me = window.ComiketMapEditor;
+      entry.cells = cells;
+      entry.islands = islands || (me ? me.computeIslandRects(cells) : []);
+      entry.index = me ? me.createCellSpatialIndex(cells, mapId) : null;
+      cellGridCache.set(mapId, entry);
+      updateCellGridLod(true);
+      return entry;
+    } catch (err) {
+      cellGridCache.delete(mapId);
+      showToast("加载摊位格数据失败：" + (err && err.message ? err.message : "网络错误"));
+      return null;
+    }
+  })();
+  cellGridCache.set(mapId, entry);
+  return entry.promise;
+}
+
+function updateCellGridLod(force = false) {
+  const g = document.getElementById("cellGrid");
+  if (!g) return;
+  const visible = (ui.showCellGrid || ui.mapMode === "add") && ui.mapId !== "overview";
+  if (!visible) {
+    if (lastRenderedCellGridKey !== "") {
+      g.innerHTML = "";
+      lastRenderedCellGridKey = "";
+    }
+    return;
+  }
+  const cached = cellGridCache.get(ui.mapId);
+  if (!cached || !cached.cells || !window.ComiketMapEditor) return;
+  const scale = window.MapViewport ? window.MapViewport.getScale() : 1.0;
+  const lod = scale < window.ComiketMapEditor.DETAIL_ZOOM_THRESHOLD ? "islands" : "cells";
+  const key = `${ui.mapId}:${lod}`;
+  if (!force && lastRenderedCellGridKey === key && g.childNodes.length > 0) return;
+  const built = window.ComiketMapEditor.buildCellGridSvgPaths(cached.cells, cached.islands, scale);
+  g.innerHTML = built.markup;
+  lastRenderedCellGridKey = key;
+}
+
+function clearCellHoverHighlight() {
+  const g = document.getElementById("layerCellHover");
+  if (g) g.innerHTML = "";
+}
+
+function renderCellHoverHighlight(hit) {
+  const g = document.getElementById("layerCellHover");
+  const cg = window.ComiketCellGeometry;
+  if (!g || !cg || !hit || !hit.cell_bbox) {
+    clearCellHoverHighlight();
+    return;
+  }
+  const polyPct = cg.computeHalfCellPolygon(hit.cell_bbox, hit.dir, hit.spaceHalf, {
+    aPt: hit.cell && hit.cell.a,
+    bPt: hit.cell && hit.cell.b,
+  });
+  if (!polyPct) {
+    clearCellHoverHighlight();
+    return;
+  }
+  const wp = cg.polygonToWorld(polyPct, 1800, 1270);
+  const ptsAttr = cg.polygonPointsAttr(wp);
+  g.innerHTML = `<polygon class="cell-hover-poly" points="${ptsAttr}" vector-effect="non-scaling-stroke" />`;
+}
+
+function hideMapHoverTooltip() {
+  const tip = document.getElementById("mapHoverTooltip");
+  if (tip) tip.hidden = true;
+}
+
+function showMapHoverTooltip(clientX, clientY, htmlContent) {
+  const tip = document.getElementById("mapHoverTooltip");
+  if (!tip || !htmlContent) return;
+  const rect = mapStageWrap.getBoundingClientRect();
+  tip.innerHTML = htmlContent;
+  tip.hidden = false;
+  const relX = clientX - rect.left + 14;
+  const relY = clientY - rect.top - 12;
+  const maxX = Math.max(8, rect.width - tip.offsetWidth - 10);
+  const maxY = Math.max(8, rect.height - tip.offsetHeight - 10);
+  tip.style.left = `${Math.max(8, Math.min(relX, maxX))}px`;
+  tip.style.top = `${Math.max(8, Math.min(relY, maxY))}px`;
+}
+
+function clientPointToMapPct(clientX, clientY) {
+  if (!window.MapViewport) return null;
+  const rect = mapStageWrap.getBoundingClientRect();
+  const world = window.MapViewport.screenToWorld(clientX - rect.left, clientY - rect.top);
+  return {
+    xPct: (world.x / 1800) * 100,
+    yPct: (world.y / 1270) * 100,
+  };
+}
+
+function syncBatchBar() {
+  const bar = document.getElementById("mapBatchBar");
+  const cnt = document.getElementById("mapBatchCount");
+  if (!bar || !cnt) return;
+  const validIds = ui.batchSelectedIds.filter((id) => ui.booths.some((b) => b.id === id));
+  ui.batchSelectedIds = validIds;
+  if (!validIds.length) {
+    bar.hidden = true;
+    return;
+  }
+  cnt.textContent = `已框选 ${validIds.length} 摊`;
+  bar.hidden = false;
+}
+
+function clearBatchSelection(rerender = true) {
+  if (!ui.batchSelectedIds.length) return;
+  ui.batchSelectedIds = [];
+  syncBatchBar();
+  if (rerender) renderMap();
+}
+
+function finishMarqueeSelect(x0Px, y0Px, x1Px, y1Px) {
+  const box = document.getElementById("mapSelectBox");
+  if (box) box.hidden = true;
+  if (!window.MapViewport || !window.ComiketMapEditor || ui.mapId === "overview") return;
+  if (Math.hypot(x1Px - x0Px, y1Px - y0Px) < 8) return;
+  const rect = mapStageWrap.getBoundingClientRect();
+  const p0 = window.MapViewport.screenToWorld(Math.min(x0Px, x1Px) - rect.left, Math.min(y0Px, y1Px) - rect.top);
+  const p1 = window.MapViewport.screenToWorld(Math.max(x0Px, x1Px) - rect.left, Math.max(y0Px, y1Px) - rect.top);
+  const rectPct = {
+    x0: (p0.x / 1800) * 100,
+    y0: (p0.y / 1270) * 100,
+    x1: (p1.x / 1800) * 100,
+    y1: (p1.y / 1270) * 100,
+  };
+  const visible = visibleDayBooths().filter((b) => b.priority !== "NONE" || ui.showUnselected);
+  const hits = window.ComiketMapEditor.findBoothsInRect(visible, rectPct, ui.mapId);
+  ui.batchSelectedIds = hits.map((b) => b.id);
+  syncBatchBar();
+  renderMap();
+  if (!hits.length) {
+    showToast("框选区域内没有摊位");
+  }
+}
+
+async function handleMapTapAtClient(clientX, clientY) {
+  if (ui.mapId === "overview") return false;
+  if (ui.mapMode !== "add" && !ui.showCellGrid) return false;
+  const cached = await ensureBoothCellsLoaded(ui.mapId);
+  if (!cached || !cached.index || !window.ComiketMapEditor) return false;
+  const pt = clientPointToMapPct(clientX, clientY);
+  if (!pt) return false;
+  const hit = cached.index.hitTest(pt.xPct, pt.yPct);
+  if (!hit) return false;
+
+  const existing = window.ComiketMapEditor.findOccupyingBooth(ui.booths, hit, ui.day);
+  if (existing) {
+    openBoothPopover(existing.id);
+    return true;
+  }
+  if (mapModeCtrl.hasExternalPick()) {
+    mapModeCtrl.consumeExternalPick(hit);
+    return true;
+  }
+  openXModalWithCell(hit);
+  return true;
+}
+
+window.handleMapTapAtClient = handleMapTapAtClient;
+window.finishMarqueeSelect = finishMarqueeSelect;
+window.startPanInertia = startPanInertia;
+window.cancelPanInertia = cancelPanInertia;
+window.ComiketMapPickBooth = function (callback) {
+  if (ui.mapId === "overview") {
+    ui.mapId = "e123";
+    renderAll();
+  }
+  mapModeCtrl.startExternalPick(callback);
+  ensureBoothCellsLoaded(ui.mapId);
+};
 
 function applyTransform() {
   if (window.MapViewport) {
     window.MapViewport.apply();
   }
+  updateCellGridLod(false);
 }
 
 function resetZoom() {
+  cancelPanInertia();
   if (window.MapViewport) {
     window.MapViewport.resetZoom();
   }
+  updateCellGridLod(false);
 }
 
 function zoomAround(factor, cx, cy) {
+  cancelPanInertia();
   if (window.MapViewport) {
     window.MapViewport.zoomAround(factor, cx, cy);
   }
+  updateCellGridLod(false);
 }
 
 function focusPointOnMap(xPct, yPct, targetScale = 2.4) {
+  cancelPanInertia();
   if (window.MapViewport) {
     window.MapViewport.focusPoint(xPct, yPct, targetScale);
   }
+  updateCellGridLod(false);
 }
 
 window.zoomAround = zoomAround;
@@ -181,6 +486,7 @@ window.resetZoom = resetZoom;
 
 mapStageWrap.addEventListener("wheel", (e) => {
   e.preventDefault();
+  cancelPanInertia();
   notifyMapUserInteraction();
   const rect = mapStageWrap.getBoundingClientRect();
   zoomAround(e.deltaY < 0 ? 1.18 : 0.85, e.clientX - rect.left, e.clientY - rect.top);
@@ -188,48 +494,168 @@ mapStageWrap.addEventListener("wheel", (e) => {
 
 mapStageWrap.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "touch") return;
+  cancelPanInertia();
   dragState.activePointers.add(e.pointerId);
   if (dragState.activePointers.size > 1) {
-    // Yield cleanly to multi-touch pinch gestures (e.g. M1 mobile touch handler)
     dragState.dragging = false;
+    dragState.selecting = false;
     dragState.pointerId = null;
     mapStageWrap.classList.remove("dragging");
     return;
   }
-  if (!e.isPrimary) return;
+  if (!e.isPrimary || e.button !== 0) return;
   if (
-    e.target.closest(".map-pin") ||
     e.target.closest(".map-popover") ||
     e.target.closest(".icon-btn") ||
     e.target.closest(".sim-control-bar") ||
-    e.target.closest(".sim-recenter-btn")
+    e.target.closest(".sim-recenter-btn") ||
+    e.target.closest(".map-mode-banner") ||
+    e.target.closest(".map-batch-bar") ||
+    e.target.closest(".map-mobile-mode-fab")
   ) return;
-  dragState.dragging = true;
+
+  const isBoxSelect = ui.mapMode === "select" || (e.shiftKey && ui.mapId !== "overview");
+  if (!isBoxSelect && e.target.closest(".map-pin")) return;
+
   dragState.pointerId = e.pointerId;
+  dragState.startX = e.clientX;
+  dragState.startY = e.clientY;
   dragState.lastX = e.clientX;
   dragState.lastY = e.clientY;
-  mapStageWrap.classList.add("dragging");
+  dragState.lastTs = performance.now();
+  dragState.vx = 0;
+  dragState.vy = 0;
+  dragState.movedDist = 0;
+
+  if (isBoxSelect) {
+    dragState.selecting = true;
+    dragState.dragging = false;
+    const box = document.getElementById("mapSelectBox");
+    if (box) {
+      const rect = mapStageWrap.getBoundingClientRect();
+      box.style.left = `${e.clientX - rect.left}px`;
+      box.style.top = `${e.clientY - rect.top}px`;
+      box.style.width = "0px";
+      box.style.height = "0px";
+      box.hidden = false;
+    }
+  } else {
+    dragState.dragging = true;
+    dragState.selecting = false;
+    mapStageWrap.classList.add("dragging");
+  }
   try {
     mapStageWrap.setPointerCapture(e.pointerId);
   } catch {}
 });
 mapStageWrap.addEventListener("pointermove", (e) => {
   if (e.pointerType === "touch") return;
-  if (!dragState.dragging || e.pointerId !== dragState.pointerId || dragState.activePointers.size > 1) return;
-  const dx = e.clientX - dragState.lastX;
-  const dy = e.clientY - dragState.lastY;
-  dragState.lastX = e.clientX;
-  dragState.lastY = e.clientY;
-  if (Math.hypot(dx, dy) > 0.5) notifyMapUserInteraction();
-  window.panByPx(dx, dy);
+  if (dragState.selecting && e.pointerId === dragState.pointerId) {
+    const box = document.getElementById("mapSelectBox");
+    if (box) {
+      const rect = mapStageWrap.getBoundingClientRect();
+      const x0 = Math.min(dragState.startX, e.clientX) - rect.left;
+      const y0 = Math.min(dragState.startY, e.clientY) - rect.top;
+      const w = Math.abs(e.clientX - dragState.startX);
+      const h = Math.abs(e.clientY - dragState.startY);
+      box.style.left = `${x0}px`;
+      box.style.top = `${y0}px`;
+      box.style.width = `${w}px`;
+      box.style.height = `${h}px`;
+    }
+    return;
+  }
+  if (dragState.dragging && e.pointerId === dragState.pointerId && dragState.activePointers.size <= 1) {
+    const now = performance.now();
+    const dt = Math.max(1, now - dragState.lastTs);
+    const dx = e.clientX - dragState.lastX;
+    const dy = e.clientY - dragState.lastY;
+    dragState.lastX = e.clientX;
+    dragState.lastY = e.clientY;
+    dragState.lastTs = now;
+    dragState.movedDist += Math.hypot(dx, dy);
+    dragState.vx = dragState.vx * 0.45 + (dx / dt) * 0.55;
+    dragState.vy = dragState.vy * 0.45 + (dy / dt) * 0.55;
+    if (Math.hypot(dx, dy) > 0.5) notifyMapUserInteraction();
+    window.panByPx(dx, dy);
+    return;
+  }
+
+  // Desktop hover tooltip on booths & empty cells
+  const pinEl = e.target && e.target.closest ? e.target.closest(".map-pin[data-id]") : null;
+  if (pinEl) {
+    clearCellHoverHighlight();
+    const bid = pinEl.dataset.id;
+    const b = ui.booths.find((x) => x.id === bid);
+    if (b) {
+      const step = (ui.route && ui.route.steps || []).find((s) => s.booth_id === bid);
+      const prioLabel = b.priority === "NONE" ? "不去" : b.priority;
+      const etaText = step && step.eta_str ? ` · #${step.order} ETA ${escapeHtml(step.eta_str)}` : "";
+      const boughtText = b.bought ? " · ✓已买" : "";
+      showMapHoverTooltip(
+        e.clientX,
+        e.clientY,
+        `<div class="mht-title">${escapeHtml(b.artist)}</div>` +
+        `<div class="mht-meta">${escapeHtml(b.booth)} · [${escapeHtml(prioLabel)}]${etaText}${boughtText}</div>`
+      );
+      return;
+    }
+  }
+
+  if ((ui.showCellGrid || ui.mapMode === "add") && ui.mapId !== "overview") {
+    const cached = cellGridCache.get(ui.mapId);
+    if (cached && cached.index) {
+      const pt = clientPointToMapPct(e.clientX, e.clientY);
+      const hit = pt ? cached.index.hitTest(pt.xPct, pt.yPct) : null;
+      if (hit) {
+        renderCellHoverHighlight(hit);
+        showMapHoverTooltip(
+          e.clientX,
+          e.clientY,
+          `<div class="mht-title">${escapeHtml(hit.boothCode)}</div><div class="mht-meta">点击添加摊位</div>`
+        );
+        return;
+      }
+    }
+  }
+  clearCellHoverHighlight();
+  hideMapHoverTooltip();
+});
+mapStageWrap.addEventListener("pointerleave", () => {
+  clearCellHoverHighlight();
+  hideMapHoverTooltip();
 });
 function endPointerDrag(e) {
   if (e.pointerType === "touch") return;
   dragState.activePointers.delete(e.pointerId);
   if (e.pointerId === dragState.pointerId || dragState.activePointers.size === 0) {
+    const wasSelecting = dragState.selecting;
+    const wasDragging = dragState.dragging;
+    const movedDist = dragState.movedDist;
+    const startX = dragState.startX;
+    const startY = dragState.startY;
+    const vx = dragState.vx;
+    const vy = dragState.vy;
+    const sinceLastMove = performance.now() - dragState.lastTs;
+
     dragState.dragging = false;
+    dragState.selecting = false;
     dragState.pointerId = null;
     mapStageWrap.classList.remove("dragging");
+
+    if (wasSelecting) {
+      finishMarqueeSelect(startX, startY, e.clientX, e.clientY);
+      return;
+    }
+    if (wasDragging && e.type === "pointerup") {
+      if (movedDist < 6) {
+        if (ui.mapMode === "add" || ui.showCellGrid) {
+          handleMapTapAtClient(e.clientX, e.clientY);
+        }
+      } else if (sinceLastMove < 80) {
+        startPanInertia(vx, vy);
+      }
+    }
   }
 }
 mapStageWrap.addEventListener("pointerup", endPointerDrag);
@@ -252,7 +678,7 @@ document.getElementById("btnZoomFit").onclick = () => {
 
 // ========== DATA SYNC WITH PYTHON BACKEND ==========
 let _boothCellsLoadedFor = null;
-async function ensureBoothCellsLoaded(cfg) {
+async function ensureParserBoothCellsLoaded(cfg) {
   if (!cfg || !window.ComiketCoords || typeof window.ComiketCoords.setBoothCells !== "function") return;
   const eventCode = String(cfg.event_code || "C109").trim().toUpperCase();
   if (_boothCellsLoadedFor === eventCode) return;
@@ -302,7 +728,7 @@ function applyConfig(cfg) {
     if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
   }
   populateModalDaySelect(cfg);
-  ensureBoothCellsLoaded(cfg);
+  ensureParserBoothCellsLoaded(cfg);
   document.getElementById("eventBadge").textContent = cfg.event_code || "C109";
   document.getElementById("eventTitle").textContent = `${cfg.event_name || "Comiket"} 参展助手 & 路径规划`;
   document.getElementById("eventSub").textContent = `${cfg.venue ? cfg.venue + " · " : ""}SQLite 独立用户数据 · 走廊寻路引擎`;
@@ -542,6 +968,8 @@ function renderMap() {
     <g id="layerMapBase">
       <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
     </g>
+    <g id="cellGrid" style="pointer-events:none;"></g>
+    <g id="layerCellHover" style="pointer-events:none;"></g>
   `;
 
   // Pre-filter visible booths & detect same-cell dual-artist (a + b) pairs
@@ -567,6 +995,7 @@ function renderMap() {
     }
   }
 
+  const batchSelectedSet = new Set(ui.batchSelectedIds || []);
   // Layer 2: Comiket Web Catalog exact half-cell/full-cell fills (underneath routes so corridors stay crisp)
   let cellLayerHtml = "";
   const exactRenderMeta = new Map();
@@ -576,6 +1005,7 @@ function renderMap() {
 
     const isSelected = b.priority !== "NONE";
     const isFocused = ui.selectedBoothId === b.id;
+    const isBatchSel = batchSelectedSet.has(b.id);
     const ord = orderMap.get(b.id);
     const spaceHalf = b.space_half || cg.parseSpaceHalf(b.booth, b.is_double_space);
     const cellDir = b.cell_dir || b.dir || "up";
@@ -597,7 +1027,7 @@ function renderMap() {
     const titleSuffix = isSelected ? (ord ? ` · #${ord}` : "") : " — 点击选中";
 
     cellLayerHtml += `
-      <g class="map-pin map-cell-hit${isSelected ? " is-selected" : " is-unselected"}${isFocused ? " is-focused" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" data-cell-key="${escapeHtml(cellKey)}" style="cursor:pointer;">
+      <g class="map-pin map-cell-hit${isSelected ? " is-selected" : " is-unselected"}${isFocused ? " is-focused" : ""}${isBatchSel ? " is-batch-selected" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" data-cell-key="${escapeHtml(cellKey)}" style="cursor:pointer;">
         ${isFocused ? `<polygon class="booth-cell-focus" points="${ptsAttr}" />` : ""}
         <polygon class="booth-cell-poly booth-cell-poly--${escapeHtml(style.key.toLowerCase())}${isFocused ? " is-focused" : ""}" points="${ptsAttr}" fill="${escapeHtml(style.fill)}" fill-opacity="${style.fill_opacity}" stroke="${escapeHtml(strokeColor)}" vector-effect="non-scaling-stroke" />
         ${isSelected && b.bought ? `<polygon points="${ptsAttr}" fill="url(#boughtCellHatch)" style="pointer-events:none;" />` : ""}
@@ -739,7 +1169,7 @@ function renderMap() {
       const badgeH = 16;
 
       badgeLayerHtml += `
-        <g class="map-pin map-order-badge${isFocused ? " is-focused" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" style="cursor:pointer;" transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
+        <g class="map-pin map-order-badge${isFocused ? " is-focused" : ""}${batchSelectedSet.has(b.id) ? " is-batch-selected" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" style="cursor:pointer;" transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
           <g class="pin-anchor-scale" filter="url(#pinShadow)">
             <circle r="13" fill="transparent" />
             ${isFocused ? `<rect x="${(-badgeW / 2 - 2.5).toFixed(1)}" y="${(-badgeH / 2 - 2.5).toFixed(1)}" width="${(badgeW + 5).toFixed(1)}" height="${(badgeH + 5).toFixed(1)}" rx="10" fill="none" stroke="#0f172a" stroke-width="2.2" opacity="0.85" />` : ""}
@@ -814,7 +1244,11 @@ function renderMap() {
   `;
   svg.innerHTML = html;
   svg._animPts = animPathPts;
+  lastRenderedCellGridKey = "";
   applyTransform();
+  if (ui.showCellGrid || ui.mapMode === "add") {
+    ensureBoothCellsLoaded(ui.mapId);
+  }
 
   svg.querySelectorAll(".map-pin").forEach(el => {
     el.addEventListener("click", (e) => {
@@ -1279,13 +1713,21 @@ function openBoothPopover(id) {
   if (!b) return;
   ui.selectedBoothId = id;
   const pop = document.getElementById("mapPopover");
+  const steps = (ui.route && ui.route.steps) || [];
+  const stepIdx = steps.findIndex(s => s.booth_id === id);
+  const step = stepIdx >= 0 ? steps[stepIdx] : null;
+  const isInRoute = b.priority !== "NONE";
+  const canMoveUp = stepIdx > 0;
+  const canMoveDown = stepIdx >= 0 && stepIdx < steps.length - 1;
+
   pop.innerHTML = `
     <div class="pop-head">
       <div>
         <div style="font-weight:800;font-size:14px;">${escapeHtml(b.artist)} <span class="circle-sub">${escapeHtml(b.handle)}</span></div>
-        <div style="margin-top:2px;">
+        <div style="margin-top:2px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
           <span class="booth-code">${escapeHtml(b.booth)}</span>
           <span class="tag tag-day">${Number(b.day)}日目</span>
+          ${step ? `<span class="pop-eta-badge">#${Number(step.order)}${step.eta_str ? ` · ETA ${escapeHtml(step.eta_str)}` : ""}</span>` : ""}
           ${renderTierTag(b, false)}
           ${b.exact === false ? '<span class="tag tag-est" title="未在官方摊位格表中精确命中，使用估算位置">估算位置</span>' : ""}
           ${b.followers > 0 ? `<span class="tag tag-heat">👥${fmtShortNum(b.followers)}</span>` : ""}
@@ -1293,7 +1735,7 @@ function openBoothPopover(id) {
           ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
         </div>
       </div>
-      <button class="pop-close" id="popCloseBtn">×</button>
+      <button type="button" class="pop-close" id="popCloseBtn">×</button>
     </div>
     <div style="margin-top:8px;font-size:12px;line-height:1.45;color:#334155;">
       <div><strong>社团：</strong>${escapeHtml(b.circle)}</div>
@@ -1304,13 +1746,18 @@ function openBoothPopover(id) {
     <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
       <div class="prio-seg">
         ${["S", "A", "B", "C", "NONE"].map(p =>
-          `<button class="prio-btn ${b.priority === p ? "active-" + p : ""}" data-prio="${p}">${p === "NONE" ? "不去" : p}</button>`
+          `<button type="button" class="prio-btn ${b.priority === p ? "active-" + p : ""}" data-prio="${p}">${p === "NONE" ? "不去" : p}</button>`
         ).join("")}
       </div>
-      <div style="display:flex;gap:8px;font-size:11.5px;align-items:center;">
-        ${renderSafeLinks(b.links, "", " ↗", false)}
-        <button class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
-      </div>
+    </div>
+    <div class="pop-action-row">
+      <button type="button" class="btn btn-sm pop-bought-btn${b.bought ? " is-bought" : ""}" id="popBoughtBtn">${b.bought ? "✅ 已买（取消）" : "⬜ 标为已买"}</button>
+      <button type="button" class="btn btn-sm" id="popRouteToggleBtn">${isInRoute ? "✖ 移出路线" : "➕ 加入路线"}</button>
+      ${step ? `<button type="button" class="btn btn-sm" id="popMoveUpBtn"${canMoveUp ? "" : " disabled"} title="提前一位（自动切换自定义顺序）">↑ 提前</button>` : ""}
+      ${step ? `<button type="button" class="btn btn-sm" id="popMoveDownBtn"${canMoveDown ? "" : " disabled"} title="推后一位（自动切换自定义顺序）">↓ 推后</button>` : ""}
+      <button type="button" class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
+      <button type="button" class="btn btn-sm btn-danger" id="popDeleteBtn">🗑 删除</button>
+      <span style="margin-left:auto;display:inline-flex;gap:6px;font-size:11.5px;">${renderSafeLinks(b.links, "", " ↗", false)}</span>
     </div>
   `;
   pop.classList.add("open");
@@ -1320,6 +1767,47 @@ function openBoothPopover(id) {
     renderAll();
   };
   document.getElementById("popEditBtn").onclick = () => openXModalForEdit(id);
+  document.getElementById("popBoughtBtn").onclick = async () => {
+    await patchBooth(id, { bought: !b.bought });
+    openBoothPopover(id);
+  };
+  document.getElementById("popRouteToggleBtn").onclick = async () => {
+    if (isInRoute) {
+      await patchBooth(id, { priority: "NONE" });
+    } else {
+      const restore = ui.lastPrioById[id] || "A";
+      await patchBooth(id, { priority: restore });
+    }
+    openBoothPopover(id);
+  };
+  const moveUpBtn = document.getElementById("popMoveUpBtn");
+  if (moveUpBtn && window.ComiketMapEditor) {
+    moveUpBtn.onclick = async () => {
+      const nextIds = window.ComiketMapEditor.computeReorderedIds(steps, id, -1);
+      if (!nextIds) return;
+      await applyCustomOrder(nextIds);
+      openBoothPopover(id);
+    };
+  }
+  const moveDownBtn = document.getElementById("popMoveDownBtn");
+  if (moveDownBtn && window.ComiketMapEditor) {
+    moveDownBtn.onclick = async () => {
+      const nextIds = window.ComiketMapEditor.computeReorderedIds(steps, id, 1);
+      if (!nextIds) return;
+      await applyCustomOrder(nextIds);
+      openBoothPopover(id);
+    };
+  }
+  document.getElementById("popDeleteBtn").onclick = async () => {
+    if (!confirm(`确定删除摊位「${b.artist} (${b.booth})」吗？`)) return;
+    const res = await api(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
+    ui.booths = res.booths;
+    ui.selectedBoothId = null;
+    pop.classList.remove("open");
+    await refreshRouteAndRender();
+    showToast("已删除该摊位");
+    scheduleFrontendAutoSync();
+  };
   pop.querySelectorAll(".prio-btn").forEach(btn => {
     btn.addEventListener("click", async () => {
       await patchBooth(id, { priority: btn.dataset.prio });
@@ -1986,6 +2474,18 @@ function openXModal(prefillPasteText) {
   setTimeout(() => document.getElementById("pasteInput")?.focus(), 60);
 }
 
+function openXModalWithCell(hit) {
+  const defaultDay = ui.day === 0 ? 1 : ui.day;
+  resetXForm(defaultDay);
+  document.getElementById("xModalTitle").textContent = `➕ 地图点选添加：${hit.boothCode}`;
+  document.getElementById("xfBooth").value = hit.boothCode;
+  document.getElementById("xfWall").checked = Boolean(hit.is_wall);
+  document.getElementById("xfTier").value = hit.tier || "";
+  document.getElementById("xModalBackdrop").classList.add("open");
+  updateCoordAndDupPreview();
+  setTimeout(() => document.getElementById("xfArtist").focus(), 60);
+}
+
 function openXModalForEdit(id) {
   const b = ui.booths.find(x => x.id === id);
   if (!b) return;
@@ -2312,6 +2812,93 @@ const chkShowLabelsEl = document.getElementById("chkShowLabels");
 if (chkShowLabelsEl) {
   chkShowLabelsEl.addEventListener("change", (e) => { ui.showLabels = e.target.checked; renderMap(); });
 }
+
+function setShowCellGrid(enabled) {
+  ui.showCellGrid = Boolean(enabled);
+  const chk = document.getElementById("chkShowCellGrid");
+  if (chk) chk.checked = ui.showCellGrid;
+  const fabGrid = document.getElementById("btnMobileGridToggle");
+  if (fabGrid) {
+    fabGrid.classList.toggle("active", ui.showCellGrid);
+    fabGrid.setAttribute("aria-pressed", ui.showCellGrid ? "true" : "false");
+  }
+  if (ui.showCellGrid && ui.mapId !== "overview") {
+    ensureBoothCellsLoaded(ui.mapId);
+  } else {
+    updateCellGridLod(true);
+    clearCellHoverHighlight();
+  }
+}
+
+const chkShowCellGridEl = document.getElementById("chkShowCellGrid");
+if (chkShowCellGridEl) {
+  chkShowCellGridEl.addEventListener("change", (e) => setShowCellGrid(e.target.checked));
+}
+const btnMobileGridToggleEl = document.getElementById("btnMobileGridToggle");
+if (btnMobileGridToggleEl) {
+  btnMobileGridToggleEl.addEventListener("click", () => setShowCellGrid(!ui.showCellGrid));
+}
+document.querySelectorAll("[data-map-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.mapMode;
+    if (mode === "add" && ui.mapId === "overview") {
+      showToast("请先切换到具体展馆分图（東1・2・3 / 東7 / 西1・2）再点选摊位格");
+      return;
+    }
+    mapModeCtrl.toggleMode(mode);
+  });
+});
+const btnExitMapModeEl = document.getElementById("btnExitMapMode");
+if (btnExitMapModeEl) {
+  btnExitMapModeEl.addEventListener("click", () => {
+    mapModeCtrl.exitToPan();
+    clearBatchSelection();
+  });
+}
+
+async function runMapBatchAction(action, extra = {}) {
+  if (!ui.batchSelectedIds.length) return;
+  try {
+    const res = await api("/api/booths/batch", {
+      method: "POST",
+      body: JSON.stringify({
+        action,
+        day: ui.day,
+        booth_ids: ui.batchSelectedIds,
+        ...extra,
+      }),
+    });
+    ui.booths = res.booths;
+    const count = ui.batchSelectedIds.length;
+    clearBatchSelection(false);
+    await refreshRouteAndRender();
+    scheduleFrontendAutoSync();
+    showToast(`已批量更新 ${count} 个摊位`);
+  } catch (err) {
+    showToast("批量更新失败：" + (err && err.message ? err.message : "网络错误"));
+  }
+}
+
+document.querySelectorAll("[data-batch-prio]").forEach((btn) => {
+  btn.addEventListener("click", () => runMapBatchAction("set_priority", { priority: btn.dataset.batchPrio }));
+});
+const btnBatchBoughtOnEl = document.getElementById("btnBatchBoughtOn");
+if (btnBatchBoughtOnEl) btnBatchBoughtOnEl.addEventListener("click", () => runMapBatchAction("set_bought", { bought: true }));
+const btnBatchBoughtOffEl = document.getElementById("btnBatchBoughtOff");
+if (btnBatchBoughtOffEl) btnBatchBoughtOffEl.addEventListener("click", () => runMapBatchAction("set_bought", { bought: false }));
+const btnBatchRemoveRouteEl = document.getElementById("btnBatchRemoveRoute");
+if (btnBatchRemoveRouteEl) btnBatchRemoveRouteEl.addEventListener("click", () => runMapBatchAction("remove_from_route"));
+const btnBatchClearSelEl = document.getElementById("btnBatchClearSelection");
+if (btnBatchClearSelEl) btnBatchClearSelEl.addEventListener("click", () => clearBatchSelection(true));
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (ui.mapMode !== "pan" || ui.batchSelectedIds.length > 0) {
+      mapModeCtrl.exitToPan();
+      clearBatchSelection(true);
+    }
+  }
+});
 document.getElementById("btnAnimate").addEventListener("click", animateRoute);
 document.getElementById("btnSimPlayPause").addEventListener("click", toggleSimPause);
 document.getElementById("btnSimStop").addEventListener("click", () => stopRouteSimulation(false));

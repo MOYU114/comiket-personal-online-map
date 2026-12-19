@@ -44,7 +44,7 @@ from .cloud_sync import (
     verify_user_drive_token,
 )
 from .config import COMIKET_X_RESEARCH_SKILL_PATH, DATA_DIR, DB_PATH, STATIC_DIR, load_event_config
-from .coords import resolve_booth_coords
+from .coords import get_booth_cells_for_map, resolve_booth_coords
 from .db import (
     batch_update_user_booths,
     delete_user_booth,
@@ -405,12 +405,28 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/booth-cells":
-                event = load_event_config()["event_code"]
-                target = DATA_DIR / f"booth_cells_{event}.json"
-                if target.is_file():
-                    self._send_static_file(target, "no-cache")
-                else:
-                    self._send_json({"event": event, "cells": {}})
+                cfg = load_event_config()
+                event_code = (qs.get("event") or [cfg.get("event_code") or "C109"])[0].strip().upper()
+                if not re.fullmatch(r"[A-Z0-9_-]{1,32}", event_code):
+                    self._send_json({"error": "无效的届次"}, HTTPStatus.BAD_REQUEST)
+                    return
+                req_map_id = (qs.get("map_id") or [""])[0].strip().lower()
+                if req_map_id and req_map_id not in ("e123", "e7", "w12"):
+                    self._send_json({"error": f"无效的地图分图 ID：{req_map_id}"}, HTTPStatus.BAD_REQUEST)
+                    return
+                payload = get_booth_cells_for_map(event_code=event_code, map_id=req_map_id or None)
+                raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                extra_headers: list[tuple[str, str]] = [("Vary", "Accept-Encoding")]
+                accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+                if "gzip" in accept_enc and len(raw) >= 1024:
+                    raw = gzip.compress(raw, compresslevel=6)
+                    extra_headers.append(("Content-Encoding", "gzip"))
+                self._send_bytes(
+                    raw,
+                    "application/json; charset=utf-8",
+                    cache="public, max-age=3600",
+                    extra_headers=extra_headers,
+                )
                 return
 
             if path == "/api/nav-graph":
@@ -710,8 +726,20 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/booths/batch":
                 action = str(body.get("action", ""))
-                day = int(body.get("day", 0))
-                booths = batch_update_user_booths(uid, action, day)
+                day = int(body.get("day", 0) or 0)
+                booth_ids = body.get("booth_ids")
+                if booth_ids is not None and not isinstance(booth_ids, list):
+                    raise ValueError("booth_ids 必须是数组")
+                priority = body.get("priority")
+                bought = body.get("bought")
+                booths = batch_update_user_booths(
+                    uid,
+                    action,
+                    day,
+                    booth_ids=booth_ids,
+                    priority=str(priority) if priority is not None else None,
+                    bought=bool(bought) if bought is not None else None,
+                )
                 _schedule_user_sync(uid)
                 self._send_json({"booths": booths})
                 return
