@@ -3,17 +3,28 @@
   const byId = id => document.getElementById(id);
   const all = selector => document.querySelectorAll(selector);
   const core = root.ComiketRouteEditor;
+  const OPACITY_KEY = "cmk_map_opacity";
 
   function create({ ui, provider, render, toast, escapeHtml, prepare, saved, reload, focus }) {
     const controls = byId("routeEditControls");
     const strip = byId("routeDraftStrip");
+    const modal = byId("routeEditorModal");
+    const modalMap = byId("routeEditorMapSlot");
+    const modalSidebar = byId("routeEditorSidebarSlot");
+    const mapStage = byId("mapStageWrap");
+    const mapStageHome = byId("mapStageHome");
+    const controlsHome = byId("routeEditControlsHome");
+    const pathEditor = byId("routePathEditor");
+    const itinerarySection = typeof document.querySelector === "function" ? document.querySelector(".itinerary-section") : null;
+    const manual = root.ComiketManualRouteEditor;
+    let modalOpen = false;
     const getIdentity = () => JSON.stringify([ui.user?.id, ui.config?.event_code, ui.day]);
     const isBaseCurrent = (base, draft = base) => ui.route?.day === base.day && ui.route.edit?.version === base.edit.version &&
       (draft.preferred_side === base.preferred_side || ui.route.edit.side_version === base.edit.side_version) &&
       ui.route.entry?.id === base.entry.id && ui.route.ticket_type === base.ticket_type &&
       (ui.entryByDay?.[base.day] || base.entry.id) === base.entry.id &&
       (ui.ticketByDay?.[base.day] || base.ticket_type) === base.ticket_type;
-    const editor = core.create({ provider, render, onError: toast, onSaved: saved, getIdentity, isBaseCurrent });
+    const editor = core.create({ provider, render, onError: toast, onSaved: (...args) => { closeModal(); saved(...args); }, getIdentity, isBaseCurrent });
     const visible = () => editor.state?.route || ui.route;
     const includeDay = document.createElement("input");
     includeDay.type = "checkbox";
@@ -21,6 +32,211 @@
     const dayChoice = document.createElement("label");
     dayChoice.className = "inline-chk";
     dayChoice.append(includeDay, "同时保存当天动线、入口和票种");
+
+    const homeAnchor = element => {
+      if (!element || !element.parentNode || typeof document.createComment !== "function") return null;
+      const anchor = document.createComment("route-editor-home");
+      element.parentNode.insertBefore(anchor, element);
+      return anchor;
+    };
+    const stripAnchor = homeAnchor(strip);
+    const itineraryAnchor = homeAnchor(itinerarySection);
+    const mapAnchor = mapStageHome ? null : homeAnchor(mapStage);
+    const controlsAnchor = controlsHome ? null : homeAnchor(controls);
+
+    const raf = fn => (typeof root.requestAnimationFrame === "function" ? root.requestAnimationFrame(fn) : setTimeout(fn, 0));
+    const mapController = root.ComiketRouteEditorMap ? root.ComiketRouteEditorMap.create({
+      ui, provider, render, toast,
+      getRoute: () => visible(),
+      getState: () => editor.state,
+      getSelectedPair: () => editor.state?.selectedLeg || null,
+      getWaypointsFor: (route, pair) => editor.waypointsFor(route, pair),
+      selectLeg: pair => editor.selectLeg(pair),
+      commitPath: (pair, pts, waypoints) => commitManualPath(pair, pts, waypoints),
+      deleteWaypoint: (pair, index) => deleteWaypointAt(pair, index),
+      mapStageWrap: mapStage,
+    }) : null;
+
+    // Base map opacity preference (persisted locally, adjustable in 规划设置)
+    function readOpacity() {
+      try {
+        const value = Number(root.localStorage?.getItem?.(OPACITY_KEY));
+        if (Number.isFinite(value) && value >= 0.15 && value <= 1) return value;
+      } catch (_) {}
+      return 0.55;
+    }
+    ui.mapOpacity = readOpacity();
+    const opacityInput = byId("plannerMapOpacity");
+    const opacityLabel = byId("plannerMapOpacityValue");
+    function syncOpacityControl() {
+      if (!opacityInput) return;
+      const percent = Math.round((ui.mapOpacity || 0.55) * 100);
+      opacityInput.value = String(percent);
+      if (opacityLabel) opacityLabel.textContent = `${percent}%`;
+    }
+    syncOpacityControl();
+    opacityInput?.addEventListener?.("input", () => {
+      const percent = Math.max(15, Math.min(100, Number(opacityInput.value) || 55));
+      ui.mapOpacity = percent / 100;
+      if (opacityLabel) opacityLabel.textContent = `${percent}%`;
+      try { root.localStorage?.setItem?.(OPACITY_KEY, String(ui.mapOpacity)); } catch (_) {}
+      render();
+    });
+    byId("btnPlannerSettings")?.addEventListener?.("click", syncOpacityControl);
+
+    function openModal() {
+      if (modalOpen || !modal) return;
+      modalOpen = true;
+      modal.hidden = false;
+      modal.classList?.add("is-open");
+      modal.classList?.remove("drawer-collapsed");
+      if (modalMap && mapStage) modalMap.append(mapStage);
+      if (modalSidebar) {
+        if (strip) modalSidebar.append(strip);
+        if (controls) modalSidebar.append(controls);
+        if (itinerarySection) modalSidebar.append(itinerarySection);
+      }
+      document.body?.classList?.add("route-editor-open");
+      byId("routeEditorDrawerHandle")?.setAttribute?.("aria-expanded", "true");
+      raf(() => {
+        render();
+        if (typeof root.dispatchEvent === "function" && typeof Event === "function") root.dispatchEvent(new Event("resize"));
+      });
+    }
+
+    function closeModal() {
+      if (!modalOpen) return;
+      modalOpen = false;
+      if (itinerarySection) {
+        if (itineraryAnchor?.parentNode) itineraryAnchor.parentNode.insertBefore(itinerarySection, itineraryAnchor.nextSibling);
+      }
+      if (controls) {
+        if (controlsHome?.after) controlsHome.after(controls);
+        else if (controlsAnchor?.parentNode) controlsAnchor.parentNode.insertBefore(controls, controlsAnchor.nextSibling);
+      }
+      if (mapStage) {
+        if (mapStageHome?.after) mapStageHome.after(mapStage);
+        else if (mapAnchor?.parentNode) mapAnchor.parentNode.insertBefore(mapStage, mapAnchor.nextSibling);
+      }
+      if (strip && stripAnchor?.parentNode) stripAnchor.parentNode.insertBefore(strip, stripAnchor.nextSibling);
+      if (modal) {
+        modal.hidden = true;
+        modal.classList?.remove("is-open", "drawer-collapsed");
+      }
+      document.body?.classList?.remove("route-editor-open");
+      byId("routeEditorDrawerHandle")?.setAttribute?.("aria-expanded", "false");
+      raf(() => {
+        render();
+        if (typeof root.dispatchEvent === "function" && typeof Event === "function") root.dispatchEvent(new Event("resize"));
+      });
+    }
+
+    function routeSegments(route) {
+      return (route?.steps || []).slice(0, -1).map((step, index) => {
+        const next = route.steps[index + 1];
+        return { index, pair: [step.booth_id, next.booth_id], from: step, to: next,
+          points: editor.pathFor(route, [step.booth_id, next.booth_id]) };
+      }).filter(segment => segment.points?.length >= 2);
+    }
+
+    function pathLabel(segment) {
+      return `${segment.index + 1} → ${segment.index + 2} · ${segment.to.booth.booth}`;
+    }
+
+    function selectedSegment() {
+      const state = editor.state;
+      const route = visible();
+      return state?.selectedLeg && routeSegments(route).find(segment => core.hasPair([state.selectedLeg], segment.pair));
+    }
+
+    function renderPathEditor(route, state) {
+      if (!pathEditor) return;
+      const segments = routeSegments(route);
+      if (!state || !segments.length) {
+        pathEditor.hidden = true;
+        pathEditor.replaceChildren();
+        return;
+      }
+      pathEditor.hidden = false;
+      const selected = state.selectedLeg && segments.find(segment => core.hasPair([state.selectedLeg], segment.pair));
+      const selectedPair = selected?.pair || null;
+      const locked = selected ? core.hasPair(route.edit.locks, selected.pair) : false;
+      const manualPath = selected ? (route.manual_paths || []).find(path => core.hasPair([path.pair], selected.pair)) : null;
+      const waypoints = selected ? editor.waypointsFor(route, selected.pair) : [];
+      const waypointRows = waypoints.map((point, index) => `
+        <div class="route-waypoint-row">
+          <span>途经点 ${index + 1}</span>
+          <small>${Number(point.x).toFixed(1)}, ${Number(point.y).toFixed(1)}</small>
+          <button type="button" class="btn btn-sm" data-path-action="delete-waypoint" data-waypoint-index="${index}" ${locked ? "disabled" : ""}>删除</button>
+        </div>`).join("");
+      pathEditor.innerHTML = `
+        <strong>改走法</strong>
+        <div class="route-path-hint">先选一段 A → B，再从地图上的选中线段拖出途经点；拖动圆点移动，双击圆点或点「删除」移除。线路会吸附到泳道并自动补齐拐弯。</div>
+        <div class="route-path-list">
+          ${segments.map(segment => {
+            const isLocked = core.hasPair(route.edit.locks, segment.pair);
+            const isManual = (route.manual_paths || []).some(path => core.hasPair([path.pair], segment.pair));
+            return `<button type="button" class="route-path-item ${selectedPair && core.hasPair([selectedPair], segment.pair) ? "is-selected" : ""} ${isLocked ? "is-locked" : ""}" data-path-pair="${escapeHtml(JSON.stringify(segment.pair))}">
+              <span>${escapeHtml(pathLabel(segment))}</span><small>${isLocked ? "已锁定" : isManual ? `手动 ${(editor.waypointsFor(route, segment.pair) || []).length} 点` : "自动"}</small>
+            </button>`;
+          }).join("")}
+        </div>
+        ${selected ? `<div class="route-waypoint-list">${waypointRows || '<span class="route-path-hint">本段暂无手绘途经点，从选中线段拖出即可添加。</span>'}</div>
+        <div class="route-path-actions">
+          <button type="button" class="btn btn-sm" data-path-action="add" ${locked ? "disabled" : ""}>添加途经点</button>
+          <button type="button" class="btn btn-sm" data-path-action="reset" ${locked || !manualPath ? "disabled" : ""}>恢复本段最短</button>
+          <span class="route-path-hint">${locked ? "已锁定，解锁后可改线。" : manualPath ? `手动 ${waypoints.length} 个途经点` : "当前为自动最短"}</span>
+        </div>` : '<div class="route-path-hint">在上方列表或地图点选一条动线段。</div>'}`;
+    }
+
+    function commitManualPath(pair, pts, waypoints) {
+      if (!editor.state || !Array.isArray(pts) || pts.length < 2) return;
+      const route = visible();
+      const step = route.steps.find(item => item.booth_id === pair[1]);
+      if (!step?.booth?.map_id) return;
+      const paths = editor.paths.filter(path => !core.hasPair([path.pair], pair));
+      const entry = {
+        pair: pair.slice(), map_id: step.booth.map_id,
+        pts: pts.map(point => ({ x: Number(point.x), y: Number(point.y) })),
+        waypoints: (waypoints || []).map(point => ({ x: Number(point.x), y: Number(point.y), ...(point.axis ? { axis: point.axis } : {}) })),
+      };
+      paths.push(entry);
+      editor.preview({ paths });
+    }
+
+    function resetSegmentPath(pair) {
+      const paths = editor.paths.filter(path => !core.hasPair([path.pair], pair));
+      editor.preview({ paths });
+    }
+
+    function deleteWaypointAt(pair, index) {
+      const segment = selectedSegment();
+      if (!segment || !manual || core.hasPair(visible().edit.locks, pair)) return;
+      const waypoints = editor.waypointsFor(visible(), pair);
+      if (!waypoints.length) return;
+      const opts = mapController?.snapOptionsFor?.(segment.from.booth.map_id) || {};
+      const result = manual.removeWaypoint(segment.points[0], waypoints, segment.points[segment.points.length - 1], index, ui.config, segment.from.booth.map_id, opts);
+      if (!result) return;
+      if (!result.waypoints.length) resetSegmentPath(pair);
+      else commitManualPath(pair, result.pts, result.waypoints);
+    }
+
+    function mutatePath(action, index) {
+      const segment = selectedSegment();
+      if (!segment || !manual || core.hasPair(visible().edit.locks, segment.pair)) return;
+      if (action === "add") {
+        const waypoints = editor.waypointsFor(visible(), segment.pair);
+        const point = manual.midpoint(segment.points);
+        if (!point) return;
+        const opts = mapController?.snapOptionsFor?.(segment.from.booth.map_id) || {};
+        const result = manual.addWaypoint(segment.points[0], waypoints, segment.points[segment.points.length - 1], point, ui.config, segment.from.booth.map_id, opts);
+        commitManualPath(segment.pair, result.pts, result.waypoints);
+      } else if (action === "reset") {
+        resetSegmentPath(segment.pair);
+      } else if (action === "delete-waypoint") {
+        deleteWaypointAt(segment.pair, Number(index));
+      }
+    }
 
     function open() {
       if (editor.state) return true;
@@ -37,15 +253,14 @@
         const order = base.steps.map(step => step.booth.bought ? step.booth_id : pending[next++]);
         editor.preview({ order });
       }
+      openModal();
       return true;
     }
 
     function showPanel() {
       if (!open()) return;
-      if (document.body.dataset.mobileTab && !controls.offsetWidth) {
-        document.querySelector('[data-mobile-tab-target="route"]')?.click();
-      }
-      controls.scrollIntoView({ block: "nearest" });
+      openModal();
+      controls?.scrollIntoView?.({ block: "nearest" });
     }
 
     function leave() {
@@ -53,6 +268,7 @@
       if (editor.state.saving) { toast("动线正在保存，请稍候"); return false; }
       if (!root.confirm("放弃本次动线草稿？点「取消」继续编辑，或先点「确认生效」。")) return false;
       editor.cancel();
+      closeModal();
       return true;
     }
 
@@ -63,6 +279,7 @@
       controls.hidden = strip.hidden = true;
       byId("routeDraftNotice").textContent = "";
       byId("routeDraftDiff").textContent = "";
+      closeModal();
     }
 
     function move(from, to, arrow = false) {
@@ -152,6 +369,11 @@
         route?.edit?.legacy ? "旧手排" : route?.edit?.fixed ? "已确认动线" : "建议路线";
       const side = route?.preferred_side === "right" ? "右行优先" : "左行优先";
       byId("routePlanLabel").textContent = `${status} · ${side}`;
+      const modalSummary = byId("routeModalSummary");
+      if (modalSummary && route) {
+        const exitLabel = route.steps?.[route.steps.length - 1]?.departure?.label || route.exit?.label || "";
+        modalSummary.textContent = `${status} · ${route.day}日目 · ${route.steps.length} 站 · 入口：${route.entry?.label || "未选择"}${exitLabel ? ` · 出口：${exitLabel}` : ""}`;
+      }
       byId("btnRouteEdit").textContent = state ? "查看动线草稿" : "编辑动线";
       byId("btnResetOrder").hidden = !route?.steps.length || !!state?.selected || !ui.day;
       byId("btnResetOrder").disabled = !!state?.saving || !!state?.previewing || !!state?.conflict || !!route?.edit?.invalid_locks.length;
@@ -159,6 +381,7 @@
       for (const button of all('[data-map-mode="add"], [data-map-mode="select"], #btnRerouteAccept, #btnRerouteRestore')) button.disabled = !!state;
       if (!state) return;
       const { base, selected, previewing, saving, groups, conflict } = state;
+      renderPathEditor(route, state);
       const changes = editor.changes();
       const optionalDay = changes.side && !changes.order && editor.changes(true).order;
       if (!optionalDay) includeDay.checked = false;
@@ -212,9 +435,11 @@
       const edit = visible().edit;
       editor.preview({ locks: edit.locks.filter(pair => !core.hasPair(edit.invalid_locks, pair)) });
     });
-    for (const [action, name] of [["undo", "Undo"], ["cancel", "Cancel"]]) {
-      for (const button of all(`#btnDraft${name}, [data-edit-action="${action}"]`)) button.addEventListener("click", editor[action]);
-    }
+    for (const button of all('#btnDraftUndo, [data-edit-action="undo"]')) button.addEventListener("click", editor.undo);
+    for (const button of all('#btnDraftCancel, [data-edit-action="cancel"]')) button.addEventListener("click", () => {
+      editor.cancel();
+      closeModal();
+    });
     for (const button of all('#btnDraftSave, [data-edit-action="save"]')) button.addEventListener("click", () => {
       if (ui.routeLoading) return toast("请等待当天动线加载完成");
       editor.save(includeDay.checked);
@@ -227,6 +452,23 @@
       if (routeScope) editor.select(routeScope === "all" ? null : routeScope === "clear" ? new Set() : editor.state.selected || new Set());
       if (strategy) editor.preview({ strategy });
     });
+    pathEditor?.addEventListener("click", event => {
+      const item = event.target.closest("[data-path-pair]");
+      if (item) {
+        try { editor.selectLeg(JSON.parse(item.dataset.pathPair)); } catch { toast("无法识别这段动线"); }
+        return;
+      }
+      const actionButton = event.target.closest("[data-path-action]");
+      if (actionButton) mutatePath(actionButton.dataset.pathAction, actionButton.dataset.waypointIndex);
+    });
+    byId("routeEditorClose")?.addEventListener("click", () => leave());
+    modal?.addEventListener?.("click", event => { if (event.target === modal) leave(); });
+    byId("routeEditorDrawerHandle")?.addEventListener?.("click", event => {
+      if (!modal) return;
+      const collapsed = modal.classList?.toggle?.("drawer-collapsed");
+      event.currentTarget?.setAttribute?.("aria-expanded", String(!collapsed));
+    });
+    document.addEventListener?.("keydown", event => { if (event.key === "Escape" && modalOpen) leave(); });
     byId("itineraryList").addEventListener("change", event => {
       if (event.target.dataset.routeSelect) selection(event.target.dataset.routeSelect);
     });
@@ -247,7 +489,9 @@
         event.stopImmediatePropagation();
       }
     }, true);
-    return { visible, move, update, leave, reset, stationControls, selection,
+    return { visible, move, update, leave, reset, stationControls, selection, selectLeg: editor.selectLeg,
+      pathFor: editor.pathFor, waypointsFor: editor.waypointsFor, setPath: editor.setPath, removePath: editor.removePath,
+      previewPaths: () => editor.preview({ paths: editor.paths }), commitManualPath, deleteWaypointAt,
       get selected() { return editor.state?.selected; }, get saving() { return !!editor.state?.saving; } };
   }
   root.ComiketRouteEditorUI = { create };

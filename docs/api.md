@@ -110,6 +110,18 @@
 - `strategy` 可选 `smart`、`strict`、`shortest`；不传时只校验手排。省略 `selected_ids` 为全天，空数组不生成。`groups` 返回从 1 起的 `first`、`last`、`reason` 和变化的 `boundaries`。仅预览支持这两个策略字段。可选整数 `request_id` 原样返回。
 - 确认提交**预览后的完整站序与锁对**，不再调用生成策略。混合确认加 `preferred_side`（`left` / `right`）及 `side_version`。仅改偏好示例：`{"day":1,"preferred_side":"right","side_version":"<edit.side_version>"}`，不固定建议，不改变路线版本。任何一项失败全部回滚。版本冲突返回 HTTP 409 `ROUTE_CONFLICT`，非法输入、主动拆锁或删除锁端点返回 400。
 - Sheets/CSV 仍只交换清单与兼容站序，不包含锁或通行偏好。若外部覆盖导致锁失效，保留原记录、提示修复，拒绝导出错误路线。离线 Provider 对应 `planRoute`、`previewRoute`、`confirmRoute`，以本地 SQLite 身份为边界，确认成功后才推进 `sync_version`。
+
+### 手绘路径与途经点（M20 第 3 期）
+
+预览与确认请求可带 `manual_paths` 数组（最多 200 段）；省略时沿用已保存值，显式传 `[]` 清除全部手绘并恢复自动最短。每段格式：
+
+```json
+{"pair":["demo1","demo2"],"pts":[{"x":69.5,"y":30},{"x":68.48,"y":30},{"x":68.48,"y":42},{"x":71,"y":42},{"x":71,"y":50}],"waypoints":[{"x":68.48,"y":42,"axis":"vertical"}]}
+```
+
+- `pair` 必须是当前顺序中的有向相邻站点，两端同图且非跨馆；`pts` 为 2～64 个底图百分比坐标，相邻点须轴对齐（直角转折），超出 `0–100` 或非有限数返回 400。`waypoints` 为 0～32 个用户途经点，须落在 `pts` 折线上；`axis` 仅记录吸附泳道方向（`vertical` / `horizontal`）。
+- 服务端把每段 `pts` 写回对应 `steps[].corridor_pts` 并标 `manual_path=true`，在顶层 `manual_paths` 与 `edit.manual_paths` 返回归一化结果；离线 Provider 同构校验并随 `route_plans` 保存。切换策略或调整站序时，仍相邻的手绘段保留，不再相邻的段自动丢弃；锁定段仍拒绝拆分、反转或覆盖走法。
+- 本接口不接受客户端构造的图边或通行规则；单行、封路、隔离带、出口与馆间连接由 `fix/hall-entrances`（venue）提供，编辑模块不写入 `data/event_config.json`。
 - 站点范围限本人、本届和指定日期。移日或变更锁定端点的位置前须先解锁；未锁站移日后保留两日其余站点相对顺序，在目标日已确认的动线末尾追加。确认站序后应使用响应中的最新清单版本再编辑展位。
 
 ### 单条展位写入（M21）

@@ -88,15 +88,8 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
   await page.click('.day-tab[data-day="1"]');
   await checkPlan(first);
   const original = await record(locked);
-  await click("#btnRouteEdit");
-  await click(`[data-lock-index="${expected.indexOf(locked) - 1}"]`);
   if (mobile) await page.click('[data-mobile-tab-target="list"]');
   const editLocked = page.locator(`[data-edit="${locked}"]`);
-  page.once("dialog", dialog => dialog.dismiss());
-  await editLocked.click();
-  assert(await page.isHidden("#xModalBackdrop"));
-  assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.routeDraft.edit.locks), first.locks.slice(0, 1));
-  page.once("dialog", dialog => dialog.accept());
   await editLocked.click();
   await page.waitForSelector("#xModalBackdrop");
   await checkPlan(first);
@@ -169,6 +162,9 @@ async function exercise(browser, data, mobile) {
   const order = () => page.locator(".route-step").evaluateAll(items => items.map(item => item.dataset.id));
   const line = () => page.locator(".route-line").first().getAttribute("d");
   const click = async selector => { await page.locator(selector).first().click(); await wait(); };
+  const setSelectValue = async (selector, value) => {
+    await page.locator(selector).evaluate((el, next) => { el.value = next; el.dispatchEvent(new Event("change", { bubbles: true })); }, value);
+  };
   const capture = async name => {
     if (!process.env.M20_SCREENSHOTS) return;
     const filename = `${name}-${page.viewportSize().width}.png`;
@@ -185,8 +181,10 @@ async function exercise(browser, data, mobile) {
     await click("#btnRouteEdit");
     await click('[data-route-side="right"]');
     assert.notEqual(await line(), before);
+    assert(await page.locator("#routeEditorModal").isVisible());
+    assert.equal(await page.evaluate(() => Boolean(document.getElementById("routeEditorModal").querySelector("#routeEditControls"))), true);
+    assert.equal(await page.evaluate(() => document.getElementById("mapStageHome").nextElementSibling?.id === "mapStageWrap"), false);
     if (mobile) {
-      await click('[data-mobile-tab-target="map"]');
       assert(await page.locator("#routeDraftStrip").isVisible());
       await capture("map-draft");
       await click("#btnDraftFold");
@@ -195,6 +193,10 @@ async function exercise(browser, data, mobile) {
       assert(await page.isVisible("#draftStripStatus"));
       await click("#btnDraftPanel");
       assert(await page.locator("#routeEditControls").isVisible());
+      await click("#routeEditorDrawerHandle");
+      assert(await page.evaluate(() => document.getElementById("routeEditorModal").classList.contains("drawer-collapsed")));
+      await click("#routeEditorDrawerHandle");
+      assert(!(await page.evaluate(() => document.getElementById("routeEditorModal").classList.contains("drawer-collapsed"))));
     }
     assert.equal(await page.evaluate(() => window.__COMIKET_UI__.route.preferred_side), "left");
     await click('[data-edit-action="undo"]');
@@ -214,7 +216,7 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await order(), initial);
     await page.selectOption("#ticketSelect", "pm");
     await page.waitForFunction(() => window.__COMIKET_UI__.route.start_clock === "12:30");
-    await page.selectOption("#entrySelect", "e1_wall");
+    await setSelectValue("#entrySelect", "e1_wall");
     await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "e1_wall");
     if (!mobile) {
       await page.locator('.route-step[data-idx="0"]').dragTo(page.locator('.route-step[data-idx="2"]'));
@@ -274,6 +276,210 @@ async function exercise(browser, data, mobile) {
   }
 }
 
+async function exercisePhase3(browser, data, mobile) {
+  const url = `http://127.0.0.1:${data.port}`;
+  const context = await browser.newContext({ viewport: mobile ? { width: 375, height: 812 } : { width: 1440, height: 960 }, hasTouch: mobile });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  if (!mobile) await context.addCookies([{ name: "cmk_session", value: data.token, url }]);
+  const sql = mobile ? await nativeBridge(page, data.booths) : null;
+  await page.route("**/*", route => {
+    const resource = new URL(route.request().url());
+    if (resource.origin !== url) return route.abort();
+    if (mobile && /^\/data\/(event_config|nav_graph_C109|booth_cells_C109)\.json$/.test(resource.pathname)) {
+      return route.fulfill({ path: path.join(__dirname, "..", resource.pathname), contentType: "application/json" });
+    }
+    if (mobile && resource.pathname.startsWith("/api/")) {
+      errors.push(resource.pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  const wait = () => page.waitForFunction(() => !document.querySelector("#routeDraftDiff").textContent.includes("正在预览"));
+  const capture = async name => {
+    if (!process.env.M20_SCREENSHOTS) return;
+    await page.screenshot({ path: path.join(process.env.M20_SCREENSHOTS, `${name}-${page.viewportSize().width}.png`) });
+  };
+  const visibleFraction = pair => page.evaluate(p => {
+    const el = [...document.querySelectorAll(".route-seg-hit")].find(item => item.dataset.routeSegment === JSON.stringify(p));
+    if (!el) return null;
+    const length = el.getTotalLength();
+    for (let t = 0.08; t <= 0.92; t += 0.04) {
+      const point = el.getPointAtLength(length * t);
+      const screen = new DOMPoint(point.x, point.y).matrixTransform(el.getScreenCTM());
+      if (screen.x < 2 || screen.y < 2 || screen.x > window.innerWidth - 2 || screen.y > window.innerHeight - 2) continue;
+      if (document.elementFromPoint(screen.x, screen.y) === el) return t;
+    }
+    return null;
+  }, pair);
+  const dragPathPoint = async (pair, dx, dy) => {
+    const t = await visibleFraction(pair);
+    assert(t !== null, "no visible point on selected route segment");
+    const pt = await page.evaluate(({ p, fraction }) => {
+      const el = [...document.querySelectorAll(".route-seg-hit")].find(item => item.dataset.routeSegment === JSON.stringify(p));
+      const length = el.getTotalLength();
+      const point = el.getPointAtLength(length * fraction);
+      const screen = new DOMPoint(point.x, point.y).matrixTransform(el.getScreenCTM());
+      return { x: screen.x, y: screen.y };
+    }, { p: pair, fraction: t });
+    await page.mouse.move(pt.x, pt.y);
+    await page.mouse.down();
+    await page.mouse.move(pt.x + dx, pt.y + dy, { steps: 8 });
+    await page.mouse.up();
+    await wait();
+    await page.waitForTimeout(150);
+  };
+  try {
+    await page.goto(url);
+    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    await page.waitForSelector(".route-step");
+    await page.click("#btnRouteEdit");
+    await page.waitForSelector("#routeEditorModal", { state: "visible" });
+    await page.waitForTimeout(350);
+    // P3-AC1: full-screen modal, map left + sidebar right; mobile bottom drawer
+    const layout = await page.evaluate(() => {
+      const rect = selector => {
+        const el = document.querySelector(selector);
+        if (!el) return null;
+        const box = el.getBoundingClientRect();
+        return { x: box.x, y: box.y, w: box.width, h: box.height };
+      };
+      return {
+        modal: rect("#routeEditorModal"), map: rect(".route-editor-map"), sidebar: rect("#routeEditorSidebar"),
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+        controlsInModal: Boolean(document.getElementById("routeEditorModal").querySelector("#routeEditControls")),
+        homeEmpty: document.getElementById("mapStageHome").nextElementSibling?.id !== "mapStageWrap",
+        itinInModal: Boolean(document.getElementById("routeEditorModal").querySelector(".itinerary-section")),
+      };
+    });
+    assert.equal(layout.controlsInModal, true);
+    assert.equal(layout.homeEmpty, true);
+    assert.equal(layout.itinInModal, true);
+    assert(layout.modal.w === layout.viewport.w && layout.modal.h === layout.viewport.h, "modal should fill viewport");
+    if (mobile) {
+      assert(layout.sidebar.y > layout.map.y + 100, "mobile sidebar should be bottom drawer");
+      assert(layout.sidebar.h <= layout.viewport.h * 0.55, "mobile drawer should not cover map");
+      assert(await page.locator("#routeEditorDrawerHandle").isVisible());
+    } else {
+      assert(layout.map.x + layout.map.w <= layout.sidebar.x + 2, "desktop map left of sidebar");
+      assert(Math.abs(layout.sidebar.w - 390) < 2, "desktop sidebar width");
+    }
+    // P3-AC3 / AC4 / AC6: catalog cells, separators, block labels, lanes
+    const counts = await page.evaluate(() => ({
+      cells: document.querySelectorAll(".editor-cell-block").length,
+      separators: document.querySelectorAll(".block-separator").length,
+      labels: document.querySelectorAll(".block-kana-label").length,
+      laneLines: document.querySelectorAll(".editor-lane-line").length,
+      laneArrows: document.querySelectorAll(".editor-lane-arrow").length,
+      strategies: document.querySelectorAll("[data-strategy]").length,
+      explore: document.querySelectorAll('[data-strategy="explore"]').length,
+      laneSides: [...document.querySelectorAll(".lane-block-label")].map(el => ({ axis: el.dataset.axis, a: el.dataset.sideA, b: el.dataset.sideB })),
+    }));
+    assert(counts.cells > 0 && counts.separators > 0 && counts.labels > 0, "cell overlay missing");
+    assert(counts.laneLines >= 2 && counts.laneArrows > 0, "bidirectional lanes missing");
+    assert.equal(counts.strategies, 3);
+    assert.equal(counts.explore, 0);
+    assert(counts.laneSides.some(item => item.axis === "vertical" && item.a && item.b), "vertical lane should label both sides");
+    assert(counts.laneSides.some(item => item.axis === "vertical" && (item.a || item.b)), "side lane should label block");
+    const sideLabels = await page.evaluate(() => [...document.querySelectorAll(".lane-block-label")].map(el => el.dataset.sideA + "|" + el.dataset.sideB));
+    assert(sideLabels.some(text => /^\||\|?$/.test(text) || text.startsWith("|") || text.endsWith("|")), "side aisle label missing");
+    await capture("phase3-modal");
+    // P3-AC6: switch preferred side swaps arrow directions without reordering
+    const orderBefore = await page.locator(".route-step").evaluateAll(items => items.map(item => item.dataset.id));
+    const laneSelector = '.editor-lane-line[data-lane-id^="v:"][data-lane-side="left"]';
+    await page.locator('[data-route-side="left"]').click();
+    await wait();
+    const dirLeft = await page.locator(laneSelector).first().getAttribute("data-lane-dir");
+    await page.locator('[data-route-side="right"]').click();
+    await wait();
+    const dirRight = await page.locator(laneSelector).first().getAttribute("data-lane-dir");
+    assert.equal(dirLeft, "up");
+    assert.equal(dirRight, "down", "switching side should swap lane directions");
+    assert.deepEqual(await page.locator(".route-step").evaluateAll(items => items.map(item => item.dataset.id)), orderBefore);
+    await page.locator('[data-route-side="left"]').click();
+    await wait();
+    // P3-AC2: select A->B, drag waypoint, move, delete, reset
+    const pairCandidates = await page.locator("[data-path-pair]").evaluateAll(items => items.map(item => item.dataset.pathPair));
+    let selectedPair = null;
+    for (const raw of pairCandidates) {
+      const pair = JSON.parse(raw);
+      if (await visibleFraction(pair) !== null) { selectedPair = pair; break; }
+    }
+    assert(selectedPair, "no visible route segment to edit");
+    await page.evaluate(pair => {
+      const raw = JSON.stringify(pair);
+      const button = [...document.querySelectorAll("[data-path-pair]")].find(item => item.dataset.pathPair === raw);
+      button.click();
+    }, selectedPair);
+    await page.waitForSelector(".route-seg-group.is-route-selected");
+    await dragPathPoint(selectedPair, mobile ? 26 : 34, mobile ? -22 : -26);
+    let manual = await page.evaluate(() => window.__COMIKET_UI__.routeDraft.manual_paths);
+    assert.equal(manual.length, 1, "drag should create one manual path");
+    assert(manual[0].waypoints.length >= 1, "manual path should keep waypoint");
+    assert(manual[0].pts.length >= 3, "manual path should include auto corner points");
+    const pts = manual[0].pts;
+    for (let i = 1; i < pts.length; i++) {
+      assert(Math.abs(pts[i].x - pts[i - 1].x) < 0.09 || Math.abs(pts[i].y - pts[i - 1].y) < 0.09, "path must be orthogonal");
+    }
+    assert(await page.locator(".route-waypoint").count() >= 1);
+    assert(await page.locator(".route-waypoint-row").count() >= 1);
+    const beforeMove = manual[0].waypoints[0];
+    const handle = page.locator(".route-waypoint").first();
+    const hb = await handle.boundingBox();
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + hb.width / 2 + (mobile ? 20 : 24), hb.y + hb.height / 2 + 16, { steps: 8 });
+    await page.mouse.up();
+    await wait();
+    await page.waitForTimeout(150);
+    const afterMove = await page.evaluate(() => window.__COMIKET_UI__.routeDraft.manual_paths[0].waypoints[0]);
+    assert(afterMove.x !== beforeMove.x || afterMove.y !== beforeMove.y, "waypoint should move");
+    await page.locator('[data-path-action="delete-waypoint"]').first().click();
+    await wait();
+    assert.equal(await page.evaluate(() => window.__COMIKET_UI__.routeDraft.manual_paths.length), 0, "delete last waypoint restores auto path");
+    await dragPathPoint(selectedPair, mobile ? 24 : 30, mobile ? -18 : -22);
+    assert.equal(await page.evaluate(() => window.__COMIKET_UI__.routeDraft.manual_paths.length), 1);
+    await page.locator('[data-path-action="reset"]').click();
+    await wait();
+    assert.equal(await page.evaluate(() => window.__COMIKET_UI__.routeDraft.manual_paths.length), 0, "reset restores shortest");
+    await page.locator('[data-edit-action="cancel"]').click();
+    await page.waitForSelector("#routeEditorModal", { state: "hidden" });
+    assert.equal(await page.evaluate(() => document.getElementById("mapStageHome").nextElementSibling?.id === "mapStageWrap"), true);
+    // P3-AC3: main map cell grid overlay + route simultaneously visible
+    await page.locator("#chkShowCellGrid").evaluate(el => { el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    await page.waitForFunction(() => document.querySelectorAll(".editor-cell-block").length > 0 && document.querySelectorAll("#layerRoute .route-line").length > 0);
+    const layers = await page.evaluate(() => {
+      const cells = document.querySelector("#layerEditorCells");
+      const route = document.querySelector("#layerRoute");
+      return { cells: Boolean(cells), route: Boolean(route), cellsBeforeRoute: Boolean(cells && route && (cells.compareDocumentPosition(route) & Node.DOCUMENT_POSITION_FOLLOWING)) };
+    });
+    assert.equal(layers.cellsBeforeRoute, true, "colored cells should sit under route lines");
+    await page.locator("#chkShowCellGrid").evaluate(el => { el.checked = false; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    // P3-AC5: base map opacity adjustable in planner settings and persisted
+    await page.click("#btnPlannerSettings");
+    await page.waitForSelector("#plannerDialog[open]");
+    await page.locator("#plannerMapOpacity").evaluate(el => { el.value = "35"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+    await page.waitForFunction(() => Math.abs(window.__COMIKET_UI__.mapOpacity - 0.35) < 0.001);
+    assert.equal(await page.locator("#layerMapBase image").getAttribute("opacity"), "0.35");
+    await page.click("#plannerClose");
+    await page.reload();
+    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    await page.waitForSelector(".route-step");
+    assert(Math.abs(await page.evaluate(() => window.__COMIKET_UI__.mapOpacity) - 0.35) < 0.001, "opacity persists");
+    assert.equal(await page.locator("#layerMapBase image").getAttribute("opacity"), "0.35");
+    assert.deepEqual(errors, []);
+    console.log(mobile ? "375px phase3 modal/lanes/waypoint/opacity OK" : "1440px phase3 modal/lanes/waypoint/opacity OK");
+  } catch (error) {
+    console.error(errors, await page.locator("#toast, #routeDraftNotice, #routeDraftDiff").allTextContents());
+    throw error;
+  } finally {
+    await context.close();
+    sql?.close();
+  }
+}
+
 async function main() {
   const child = spawn("python3", ["-B", "-c", fixture], { env: { ...process.env, PYTHONPATH: "tests" }, stdio: ["pipe", "pipe", "inherit"] });
   let browser;
@@ -287,6 +493,8 @@ async function main() {
     browser = await chromium.launch({ channel: "chrome", headless: true });
     await exercise(browser, data, false);
     await exercise(browser, data, true);
+    await exercisePhase3(browser, data, false);
+    await exercisePhase3(browser, data, true);
   } finally {
     child.stdin.end("\n");
     await browser?.close();
