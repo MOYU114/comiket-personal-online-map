@@ -39,7 +39,7 @@ async function checkStandalone() {
   const old = new DatabaseSync(":memory:");
   try {
     old.exec(data.SQLITE_SCHEMA_SQL.replace("event_code TEXT NOT NULL DEFAULT '',", ""));
-    old.exec("INSERT INTO booths(id, artist, booth, updated_at) VALUES ('old', '虚构甲', '東1 カ-04a', 'v1')");
+    old.exec("INSERT INTO booths(id, artist, booth, route_order, updated_at) VALUES ('old', '虚构甲', '東1 カ-04a', 1, 'v1')");
     const cloudTransport = {
       async pullSnapshot() { return { booths: await provider.listBooths() }; },
       async pushSnapshot(snapshot) { assert.equal(snapshot.booths[0].day, 2); },
@@ -47,19 +47,27 @@ async function checkStandalone() {
     const provider = browser.ComiketDataProvider.createAndroidSqliteProvider({ driver: sqlite(old), config, cloudTransport });
     const api = nativeApi(provider);
     const status = await api("/api/booths");
-    assert.equal(status.unassigned_count, 1);
-    assert.equal(status.booths.length, 0);
+    assert.equal(status.unassigned_count, 0);
+    assert.equal(status.booths.length, 1);
+    const [upgraded] = status.booths;
+    assert.deepEqual([upgraded.id, upgraded.event_code, upgraded.route_order, upgraded.updated_at], ["old", "C109", 1, "v1"]);
+    assert.deepEqual(ids(await provider.planRoute()), [upgraded.id]);
+    assert.equal((await api("/api/booths?scope=unassigned")).booths.length, 0);
+    old.exec("INSERT INTO booths(id, artist, booth, updated_at) VALUES ('unknown', '虚构乙', '東1 カ-06b', 'v2')");
     const [pending] = (await api("/api/booths?scope=unassigned")).booths;
     assert.equal(pending.event_code, "");
-    assert.equal((await provider.planRoute()).steps.length, 0);
+    assert.deepEqual(ids(await provider.planRoute()), [upgraded.id]);
     const payload = { event_code: config.event_code, versions: [[pending.id, pending.updated_at]] };
     const confirmed = await api("/api/booths/confirm-event", post(payload));
     assert.equal(confirmed.unassigned_count, 0);
+    assert.equal(confirmed.booths.length, 2);
+    assert.deepEqual(confirmed.booths.find(row => row.id === upgraded.id), upgraded);
     await assert.rejects(api("/api/booths/confirm-event", post(payload)), { code: "BOOTH_STALE" });
-    await provider.patchBooth(pending.id, { day: 2 });
-    await provider.saveRouteOrder(2, [pending.id]);
+    await provider.deleteBooth(pending.id);
+    await provider.patchBooth(upgraded.id, { day: 2 });
+    await provider.saveRouteOrder(2, [upgraded.id]);
     const preview = await provider.previewPlannerWeights({}, { day: 2 });
-    assert.deepEqual(ids(preview.route), [pending.id]);
+    assert.deepEqual(ids(preview.route), [upgraded.id]);
     assert.match(await provider.exportMarkdown(), /虚构甲/);
     assert.equal((await provider.pushLocalToCloud()).ok, true);
   } finally {

@@ -200,8 +200,12 @@ async function exercise(browser, data, mobile) {
     await click('[data-edit-action="undo"]');
     assert.equal(await line(), before);
     await click('[data-route-scope="selected"]');
-    for (const number of [2, 3, 5, 6]) await click(`.route-step[data-idx="${number}"] [data-route-select]`);
+    for (const number of [2, 3]) await click(`.route-step[data-idx="${number}"] [data-route-select]`);
+    await page.getByLabel("连选起站").selectOption(initial[6]);
+    await page.getByLabel("连选止站").selectOption(initial[5]);
+    await page.getByRole("button", { name: "加入选区" }).click();
     assert.match(await page.textContent("#routeGroups"), /已选 4 站 · 分 2 段/);
+    assert.deepEqual(await page.locator("#routeGroups [data-focus]").allTextContents(), ["3～4", "6～7"]);
     await click('[data-strategy="strict"]');
     await page.locator("#routeEditControls").scrollIntoViewIfNeeded();
     await capture("groups");
