@@ -126,6 +126,30 @@
       candidates.push({ ...projected, dist });
     }
     if (!candidates.length) {
+      // No merged lane nearby: fall back to the real M13 nav-mesh edge, so a dragged waypoint
+      // always lands on a walkable corridor instead of becoming an unsafe free point.
+      const graph = navGraphOf(config, opts)?.maps?.[mapId];
+      const meshTolerance = Math.max(tolerance, 6);
+      if (graph && Array.isArray(graph.nodes) && Array.isArray(graph.edges)) {
+        for (let index = 0; index < graph.edges.length; index++) {
+          const edge = graph.edges[index];
+          const a = graph.nodes[edge[0]];
+          const b = graph.nodes[edge[1]];
+          if (!a || !b) continue;
+          const dx = Number(b[0]) - Number(a[0]);
+          const dy = Number(b[1]) - Number(a[1]);
+          const lengthSquared = dx * dx + dy * dy;
+          const t = lengthSquared ? clamp(((x - Number(a[0])) * dx + (y - Number(a[1])) * dy) / lengthSquared, 0, 1) : 0;
+          const projected = { x: round4(Number(a[0]) + dx * t), y: round4(Number(a[1]) + dy * t) };
+          const dist = distance(projected, { x, y });
+          if (dist > meshTolerance) continue;
+          if (opts.cells && pointInCells(projected, opts.cells)) continue;
+          candidates.push({ ...projected, axis: Math.abs(dx) >= Math.abs(dy) ? "horizontal" : "vertical",
+            laneId: `nav:${index}`, dist });
+        }
+      }
+    }
+    if (!candidates.length) {
       return { x: round4(x), y: round4(y), axis: "free", snapped: false };
     }
     candidates.sort((a, b) => a.dist - b.dist);
@@ -138,6 +162,16 @@
       x: round4(best.x), y: round4(best.y), axis: best.axis, snapped: true,
       laneId: best.laneId,
     };
+  }
+
+  function dropBacktracks(points) {
+    const out = [];
+    for (const point of points) {
+      // Only collapse short attach spikes (A -> B -> A), never a real detour back along a corridor.
+      if (out.length >= 2 && samePoint(out[out.length - 2], point) && distance(out[out.length - 1], point) < 0.8) out.pop();
+      else out.push(point);
+    }
+    return out;
   }
 
   function simplifyPath(points) {
@@ -182,22 +216,92 @@
     points.push(to);
   }
 
-  function buildPath(start, waypoints, end, config, mapId, opts = {}) {
-    const begin = normalizePoint(start);
-    const finish = normalizePoint(end);
-    if (!Array.isArray(waypoints) || !waypoints.length) return simplifyPath([begin, finish]);
+  function navGraphOf(config, opts = {}) {
+    if (opts.navGraph && opts.navGraph.maps) return opts.navGraph;
+    if (config && config.nav_graph && config.nav_graph.maps) return config.nav_graph;
+    if (root && root.__COMIKET_NAV_GRAPH__ && root.__COMIKET_NAV_GRAPH__.maps) return root.__COMIKET_NAV_GRAPH__;
+    const router = navRouter();
+    try {
+      return router && typeof router.loadNavGraph === "function"
+        ? router.loadNavGraph((config && config.event_code) || "C109") : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function navRouter() {
+    if (root && root.ComiketRouter && typeof root.ComiketRouter.traceLeg === "function") return root.ComiketRouter;
+    if (typeof module !== "undefined" && module.exports) {
+      try {
+        const loaded = require("./router.js");
+        return loaded && typeof loaded.traceLeg === "function" ? loaded : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /** Shortest walkable leg between two map points, using the same M13 nav-mesh as the router. */
+  function navLeg(from, to, config, mapId) {
+    if (!mapId) return null;
+    const router = navRouter();
+    if (!router) return null;
+    let result = null;
+    try {
+      result = router.traceLeg(
+        { x: Number(from.x), y: Number(from.y), map_id: mapId },
+        { x: Number(to.x), y: Number(to.y), map_id: mapId },
+        config || {},
+      );
+    } catch (_) {
+      return null;
+    }
+    const pts = result && result.pts;
+    return Array.isArray(pts) && pts.length >= 2 ? pts.map(normalizePoint) : null;
+  }
+
+  /** Legacy right-angle fallback, only used when no nav-mesh and no booth cells are available. */
+  function legacyBuildPath(begin, stops, finish) {
     const points = [begin];
     let lastAxis = null;
-    for (const raw of waypoints) {
-      const snapped = opts.snap === false ? normalizePoint(raw) : snapPoint(raw, config, mapId, opts);
-      const axis = raw.axis && !snapped.snapped ? raw.axis : snapped.axis;
-      const point = { x: snapped.x, y: snapped.y, axis };
-      const previous = points[points.length - 1];
-      appendConnection(points, previous, { x: point.x, y: point.y }, axis === "free" ? null : axis);
-      lastAxis = axis === "free" ? null : axis;
+    for (const point of stops) {
+      appendConnection(points, points[points.length - 1], { x: point.x, y: point.y }, point.axis === "free" ? null : point.axis);
+      lastAxis = point.axis === "free" ? null : point.axis;
     }
     appendConnection(points, points[points.length - 1], finish, lastAxis);
     return simplifyPath(points);
+  }
+
+  function buildPath(start, waypoints, end, config, mapId, opts = {}) {
+    const begin = normalizePoint(start);
+    const finish = normalizePoint(end);
+    const stops = [];
+    if (Array.isArray(waypoints)) {
+      for (const raw of waypoints) {
+        const snapped = opts.snap === false ? normalizePoint(raw) : snapPoint(raw, config, mapId, opts);
+        const axis = snapped.axis || raw.axis || null;
+        stops.push({ x: snapped.x, y: snapped.y, axis });
+      }
+    }
+    const chain = [begin, ...stops, finish];
+    const points = [];
+    let failed = false;
+    for (let index = 0; index < chain.length - 1; index++) {
+      if (samePoint(chain[index], chain[index + 1])) continue;
+      const leg = navLeg(chain[index], chain[index + 1], config, mapId);
+      if (!leg) {
+        failed = true;
+        break;
+      }
+      for (const point of leg) {
+        if (!points.length || !samePoint(points[points.length - 1], point)) points.push(point);
+      }
+    }
+    if (!failed && points.length >= 2) return simplifyPath(dropBacktracks(points));
+    // Never guess a right-angle shortcut when booth cells are known: it can cut through a block.
+    if (opts.cells && opts.cells.length) return null;
+    return legacyBuildPath(begin, stops, finish);
   }
 
   function project(point, start, end) {
@@ -228,21 +332,25 @@
   function addWaypoint(start, waypoints, end, point, config, mapId, opts = {}) {
     const existing = Array.isArray(waypoints) ? waypoints.map(item => ({ x: Number(item.x), y: Number(item.y) })) : [];
     const snapped = snapPoint(point, config, mapId, opts);
+    if (!snapped.snapped || (opts.cells && pointInCells(snapped, opts.cells))) return null;
     const inserted = { x: snapped.x, y: snapped.y, axis: snapped.axis };
     let best = null;
     for (let index = 0; index <= existing.length; index++) {
       const next = existing.slice();
       next.splice(index, 0, inserted);
       const pts = buildPath(start, next, end, config, mapId, { ...opts, snap: false });
+      if (!pts) continue;
       const length = polylineLength(pts);
       if (!best || length < best.length) best = { index, waypoints: next, pts, length };
     }
+    if (!best) return null;
     return { index: best.index, waypoints: best.waypoints, pts: best.pts, snapped };
   }
 
   function moveWaypoint(start, waypoints, end, index, point, config, mapId, opts = {}) {
     if (!Array.isArray(waypoints) || index < 0 || index >= waypoints.length) return null;
     const snapped = snapPoint(point, config, mapId, opts);
+    if (!snapped.snapped || (opts.cells && pointInCells(snapped, opts.cells))) return null;
     const next = waypoints.map((item, position) => position === index
       ? { x: snapped.x, y: snapped.y, axis: snapped.axis }
       : { x: Number(item.x), y: Number(item.y), axis: item.axis });
@@ -261,7 +369,7 @@
     const start = points[0];
     const end = points[points.length - 1];
     const waypoints = points.slice(1, -1).map(item => ({ x: Number(item.x), y: Number(item.y) }));
-    return addWaypoint(start, waypoints, end, point, config, mapId, opts).pts;
+    return addWaypoint(start, waypoints, end, point, config, mapId, opts)?.pts || null;
   }
 
   function moveWaypointLegacy(points, index, point, config, mapId, opts = {}) {
@@ -325,30 +433,93 @@
     return best ? { block: best.block, hall: best.hall, gap: round4(best.gap) } : null;
   }
 
+  /**
+   * Cell-level adjacency for one side of a lane. Using cells (rather than a block bounding box)
+   * is essential for transverse corridors, which run *between rows of the same block column*.
+   */
+  function sideHits(blocks, lane, side, limit = 4.2) {
+    const vertical = lane.axis === "vertical";
+    const hits = [];
+    for (const block of blocks || []) {
+      const cells = Array.isArray(block.cells) && block.cells.length ? block.cells : [block];
+      for (const cell of cells) {
+        const edge = vertical ? (side === "A" ? cell.x1 : cell.x0) : (side === "A" ? cell.y1 : cell.y0);
+        const gap = side === "A" ? lane.pos - edge : edge - lane.pos;
+        if (gap < -0.2 || gap > limit) continue;
+        const a0 = vertical ? cell.y0 : cell.x0;
+        const a1 = vertical ? cell.y1 : cell.x1;
+        if (![a0, a1].every(Number.isFinite)) continue;
+        const from = Math.max(a0, lane.start);
+        const to = Math.min(a1, lane.end);
+        if (to - from < 0.15) continue;
+        hits.push({ block: block.block, hall: block.hall, gap: round4(gap), a0: round4(from), a1: round4(to) });
+      }
+    }
+    return hits;
+  }
+
+  function bestHit(hits, from, to) {
+    let best = null;
+    for (const hit of hits) {
+      const overlap = Math.min(hit.a1, to) - Math.max(hit.a0, from);
+      if (overlap < 0.15) continue;
+      const score = overlap - hit.gap * 0.001;
+      if (!best || score > best.score) best = { ...hit, score };
+    }
+    return best ? { block: best.block, hall: best.hall, gap: best.gap } : null;
+  }
+
+  /** Cut positions where the lane meets a perpendicular lane or a block boundary. */
+  function laneCuts(lane, sides, lanes) {
+    const cuts = [lane.start, lane.end];
+    for (const hits of sides) {
+      for (const hit of hits) {
+        cuts.push(clamp(hit.a0, lane.start, lane.end));
+        cuts.push(clamp(hit.a1, lane.start, lane.end));
+      }
+    }
+    for (const other of lanes || []) {
+      if (other === lane || other.axis === lane.axis) continue;
+      if (lane.map_id && other.map_id && other.map_id !== lane.map_id) continue;
+      if (other.start - 0.3 > lane.pos || lane.pos > other.end + 0.3) continue;
+      if (other.pos < lane.start - 0.3 || other.pos > lane.end + 0.3) continue;
+      cuts.push(clamp(other.pos, lane.start, lane.end));
+    }
+    const ordered = cuts.slice().sort((a, b) => a - b);
+    const clean = [];
+    for (const value of ordered) {
+      if (!clean.length || value - clean[clean.length - 1] > 0.3) clean.push(round4(value));
+    }
+    if (clean.length < 2) clean.push(lane.end);
+    return clean;
+  }
+
+  /**
+   * One label per corridor segment (lane split at intersections / block boundaries), showing
+   * the adjacent block on each side. Side aisles are included; identical pairs repeat once per lane.
+   */
   function blockLabelsForLanes(blocks, lanes) {
     const result = [];
     for (const lane of lanes || []) {
-      if (lane.end - lane.start < 4) continue;
+      if (lane.end - lane.start < 0.6) continue;
       const mapBlocks = (blocks || []).filter(block => !lane.map_id || block.map_id === lane.map_id);
-      let sideA = null;
-      let sideB = null;
-      if (lane.axis === "vertical") {
-        const overlap = cell => cell.y1 >= lane.start - 0.5 && cell.y0 <= lane.end + 0.5;
-        sideA = adjacentBlock(mapBlocks, cell => overlap(cell) && cell.x1 <= lane.pos + 0.15 && cell.x0 < lane.pos - 0.1,
-          cell => lane.pos - cell.x1);
-        sideB = adjacentBlock(mapBlocks, cell => overlap(cell) && cell.x0 >= lane.pos - 0.15 && cell.x1 > lane.pos + 0.1,
-          cell => cell.x0 - lane.pos);
-      } else {
-        const overlap = cell => cell.x1 >= lane.start - 0.5 && cell.x0 <= lane.end + 0.5;
-        sideA = adjacentBlock(mapBlocks, cell => overlap(cell) && cell.y1 <= lane.pos + 0.15 && cell.y0 < lane.pos - 0.1,
-          cell => lane.pos - cell.y1);
-        sideB = adjacentBlock(mapBlocks, cell => overlap(cell) && cell.y0 >= lane.pos - 0.15 && cell.y1 > lane.pos + 0.1,
-          cell => cell.y0 - lane.pos);
+      const sides = [sideHits(mapBlocks, lane, "A"), sideHits(mapBlocks, lane, "B")];
+      if (!sides[0].length && !sides[1].length) continue;
+      const cuts = laneCuts(lane, sides, lanes);
+      const seen = new Set();
+      for (let index = 0; index < cuts.length - 1; index++) {
+        const from = cuts[index];
+        const to = cuts[index + 1];
+        if (to - from < 0.6) continue;
+        const sideA = bestHit(sides[0], from, to);
+        const sideB = bestHit(sides[1], from, to);
+        if (!sideA && !sideB) continue;
+        const key = `${sideA ? sideA.block : ""}|${sideB ? sideB.block : ""}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push({ laneId: lane.id, axis: lane.axis, pos: lane.pos, start: from, end: to,
+          sideA, sideB, sideALabel: lane.axis === "vertical" ? "left" : "top", sideBLabel: lane.axis === "vertical" ? "right" : "bottom" });
       }
-      if (!sideA && !sideB) continue;
-      if (sideA && sideB && sideA.block === sideB.block && sideA.hall === sideB.hall) sideB = null;
-      result.push({ laneId: lane.id, axis: lane.axis, pos: lane.pos, start: lane.start, end: lane.end,
-        sideA, sideB, sideALabel: lane.axis === "vertical" ? "left" : "top", sideBLabel: lane.axis === "vertical" ? "right" : "bottom" });
     }
     return result;
   }
@@ -391,7 +562,7 @@
     snapPoint, lanesFromConfig, lanesFromNavGraph, resolveLanes, projectToLane, project,
     buildPath, addWaypoint, moveWaypoint, removeWaypoint, insertWaypoint, moveWaypointLegacy,
     midpoint, distance, simplifyPath, polylineLength, nearestPointOnPolyline,
-    computeBlocks, blockLabelsForLanes, blockSeparators, pointInCells,
+    computeBlocks, blockLabelsForLanes, blockSeparators, pointInCells, navLeg, sideHits, laneCuts,
   };
   if (typeof module !== "undefined") module.exports = api;
   root.ComiketManualRouteEditor = api;

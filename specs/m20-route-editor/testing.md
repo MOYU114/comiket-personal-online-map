@@ -176,3 +176,42 @@
 [桌面编辑弹窗](design/phase3-modal-1440.png) · [手机底部抽屉](design/phase3-modal-375.png) · [手机分组](design/groups-375.png) · [桌面锁链](design/locked-1440.png)
 
 **边界**：venue 的入口/出口、馆间连接、单行、封路、隔离带与局部靠侧不在本期实现，均由 venue 提供；本记录的功能分支基于 `51145e7`，暂合集成结果见上表。M20 第 4 期（探索优先、实走记录等）未做，评审单标记 `spec_partial: true`。
+
+## 2026-12-19 · 第 3 期 R1～R3 修复实测（rebase 到最新 main）
+
+按 Claude R1 评审的必须修改项，在 `feat/m20-editor-ui` 上先 rebase 到 `origin/main` `942e994`（已含 `fix/hall-entrances` 合入 `14468a6`），仅 `static/index.html` 的 CSS 引用处冲突，同时保留 `hall_entrances.css` 与 `route_editor.css`。以下记录对应该修复提交（评审单 `reviewed_commit`），使用虚构清单、临时账号与临时 SQLite；未使用真实数据。环境：Python 3.13.12、Node 22.22.2、Playwright 1.62.1（本机 Chrome，`NODE_PATH` 指向临时安装的 `playwright`）。
+
+| 命令 | 结果 |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests`（不装 PyMuPDF） | **291 项通过，0 失败，9 跳过** |
+| `PYTHONPATH=/tmp/pymupdf python3 -B -m unittest discover -s tests`（装 PyMuPDF） | **291 项通过，0 失败，1 跳过** |
+| `node tests/m20_browser.js` | `1440px HTTP + SQLite OK`、`375px Capacitor bridge + SQLite OK`、`1440px phase3 modal/lanes/waypoint/opacity OK`、`375px phase3 modal/lanes/waypoint/opacity OK`；离线端无 `/api/` 请求 |
+| `node tests/test_js_router_parity.js` | `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2152` |
+| `node --check` 检查 `static/app.js`、`static/core/manual_route_editor.js`、`static/core/route_editor_map.js`、`static/core/route_editor_ui.js`、`static/core/route_editor.js`、`static/core/route_plan.js`、`tests/m20_browser.js`、`tests/test_m20_phase3.js` | 全部通过 |
+| `python3 -B scripts/agent_guard.py check-branch` / `check-spec specs/m20-route-editor` / `check-privacy` | 全部 OK |
+| 公共文件改动行数（相对 `origin/main`） | `static/app.js` +5/-3（8 行）、`static/index.html` +31、`static/styles.css` 0 行（均 ≤120） |
+
+### R1 · 途经点走 M13 路网最短路，不再直角硬连穿摊
+
+- `manual_route_editor.js` 的 `buildPath` 改用 `ComiketRouter.traceLeg`（即 `_find_nav_mesh_path`）依次求「起点 → 各途经点 → 终点」的 M13 最短路并拼接；`snapPoint` 在合并泳道无候选时回退投影到真实 M13 边（容差 6），仍失败的自由点直接拒绝，避免产生 `axis: free` 的途经点。只做短距离附着回折的去尖刺，保留真实绕行折返。
+- `backend/route_plan._manual_paths` 与 `static/core/route_plan.manualPaths` 不再信任客户端 `pts`：按 `waypoints` 重新生成规范 `pts`（2～64 点、2 位小数），逐段用障碍矩形（覆盖全部官方摊位格）的 Liang–Barsky 校验不进入摊位格内部，并校验途经点落在可走泳道上且位于规范折线上。任意斜穿摊位的提交返回 400「手动路径穿过摊位格内部」。
+- 新增回归：`tests/test_m20_phase3.py` 用 Liang–Barsky 对 300 个随机吸附途经点生成路径做摊位格相交检查（≥200 次有效样本，0 次穿格），并核对路径确实经过吸附点、绕行确实更长；`tests/m20_browser.js` 在 1440px 与 375px 拖动后用浏览器内已加载的官方摊位格断言拖出的路径不穿格且经过途经点；`tests/test_m20_phase3.py` 另核对服务端重新生成的规范路径逐段不与障碍相交。
+
+### R2 · 按路口/区块边界切分过道段，两侧各标一次
+
+- `blockLabelsForLanes` 改为格子级邻接（不再用区块外接矩形）、按垂直路口与区块边界把泳道切为过道段，每段用最大重叠/最小间距挑出两侧各一个相邻区块并标一次；同泳道内相同区块对去重。横贯三馆的横向通道因此上下两侧都有标签，`h:65.35` 因位于场馆边缘只有上侧有相邻区块（符合实际）。
+- 新增回归：e123 / e7 / w12 的每个 `hall:block` 都出现在至少一个过道标签里（0 漏标）；每条横向长通道的标签数量与不同区块数均达阈值、除 `h:65.35` 外都有两侧标签；浏览器 1440px/375px 断言 `.block-kana-label` ≥100、横向泳道两侧都有标签、覆盖 ≥30 个区块。
+
+### R3 · 手绘绕行重算里程、时间与后续到达
+
+- `_apply_manual_paths` / `applyManualPaths` 按规范 `pts` 的加权长度（`scale_x` / `scale_y` + 路由器同样的 2 m 修正）重算本段 `leg_meters`，按出发时刻的行走速度重算 `leg_mins`，顺序推移所有后续 `eta_min` / `eta_str` / `leave_min` / `leave_str`，按到达时刻重算排队分档，并同步 `total_meters` / `total_walk_mins` / `total_queue_mins` / `total_mins` / `finish_clock`。Python 与离线 Provider 同构。
+- 样例（虚构清单）：第 1→2 站由 9 m / 0.5 min 绕行变为 223 m / 4.1 min，到达 10:41 → 10:45，全天 346 → 560 m、282 → 289 min、结束 15:12 → 15:19；清除手绘后全部回到原值。
+- 新增回归：`tests/test_m20_phase3.py` 与 `tests/test_m20_phase3.js` 分别断言后端/离线 Provider 绕行后 `leg_meters` / `leg_mins` / `eta_min` / `total_meters` / `total_mins` / `finish_clock` 增加、恢复最短后逐项回到原值；`tests/m20_browser.js` 断言草稿条从 `+0 m` 变为 `+N m`，恢复最短后回到 `+0 m`；`tests/test_m20_phase3.js` 断言离线规范 `pts` 与浏览器编辑器 `buildPath` 完全一致。
+
+### 不阻塞建议一并处理
+
+- 规划设置的底图透明度滑块在点「取消」时还原为打开前的值（含 `localStorage` 与地图重绘）；关闭（×）或保存保留调整。浏览器测试新增 1440px/375px 的取消还原与刷新持久化断言。
+- 后端 `_draft` 去掉 `strategy: "explore"` 兼容别名，`smart` / `strict` / `shortest` 三端一致；`tests/test_m20_phase3.py` 新增 `explore` 被拒断言。
+- 入口 → 第 1 站不能手绘、探索优先留到第 4 期、吸附失败的自由点被拒绝等边界已写入 `requirements.md` / `design.md`。
+
+**边界**：未修改 `data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/map_viewport.js`、`static/core/data_provider.js`；venue 的入口/出口/馆间连接与单行、封路、隔离带、局部靠侧仍归 `fix/hall-entrances`（已随 `942e994` 进入 main，编辑模块只读取其路线结果）。M20 第 4 期（探索优先、实走记录等）未做，`spec_partial: true` 不变。

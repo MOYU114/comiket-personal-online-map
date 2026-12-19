@@ -82,7 +82,24 @@
       try { root.localStorage?.setItem?.(OPACITY_KEY, String(ui.mapOpacity)); } catch (_) {}
       render();
     });
-    byId("btnPlannerSettings")?.addEventListener?.("click", syncOpacityControl);
+    let opacityBeforeDialog = null;
+    byId("btnPlannerSettings")?.addEventListener?.("click", () => {
+      syncOpacityControl();
+      opacityBeforeDialog = ui.mapOpacity;
+    });
+    function restoreOpacity() {
+      if (opacityBeforeDialog === null) return;
+      const value = opacityBeforeDialog;
+      opacityBeforeDialog = null;
+      if (Math.abs((ui.mapOpacity || 0) - value) < 0.001) return;
+      ui.mapOpacity = value;
+      try { root.localStorage?.setItem?.(OPACITY_KEY, String(value)); } catch (_) {}
+      syncOpacityControl();
+      render();
+    }
+    // 规划设置「取消」/关闭时还原打开前的底图透明度（与其它设置行为一致）
+    byId("plannerCancel")?.addEventListener?.("click", restoreOpacity);
+    byId("plannerSave")?.addEventListener?.("click", () => { opacityBeforeDialog = null; });
 
     function openModal() {
       if (modalOpen || !modal) return;
@@ -216,7 +233,7 @@
       if (!waypoints.length) return;
       const opts = mapController?.snapOptionsFor?.(segment.from.booth.map_id) || {};
       const result = manual.removeWaypoint(segment.points[0], waypoints, segment.points[segment.points.length - 1], index, ui.config, segment.from.booth.map_id, opts);
-      if (!result) return;
+      if (!result || (result.waypoints.length && !result.pts)) return;
       if (!result.waypoints.length) resetSegmentPath(pair);
       else commitManualPath(pair, result.pts, result.waypoints);
     }
@@ -230,7 +247,7 @@
         if (!point) return;
         const opts = mapController?.snapOptionsFor?.(segment.from.booth.map_id) || {};
         const result = manual.addWaypoint(segment.points[0], waypoints, segment.points[segment.points.length - 1], point, ui.config, segment.from.booth.map_id, opts);
-        commitManualPath(segment.pair, result.pts, result.waypoints);
+        if (result?.pts) commitManualPath(segment.pair, result.pts, result.waypoints);
       } else if (action === "reset") {
         resetSegmentPath(segment.pair);
       } else if (action === "delete-waypoint") {
