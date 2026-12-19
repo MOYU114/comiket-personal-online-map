@@ -85,6 +85,14 @@
       if (dbPromise) return dbPromise;
       dbPromise = new Promise((resolve, reject) => {
         const request = factory.open(dbName, DB_VERSION);
+        let abandoned = false;
+        const fail = () => {
+          abandoned = true;
+          clearTimeout(timer);
+          root.ComiketStartup?.emit("idb", "blocked");
+          reject(new Error("IndexedDB open blocked"));
+        };
+        const timer = setTimeout(fail,1200);
         request.onupgradeneeded = () => {
           const db = request.result;
           if (!db.objectStoreNames.contains(STORE_META)) {
@@ -102,9 +110,14 @@
             failures.createIndex("userId", "userId", { unique: false });
           }
         };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error || new Error("IndexedDB open failed"));
-        request.onblocked = () => reject(new Error("IndexedDB open blocked"));
+        request.onsuccess = () => {
+          clearTimeout(timer);
+          const db = request.result;
+          if (abandoned) return db.close();
+          db.onversionchange = () => { db.close(); dbPromise = null; };
+          resolve(db);
+        };
+        request.onerror = request.onblocked = fail;
       });
       dbPromise.catch(() => { dbPromise = null; });
       return dbPromise;
