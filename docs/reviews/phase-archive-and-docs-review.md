@@ -7,12 +7,12 @@ reviewed_commit: 22d849fabf828b63294fcc934a637e313930846e
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T03:30:00+08:00
+updated_at: 2026-12-19T08:43:24+08:00
 ---
 
 # Phase Archive-and-Docs 评审单（已合入 `main` 的 12 份历史 Spec 归档至 `specs/archive/` 并更新总索引）
@@ -95,5 +95,8 @@ updated_at: 2026-12-19T03:30:00+08:00
 - **R2（治理与评审规范落盘）**：
   - 在 `AGENTS.md` 与 `docs/reviews/README.md` 同步写入看板合入自动归档规则（纯需求单不归档、多期未完功能在评审单 frontmatter 标注 `spec_partial: true`）与文档完整性合入门禁规则（新增 `backend/*.py` / `static/core/*.js` / `scripts/*.py`、`/api/...` 或依赖文件变更须同步对应文档，确无需更新时填写 `docs_exempt: <理由>` 交由 Claude 审核）。
 - **实测与门禁**：分支 `22d849f` 全量单测 **117 / 117 OK**（独立 Verifier 已复核）；合入 `test/integration` 后全量单测 **135 / 135 OK**，`agent_guard.py check-privacy && check-spec specs/m0-governance` → OK，零线上部署地址或隐私泄露。
+
+### 主管终审 · 2026-12-19 08:43（看板按钮）
+jing 于 2026-12-19 08:43 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
