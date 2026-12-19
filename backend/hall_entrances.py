@@ -123,6 +123,24 @@ def _open_at(door: dict[str, Any], elapsed: float | None) -> bool:
     return covered >= _DAY_END
 
 
+def _valid_door_fields(door: Any, doors: list[Any], map_id: str, day: int, kind: str) -> bool:
+    if not isinstance(door, dict) or door.get("map_id") != map_id or door.get("hall") not in _HALLS.get(map_id, ()):
+        return False
+    allowed_directions = ("in", "both") if kind == "in" else ("out", "both")
+    if door.get("status") not in ("verified", "unverified") or door.get("direction") not in allowed_directions or door.get("id") == "e1_wall":
+        return False
+    text_fields = ("id", "group_id", "label", "sign", "landmark", "evidence")
+    if not all(isinstance(door.get(field), str) and door[field].strip() for field in text_fields):
+        return False
+    identifiers = [item.get("id") for item in doors if isinstance(item, dict)]
+    if identifiers.count(door["id"]) != 1 or not all(_in_range(door.get(axis)) for axis in ("x", "y", "ax", "ay")):
+        return False
+    days = door.get("days")
+    if not isinstance(days, list) or not any(type(value) is int and value == day for value in days):
+        return False
+    return _valid_windows(door.get("windows"))
+
+
 def _eligible_doors(config: dict[str, Any], map_id: str, day: int, kind: str = "in") -> list[tuple[dict[str, Any], dict[str, Any]]]:
     if not _has_hall_rules(config) or map_id not in _HALLS or type(day) is not int or day not in (1, 2, 3):
         return []
@@ -130,28 +148,88 @@ def _eligible_doors(config: dict[str, Any], map_id: str, day: int, kind: str = "
     doors = config["hall_entrances"].get("doors")
     if not graph or not graph["edges"] or not isinstance(doors, list):
         return []
-    allowed_directions = ("in", "both") if kind == "in" else ("out", "both")
-    identifiers = [door.get("id") for door in doors if isinstance(door, dict)]
     available = []
     for door in doors:
-        if not isinstance(door, dict) or door.get("map_id") != map_id or door.get("hall") not in _HALLS[map_id]:
-            continue
-        if door.get("status") not in ("verified", "unverified") or door.get("direction") not in allowed_directions or door.get("id") == "e1_wall":
-            continue
-        text_fields = ("id", "group_id", "label", "sign", "landmark", "evidence")
-        if not all(isinstance(door.get(field), str) and door[field].strip() for field in text_fields):
-            continue
-        if identifiers.count(door["id"]) != 1 or not all(_in_range(door.get(axis)) for axis in ("x", "y", "ax", "ay")):
-            continue
-        days = door.get("days")
-        if not isinstance(days, list) or not any(type(value) is int and value == day for value in days):
-            continue
-        if not _valid_windows(door.get("windows")):
+        if not _valid_door_fields(door, doors, map_id, day, kind):
             continue
         attachment = _start_attachment(door, graph, config)
         if attachment:
             available.append((door, attachment))
     return available
+
+
+def day_start_doors(config: dict[str, Any], day: int) -> list[dict[str, Any]]:
+    """Eligible day-start positions; 11 hall doors replace the legacy ``entrances`` list."""
+    if type(day) is not int or day not in (1, 2, 3):
+        return []
+    if not _has_hall_rules(config):
+        return [dict(entry) for entry in (config.get("entrances") or {}).values()
+                if isinstance(entry, dict) and ("days" not in entry or day in (entry.get("days") or []))]
+    doors = config["hall_entrances"].get("doors")
+    if not isinstance(doors, list):
+        return []
+    eligible = []
+    for door in doors:
+        if not isinstance(door, dict) or not isinstance(door.get("id"), str):
+            continue
+        if any(_valid_door_fields(door, doors, map_id, day, "in") for map_id in _HALLS):
+            eligible.append(dict(door))
+    return eligible
+
+
+def normalize_entry_id(config: dict[str, Any], entry_id: Any) -> Any:
+    if not isinstance(entry_id, str) or not _has_hall_rules(config):
+        return entry_id
+    legacy = config["hall_entrances"].get("legacy_entries") or {}
+    mapped = legacy.get(entry_id)
+    return mapped if isinstance(mapped, str) and mapped else entry_id
+
+
+def default_entry_id(config: dict[str, Any], day: int) -> str | None:
+    if _has_hall_rules(config):
+        defaults = config["hall_entrances"].get("default_entries") or {}
+        raw = defaults.get(str(day)) if isinstance(defaults, dict) else None
+        raw = normalize_entry_id(config, raw)
+        doors = {door["id"] for door in day_start_doors(config, day)}
+        if isinstance(raw, str) and raw in doors:
+            return raw
+        legacy_defaults = config.get("default_entries") or {}
+        legacy_raw = legacy_defaults.get(str(day)) if isinstance(legacy_defaults, dict) else None
+        legacy_entry = (config.get("entrances") or {}).get(legacy_raw)
+        if isinstance(legacy_entry, dict) and ("days" not in legacy_entry or day in (legacy_entry.get("days") or [])):
+            return legacy_raw
+        return next(iter(doors), None)
+    defaults = config.get("default_entries") or {}
+    return defaults.get(str(day))
+
+
+def resolve_day_entry(config: dict[str, Any], entry_id: Any, day: int) -> dict[str, Any]:
+    if entry_id is not None and not isinstance(entry_id, str):
+        raise ValueError("当天起点无效或当日不可用")
+    if _has_hall_rules(config):
+        doors = day_start_doors(config, day)
+        by_id = {door["id"]: door for door in doors}
+        if entry_id not in (None, ""):
+            mapped = normalize_entry_id(config, entry_id)
+            if mapped in by_id:
+                return dict(by_id[mapped])
+            legacy_entry = (config.get("entrances") or {}).get(entry_id)
+            if isinstance(legacy_entry, dict) and ("days" not in legacy_entry or day in (legacy_entry.get("days") or [])):
+                return dict(legacy_entry)
+            raise ValueError("当天起点无效或当日不可用")
+        default_id = default_entry_id(config, day)
+        if default_id in by_id:
+            return dict(by_id[default_id])
+        legacy_entry = (config.get("entrances") or {}).get(default_id)
+        if isinstance(legacy_entry, dict) and ("days" not in legacy_entry or day in (legacy_entry.get("days") or [])):
+            return dict(legacy_entry)
+        raise ValueError("当天起点无效或当日不可用")
+    entrances = config.get("entrances") or {}
+    default_id = default_entry_id(config, day)
+    entry = entrances.get(entry_id or default_id) or entrances.get(default_id)
+    if not isinstance(entry, dict) or ("days" in entry and day not in (entry.get("days") or [])):
+        raise ValueError("当天起点无效或当日不可用")
+    return dict(entry)
 
 
 def available_entrances(

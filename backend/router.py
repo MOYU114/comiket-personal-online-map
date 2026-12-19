@@ -11,7 +11,9 @@ from typing import Any
 
 from .config import DATA_DIR, PRIO_META, load_event_config
 from .coords import resolve_booth_coords
-from .hall_entrances import _DAY_END, _HallRouting, _has_hall_rules, _validate_visit_ends, _validate_visits, available_entrances, available_exits
+from .hall_entrances import (_DAY_END, _HallRouting, _has_hall_rules, _validate_visit_ends, _validate_visits,
+                               available_entrances, available_exits, day_start_doors, default_entry_id,
+                               normalize_entry_id, resolve_day_entry)
 
 NAV_CHECK_RECT_EPS = 0.05
 _EVENT_CODE_RE = re.compile(r"^[A-Z0-9_-]{1,32}$")
@@ -221,6 +223,123 @@ def _attach_point_to_nav_graph(
 _BASE_ADJ_CACHE: dict[tuple[int, int, int], tuple[dict[str, Any], list[list[tuple[int, float]]]]] = {}
 
 
+def _rule_point(value: Any) -> tuple[float, float] | None:
+    if isinstance(value, dict):
+        x, y = value.get("x"), value.get("y")
+    elif isinstance(value, (list, tuple)) and len(value) == 2:
+        x, y = value
+    else:
+        return None
+    if type(x) not in (int, float) or type(y) not in (int, float):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return float(x), float(y)
+
+
+def _has_passage_rules(config: dict[str, Any]) -> bool:
+    raw = config.get("passage_rules") if isinstance(config, dict) else None
+    if not isinstance(raw, dict) or raw.get("event_code") != config.get("event_code"):
+        return False
+    return isinstance(raw.get("rules"), list) and bool(raw.get("rules"))
+
+
+def _rule_window_active(windows: Any, elapsed: float | None) -> bool:
+    if not isinstance(windows, list) or not windows:
+        return True
+    parsed = []
+    for window in windows:
+        if not (isinstance(window, (list, tuple)) and len(window) == 2):
+            return False
+        begin, end = window
+        if type(begin) not in (int, float) or type(end) not in (int, float) or not (0 <= begin < end <= _DAY_END):
+            return False
+        parsed.append((float(begin), float(end)))
+    if elapsed is None:
+        covered = 0.0
+        for begin, end in sorted(parsed):
+            if begin > covered:
+                return False
+            covered = max(covered, end)
+        return covered >= _DAY_END
+    return any(begin <= elapsed < end for begin, end in parsed)
+
+
+def _match_rule_edge(rule: dict[str, Any], nodes: list[Any], edges: list[Any], closed: bool) -> tuple[int, int] | None:
+    start = _rule_point(rule.get("from"))
+    end = _rule_point(rule.get("to"))
+    if start is None or end is None:
+        return None
+    best = None
+    for edge in edges:
+        u, v = int(edge[0]), int(edge[1])
+        for a, b in ((u, v), (v, u)):
+            if a >= len(nodes) or b >= len(nodes):
+                continue
+            na, nb = nodes[a], nodes[b]
+            da = math.hypot(float(na[0]) - start[0], float(na[1]) - start[1])
+            db = math.hypot(float(nb[0]) - end[0], float(nb[1]) - end[1])
+            if da <= 0.75 and db <= 0.75:
+                score = da + db
+                if best is None or score < best[0]:
+                    best = (score, a, b)
+        if closed:
+            continue
+    return (best[1], best[2]) if best else None
+
+
+def active_passage_rules(config: dict[str, Any], map_id: str, day: int | None = None,
+                         elapsed: float | None = None) -> list[dict[str, Any]]:
+    if not _has_passage_rules(config):
+        return []
+    graph = _get_map_nav_graph(map_id, config)
+    if graph is None:
+        return []
+    nodes, edges = graph["nodes"], graph["edges"]
+    active = []
+    seen: set[str] = set()
+    for rule in config["passage_rules"]["rules"]:
+        if not isinstance(rule, dict) or rule.get("map_id") != map_id:
+            continue
+        if rule.get("status", "verified") != "verified":
+            continue
+        rule_days = rule.get("days")
+        if day is not None and rule_days is not None:
+            if not isinstance(rule_days, list) or not any(type(value) is int and value == day for value in rule_days):
+                continue
+        if not _rule_window_active(rule.get("windows"), elapsed):
+            continue
+        kind = rule.get("kind") or rule.get("type")
+        if kind not in ("one_way", "closed"):
+            continue
+        rule_id = rule.get("id") if isinstance(rule.get("id"), str) and rule.get("id").strip() else ""
+        if not rule_id or rule_id in seen:
+            continue
+        edge = _match_rule_edge(rule, nodes, edges, kind == "closed")
+        if edge is None:
+            continue
+        seen.add(rule_id)
+        active.append({**rule, "kind": kind, "u": edge[0], "v": edge[1]})
+    return active
+
+
+def _filtered_base_adj(map_graph: dict[str, Any], config: dict[str, Any], map_id: str,
+                       day: int | None, elapsed: float | None) -> list[list[tuple[int, float]]]:
+    base_adj = _build_base_adj(map_graph)
+    active = active_passage_rules(config, map_id, day, elapsed)
+    if not active:
+        return base_adj
+    blocked: set[tuple[int, int]] = set()
+    for rule in active:
+        u, v = int(rule["u"]), int(rule["v"])
+        if rule["kind"] == "closed":
+            blocked.add((u, v))
+            blocked.add((v, u))
+        else:
+            blocked.add((v, u))
+    return [[(v, w) for v, w in adj if (u, v) not in blocked] for u, adj in enumerate(base_adj)]
+
+
 def _build_base_adj(map_graph: dict[str, Any]) -> list[list[tuple[int, float]]]:
     nodes = map_graph["nodes"]
     edges = map_graph["edges"]
@@ -281,6 +400,9 @@ def _find_nav_mesh_path(
     end_attachment: dict[str, Any] | None = None,
     *,
     trace: bool = False,
+    map_id: str | None = None,
+    day: int | None = None,
+    elapsed: float | None = None,
 ) -> dict[str, Any] | None:
     att_s = start_attachment or _attach_point_to_nav_graph(start_pt, map_graph, config)
     att_e = end_attachment or _attach_point_to_nav_graph(end_pt, map_graph, config)
@@ -288,7 +410,9 @@ def _find_nav_mesh_path(
         return None
 
     nodes = map_graph["nodes"]
-    base_adj = _build_base_adj(map_graph)
+    map_id = map_id or start_pt.get("map_id") or end_pt.get("map_id")
+    base_adj = (_filtered_base_adj(map_graph, config, str(map_id), day, elapsed)
+                if map_id else _build_base_adj(map_graph))
     n_base = len(nodes)
     scale_x = float(map_graph["scale_x"])
     scale_y = float(map_graph["scale_y"])
@@ -310,7 +434,7 @@ def _find_nav_mesh_path(
     link_dyn(e_idx, att_e["v"], att_e["dv"])
 
     # Direct connection only if projected onto the exact same corridor edge
-    if att_s["edge_idx"] == att_e["edge_idx"]:
+    if att_s["edge_idx"] == att_e["edge_idx"] and not _has_passage_rules(config):
         direct_w = math.hypot(
             (att_e["proj_x"] - att_s["proj_x"]) * scale_x,
             (att_e["proj_y"] - att_s["proj_y"]) * scale_y,
@@ -409,6 +533,8 @@ def _build_distance_cache(
         seen_keys.add(k)
         by_map.setdefault(mid, []).append((k, pt))
 
+    if _has_passage_rules(config):
+        return cache
     for mid, items in by_map.items():
         if len(items) < 2:
             continue
@@ -752,11 +878,13 @@ def find_corridor_path(
     start_pt: dict[str, Any],
     end_pt: dict[str, Any],
     config: dict[str, Any],
+    day: int | None = None,
+    elapsed: float | None = None,
 ) -> dict[str, Any]:
     """Compute shortest walkable path via M13 Corridor Nav-Mesh (falls back to legacy corridor_grids)."""
     map_graph = _get_map_nav_graph(map_id, config)
     if map_graph is not None:
-        nav_res = _find_nav_mesh_path(map_graph, start_pt, end_pt, config)
+        nav_res = _find_nav_mesh_path(map_graph, start_pt, end_pt, config, map_id=map_id, day=day, elapsed=elapsed)
         if nav_res is not None:
             return nav_res
 
@@ -926,7 +1054,8 @@ def travel_cost(
         if cached_m is not None:
             meters = cached_m
         elif _get_map_nav_graph(mid, config) is not None:
-            cp = find_corridor_path(mid, a, b, config)
+            cp = find_corridor_path(mid, a, b, config, b.get("day") or a.get("day"),
+                                    t_min if time_known else None)
             meters = int(cp["meters"])
         else:
             grid = config["corridor_grids"].get(mid)
@@ -1390,14 +1519,8 @@ def plan_route(
     ends = _validate_visit_ends(visit_ends, day, enabled)
     booths = event_booths(booths, cfg)
     effective_day = 1 if day == 0 else day
-    entrances = cfg["entrances"]
-    default_entry_id = cfg["default_entries"].get(str(effective_day), "e1_galleria")
-    if enabled and entry_id is not None and not isinstance(entry_id, str):
-        raise ValueError("当天起点无效或当日不可用")
-    day_entry = entrances.get(entry_id or default_entry_id)
-    if enabled and (not day_entry
-                    or ("days" in day_entry and effective_day not in day_entry["days"])):
-        raise ValueError("当天起点无效或当日不可用")
+    entry = resolve_day_entry(cfg, entry_id, effective_day)
+    configured_entry = entry
     if enabled and start_override is not None:
         if not isinstance(start_override, dict) or not start_override.get("map_id"):
             raise ValueError("无效的实时位置")
@@ -1419,9 +1542,6 @@ def plan_route(
             "ax": float(start_override.get("ax", sx)),
             "ay": float(start_override.get("ay", sy)),
         }
-    else:
-        entry = day_entry or entrances[default_entry_id]
-
     gps = bool(start_override or entry.get("id") == "__dynamic_gps__")
     halls = _HallRouting(cfg, effective_day, entry) if enabled else None
 
@@ -1530,7 +1650,7 @@ def plan_route(
             active_visit_key = visit_key
             choice = starts.pop(visit_key, None)
             if gps and idx == 1 and prev["map_id"] == b["map_id"]:
-                starts.pop(f"{cfg['event_code']}|{effective_day}|{day_entry['map_id']}|{b['map_id']}|{b['id']}", None)
+                starts.pop(f"{cfg['event_code']}|{effective_day}|{configured_entry['map_id']}|{b['map_id']}|{b['id']}", None)
                 choice = None
             if choice and "inside_point" in choice:
                 if choice["inside_point"]["map_id"] != b["map_id"]:
@@ -1555,11 +1675,12 @@ def plan_route(
         elif prev["map_id"] == b["map_id"] and (strict_mesh or b["map_id"] in cfg["corridor_grids"]):
             if strict_mesh:
                 graph = _get_map_nav_graph(b["map_id"], cfg)
-                cp = graph and _find_nav_mesh_path(graph, prev, b, cfg)
+                cp = graph and _find_nav_mesh_path(graph, prev, b, cfg, map_id=b["map_id"], day=effective_day,
+                                                    elapsed=cur_min if known else None)
                 if not cp:
                     raise ValueError(f"第 {idx} 站无可达馆内通道")
             else:
-                cp = find_corridor_path(b["map_id"], prev, b, cfg)
+                cp = find_corridor_path(b["map_id"], prev, b, cfg, effective_day, cur_min if known else None)
             corridor_pts = cp["pts"]
             leg_meters = cp["meters"]
             speed = _walk_speed_at(cur_min)
