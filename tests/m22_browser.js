@@ -87,7 +87,11 @@ async function exercise(browser, data, mobile) {
   const capture = async (name, showTable = true) => {
     if (!process.env.M22_SCREENSHOTS) return;
     await waitMap();
-    if (showTable) await page.locator("#listContainer .merged-list-table").scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => !document.getElementById("toast").classList.contains("show"), null, { timeout: 4000 }).catch(() => {});
+    if (showTable) {
+      if (mobile) await page.locator("#listContainer .merged-list-table").scrollIntoViewIfNeeded();
+      else await page.evaluate(() => window.scrollTo(0, 0));
+    }
     await page.waitForTimeout(150);
     await page.screenshot({ path: path.join(process.env.M22_SCREENSHOTS, `${name}-${page.viewportSize().width}.png`) });
   };
@@ -113,7 +117,13 @@ async function exercise(browser, data, mobile) {
     return metrics;
   };
   try {
+    const broken = "**/maps/e123.svg";
+    await page.route(broken, r => r.abort());
     await page.goto(url);
+    await page.waitForSelector('#mapSvg[data-map-ready="error"] #mapLoadingHint', { state: "attached" });
+    assert.match(await page.textContent("#mapLoadingHint"), /加载失败/);
+    await page.unroute(broken);
+    await page.reload();
     if (mobile) await tab("route");
     await page.waitForSelector("#listContainer .route-step");
     await waitMap();
@@ -182,10 +192,38 @@ async function exercise(browser, data, mobile) {
     assert.equal(mapState.badges, 6, "map shows N station badges");
     assert.equal(mapState.ready, "1", "base map image painted before assertions");
     assert.equal(mapState.hint, false, "map loading hint cleared");
+    const first = await page.locator("#listContainer .chk-bought").first().evaluate(el => {
+      const {top, bottom, left, right} = el.getBoundingClientRect();
+      return {top, bottom, height: innerHeight, hit: document.elementFromPoint((left+right)/2, (top+bottom)/2) === el && !el.disabled};
+    });
+    console.log("first checkbox", first, compact.cw, compact.sw, compact.rows);
+    assert(first.top >= 0 && first.bottom <= first.height && first.hit);
     await capture("merged-list");
+    if (mobile) {
+      for (const name of ["map", "list", "map"]) await page.click(`[data-mobile-tab-target="${name}"]`);
+      await page.waitForSelector("#mapSvg");
+    }
+    await page.click('.map-tab[data-map="e7"]');
+    await page.waitForFunction(() => window.__COMIKET_UI__.mapId === "e7" && document.querySelector("#mapSvg").dataset.mapReady === "1");
+    await page.click('.map-tab[data-map="e123"]');
+    await waitMap();
+    assert.equal(await page.locator("#mapSvg .map-order-badge").count(), 6);
+    assert(await page.locator("#mapSvg .route-seg-group").count() > 0);
+    await page.evaluate(() => {
+      const stale = document.querySelector("#layerMapBase image");
+      window.__COMIKET_UI__.route.steps[4].order = 99;
+      renderAll();
+      stale.dispatchEvent(new Event("load"));
+      if (document.querySelector("#mapSvg").dataset.mapReady === "1") throw Error("stale load");
+    });
+    await waitMap();
+    assert.equal((await orderValues())[4], "5");
+    assert.equal((await page.locator(`#mapSvg .map-order-badge[data-id="${initial[4]}"] text`).first().textContent()).trim(), "5");
 
     // Unified popover wording + current position, sharing the same destination logic.
     await page.evaluate(id => window.openBoothPopover(id), initial[4]);
+    assert.match(await page.textContent(".pop-eta-badge"), /^#5\b/);
+    await page.evaluate(() => { window.__COMIKET_UI__.route.steps[4].order = 5; });
     const options = await page.locator("#popMoveTo option").allTextContents();
     assert.equal(options[0], "第 5 位（当前）");
     assert(options.slice(1).every(text => /^移到第 \d+ 位$/.test(text)), "no 之前/之后 wording");

@@ -1,3 +1,11 @@
+# M22 第 1 轮修复回归（原始记录附后）
+
+基于 809f5fc 的修复，最终 SHA 与双环境记录按原评审单 reviewed_commit 查询。执行 `NODE_PATH=/private/tmp/pw/node_modules M22_SCREENSHOTS=specs/m22-list-merge-order/design node tests/m22_browser.js` 和 `NODE_PATH=/private/tmp/pw/node_modules node tests/m20_browser.js`，各 1440 Web、375 Capacitor SQLite 桥接通过；非真机。
+
+紧凑宽度 579/579、353/353；桌面 45px 行高。自动滚动前首个已买框 453–469、348–368px，中心命中且可用。失败底图、过期事件、切馆返回的格子/6 徽标/路线、错位 99→5、不可达恢复和失焦提示均覆盖。六图已重截。总览选入口后验证拖拽、选区、锁段、连续移动、确认与重载。最新门禁命令：`python3 scripts/agent_guard.py run-tests` 和 `python3 scripts/agent_guard.py check-submit docs/reviews/phase-m22-review.md`。
+
+## 历史：首次提审（非本轮证据）
+
 # M22 清单合并与插队排序 · 测试记录
 
 [需求](requirements.md) · [设计](design.md) · [路线图](roadmap.md)

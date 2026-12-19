@@ -14,3 +14,5 @@
 - [ ] T10 合入 `test/integration`，同次推送带 `docs/reviews/phase-m22-review.md`（`scope: editor`、READY_FOR_REVIEW、`reviewed_commit` 为特性分支提交）
 
 > 执行留痕：T1～T9 均在特性分支完成后一次提审；T10 只做集成与提审，不碰 `main`、不改 `supervisor_signoff`。
+
+- [x] 第 1 轮：简化顺序格、双端首屏、底图事件、位次与编辑器回归；重截六图。

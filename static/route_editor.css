@@ -79,7 +79,8 @@
 
 @media (max-width: 767px) {
   /* One merged table is available on both the route and the checklist tab. */
-  body[data-mobile-tab="route"] .panel[data-panel="list"] { display: block; margin-top: 10px; }
+  body[data-mobile-tab="route"] .workspace { display: flex; flex-direction: column; }
+  body[data-mobile-tab="route"] .panel[data-panel="list"] { display: block; order: -1; width: 100%; }
   body[data-mobile-tab="route"] .panel[data-panel="list"] .panel-header { display: flex; }
   body[data-mobile-tab="route"] .list-scroll { max-height: none; min-height: 0; overflow-x: auto; overflow-y: visible; }
   #listContainer .merged-list-table { font-size: 11.5px; }

@@ -41,37 +41,24 @@ destinations({ steps, locks, selected, index })
 - 用 `ComiketRouteGroups.splitGroups(steps.map(s => s.booth), locks, selected)` 得到可动分组；分组带 `reason`（已买站 / 选区外 / 锁链）时不给目的地。
 - 对组内每个 block 的首、尾索引作为候选 `to`，调用 `ComiketRouteGroups.move(..., arrow=false)` 得到结果 ids，取被移动站 `result.indexOf(id)+1` 作为**落地位置**，去重排序。这样锁链整段移动、已买站保护、选区边界都由既有 M20 规则决定，不另写一套排序。
 - `resolvePosition(details, position)`：校验 1..N 整数、`position===current` 为空操作、命中 `options` 返回 `{from: index, to: value, position}`，否则抛中文错误（越界 / 受已买站或锁定段保护）。
-- 三个入口都走同一个 `apply({ details, position, move, toast })` → `move(from, to, false)` → `routeEditor.move()` → `editor.preview()`：表格数字输入、表格下拉、地图弹窗下拉。
+- 两个入口都走同一个 `apply({ details, position, move, toast })` → `move(from, to, false)` → `routeEditor.move()` → `editor.preview()`：表格数字输入、地图弹窗下拉。
 
-**为什么 value 是 `to`（0-based 站索引）、label 是 1-based 位置**：`groups.move` 的入参是索引；用户看到的永远是「移到第 N 位」。弹窗下拉的 option value 直接存 1-based `position`，由 `apply` 解析，避免把内部索引泄漏到 UI。
+**索引和显示位次**：`groups.move` 的入参是索引；用户看到的永远是「移到第 N 位」。弹窗下拉的 option value 直接存 1-based `position`，由 `apply` 解析，避免把内部索引泄漏到 UI。
 
 ### 跨天隔离
 
 `render()` 只对 `booth.day === route.day` 且在 `steps` 中的行生成顺序控件；其它日期行标 `data-other-day`、显示日期、顺序控件禁用并提示「跨天不混排，请先切换日期」。`apply` 再次校验 `booth.day === route.day`，不依赖 UI 状态。
 
-## 4. 合并表结构
+## 4. 合并表结构与首屏
 
-`#listContainer` 内 `<table class="booth-table merged-list-table">`，行 `<tr class="route-step ...">`（复用既有拖拽 / 锁定 / 选中样式与浏览器回归选择器），`data-id` / `data-idx` 取站序：
+顺序只保留徽标数字输入和拖拽把手；手机同排显示上下按钮。画师下方为展位与日期。优先级含不去，不另设去勾选。紧凑桌面行高上限 56px；手机第一行顺序、画师、已买，第二行展位、优先级。动线页清单排在参数之前，无内层纵滚。完整模式提供备注、选站、锁段、信息、预算和链接。表头只有一句说明。
 
-| 列 | 内容 | 窄屏 |
-| --- | --- | --- |
-| 顺序 | `.step-num` `#N`、`order-num-input`(number)、`order-move-select`(移到第 N 位 / 当前位置)、`.drag-handle`、`.move-btns` ↑↓ | 保留，横向滚动 |
-| 画师 | `.rs-name`、handle / 社团、标签、✎ `[data-edit]` | 保留 |
-| 展位 | `.booth-code` `[data-focus]`、壁摊 / 估算 / R18 标签 | 保留 |
-| 日期 | `N日目` | 保留 |
-| 优先级 | `.prio-seg` S/A/B/C/**不去** + `.prio-select`（窄屏替代）+ `.row-chk` 去勾选 | 下拉化 |
-| 已买 | `.chk-bought` | 保留 |
-| 备注 | `notes` 原文 + `.memo-input` 个人备忘 | 保留 |
-| 次要 4 列 | 领域角色 / 热度 ETA、预算 + 确认价、链接、`.route-select` + `.route-lock` | 默认折叠，可切「完整」 |
-
-跨馆提示用 `<tr class="route-transfer">` 插在对应行之前；入场起点写在 `#itineraryList`（不再是第二份站点表）。所有动态文本走 `escapeHtml()`，链接走既有 `renderSafeLinks()` 白名单，无内联 `onclick=`。
-
-事件在 `create()` 时一次性委托到 `#listContainer`（`click` / `change` / `dragstart` / `dragover` / `drop` / `dragend` / `keydown`），`render()` 只替换 `innerHTML`，避免重复绑定；既有 `.row-chk`、`.budget-input`、`.memo-input`、`[data-edit]`、`[data-focus]` 行为由模块用注入的 `actions` 复现，`patchBooth` 仍是唯一写路径。
+底图成功以当前 SVG image 的 load 为准，错误保留失败提示；过期节点事件不写入新图。地图、悬浮提示、弹窗和清单统一使用可见 steps 的 index + 1。输入提交与打开弹窗时才计算目的地；不可达则恢复原值，过滤失焦重入。
 
 ## 5. 与 M20 草稿 / 确认的交互
 
 ```
-顺序输入 / 下拉 / 拖拽 / ↑↓ / 弹窗移至
+顺序输入 / 拖拽 / ↑↓ / 弹窗移至
     -> apply() -> routeEditor.move(from,to,false)
     -> route_editor_ui.move() -> open()（无草稿则 begin 草稿）
     -> ComiketRouteEditor.move() -> preview({order})
