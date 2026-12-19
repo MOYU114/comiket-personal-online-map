@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import re
 import secrets
 import sqlite3
@@ -26,9 +27,11 @@ CSV_FIELDS = [
     "followers", "post_likes", "post_retweets", "post_bookmarks",
     "venue_only", "queue_mins_override",
     "notes", "memo", "links", "x", "y", "ax", "ay", "is_custom",
+    "heat_override", "popularity_preset",
 ]
 
 VALID_BOOTH_TIERS = ("shutter", "wall", "corner", "island", "corporate")
+VALID_POPULARITY_PRESETS = ("cold", "normal", "hot", "very_hot")
 
 _DB_LOCK = threading.RLock()
 
@@ -81,6 +84,30 @@ def _parse_float(val: Any, default: float | None = None) -> float | None:
         return float(s)
     except ValueError:
         return default
+
+
+def _parse_heat_override(val: Any, strict: bool = True) -> float | None:
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return None
+    if isinstance(val, bool):
+        if strict:
+            raise ValueError("手动热度分 heat_override 必须在 0 至 100 之间")
+        return None
+    score = _parse_float(val)
+    if score is None or not math.isfinite(score) or not 0 <= score <= 100:
+        if strict:
+            raise ValueError("手动热度分 heat_override 必须在 0 至 100 之间")
+        return None
+    return score
+
+
+def _parse_popularity_preset(val: Any, strict: bool = True) -> str | None:
+    preset = str(val).strip() if val is not None else ""
+    if preset and preset not in VALID_POPULARITY_PRESETS:
+        if strict:
+            raise ValueError("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot")
+        return None
+    return preset or None
 
 
 _SAFE_URL_SCHEMES = ("http", "https")
@@ -211,6 +238,7 @@ def init_db(db_path: Path | None = None) -> None:
                     sheet_verified INTEGER NOT NULL DEFAULT 0,
                     sheet_verify_code TEXT NOT NULL DEFAULT '',
                     sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa',
+                    planner_weights TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
                 );
 
@@ -241,6 +269,8 @@ def init_db(db_path: Path | None = None) -> None:
                     post_bookmarks INTEGER NOT NULL DEFAULT 0,
                     venue_only INTEGER NOT NULL DEFAULT 0,
                     queue_mins_override INTEGER NOT NULL DEFAULT 0,
+                    heat_override REAL,
+                    popularity_preset TEXT,
                     notes TEXT NOT NULL DEFAULT '',
                     memo TEXT NOT NULL DEFAULT '',
                     links_json TEXT NOT NULL DEFAULT '[]',
@@ -261,12 +291,16 @@ def init_db(db_path: Path | None = None) -> None:
                 conn.execute("UPDATE users SET email_verified = 1 WHERE google_sub IS NOT NULL AND google_sub != ''")
 
             settings_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_settings)").fetchall()}
+            if "catalog_color_map" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN catalog_color_map TEXT NOT NULL DEFAULT '{}'")
             if "sheet_verified" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verified INTEGER NOT NULL DEFAULT 0")
             if "sheet_verify_code" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verify_code TEXT NOT NULL DEFAULT ''")
             if "sheet_auth_mode" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa'")
+            if "planner_weights" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN planner_weights TEXT NOT NULL DEFAULT '{}'")
 
             booth_cols = {r["name"] for r in conn.execute("PRAGMA table_info(booths)").fetchall()}
             booth_migrations = [
@@ -277,6 +311,8 @@ def init_db(db_path: Path | None = None) -> None:
                 ("post_bookmarks", "INTEGER NOT NULL DEFAULT 0"),
                 ("venue_only", "INTEGER NOT NULL DEFAULT 0"),
                 ("queue_mins_override", "INTEGER NOT NULL DEFAULT 0"),
+                ("heat_override", "REAL"),
+                ("popularity_preset", "TEXT"),
             ]
             for col_name, col_def in booth_migrations:
                 if col_name not in booth_cols:
@@ -289,7 +325,18 @@ def init_db(db_path: Path | None = None) -> None:
             )
 
 
-def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
+def catalog_colors(user_id, mapping=None, db_path=None):
+    get_user_settings(user_id, db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        if mapping is not None:
+            conn.execute('UPDATE user_settings SET catalog_color_map=? WHERE user_id=?', (json.dumps(mapping), user_id))
+        return json.loads(conn.execute('SELECT catalog_color_map FROM user_settings WHERE user_id=?', (user_id,)).fetchone()[0])
+
+
+SOCIAL_FIELDS = ('followers', 'post_likes', 'post_retweets', 'post_bookmarks')
+
+
+def normalize_booth_dict(raw: dict[str, Any], user_id: str, *, strict_heat: bool = True) -> dict[str, Any]:
     booth_str = str(raw.get("booth", "")).strip()
     resolved = resolve_booth_coords(booth_str) if booth_str else None
 
@@ -344,10 +391,10 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "id": bid,
         "user_id": user_id,
         "day": _parse_day(raw.get("day"), 1) or 1,
-        "priority": prio,
+        "priority": "NONE" if map_id == "pending" else prio,
         "bought": _parse_bool(raw.get("bought", False)),
         "route_order": _parse_int(raw.get("route_order"), 0),
-        "artist": str(raw.get("artist", "")).strip(),
+        "artist": str(raw.get("artist") or raw.get("circle") or "").strip(),
         "handle": handle,
         "circle": str(raw.get("circle", "")).strip() or "（未填社团）",
         "hall": hall,
@@ -363,12 +410,11 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         "characters": str(raw.get("characters", "")).strip() or "待补充",
         "budget": _parse_int(raw.get("budget"), 0),
         "budget_confirmed": _parse_bool(raw.get("budget_confirmed", False)),
-        "followers": _parse_int(raw.get("followers"), 0),
-        "post_likes": _parse_int(raw.get("post_likes"), 0),
-        "post_retweets": _parse_int(raw.get("post_retweets"), 0),
-        "post_bookmarks": _parse_int(raw.get("post_bookmarks"), 0),
+        **{key: None if raw.get(key, 0) in (None, '') else _parse_int(raw.get(key), 0) for key in SOCIAL_FIELDS},
         "venue_only": _parse_bool(raw.get("venue_only", False)),
         "queue_mins_override": min(180, _parse_int(raw.get("queue_mins_override"), 0)),
+        "heat_override": _parse_heat_override(raw.get("heat_override"), strict=strict_heat),
+        "popularity_preset": _parse_popularity_preset(raw.get("popularity_preset"), strict=strict_heat),
         "notes": str(raw.get("notes", "")).strip(),
         "memo": str(raw.get("memo", "")).strip(),
         "links": links,
@@ -428,12 +474,11 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
         "characters": row["characters"],
         "budget": row["budget"],
         "budget_confirmed": bool(row["budget_confirmed"]),
-        "followers": int(row["followers"]) if "followers" in keys else 0,
-        "post_likes": int(row["post_likes"]) if "post_likes" in keys else 0,
-        "post_retweets": int(row["post_retweets"]) if "post_retweets" in keys else 0,
-        "post_bookmarks": int(row["post_bookmarks"]) if "post_bookmarks" in keys else 0,
+        **{key: None if row[key] == -1 else int(row[key]) for key in SOCIAL_FIELDS},
         "venue_only": bool(row["venue_only"]) if "venue_only" in keys else False,
         "queue_mins_override": int(row["queue_mins_override"]) if "queue_mins_override" in keys else 0,
+        "heat_override": row["heat_override"] if "heat_override" in keys else None,
+        "popularity_preset": row["popularity_preset"] if "popularity_preset" in keys else None,
         "notes": row["notes"],
         "memo": row["memo"],
         "links": parse_links(row["links_json"]),
@@ -457,12 +502,14 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             id, user_id, day, priority, bought, route_order, artist, handle, circle,
             hall, map_id, booth, booth_tier, is_wall, is_r18, menu_ready, genre, characters,
             budget, budget_confirmed, followers, post_likes, post_retweets, post_bookmarks,
-            venue_only, queue_mins_override, notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
+            venue_only, queue_mins_override, heat_override, popularity_preset,
+            notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
             day=excluded.day, priority=excluded.priority, bought=excluded.bought,
@@ -475,6 +522,7 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             post_likes=excluded.post_likes, post_retweets=excluded.post_retweets,
             post_bookmarks=excluded.post_bookmarks, venue_only=excluded.venue_only,
             queue_mins_override=excluded.queue_mins_override, notes=excluded.notes,
+            heat_override=excluded.heat_override, popularity_preset=excluded.popularity_preset,
             memo=excluded.memo, links_json=excluded.links_json,
             x=excluded.x, y=excluded.y, ax=excluded.ax, ay=excluded.ay,
             is_custom=excluded.is_custom, updated_at=excluded.updated_at
@@ -486,8 +534,9 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             nb["hall"], nb["map_id"], nb["booth"], nb["booth_tier"], int(nb["is_wall"]), int(nb["is_r18"]),
             int(nb["menu_ready"]), nb["genre"], nb["characters"],
             nb["budget"], int(nb["budget_confirmed"]),
-            nb["followers"], nb["post_likes"], nb["post_retweets"], nb["post_bookmarks"],
+            *(-1 if nb[key] is None else nb[key] for key in SOCIAL_FIELDS),
             int(nb["venue_only"]), nb["queue_mins_override"],
+            nb["heat_override"], nb["popularity_preset"],
             nb["notes"], nb["memo"],
             json.dumps(nb["links"], ensure_ascii=False),
             nb["x"], nb["y"], nb["ax"], nb["ay"], int(nb["is_custom"]), _utcnow(),
@@ -520,7 +569,7 @@ def replace_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: P
             while scoped_id in used_ids:
                 scoped_id = f"{user_id[:8]}_{uuid.uuid4().hex[:8]}"
             used_ids.add(scoped_id)
-            nb = normalize_booth_dict({**row, "id": scoped_id}, user_id)
+            nb = normalize_booth_dict({**row, "id": scoped_id}, user_id, strict_heat=False)
             _insert_or_replace_booth(conn, nb)
     return list_user_booths(user_id, db_path=db_path)
 
@@ -562,6 +611,13 @@ def upsert_user_booth(
             existing_row = conn.execute(
                 "SELECT * FROM booths WHERE user_id = ? AND lower(handle) = lower(?) AND day = ? LIMIT 1",
                 (user_id, handle, day),
+            ).fetchone()
+        elif not force_new and booth_str:
+            circle = str(payload.get('circle') or '').strip()
+            existing_row = conn.execute(
+                "SELECT * FROM booths WHERE user_id=? AND day=? AND booth=? AND handle='' "
+                "AND lower(circle)=lower(?) AND (? != '' OR lower(artist)=lower(?)) LIMIT 1",
+                (user_id, day, payload['booth'], circle or '（未填社团）', circle, str(payload.get('artist', '')).strip()),
             ).fetchone()
 
         if existing_row is not None:
@@ -693,6 +749,13 @@ def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_pat
     return list_user_booths(user_id, db_path=db_path)
 
 
+def _circle_identity(row):
+    circle = str(row.get('circle') or '').strip()
+    if not row.get('handle') and circle and circle != '（未填社团）':
+        return 'circle:' + circle.lower()
+    return 'artist:' + str(row.get('artist') or '').strip().lower()
+
+
 def merge_user_booths(
     user_id: str,
     raw_rows: list[dict[str, Any]],
@@ -704,7 +767,7 @@ def merge_user_booths(
     Match priority within user_id:
       1. Exact `id` match
       2. `(lower(handle), day)` match when handle is non-empty
-      3. `(lower(artist), lower(booth), day)` fallback (covers booths without @handle)
+      3. Circle (artist if absent), booth and day for entries without a handle
     Conflict policy:
       - Remote non-empty fields update the matched booth
       - Links are deduplicated union (new remote links prepended)
@@ -726,7 +789,7 @@ def merge_user_booths(
             d = int(b.get("day") or 1)
             if h:
                 by_handle_day[(h, d)] = b
-            ak = (b.get("artist") or "").strip().lower()
+            ak = _circle_identity(b)
             bk = (b.get("booth") or "").strip().lower()
             if ak or bk:
                 by_artist_booth_day[(ak, bk, d)] = b
@@ -752,8 +815,10 @@ def merge_user_booths(
                 raw_handle = raw_handle[1:]
             if raw_handle and not raw_handle.startswith("@"):
                 raw_handle = f"@{raw_handle}"
-            raw_artist = str(raw.get("artist") or "").strip()
+            raw_artist = _circle_identity(raw)
             raw_booth = str(raw.get("booth") or "").strip()
+            if not raw_handle and raw_booth:
+                raw_booth = (resolve_booth_coords(raw_booth) or {}).get('booth', raw_booth)
 
             matched = None
             if raw_id and raw_id in by_id:
@@ -804,6 +869,7 @@ def merge_user_booths(
                             "is_custom": matched["is_custom"],
                         },
                         user_id,
+                        strict_heat=False,
                     )
                     _insert_or_replace_booth(conn, nb)
                     _index({k: v for k, v in nb.items() if k != "user_id"})
@@ -811,7 +877,7 @@ def merge_user_booths(
                     new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
                     while new_id in by_id:
                         new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
-                    nb = normalize_booth_dict({**raw, "day": day, "id": new_id}, user_id)
+                    nb = normalize_booth_dict({**raw, "day": day, "id": new_id}, user_id, strict_heat=False)
                     _insert_or_replace_booth(conn, nb)
                     _index({k: v for k, v in nb.items() if k != "user_id"})
             except (ValueError, TypeError):
@@ -852,16 +918,15 @@ def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[l
             "menu_ready": "true" if b["menu_ready"] else "false",
             "genre": str(b["genre"]), "characters": str(b["characters"]),
             "budget": str(b["budget"]), "budget_confirmed": "true" if b["budget_confirmed"] else "false",
-            "followers": str(b.get("followers", 0)),
-            "post_likes": str(b.get("post_likes", 0)),
-            "post_retweets": str(b.get("post_retweets", 0)),
-            "post_bookmarks": str(b.get("post_bookmarks", 0)),
+            **{key: '' if b[key] is None else str(b[key]) for key in SOCIAL_FIELDS},
             "venue_only": "true" if b.get("venue_only") else "false",
             "queue_mins_override": str(b.get("queue_mins_override", 0)),
             "notes": str(b["notes"]), "memo": str(b["memo"]),
             "links": serialize_links(b["links"]),
             "x": str(b["x"]), "y": str(b["y"]), "ax": str(b["ax"]), "ay": str(b["ay"]),
             "is_custom": "true" if b["is_custom"] else "false",
+            "heat_override": "" if b["heat_override"] is None else str(b["heat_override"]),
+            "popularity_preset": b["popularity_preset"] or "",
         }
         rows.append([row_map[f] for f in CSV_FIELDS])
     return rows
@@ -901,6 +966,8 @@ def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
             "links": sanitize_csv_cell(serialize_links(b["links"])),
             "x": b["x"], "y": b["y"], "ax": b["ax"], "ay": b["ay"],
             "is_custom": "true" if b["is_custom"] else "false",
+            "heat_override": b["heat_override"],
+            "popularity_preset": b["popularity_preset"],
         })
     return buf.getvalue().encode("utf-8-sig")
 
@@ -909,6 +976,37 @@ def seed_example_booths_for_user(user_id: str, db_path: Path | None = None) -> l
     if not EXAMPLE_CSV_PATH.exists():
         return []
     return import_csv_text_for_user(user_id, EXAMPLE_CSV_PATH.read_text(encoding="utf-8-sig"), replace=True, db_path=db_path)
+
+
+def get_planner_weights(user_id: str, db_path: Path | None = None) -> dict[str, Any]:
+    """Return the user's saved settings. The router supplies defaults for an empty dict."""
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return {}
+    try:
+        weights = json.loads(row["planner_weights"])
+    except (ValueError, TypeError):
+        return {}
+    return weights if isinstance(weights, dict) else {}
+
+
+def save_planner_weights(user_id: str, weights: dict[str, Any], db_path: Path | None = None) -> None:
+    """Replace the complete result of validate_planner_weights without touching Sheet settings."""
+    if not isinstance(weights, dict):
+        raise ValueError("规划设置必须是对象")
+    encoded = json.dumps(weights, allow_nan=False)
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO user_settings (user_id, planner_weights, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                planner_weights=excluded.planner_weights, updated_at=excluded.updated_at
+            """,
+            (user_id, encoded, _utcnow()),
+        )
 
 
 def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, Any]:

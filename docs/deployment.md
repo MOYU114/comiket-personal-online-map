@@ -4,7 +4,7 @@
 
 ## 1. 本地直接运行
 
-需要 **Python 3.10+**，本地运行不需要任何第三方依赖：
+需要 **Python 3.10+**，核心网页功能无需任何第三方依赖：
 
 ```bash
 git clone https://github.com/MOYU114/comiket-personal-online-map.git
@@ -13,6 +13,20 @@ python3 app.py --port 8780 --open
 ```
 
 数据保存在 `data/comiket.db`（SQLite，已加入 `.gitignore`）。
+
+### 可选依赖：PDF 矢量导出与云端运行（`requirements-cloud.txt`）
+
+如需启用 **「📄 导出路线图 PDF」**（`GET /api/export/pdf`）或在 Cloud Run 环境中运行，请安装 `requirements-cloud.txt`：
+
+```bash
+pip install -r requirements-cloud.txt
+```
+
+其中包含：
+- `google-auth>=2.29.0`、`requests>=2.31.0`：用于 Google 登录与云盘同步。
+- `pymupdf>=1.24.0`（PyMuPDF / `fitz`）：内置 MuPDF 引擎与 CJK 字体，用于纯 Python 矢量路线图 PDF 导出，无需安装无头浏览器。Docker 镜像（`Dockerfile`）已默认安装该依赖。
+
+> **PyMuPDF 许可说明（AGPL-3.0）**：PyMuPDF（MuPDF）采用 **GNU AGPL-3.0** 开源协议（或 Artifex 商业许可）。若基于本项目二次修改并对外提供包含 PyMuPDF 的网络服务或分发构建产物，请遵守 AGPL-3.0 相应条款（如向网络用户提供对应源码，本开源仓库本身已公开源码），或向 Artifex 购买商业许可。
 
 ## 2. 环境变量
 
@@ -76,4 +90,4 @@ App 基于 Capacitor，把 `static/` 下的网页、矢量地图和前端寻路�
 
   脚本依次执行：同步网页资源到 `mobile/www`（`scripts/sync_mobile_assets.py`，会剔除个人数据）→ 安装 Capacitor 依赖 → 生成/同步 Android 工程 → `./gradlew assembleDebug`。
 
-详细设计见 [specs/m3-android-offline](../specs/m3-android-offline/)。
+详细设计见 [specs/archive/m3-android-offline](../specs/archive/m3-android-offline/)。

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from . import catalog_csv, db
 from .auth import (
     SESSION_COOKIE,
     SESSION_DAYS,
@@ -42,23 +43,25 @@ from .cloud_sync import (
     schedule_gcs_backup,
     verify_user_drive_token,
 )
-from .config import COMIKET_X_RESEARCH_SKILL_PATH, DB_PATH, STATIC_DIR, load_event_config
+from .config import COMIKET_X_RESEARCH_SKILL_PATH, DATA_DIR, DB_PATH, STATIC_DIR, load_event_config
 from .coords import get_booth_cells_for_map, resolve_booth_coords
 from .db import (
     batch_update_user_booths,
     delete_user_booth,
     export_user_booths_csv,
+    get_planner_weights,
     import_csv_text_for_user,
     init_db,
     list_user_booths,
     patch_user_booth,
+    save_planner_weights,
     save_user_route_order,
     save_user_settings,
     upsert_user_booth,
 )
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
-from .router import plan_route
+from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, plan_route, validate_planner_weights
 from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -146,7 +149,7 @@ def _normalize_sheet_id(raw: str) -> str:
 
 _GZIP_CACHE: dict[tuple[str, int, int], bytes] = {}
 _GZIP_CACHE_LOCK = threading.Lock()
-_COMPRESSIBLE_TYPES = ("image/svg+xml", "application/javascript", "text/javascript", "text/css")
+_COMPRESSIBLE_TYPES = ("image/svg+xml", "application/json", "application/javascript", "text/javascript", "text/css")
 
 
 def _get_gzipped_static(target: Path, raw: bytes) -> bytes:
@@ -358,6 +361,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
+        cache = "public, max-age=86400" if clean.startswith("maps/") else "no-cache"
+        self._send_static_file(target, cache)
+
+    def _send_static_file(self, target: Path, cache: str) -> None:
         suffix = target.suffix.lower()
         if target.name == "manifest.json" or suffix == ".webmanifest":
             ctype = "application/manifest+json; charset=utf-8"
@@ -372,7 +379,6 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
                 ctype = f"{ctype}; charset=utf-8"
         base_ctype = ctype.split(";")[0].strip().lower()
-        cache = "public, max-age=86400" if clean.startswith("maps/") else "no-cache"
         raw = target.read_bytes()
         extra_headers: list[tuple[str, str]] = []
         accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
@@ -400,7 +406,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/booth-cells":
                 cfg = load_event_config()
-                event_code = (qs.get("event") or [cfg.get("event_code") or "C109"])[0]
+                event_code = (qs.get("event") or [cfg.get("event_code") or "C109"])[0].strip().upper()
+                if not re.fullmatch(r"[A-Z0-9_-]{1,32}", event_code):
+                    self._send_json({"error": "无效的届次"}, HTTPStatus.BAD_REQUEST)
+                    return
                 req_map_id = (qs.get("map_id") or [""])[0].strip().lower()
                 if req_map_id and req_map_id not in ("e123", "e7", "w12"):
                     self._send_json({"error": f"无效的地图分图 ID：{req_map_id}"}, HTTPStatus.BAD_REQUEST)
@@ -417,6 +426,19 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     "application/json; charset=utf-8",
                     cache="public, max-age=3600",
                     extra_headers=extra_headers,
+                )
+                return
+
+            if path == "/api/nav-graph":
+                cfg = load_event_config()
+                req_event = (qs.get("event") or [cfg.get("event_code", "C109")])[0]
+                ng = load_nav_graph(req_event)
+                if ng is None:
+                    self._send_json({"error": f"Nav graph not found for event {req_event}"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(
+                    ng,
+                    extra_headers=[("Cache-Control", "public, max-age=3600")],
                 )
                 return
 
@@ -474,13 +496,19 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"booths": list_user_booths(uid)})
                 return
 
+            if path == "/api/settings/planner":
+                weights = validate_planner_weights(get_planner_weights(uid))
+                self._send_json({"weights": weights, "defaults": DEFAULT_PLANNER_WEIGHTS})
+                return
+
             if path == "/api/route":
                 day = int((qs.get("day") or ["1"])[0])
                 entry_id = (qs.get("entry") or [None])[0]
                 mode = (qs.get("mode") or ["smart"])[0]
                 ticket_type = (qs.get("ticket") or ["early"])[0]
                 booths = list_user_booths(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode=mode, ticket_type=ticket_type)
+                route = plan_route(booths, day=day, entry_id=entry_id, mode=mode, ticket_type=ticket_type,
+                                   planner_weights=get_planner_weights(uid))
                 self._send_json(route)
                 return
 
@@ -493,7 +521,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     if val:
                         entries[d] = val
                 md = generate_markdown(
-                    booths=list_user_booths(uid),
+                    user_id=uid,
                     entries_by_day=entries or None,
                     mode=mode,
                     ticket_type=ticket_type,
@@ -526,7 +554,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     entries[day] = single_entry
                 cfg = load_event_config()
                 pdf_bytes = generate_route_pdf(
-                    booths=list_user_booths(uid),
+                    user_id=uid,
                     day=day,
                     entries_by_day=entries or None,
                     mode=mode,
@@ -654,6 +682,27 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
             uid = user["id"]
 
+            if path == "/api/settings/planner":
+                raw = body["weights"] if "weights" in body else ({} if body.get("preview") is True else body)
+                if not isinstance(raw, dict):
+                    raise ValueError("规划设置必须为对象")
+                weights = validate_planner_weights(raw)
+                result = {"weights": weights, "defaults": DEFAULT_PLANNER_WEIGHTS}
+                if body.get("preview") is True:
+                    day = body.get("day", 1)
+                    if type(day) is not int or day not in (0, 1, 2, 3):
+                        raise ValueError("无效的预览日期")
+                    result["route"] = plan_route(
+                        list_user_booths(uid), day=day, entry_id=str(body.get("entry") or "") or None,
+                        mode=str(body.get("mode") or "smart"), ticket_type=str(body.get("ticket") or "early"),
+                        planner_weights=weights,
+                    )
+                else:
+                    save_planner_weights(uid, weights)
+                    schedule_gcs_backup()
+                self._send_json(result)
+                return
+
             if path == "/api/auth/password":
                 updated_user = set_or_change_password(
                     user_id=uid,
@@ -693,6 +742,28 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 )
                 _schedule_user_sync(uid)
                 self._send_json({"booths": booths})
+                return
+
+            if path == "/api/booths/import-preview":
+                text = str(body.get('csv_text') or '')
+                if not text.strip():
+                    raise ValueError('CSV 内容不能为空')
+                colors = catalog_csv.color_map(db.catalog_colors(uid))
+                result = catalog_csv.preview(text, body.get('column_map'), colors)
+                self._send_json({**result, 'color_map': colors})
+                return
+
+            if path == "/api/booths/import-csv" and 'rows' in body:
+                rows = catalog_csv.confirmed_rows(body['rows'])
+                colors = catalog_csv.color_map(body.get('color_map'))
+                if body.get('replace') is True:
+                    booths = db.replace_user_booths(uid, rows)
+                else:
+                    booths = db.merge_user_booths(uid, rows)
+                if body.get('color_map'):
+                    db.catalog_colors(uid, colors)
+                _schedule_user_sync(uid)
+                self._send_json({'booths': booths, 'count': len(booths)})
                 return
 
             if path == "/api/booths/import-csv":
@@ -768,7 +839,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 ticket_type = str(body.get("ticket") or "early")
                 booths = save_user_route_order(uid, day, ordered_ids)
                 _schedule_user_sync(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom", ticket_type=ticket_type)
+                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom", ticket_type=ticket_type,
+                                   planner_weights=get_planner_weights(uid))
                 self._send_json({"booths": booths, "route": route})
                 return
 

@@ -33,6 +33,8 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
         ('src="/core/map_viewport.js"', 'src="./core/map_viewport.js"'),
         ('src="/core/route_playback.js"', 'src="./core/route_playback.js"'),
         ('src="/core/coords.js"', 'src="./core/coords.js"'),
+        ('src="/core/booth_text_parser.js"', 'src="./core/booth_text_parser.js"'),
+        ('src="/core/x_parser.js"', 'src="./core/x_parser.js"'),
         ('src="/core/cell_geometry.js"', 'src="./core/cell_geometry.js"'),
         ('src="/core/map_editor.js"', 'src="./core/map_editor.js"'),
         ('src="/core/router.js"', 'src="./core/router.js"'),
@@ -47,7 +49,7 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
     out = html
     for old, new in replacements:
         out = out.replace(old, new)
-    return out
+    return out.replace('src="/core/', 'src="./core/')
 
 
 def sync_mobile_assets(dest_dir: Path | None = None) -> dict[str, int]:
@@ -72,10 +74,10 @@ def sync_mobile_assets(dest_dir: Path | None = None) -> dict[str, int]:
             shutil.copy2(src, dst)
         copied += 1
 
-    # Copy ONLY anonymous public config + booth cells + example CSV into mobile/www/data/
+    # Copy ONLY anonymous public config + booth cells + nav graph + example CSV into mobile/www/data/
     data_dst = target / "data"
     data_dst.mkdir(parents=True, exist_ok=True)
-    for fname in ("event_config.json", "booth_cells_C109.json", "booths.example.csv"):
+    for fname in ("event_config.json", "booth_cells_C109.json", "nav_graph_C109.json", "booths.example.csv"):
         src_file = DATA_DIR / fname
         if src_file.is_file():
             shutil.copy2(src_file, data_dst / fname)

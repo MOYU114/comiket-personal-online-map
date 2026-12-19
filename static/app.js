@@ -677,11 +677,58 @@ document.getElementById("btnZoomFit").onclick = () => {
 };
 
 // ========== DATA SYNC WITH PYTHON BACKEND ==========
+let _boothCellsLoadedFor = null;
+async function ensureBoothCellsLoaded(cfg) {
+  if (!cfg || !window.ComiketCoords || typeof window.ComiketCoords.setBoothCells !== "function") return;
+  const eventCode = String(cfg.event_code || "C109").trim().toUpperCase();
+  if (_boothCellsLoadedFor === eventCode) return;
+  if (window.ComiketData && window.ComiketData.isOffline) {
+    _boothCellsLoadedFor = eventCode;
+    return;
+  }
+  try {
+    const res = await fetch("/api/booth-cells", { credentials: "same-origin" });
+    if (res && res.ok) {
+      const data = await res.json();
+      window.ComiketCoords.setBoothCells(data, eventCode);
+      window.__COMIKET_BOOTH_CELLS__ = data;
+      _boothCellsLoadedFor = eventCode;
+      if (document.getElementById("xModalBackdrop")?.classList.contains("open")) {
+        const pasteEl = document.getElementById("pasteInput");
+        if (pasteEl && pasteEl.value.trim()) applyPasteRecognition(pasteEl.value);
+        else updateCoordAndDupPreview();
+      }
+    }
+  } catch (_) {}
+}
+
+function populateModalDaySelect(cfg) {
+  const sel = document.getElementById("xfDay");
+  if (!sel) return;
+  const prev = sel.value;
+  const days = (cfg && Array.isArray(cfg.days) && cfg.days.length)
+    ? cfg.days
+    : [
+        { day: 1, label: "1日目" },
+        { day: 2, label: "2日目" },
+        { day: 3, label: "3日目" },
+      ];
+  sel.innerHTML = `<option value="">请选择日期</option>` + days
+    .map((d) => `<option value="${escapeHtml(String(d.day))}">${escapeHtml(d.full_label || d.label || `${d.day}日目`)}</option>`)
+    .join("");
+  if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
+    sel.value = prev;
+  }
+}
+
 function applyConfig(cfg) {
   ui.config = cfg;
+  window.__COMIKET_CONFIG__ = cfg;
   for (const [k, v] of Object.entries(cfg.default_entries || {})) {
     if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
   }
+  populateModalDaySelect(cfg);
+  ensureBoothCellsLoaded(cfg);
   document.getElementById("eventBadge").textContent = cfg.event_code || "C109";
   document.getElementById("eventTitle").textContent = `${cfg.event_name || "Comiket"} 参展助手 & 路径规划`;
   document.getElementById("eventSub").textContent = `${cfg.venue ? cfg.venue + " · " : ""}SQLite 独立用户数据 · 走廊寻路引擎`;
@@ -765,6 +812,7 @@ async function loadUserData() {
       renderList();
     }
   }, 350);
+  maybeOpenPendingShareImport();
 }
 
 async function reloadFromServer() {
@@ -1364,7 +1412,11 @@ function renderItinerary() {
             <span class="booth-code">${escapeHtml(b.booth)}</span>
             <span class="mini-pill" style="background:${escapeHtml(m.bg)};color:${escapeHtml(m.color)};">${escapeHtml(b.priority)}</span>
             ${tierPill}
-            <span class="tag tag-heat" title="热度拆解：${reasonTip}">🔥${Number(s.heat_score ?? 0)}</span>
+            ${
+              s.auto_heat_score !== undefined && s.auto_heat_score !== null
+                ? `<span class="tag tag-heat tag-heat-manual" title="手动热度 ${Number(s.heat_score)}（自动计算 ${Number(s.auto_heat_score)}）· ${reasonTip}">🔥${Number(s.heat_score)} 手动(自动${Number(s.auto_heat_score)})</span>`
+                : `<span class="tag tag-heat" title="热度拆解：${reasonTip}">🔥${Number(s.heat_score ?? 0)}</span>`
+            }
             ${s.late_risk ? `<span class="tag tag-late" title="预计到达时间偏晚，有完售/爆排风险">偏晚</span>` : ""}
           </div>
           <div style="font-size:11px;color:var(--muted);margin-top:2px;">
@@ -1690,6 +1742,7 @@ function openBoothPopover(id) {
       <div><strong>领域+角色：</strong>${escapeHtml(b.genre)}（${escapeHtml(b.characters)}）</div>
       <div style="margin-top:3px;">${escapeHtml(b.notes)}</div>
     </div>
+    <div class="booth-heat pop-heat" id="popHeatFields"></div>
     <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
       <div class="prio-seg">
         ${["S", "A", "B", "C", "NONE"].map(p =>
@@ -1761,12 +1814,23 @@ function openBoothPopover(id) {
       openBoothPopover(id);
     });
   });
+  mountBoothHeatControls(document.getElementById("popHeatFields"), b, {
+    onCommit: async (patch) => {
+      try {
+        await patchBooth(id, patch);
+        openBoothPopover(id);
+      } catch (err) {
+        showToast("更新热度失败：" + err.message);
+      }
+    },
+  });
   renderAll();
 }
 
 function focusBooth(id) {
   const b = ui.booths.find(x => x.id === id);
   if (!b) return;
+  if (b.map_id === 'pending') return openXModalForEdit(id);
   ui.selectedBoothId = id;
   if (b.map_id === "w3") {
     ui.mapId = "overview";
@@ -2050,18 +2114,208 @@ function renderAll() {
   renderList();
 }
 
-// ========== ADD / EDIT FROM X URL MODAL (POWERED BY PYTHON API) ==========
+// ========== ADD / EDIT BOOTH MODAL (M18 LOCAL PASTE RECOGNITION + MANUAL + OPTIONAL X FETCH) ==========
 let xEditId = null;
 let xLastAuthor = "";
 let xLastBio = "";
 let xLastRetweets = 0;
 let xLastBookmarks = 0;
+let importMode = "paste";
+let pasteParseTimer = null;
+let pasteWarnings = [];
+const pasteTouchedFields = new Set();
+const pasteAutoFilledFields = new Set();
+let pendingShareText = null;
+
+const PASTE_FIELD_MAP = {
+  day: "xfDay",
+  booth: "xfBooth",
+  artist: "xfArtist",
+  circle: "xfCircle",
+  handle: "xfHandle",
+  links: "xfUrl",
+};
 
 function setXStatus(msg, cls = "") {
   const el = document.getElementById("xFetchStatus");
+  if (!el) return;
   if (!msg) { el.className = "x-status"; el.textContent = ""; return; }
   el.className = `x-status show ${cls}`;
   el.textContent = msg;
+}
+
+function setFieldSource(field, lineNo) {
+  const el = document.getElementById(`source-${field}`);
+  if (!el) return;
+  el.textContent = lineNo ? `来自第 ${lineNo} 行` : "";
+}
+
+function clearAllFieldSources() {
+  Object.keys(PASTE_FIELD_MAP).forEach((field) => setFieldSource(field, null));
+}
+
+function setImportMode(mode, { focus = false } = {}) {
+  flushPendingPasteParse();
+  importMode = mode === "manual" ? "manual" : "paste";
+  const isPaste = importMode === "paste";
+  const pasteBtn = document.getElementById("pasteMode");
+  const manualBtn = document.getElementById("manualMode");
+  const pastePanel = document.getElementById("pastePanel");
+  const resultTitle = document.getElementById("pasteResultTitle");
+  const summaryEl = document.getElementById("pasteSummary");
+  if (pasteBtn) pasteBtn.setAttribute("aria-pressed", String(isPaste));
+  if (manualBtn) manualBtn.setAttribute("aria-pressed", String(!isPaste));
+  if (pastePanel) pastePanel.hidden = !isPaste;
+  if (resultTitle) resultTitle.textContent = isPaste ? "识别结果" : "摊位信息";
+  if (!isPaste && summaryEl && !xEditId) summaryEl.textContent = "手动填写下方字段";
+  if (isPaste && summaryEl && !document.getElementById("pasteInput")?.value.trim()) {
+    summaryEl.textContent = "可直接修改下方字段";
+  }
+  if (focus) {
+    setTimeout(() => {
+      const target = document.getElementById(isPaste ? "pasteInput" : "xfBooth");
+      if (target) target.focus();
+    }, 40);
+  }
+}
+
+function flushPendingPasteParse() {
+  if (pasteParseTimer) {
+    clearTimeout(pasteParseTimer);
+    pasteParseTimer = null;
+    if (importMode === "paste") {
+      const pasteEl = document.getElementById("pasteInput");
+      if (pasteEl) applyPasteRecognition(pasteEl.value);
+    }
+  }
+}
+
+function cancelPendingPasteParse() {
+  if (pasteParseTimer) {
+    clearTimeout(pasteParseTimer);
+    pasteParseTimer = null;
+  }
+}
+
+function schedulePasteParse() {
+  clearTimeout(pasteParseTimer);
+  pasteParseTimer = setTimeout(() => {
+    pasteParseTimer = null;
+    const pasteEl = document.getElementById("pasteInput");
+    if (pasteEl) applyPasteRecognition(pasteEl.value);
+  }, 200);
+}
+
+function applyPasteRecognition(rawText) {
+  const parser = window.ComiketBoothTextParser;
+  const summaryEl = document.getElementById("pasteSummary");
+  const text = String(rawText || "");
+  if (!parser || !ui.config) return;
+
+  if (!text.trim()) {
+    pasteWarnings = [];
+    for (const field of Array.from(pasteAutoFilledFields)) {
+      if (!pasteTouchedFields.has(field)) {
+        const el = document.getElementById(PASTE_FIELD_MAP[field]);
+        if (el) el.value = "";
+      }
+      pasteAutoFilledFields.delete(field);
+    }
+    clearAllFieldSources();
+    if (summaryEl) summaryEl.textContent = "可直接修改下方字段";
+    updateCoordAndDupPreview();
+    return;
+  }
+
+  const parsed = parser.parseBoothText(text, ui.config);
+  pasteWarnings = Array.isArray(parsed.warnings) ? parsed.warnings.slice() : [];
+
+  const nextValues = {
+    day: parsed.day ? String(parsed.day) : "",
+    booth: parsed.booth || "",
+    artist: parsed.artist || "",
+    circle: parsed.circle || "",
+    handle: parsed.handle || "",
+    links: Array.isArray(parsed.links) && parsed.links.length ? parsed.links.join("\n") : "",
+  };
+
+  let recognizedCount = 0;
+  for (const [field, elId] of Object.entries(PASTE_FIELD_MAP)) {
+    const val = nextValues[field];
+    if (val) recognizedCount += 1;
+    if (pasteTouchedFields.has(field)) {
+      setFieldSource(field, null);
+      continue;
+    }
+    const el = document.getElementById(elId);
+    if (!el) continue;
+    if (val) {
+      el.value = val;
+      pasteAutoFilledFields.add(field);
+      setFieldSource(field, parsed.sources ? parsed.sources[field] : null);
+    } else if (pasteAutoFilledFields.has(field)) {
+      el.value = "";
+      pasteAutoFilledFields.delete(field);
+      setFieldSource(field, null);
+    } else {
+      setFieldSource(field, null);
+    }
+  }
+
+  if (summaryEl) {
+    if (pasteWarnings.length) {
+      summaryEl.textContent = `${pasteWarnings.join("；")}，可直接修改`;
+    } else if (recognizedCount > 0) {
+      summaryEl.textContent = `已识别 ${recognizedCount} 项，可直接修改`;
+    } else {
+      summaryEl.textContent = "未识别出展位信息，请手动填写或调整粘贴内容";
+    }
+  }
+  updateCoordAndDupPreview();
+}
+
+function renderMiniBoothPreview(resolved) {
+  const svg = document.getElementById("xfMapPreview");
+  const img = document.getElementById("xfMapImage");
+  const poly = document.getElementById("xfMapFill");
+  if (!svg || !img || !poly) return;
+
+  const cg = window.ComiketCellGeometry;
+  const mapMeta = resolved && ui.config && ui.config.maps ? ui.config.maps[resolved.map_id] : null;
+  if (!resolved || !resolved.cell_bbox || !cg || !mapMeta) {
+    svg.hidden = true;
+    poly.setAttribute("points", "");
+    return;
+  }
+
+  const w = Number(mapMeta.width) || 1800;
+  const h = Number(mapMeta.height) || 1270;
+  const half = cg.parseSpaceHalf(resolved.booth, resolved.is_double_space);
+  const polyPct = cg.computeHalfCellPolygon(resolved.cell_bbox, resolved.dir, half);
+  if (!polyPct) {
+    svg.hidden = true;
+    return;
+  }
+  const worldPoly = cg.polygonToWorld(polyPct, w, h, 0, 0);
+  const prio = document.getElementById("xfPrio")?.value || "A";
+  const style = cg.getCatalogStyle(prio, false);
+
+  const [x0, y0, x1, y1] = resolved.cell_bbox.map(Number);
+  const cx = (((x0 + x1) / 2) / 100) * w;
+  const cy = (((y0 + y1) / 2) / 100) * h;
+  const boxW = Math.max(150, ((Math.abs(x1 - x0) / 100) * w) * 8);
+  const boxH = boxW * (74 / 125);
+  const vx = Math.max(0, Math.min(w - boxW, cx - boxW / 2));
+  const vy = Math.max(0, Math.min(h - boxH, cy - boxH / 2));
+
+  img.setAttribute("width", String(w));
+  img.setAttribute("height", String(h));
+  img.setAttribute("href", mapMeta.image);
+  svg.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${boxW.toFixed(1)} ${boxH.toFixed(1)}`);
+  poly.setAttribute("points", cg.polygonPointsAttr(worldPoly));
+  poly.setAttribute("fill", style.fill);
+  poly.setAttribute("stroke", style.stroke);
+  svg.hidden = false;
 }
 
 let coordTimer = null;
@@ -2073,22 +2327,53 @@ function scheduleCoordPreview() {
 async function updateCoordAndDupPreview() {
   const boothStr = document.getElementById("xfBooth").value.trim();
   const hint = document.getElementById("xfCoordHint");
+  const pickBtn = document.getElementById("btnPickBoothOnMap");
+  const pasteHasText = Boolean(document.getElementById("pasteInput")?.value.trim());
+
+  let resolved = null;
   if (boothStr) {
-    try {
-      const { resolved } = await api("/api/coords/resolve", { method: "POST", body: JSON.stringify({ booth: boothStr }) });
-      if (resolved) {
-        if (resolved.exact === false) {
-          hint.innerHTML = `<span style="color:#c2410c;font-weight:600;">⚠️ 估算位置（${escapeHtml(resolved.note)}）：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)</span>`;
-        } else {
-          hint.innerHTML = `<span style="color:#059669;font-weight:600;">✅ ${escapeHtml(resolved.note)}：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)</span>`;
-        }
-        if (resolved.is_wall) document.getElementById("xfWall").checked = true;
+    if (window.ComiketCoords && ui.config) {
+      try {
+        resolved = window.ComiketCoords.resolveBoothCoords(boothStr, ui.config);
+      } catch (_) {}
+    }
+    if (!resolved && !window.ComiketCoords) {
+      try {
+        const resp = await api("/api/coords/resolve", { method: "POST", body: JSON.stringify({ booth: boothStr }) });
+        resolved = resp.resolved || null;
+      } catch (_) {}
+    }
+    if (resolved) {
+      hint.className = resolved.exact === false ? "warning" : "exact";
+      if (resolved.exact === false) {
+        hint.innerHTML = `⚠️ 估算位置（${escapeHtml(resolved.note)}）：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)`;
       } else {
-        hint.innerHTML = `<span style="color:#d97706;">⚠️ 未识别标准格式（例：東1 カ-15a / 東7 G-10a / 西1 は-22b），将暂放全体总览</span>`;
+        hint.innerHTML = `✅ ${escapeHtml(resolved.note)}：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)`;
       }
-    } catch {}
+      if (resolved.is_wall) document.getElementById("xfWall").checked = true;
+      renderMiniBoothPreview(resolved);
+      if (pickBtn) pickBtn.hidden = true;
+    } else {
+      hint.className = "warning";
+      hint.textContent = "⚠️ 未识别标准格式（例：東1 ア-31ab / 東7 A-10b / 西2 あ-12a），可在地图上点选或手动确认";
+      renderMiniBoothPreview(null);
+      if (pickBtn) pickBtn.hidden = false;
+    }
+  } else if (pasteWarnings.length) {
+    hint.className = "warning";
+    hint.textContent = `⚠️ ${pasteWarnings.join("；")}，请补充展馆或在地图上点选展位`;
+    renderMiniBoothPreview(null);
+    if (pickBtn) pickBtn.hidden = false;
+  } else if (pasteHasText) {
+    hint.className = "warning";
+    hint.textContent = "未识别出展位号，可在地图上点选展位或手动填写（已保留识别的名称）";
+    renderMiniBoothPreview(null);
+    if (pickBtn) pickBtn.hidden = false;
   } else {
+    hint.className = "";
     hint.textContent = "";
+    renderMiniBoothPreview(null);
+    if (pickBtn) pickBtn.hidden = true;
   }
 
   const dupBanner = document.getElementById("xDupBanner");
@@ -2100,9 +2385,10 @@ async function updateCoordAndDupPreview() {
   }
   const h = document.getElementById("xfHandle").value.trim().toLowerCase();
   const day = Number(document.getElementById("xfDay").value);
-  const existing = h ? ui.booths.find(b => (b.handle || "").toLowerCase() === h && b.day === day) : null;
+  const existing = (h && day) ? ui.booths.find(b => (b.handle || "").toLowerCase() === h && b.day === day) : null;
   if (existing) {
-    document.getElementById("xDupText").textContent = `🔄 清单中已有「${existing.artist} (${existing.day}日目 ${existing.booth})」，保存将自动更新并追加新推文链接。`;
+    const label = existing.artist || existing.circle || existing.booth;
+    document.getElementById("xDupText").textContent = `🔄 清单中已有「${label} (${existing.day}日目 ${existing.booth})」，保存将自动更新并追加新推文链接。`;
     dupBanner.classList.add("show");
     saveBtn.textContent = document.getElementById("xForceNew").checked ? "✅ 作为新摊位保存" : "✅ 更新已有画师并刷新路线";
   } else {
@@ -2112,18 +2398,28 @@ async function updateCoordAndDupPreview() {
 }
 
 function resetXForm(defaultDay) {
+  cancelPendingPasteParse();
   xEditId = null; xLastAuthor = ""; xLastBio = ""; xLastRetweets = 0; xLastBookmarks = 0;
+  pasteWarnings = [];
+  pasteTouchedFields.clear();
+  pasteAutoFilledFields.clear();
+  clearAllFieldSources();
   document.getElementById("xModalTitle").textContent = "➕ 添加 / 编辑摊位";
+  const pasteEl = document.getElementById("pasteInput");
+  if (pasteEl) pasteEl.value = "";
+  const fetchDetails = document.getElementById("xFetchDetails");
+  if (fetchDetails) fetchDetails.open = false;
+  const moreDetails = document.getElementById("xfMore");
+  if (moreDetails) moreDetails.open = false;
   document.getElementById("xUrlInput").value = "";
-  document.getElementById("xRawText").value = "";
-  document.getElementById("xRawDetails").open = false;
   document.getElementById("xMediaStrip").style.display = "none";
   document.getElementById("xMediaStrip").innerHTML = "";
   document.getElementById("xForceNew").checked = false;
   document.getElementById("xfArtist").value = "";
   document.getElementById("xfHandle").value = "";
   document.getElementById("xfCircle").value = "";
-  document.getElementById("xfDay").value = String(defaultDay || (ui.day === 0 ? 1 : ui.day));
+  populateModalDaySelect(ui.config);
+  document.getElementById("xfDay").value = defaultDay ? String(defaultDay) : "";
   document.getElementById("xfBooth").value = "";
   document.getElementById("xfPrio").value = "A";
   document.getElementById("xfBudget").value = "2000";
@@ -2140,15 +2436,42 @@ function resetXForm(defaultDay) {
   document.getElementById("xfQueueOverride").value = "0";
   document.getElementById("xfFollowers").value = "0";
   document.getElementById("xfPostLikes").value = "0";
+  mountBoothHeatControls(document.getElementById("xfHeatFields"), {
+    id: "",
+    day: defaultDay || ui.day || 1,
+    priority: "A",
+    booth: "",
+    booth_tier: "",
+    followers: 0,
+    post_likes: 0,
+    post_retweets: 0,
+    post_bookmarks: 0,
+    venue_only: false,
+    menu_ready: false,
+    is_r18: false,
+    is_wall: false,
+    heat_override: null,
+    popularity_preset: null,
+  }, { liveForm: true });
   document.getElementById("btnDeleteBooth").style.display = "none";
+  const importModes = document.getElementById("importModes");
+  if (importModes) importModes.hidden = false;
+  setImportMode("paste");
   setXStatus("");
   updateCoordAndDupPreview();
 }
 
-function openXModal() {
+function openXModal(prefillPasteText) {
   resetXForm();
   document.getElementById("xModalBackdrop").classList.add("open");
-  setTimeout(() => document.getElementById("xUrlInput").focus(), 60);
+  if (typeof prefillPasteText === "string" && prefillPasteText.trim()) {
+    const pasteEl = document.getElementById("pasteInput");
+    if (pasteEl) {
+      pasteEl.value = prefillPasteText;
+      applyPasteRecognition(prefillPasteText);
+    }
+  }
+  setTimeout(() => document.getElementById("pasteInput")?.focus(), 60);
 }
 
 function openXModalWithCell(hit) {
@@ -2170,8 +2493,12 @@ function openXModalForEdit(id) {
   xEditId = id;
   xLastRetweets = Number(b.post_retweets || 0);
   xLastBookmarks = Number(b.post_bookmarks || 0);
-  document.getElementById("xModalTitle").textContent = `✎ 编辑摊位：${b.artist} (${b.booth})`;
-  document.getElementById("xfArtist").value = b.artist;
+  const titleName = b.artist || b.circle || b.booth;
+  document.getElementById("xModalTitle").textContent = `✎ 编辑摊位：${titleName} (${b.booth})`;
+  const importModes = document.getElementById("importModes");
+  if (importModes) importModes.hidden = true;
+  setImportMode("manual");
+  document.getElementById("xfArtist").value = b.artist || "";
   document.getElementById("xfHandle").value = b.handle || "";
   document.getElementById("xfCircle").value = b.circle || "";
   document.getElementById("xfDay").value = String(b.day);
@@ -2181,8 +2508,9 @@ function openXModalForEdit(id) {
   document.getElementById("xfGenre").value = b.genre || "";
   document.getElementById("xfChars").value = b.characters || "";
   document.getElementById("xfNotes").value = b.notes || "";
+  const allUrls = Array.isArray(b.links) ? b.links.map(l => l && l.url).filter(Boolean) : [];
   const firstLink = b.links && b.links[0];
-  document.getElementById("xfUrl").value = firstLink ? firstLink.url : "";
+  document.getElementById("xfUrl").value = allUrls.join("\n");
   document.getElementById("xfLinkLabel").value = firstLink ? firstLink.label : "宣传推文";
   document.getElementById("xfWall").checked = !!b.is_wall;
   document.getElementById("xfR18").checked = !!b.is_r18;
@@ -2192,12 +2520,16 @@ function openXModalForEdit(id) {
   document.getElementById("xfQueueOverride").value = String(b.queue_mins_override || 0);
   document.getElementById("xfFollowers").value = String(b.followers || 0);
   document.getElementById("xfPostLikes").value = String(b.post_likes || 0);
+  mountBoothHeatControls(document.getElementById("xfHeatFields"), b, { liveForm: true });
   document.getElementById("btnDeleteBooth").style.display = "inline-flex";
   document.getElementById("xModalBackdrop").classList.add("open");
   updateCoordAndDupPreview();
 }
 
-function closeXModal() { document.getElementById("xModalBackdrop").classList.remove("open"); }
+function closeXModal() {
+  cancelPendingPasteParse();
+  document.getElementById("xModalBackdrop").classList.remove("open");
+}
 
 function applyMetaToForm(meta, url, handle) {
   if (meta.artist) document.getElementById("xfArtist").value = meta.artist;
@@ -2223,18 +2555,16 @@ function applyMetaToForm(meta, url, handle) {
 
 async function fetchXViaPython() {
   const url = document.getElementById("xUrlInput").value.trim();
-  if (!url) { setXStatus("请先粘贴 X 推文或主页链接", "err"); return; }
+  if (!url) { setXStatus("请先输入 X 推文、主页链接或 @账号", "err"); return; }
   const btn = document.getElementById("btnFetchX");
-  btn.disabled = true; btn.textContent = "⏳ Python 抓取中...";
-  setXStatus("正在由 Python 后端抓取 X 推文并解析展位号...");
+  btn.disabled = true; btn.textContent = "⏳ 抓取中...";
+  setXStatus("正在抓取 X 公开信息并解析展位号...");
   document.getElementById("xMediaStrip").style.display = "none";
 
   try {
     const res = await api("/api/x/parse", { method: "POST", body: JSON.stringify({ url }) });
     xLastAuthor = res.author_name || "";
     xLastBio = res.bio || "";
-    document.getElementById("xRawText").value = res.raw_text || "";
-    document.getElementById("xRawDetails").open = true;
 
     if (res.photos && res.photos.length) {
       const safePhotos = res.photos.map(safeHttpUrl).filter(Boolean);
@@ -2246,55 +2576,152 @@ async function fetchXViaPython() {
     }
     applyMetaToForm(res.meta, res.canonical_url, res.handle);
     if (res.meta.resolved) {
-      setXStatus(`✅ 抓取成功！已自动识别「${res.meta.artist} · ${res.meta.day}日目 ${res.meta.booth}」并定位官方地图。`, "ok");
+      setXStatus(`✅ 抓取成功！已自动识别「${res.meta.artist || res.meta.circle || res.handle} · ${res.meta.day}日目 ${res.meta.booth}」并定位官方地图。`, "ok");
     } else {
-      setXStatus(`✅ 已抓回「${res.meta.artist || res.handle}」推文，但未识别标准展位号（可能写在配图里），请查看配图补填。`, "warn");
+      setXStatus(`✅ 已抓回「${res.meta.artist || res.handle}」推文，但未识别标准展位号（可能写在配图里），请查看配图补填或粘贴到上方。`, "warn");
     }
   } catch (err) {
-    document.getElementById("xRawDetails").open = true;
+    setImportMode("paste");
     setXStatus(err.message, "warn");
   } finally {
-    btn.disabled = false; btn.textContent = "🔍 自动抓取解析";
+    btn.disabled = false; btn.textContent = "从链接抓取";
   }
 }
 
+function captureShareTargetParams() {
+  if (typeof window === "undefined" || !window.location) return;
+  const shareKeys = ["share_title", "share_text", "share_url"];
+  const rawHash = (window.location.hash || "").replace(/^#/, "");
+  const hashParams = new URLSearchParams(rawHash);
+  const searchParams = new URLSearchParams(window.location.search || "");
+  const hasHashShare = shareKeys.some((k) => hashParams.has(k));
+  const hasSearchShare = shareKeys.some((k) => searchParams.has(k));
+  if (!hasHashShare && !hasSearchShare) return;
+  const parts = [];
+  for (const k of shareKeys) {
+    const v = (hashParams.get(k) || searchParams.get(k) || "").trim();
+    if (v && !parts.includes(v)) parts.push(v);
+  }
+  if (parts.length) {
+    pendingShareText = parts.join("\n");
+  }
+  try {
+    let cleanSearch = window.location.search || "";
+    if (hasSearchShare) {
+      for (const k of shareKeys) searchParams.delete(k);
+      const rest = searchParams.toString();
+      cleanSearch = rest ? `?${rest}` : "";
+    }
+    let cleanHash = window.location.hash || "";
+    if (hasHashShare) {
+      for (const k of shareKeys) hashParams.delete(k);
+      const restHash = hashParams.toString();
+      cleanHash = restHash ? `#${restHash}` : "";
+    }
+    const cleanUrl = (window.location.pathname || "/") + cleanSearch + cleanHash;
+    window.history.replaceState(null, "", cleanUrl);
+  } catch (_) {}
+}
+
+function maybeOpenPendingShareImport() {
+  if (!pendingShareText) return;
+  const text = pendingShareText;
+  pendingShareText = null;
+  openXModal(text);
+}
+
 // ========== MODAL & GLOBAL EVENT BINDINGS ==========
-document.getElementById("btnAddFromX").onclick = openXModal;
+document.getElementById("btnAddFromX").onclick = () => openXModal();
 document.getElementById("xModalClose").onclick = closeXModal;
 document.getElementById("xModalCancel").onclick = closeXModal;
 document.getElementById("xModalBackdrop").addEventListener("click", (e) => { if (e.target.id === "xModalBackdrop") closeXModal(); });
 document.getElementById("btnFetchX").onclick = fetchXViaPython;
 document.getElementById("xUrlInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchXViaPython(); } });
 
-document.getElementById("btnReparseRaw").onclick = async () => {
-  const raw_text = document.getElementById("xRawText").value;
-  const res = await api("/api/x/parse", {
-    method: "POST",
-    body: JSON.stringify({ raw_text, author_name: xLastAuthor, bio: xLastBio }),
-  });
-  applyMetaToForm(res.meta, document.getElementById("xfUrl").value.trim(), document.getElementById("xfHandle").value.trim());
-  showToast("已重新提取文本字段");
-};
+document.getElementById("pasteMode").addEventListener("click", () => setImportMode("paste", { focus: true }));
+document.getElementById("manualMode").addEventListener("click", () => setImportMode("manual", { focus: true }));
+document.getElementById("pasteInput").addEventListener("input", schedulePasteParse);
 
-["xfBooth", "xfHandle", "xfDay", "xForceNew"].forEach(id => {
+for (const [field, elId] of Object.entries(PASTE_FIELD_MAP)) {
+  const el = document.getElementById(elId);
+  if (!el) continue;
+  const markTouched = () => {
+    pasteTouchedFields.add(field);
+    pasteAutoFilledFields.delete(field);
+    setFieldSource(field, null);
+  };
+  el.addEventListener("input", markTouched);
+  el.addEventListener("change", markTouched);
+}
+
+document.getElementById("btnPickBoothOnMap").addEventListener("click", () => {
+  if (window.ComiketMapPick && typeof window.ComiketMapPick.startAdd === "function") {
+    const draft = {
+      day: document.getElementById("xfDay").value,
+      artist: document.getElementById("xfArtist").value.trim(),
+      circle: document.getElementById("xfCircle").value.trim(),
+      handle: document.getElementById("xfHandle").value.trim(),
+      links: document.getElementById("xfUrl").value.trim(),
+    };
+    closeXModal();
+    window.ComiketMapPick.startAdd(draft, (pickedBooth) => {
+      openXModal();
+      setImportMode("manual");
+      if (draft.day) document.getElementById("xfDay").value = draft.day;
+      if (draft.artist) document.getElementById("xfArtist").value = draft.artist;
+      if (draft.circle) document.getElementById("xfCircle").value = draft.circle;
+      if (draft.handle) document.getElementById("xfHandle").value = draft.handle;
+      if (draft.links) document.getElementById("xfUrl").value = draft.links;
+      if (pickedBooth) document.getElementById("xfBooth").value = pickedBooth;
+      updateCoordAndDupPreview();
+    });
+    return;
+  }
+  const hint = document.getElementById("xfCoordHint");
+  if (hint) {
+    hint.className = "warning";
+    hint.textContent = "地图点选尚未开放（M15 待合入），已保留已识别名称，请先手动填写展位号";
+  }
+  showToast("地图点选尚未开放，已保留名称，请先手动填写展位号");
+  document.getElementById("xfBooth")?.focus();
+});
+
+["xfBooth", "xfHandle", "xfDay", "xfPrio", "xForceNew"].forEach(id => {
   document.getElementById(id).addEventListener("input", scheduleCoordPreview);
   document.getElementById(id).addEventListener("change", scheduleCoordPreview);
 });
 
 document.getElementById("btnSaveXArtist").onclick = async () => {
+  flushPendingPasteParse();
+  const dayVal = Number(document.getElementById("xfDay").value);
   const artist = document.getElementById("xfArtist").value.trim();
+  const circle = document.getElementById("xfCircle").value.trim();
   const booth = document.getElementById("xfBooth").value.trim();
-  if (!artist || !booth) { alert("请填写画师名称与展位号"); return; }
+  if (!dayVal) { alert("请选择参展日期"); return; }
+  if (!booth) { alert("请填写展馆与展位号"); return; }
+  if (!artist && !circle) { alert("请至少填写画师名称或社团名"); return; }
 
-  const url = document.getElementById("xfUrl").value.trim();
+  const rawLines = document.getElementById("xfUrl").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const linkLabel = document.getElementById("xfLinkLabel").value.trim() || "宣传推文";
+  const links = [];
+  for (const rawUrl of rawLines) {
+    const safe = safeHttpUrl(rawUrl);
+    if (!safe) {
+      alert(`仅允许 http:// 或 https:// 链接，请检查：${rawUrl}`);
+      return;
+    }
+    if (!links.some(item => item.url === safe)) {
+      links.push({ label: linkLabel, url: safe });
+    }
+  }
+
   const payload = {
     id: xEditId || undefined,
     force_new: document.getElementById("xForceNew").checked,
-    day: Number(document.getElementById("xfDay").value) || 1,
+    day: dayVal,
     artist,
     handle: document.getElementById("xfHandle").value.trim(),
-    circle: document.getElementById("xfCircle").value.trim(),
+    circle,
     booth,
     priority: document.getElementById("xfPrio").value,
     budget: Math.max(0, Number(document.getElementById("xfBudget").value) || 0),
@@ -2311,7 +2738,8 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     post_likes: Math.max(0, Number(document.getElementById("xfPostLikes").value) || 0),
     post_retweets: xLastRetweets,
     post_bookmarks: xLastBookmarks,
-    links: url ? [{ label: linkLabel, url }] : [],
+    ...readBoothHeatInputs(document.getElementById("xfHeatFields")),
+    links,
   };
 
   try {
@@ -2323,7 +2751,8 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     closeXModal();
     await refreshRouteAndRender();
     focusBooth(saved.id);
-    showToast(res.updated ? `已更新「${saved.artist}」并刷新规划路线` : `已新增「${saved.artist} · ${saved.booth}」并加入清单`);
+    const savedLabel = saved.artist || saved.circle || saved.booth;
+    showToast(res.updated ? `已更新「${savedLabel}」并刷新规划路线` : `已新增「${savedLabel} · ${saved.booth}」并加入清单`);
     scheduleFrontendAutoSync();
   } catch (err) {
     alert("保存失败：" + err.message);
@@ -2565,6 +2994,7 @@ function updateCsvImportButtons() {
 
 function resetCsvImportSelection() {
   pendingCsvImport = null;
+  document.getElementById('csvPreview').replaceChildren();
   const summaryEl = document.getElementById("csvImportSummary");
   if (summaryEl) summaryEl.textContent = CSV_DEFAULT_SUMMARY;
   setCsvStatus("");
@@ -2657,11 +3087,13 @@ async function loadSelectedCsvFiles(fileList, fromDirectory) {
     let totalRows = 0;
     let totalSize = 0;
     for (const file of csvFiles) {
-      const csvText = await file.text();
+      const csvText = ComiketCatalog.decode(await file.arrayBuffer());
       if (!csvText.trim()) continue;
-      const nonEmptyLines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
-      const estRows = Math.max(0, nonEmptyLines.length - 1);
+      const preview = await previewCsv(csvText);
+      const estRows = preview.rows.length;
+      if (!estRows) throw new Error('未找到可导入的 CSV 数据行');
       parsedFiles.push({
+        preview,
         name: file.webkitRelativePath || file.name,
         shortName: file.name,
         csvText,
@@ -2684,6 +3116,7 @@ async function loadSelectedCsvFiles(fileList, fromDirectory) {
       totalRows,
       totalSize,
     };
+    renderCsvPreview();
 
     const summaryEl = document.getElementById("csvImportSummary");
     if (parsedFiles.length === 1) {
@@ -2757,6 +3190,106 @@ if (csvDirInputEl) {
   });
 }
 
+function previewCsv(text, columns) {
+  return api('/api/booths/import-preview', { method: 'POST', body: JSON.stringify({ csv_text: text, column_map: columns }) });
+}
+
+function renderCsvPreview() {
+  const container = document.getElementById('csvPreview');
+  container.replaceChildren();
+  const labels = { artist: '画师', circle: '社团', day: '日期', booth: '展位', priority: '优先级', notes: '备注', memo: '备忘', links: '链接' };
+  function select(options, value, change) {
+    const input = document.createElement('select');
+    for (const [key, title] of Object.entries(options)) input.add(new Option(title, key, false, key === String(value)));
+    input.onchange = () => change(input.value);
+    return input;
+  }
+  const priorities = { S: 'S', A: 'A', B: 'B', C: 'C' };
+  for (const file of pendingCsvImport.files) {
+    const preview = file.preview;
+    const title = document.createElement('strong');
+    const types = { planner: '本网站格式', generic: '通用表格', comiket_checklist: 'Comiket Web カタログ 收藏导出' };
+    title.textContent = [file.shortName, `已识别为：${types[preview.format]}`, preview.event_name, preview.event_mismatch ? `⚠ 届次不一致，当前 ${ui.config.event_code}` : ''].filter(Boolean).join(' · ');
+    if (preview.event_mismatch) title.className = 'csv-warning';
+    container.append(title);
+    if (preview.format === 'generic') {
+      const columns = { ...preview.column_map };
+      for (const [name, field] of Object.entries(columns)) {
+        const label = document.createElement('label');
+        label.textContent = name;
+        label.append(select({ '': '忽略', ...labels, ...(field ? { [field]: labels[field] || field } : {}) }, field, value => { columns[name] = value; }));
+        container.append(label);
+      }
+      const apply = document.createElement('button');
+      apply.textContent = '应用列映射并重读此文件';
+      apply.className = 'btn btn-sm';
+      apply.onclick = async () => {
+        try {
+          file.preview = await previewCsv(file.csvText, columns);
+          if (pendingCsvImport) renderCsvPreview();
+        } catch (error) { setCsvStatus(error.message, 'err'); }
+      };
+      container.append(apply);
+    }
+    for (const color of preview.colors) {
+      const label = document.createElement('label');
+      label.textContent = `${color.number} ${color.description}`;
+      label.append(select(priorities, preview.color_map[color.number], value => {
+        for (const item of pendingCsvImport.files) {
+          item.preview.color_map[color.number] = value;
+          for (const row of item.preview.rows) if (row.color === color.number) row.priority = value;
+        }
+        renderCsvPreview();
+      }));
+      container.append(label);
+    }
+    const scroll = document.createElement('div');
+    const table = document.createElement('table');
+    const header = table.insertRow();
+    for (const text of ['行 / 状态', ...Object.values(labels)]) header.insertCell().textContent = text;
+    for (const row of preview.rows) {
+      const entry = table.insertRow();
+      const status = entry.insertCell();
+      function updateStatus() {
+        const base = !row.day ? '日期对不上' : row.map_id ? '成功' : '展位没找到';
+        const warnText = Array.isArray(row.warnings) && row.warnings.length ? `（${row.warnings.join('；')}）` : '';
+        status.textContent = `${row.source_line} · ${base}${warnText}`;
+        status.className = !row.day || !row.map_id || warnText ? 'csv-warning' : '';
+      }
+      updateStatus();
+      for (const key of Object.keys(labels)) {
+        const cell = entry.insertCell();
+        if (key === 'priority') {
+          cell.append(select({ ...priorities, NONE: '不去' }, row.priority, value => { row.priority = value; }));
+        } else if (key === 'day') {
+          const days = Object.fromEntries(ui.config.days.map(day => [day.day, day.label]));
+          cell.append(select({ ...days, '': '请选择' }, row.day || '', value => { row.day = Number(value); updateStatus(); }));
+        } else {
+          const input = document.createElement(key === 'notes' || key === 'memo' ? 'textarea' : 'input');
+          input.value = key === 'links' && Array.isArray(row.links) ? row.links.map(link => `${link.label}|${link.url}`).join(';') : row[key] || '';
+          input.oninput = () => {
+            row[key] = input.value;
+            if (key === 'booth') {
+              for (const field of ['x', 'y', 'ax', 'ay', 'hall', 'map_id']) delete row[field];
+              updateStatus();
+            }
+          };
+          if (key === 'booth') input.onchange = async () => {
+            const booth = row.booth;
+            try {
+              const { resolved } = await api('/api/coords/resolve', { method: 'POST', body: JSON.stringify({ booth }) });
+              if (booth === row.booth && resolved?.exact) { row.map_id = resolved.map_id; updateStatus(); }
+            } catch (error) { setCsvStatus(error.message, 'err'); }
+          };
+          cell.append(input);
+        }
+      }
+    }
+    scroll.append(table);
+    container.append(scroll);
+  }
+}
+
 async function executeCsvImport(replace) {
   if (!pendingCsvImport || !pendingCsvImport.files || pendingCsvImport.files.length === 0) return;
   if (replace && !confirm("覆盖导入将清空当前账号已有的全部摊位并替换为所选 CSV 内容，确定继续吗？")) return;
@@ -2767,6 +3300,9 @@ async function executeCsvImport(replace) {
   const files = pendingCsvImport.files;
   let lastRes = null;
   try {
+    if (files.some(file => file.preview.rows.some(row => !row.day || !(row.artist || row.circle || row.booth)))) {
+      throw new Error('请先修正日期或应用列映射');
+    }
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const stepReplace = i === 0 ? replace : false;
@@ -2777,7 +3313,7 @@ async function executeCsvImport(replace) {
       );
       lastRes = await api("/api/booths/import-csv", {
         method: "POST",
-        body: JSON.stringify({ csv_text: f.csvText, replace: stepReplace }),
+        body: JSON.stringify({ rows: f.preview.rows, color_map: f.preview.colors.length ? f.preview.color_map : undefined, replace: stepReplace }),
       });
     }
     ui.booths = (lastRes && lastRes.booths) || [];
@@ -3884,13 +4420,483 @@ document.getElementById("pwdForm").addEventListener("submit", async (e) => {
   await submitPasswordForm();
 });
 
+// ========== M16: HEAT OVERRIDE, POPULARITY PRESET & PLANNER WEIGHT SETTINGS ==========
+const PLANNER_STRATEGY_HINTS = {
+  mean: "平均值（默认）：用同一天有数据摊位的子分数平均值补齐缺失项；同天不足 3 个时扩大到全部天数，仍无数据时用中性值 50，并在热度说明中标注「估算」。",
+  median: "中位数：用同一天有数据摊位的子分数中位数补齐缺失项，抗极端值干扰；同天不足 3 个时扩大到全部天数，仍无数据时用 50。",
+  ignore: "忽略（旧算法）：跳过缺失的互动/粉丝项并按剩余权重重新归一，与旧版完全一致。",
+};
+
+const PLANNER_PARAM_GROUPS = [
+  {
+    id: "component_weights",
+    label: "热度权重",
+    items: [
+      { section: "component_weights", key: "tier", label: "摊位类型", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "risk", label: "风险加分", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "engagement", label: "推文互动", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "followers", label: "粉丝数", min: 0, max: 1, step: 0.05 },
+    ],
+  },
+  {
+    id: "tier_base",
+    label: "摊位基础分",
+    items: [
+      { section: "tier_base", key: "shutter", label: "门摊 (shutter)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "wall", label: "壁摊 (wall)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "corporate", label: "企业 (corporate)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "corner", label: "岛角 (corner)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "island", label: "岛摊 (island)", min: 0, max: 100, step: 1 },
+      { section: "root", key: "double_bonus", label: "连摊加分 (ab)", min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
+    id: "risk_points",
+    label: "风险加分",
+    items: [
+      { section: "risk_points", key: "venue_only", label: "会场限定", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "menu_ready", label: "已出菜单", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "is_r18", label: "R18", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "is_double", label: "连摊", min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
+    id: "priority_urgency",
+    label: "优先级系数",
+    items: [
+      { section: "priority_urgency", key: "S", label: "S 必去", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "A", label: "A 优先", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "B", label: "B 顺路", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "C", label: "C 备选", min: 0, max: 5, step: 0.05 },
+    ],
+  },
+];
+
+const plannerState = {
+  weights: null,
+  defaults: null,
+  draft: null,
+  activeGroup: "component_weights",
+  baselineSteps: [],
+  previewTimer: null,
+  previewSeq: 0,
+};
+
+function _cloneJson(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function _parseHeatOverrideInput(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 100) {
+    throw new Error("手动热度分必须在 0 至 100 之间");
+  }
+  return n;
+}
+
+function readBoothHeatInputs(container) {
+  if (!container) return { popularity_preset: null, heat_override: null };
+  const presetEl = container.querySelector('select[name="popularity_preset"]');
+  const overrideEl = container.querySelector('input[name="heat_override"]');
+  const preset = presetEl ? (presetEl.value.trim() || null) : null;
+  const heat_override = overrideEl ? _parseHeatOverrideInput(overrideEl.value) : null;
+  return { popularity_preset: preset, heat_override };
+}
+
+function _computeBoothHeatPreview(booth, preset, override) {
+  const step = booth && booth.id && ui.route && Array.isArray(ui.route.steps)
+    ? ui.route.steps.find(s => s.booth_id === booth.id)
+    : null;
+  const presetChanged = (preset || null) !== (booth?.popularity_preset || null);
+  let autoScore = null;
+  if (step && !presetChanged) {
+    autoScore = step.auto_heat_score !== undefined && step.auto_heat_score !== null
+      ? Number(step.auto_heat_score)
+      : Number(step.heat_score);
+  } else if (window.ComiketRouter && typeof window.ComiketRouter.computeBoothHeat === "function") {
+    try {
+      const sampleBooth = {
+        ...booth,
+        popularity_preset: preset || null,
+        heat_override: null,
+      };
+      const h = window.ComiketRouter.computeBoothHeat(
+        sampleBooth,
+        ui.ticketType || "early",
+        ui.config || null,
+        plannerState.weights || undefined
+      );
+      autoScore = Number(h.heat_score);
+    } catch (_) {}
+  }
+  return { autoScore, override };
+}
+
+function _renderBoothHeatSummary(summaryEl, booth, preset, overrideVal) {
+  if (!summaryEl) return;
+  let parsedOverride = null;
+  let invalidMsg = "";
+  const raw = String(overrideVal ?? "").trim();
+  if (raw !== "") {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      invalidMsg = "手动热度分需在 0–100 之间";
+    } else {
+      parsedOverride = n;
+    }
+  }
+  if (invalidMsg) {
+    summaryEl.innerHTML = `<span class="heat-summary-err">${escapeHtml(invalidMsg)}</span>`;
+    return;
+  }
+  const { autoScore } = _computeBoothHeatPreview(booth, preset, parsedOverride);
+  const autoText = autoScore !== null && Number.isFinite(autoScore) ? String(autoScore) : "保存后计算";
+  if (parsedOverride !== null) {
+    summaryEl.innerHTML = `<span class="heat-badge-active">当前使用：手动 ${escapeHtml(parsedOverride)}</span> <span class="heat-badge-muted">自动计算：${escapeHtml(autoText)}</span>`;
+  } else {
+    summaryEl.innerHTML = `<span class="heat-badge-active">当前使用：自动 ${escapeHtml(autoText)}</span> <span class="heat-badge-muted">手动值：未设置</span>`;
+  }
+}
+
+function mountBoothHeatControls(container, booth, { onCommit = null, liveForm = false } = {}) {
+  if (!container) return;
+  const tpl = document.getElementById("boothHeatTemplate");
+  if (!tpl) return;
+  container.innerHTML = "";
+  container.appendChild(tpl.content.cloneNode(true));
+
+  const presetEl = container.querySelector('select[name="popularity_preset"]');
+  const overrideEl = container.querySelector('input[name="heat_override"]');
+  const summaryEl = container.querySelector(".booth-heat-summary");
+  if (!presetEl || !overrideEl) return;
+
+  presetEl.value = booth?.popularity_preset || "";
+  overrideEl.value = booth?.heat_override !== null && booth?.heat_override !== undefined ? String(booth.heat_override) : "";
+
+  const currentBoothSnapshot = () => {
+    if (!liveForm) return booth;
+    return {
+      ...booth,
+      booth: document.getElementById("xfBooth")?.value.trim() || booth?.booth || "",
+      booth_tier: document.getElementById("xfTier")?.value || "",
+      is_wall: Boolean(document.getElementById("xfWall")?.checked),
+      is_r18: Boolean(document.getElementById("xfR18")?.checked),
+      menu_ready: Boolean(document.getElementById("xfMenu")?.checked),
+      venue_only: Boolean(document.getElementById("xfVenueOnly")?.checked),
+      followers: Math.max(0, Number(document.getElementById("xfFollowers")?.value) || 0),
+      post_likes: Math.max(0, Number(document.getElementById("xfPostLikes")?.value) || 0),
+    };
+  };
+
+  const refreshSummary = () => {
+    _renderBoothHeatSummary(summaryEl, currentBoothSnapshot(), presetEl.value, overrideEl.value);
+  };
+  refreshSummary();
+
+  presetEl.addEventListener("change", () => {
+    refreshSummary();
+    if (onCommit) {
+      onCommit({ popularity_preset: presetEl.value.trim() || null });
+    }
+  });
+  overrideEl.addEventListener("input", refreshSummary);
+  overrideEl.addEventListener("change", () => {
+    refreshSummary();
+    if (onCommit) {
+      try {
+        const val = _parseHeatOverrideInput(overrideEl.value);
+        onCommit({ heat_override: val });
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+}
+
+function _getDraftValue(draft, item) {
+  if (item.section === "root") return Number(draft[item.key]);
+  return Number(draft[item.section][item.key]);
+}
+
+function _setDraftValue(draft, item, val) {
+  if (item.section === "root") draft[item.key] = val;
+  else draft[item.section][item.key] = val;
+}
+
+function _renderPlannerGroups() {
+  const wrap = document.getElementById("plannerGroups");
+  if (!wrap) return;
+  wrap.innerHTML = PLANNER_PARAM_GROUPS.map(g =>
+    `<button type="button" class="planner-group-btn ${plannerState.activeGroup === g.id ? "active" : ""}" data-group="${escapeHtml(g.id)}">${escapeHtml(g.label)}</button>`
+  ).join("");
+  wrap.querySelectorAll(".planner-group-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      plannerState.activeGroup = btn.dataset.group;
+      _renderPlannerGroups();
+      _renderPlannerFields();
+    });
+  });
+}
+
+function _renderPlannerFields() {
+  const wrap = document.getElementById("plannerFields");
+  if (!wrap || !plannerState.draft || !plannerState.defaults) return;
+  const group = PLANNER_PARAM_GROUPS.find(g => g.id === plannerState.activeGroup) || PLANNER_PARAM_GROUPS[0];
+  wrap.innerHTML = group.items.map(item => {
+    const val = _getDraftValue(plannerState.draft, item);
+    const defVal = _getDraftValue(plannerState.defaults, item);
+    const keyId = `${item.section}.${item.key}`;
+    return `
+      <div class="planner-field-row" data-key="${escapeHtml(keyId)}">
+        <div class="planner-field-head">
+          <span class="planner-field-label">${escapeHtml(item.label)}</span>
+          <span class="planner-field-default">默认 ${escapeHtml(defVal)}</span>
+        </div>
+        <div class="planner-field-inputs">
+          <input type="range" class="planner-range" min="${item.min}" max="${item.max}" step="${item.step}" value="${escapeHtml(val)}" data-section="${escapeHtml(item.section)}" data-key="${escapeHtml(item.key)}" />
+          <input type="number" class="planner-num" min="${item.min}" max="${item.max}" step="${item.step}" value="${escapeHtml(val)}" data-section="${escapeHtml(item.section)}" data-key="${escapeHtml(item.key)}" />
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  wrap.querySelectorAll(".planner-field-row").forEach(row => {
+    const rangeEl = row.querySelector(".planner-range");
+    const numEl = row.querySelector(".planner-num");
+    const item = group.items.find(it => `${it.section}.${it.key}` === row.dataset.key);
+    if (!rangeEl || !numEl || !item) return;
+
+    const applyVal = (rawVal) => {
+      const n = Number(rawVal);
+      if (!Number.isFinite(n) || n < item.min || n > item.max) {
+        _setPlannerStatus(`${item.label} 需在 ${item.min}–${item.max} 之间`, "err");
+        return;
+      }
+      rangeEl.value = String(n);
+      numEl.value = String(n);
+      _setDraftValue(plannerState.draft, item, n);
+      const cw = plannerState.draft.component_weights;
+      if (!Object.values(cw).some(v => Number(v) > 0)) {
+        _setPlannerStatus("热度各项权重不能全为 0", "err");
+        document.getElementById("plannerSave").disabled = true;
+        return;
+      }
+      document.getElementById("plannerSave").disabled = false;
+      _setPlannerStatus("正在重算预览...");
+      _schedulePlannerPreview();
+    };
+
+    rangeEl.addEventListener("input", () => applyVal(rangeEl.value));
+    numEl.addEventListener("input", () => applyVal(numEl.value));
+  });
+}
+
+function _setPlannerStatus(msg, cls = "") {
+  const el = document.getElementById("plannerStatus");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.className = cls ? `planner-status-${cls}` : "";
+}
+
+function _renderPlannerComparison(previewSteps) {
+  const box = document.getElementById("plannerComparison");
+  if (!box) return;
+  const before = (plannerState.baselineSteps || []).slice(0, 10);
+  const after = (previewSteps || []).slice(0, 10);
+  if (!after.length && !before.length) {
+    box.innerHTML = `<div class="planner-preview-empty">当前日期暂无待逛摊位，无法预览排序变化。</div>`;
+    return;
+  }
+  const beforeMap = new Map();
+  before.forEach((s, i) => beforeMap.set(s.booth_id, { rank: i + 1, heat: Number(s.heat_score ?? 0) }));
+
+  box.innerHTML = after.map((s, i) => {
+    const newRank = i + 1;
+    const prev = beforeMap.get(s.booth_id);
+    let deltaHtml = `<span class="rank-delta rank-new">NEW</span>`;
+    let heatDiff = `🔥${Number(s.heat_score ?? 0)}`;
+    if (prev) {
+      const diff = prev.rank - newRank;
+      if (diff > 0) deltaHtml = `<span class="rank-delta rank-up">↑${diff}</span>`;
+      else if (diff < 0) deltaHtml = `<span class="rank-delta rank-down">↓${Math.abs(diff)}</span>`;
+      else deltaHtml = `<span class="rank-delta rank-same">—</span>`;
+      if (prev.heat !== Number(s.heat_score ?? 0)) {
+        heatDiff = `🔥${prev.heat}→${Number(s.heat_score ?? 0)}`;
+      }
+    }
+    return `
+      <div class="planner-preview-row">
+        <span class="planner-rank">#${newRank}</span>
+        ${deltaHtml}
+        <span class="planner-preview-name">${escapeHtml(s.booth?.artist || "")}</span>
+        <span class="booth-code">${escapeHtml(s.booth?.booth || "")}</span>
+        <span class="planner-preview-heat">${escapeHtml(heatDiff)}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+function _schedulePlannerPreview() {
+  clearTimeout(plannerState.previewTimer);
+  plannerState.previewTimer = setTimeout(_runPlannerPreview, 180);
+}
+
+async function _runPlannerPreview() {
+  if (!plannerState.draft) return;
+  const seq = ++plannerState.previewSeq;
+  try {
+    const res = await api("/api/settings/planner", {
+      method: "POST",
+      body: JSON.stringify({
+        weights: plannerState.draft,
+        preview: true,
+        day: ui.day || 1,
+        entry: ui.entryByDay[ui.day] || "",
+        mode: ui.routeMode || "smart",
+        ticket: ui.ticketType || "early",
+      }),
+    });
+    if (seq !== plannerState.previewSeq) return;
+    _renderPlannerComparison(res.route?.steps || []);
+    _setPlannerStatus("预览已更新（尚未保存）");
+  } catch (err) {
+    if (seq !== plannerState.previewSeq) return;
+    _setPlannerStatus(err.message || "预览失败", "err");
+  }
+}
+
+async function openPlannerDialog() {
+  const dlg = document.getElementById("plannerDialog");
+  if (!dlg) return;
+  const controls = document.getElementById("plannerControls");
+  const resetBtn = document.getElementById("plannerReset");
+  const saveBtn = document.getElementById("plannerSave");
+  const stratSel = document.getElementById("plannerStrategy");
+  const stratHint = document.getElementById("plannerStrategyHint");
+  const ctxEl = document.getElementById("plannerContext");
+
+  controls.disabled = true;
+  resetBtn.disabled = true;
+  saveBtn.disabled = true;
+  _setPlannerStatus("正在加载规划设置...");
+  if (typeof dlg.showModal === "function") dlg.showModal();
+  else dlg.setAttribute("open", "open");
+
+  try {
+    const res = await api("/api/settings/planner");
+    plannerState.weights = res.weights;
+    plannerState.defaults = res.defaults;
+    plannerState.draft = _cloneJson(res.weights);
+    plannerState.baselineSteps = (ui.route?.steps || []).slice(0, 10);
+
+    stratSel.value = plannerState.draft.missing_strategy || "mean";
+    if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+    if (ctxEl) ctxEl.textContent = `对比基准：Day ${ui.day || 1} · ${ui.routeMode === "smart" ? "实战热度优先" : ui.routeMode}`;
+
+    _renderPlannerGroups();
+    _renderPlannerFields();
+    _renderPlannerComparison(plannerState.baselineSteps);
+
+    controls.disabled = false;
+    resetBtn.disabled = false;
+    saveBtn.disabled = false;
+    _setPlannerStatus("拖动滑块或修改数值可实时预览前 10 名变化");
+  } catch (err) {
+    _setPlannerStatus("加载失败：" + err.message, "err");
+  }
+}
+
+function closePlannerDialog() {
+  const dlg = document.getElementById("plannerDialog");
+  if (!dlg) return;
+  clearTimeout(plannerState.previewTimer);
+  if (typeof dlg.close === "function" && dlg.open) dlg.close();
+  else dlg.removeAttribute("open");
+}
+
+(function bindPlannerDialogEvents() {
+  const btnOpen = document.getElementById("btnPlannerSettings");
+  const dlg = document.getElementById("plannerDialog");
+  const btnClose = document.getElementById("plannerClose");
+  const btnCancel = document.getElementById("plannerCancel");
+  const btnReset = document.getElementById("plannerReset");
+  const btnSave = document.getElementById("plannerSave");
+  const stratSel = document.getElementById("plannerStrategy");
+  const stratHint = document.getElementById("plannerStrategyHint");
+
+  if (btnOpen) btnOpen.addEventListener("click", openPlannerDialog);
+  if (btnClose) btnClose.addEventListener("click", closePlannerDialog);
+  if (btnCancel) btnCancel.addEventListener("click", closePlannerDialog);
+  if (dlg) {
+    dlg.addEventListener("click", (e) => {
+      if (e.target === dlg) closePlannerDialog();
+    });
+  }
+  if (stratSel) {
+    stratSel.addEventListener("change", () => {
+      if (!plannerState.draft) return;
+      plannerState.draft.missing_strategy = stratSel.value;
+      if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+      _setPlannerStatus("正在重算预览...");
+      _schedulePlannerPreview();
+    });
+  }
+  if (btnReset) {
+    btnReset.addEventListener("click", () => {
+      if (!plannerState.defaults) return;
+      plannerState.draft = _cloneJson(plannerState.defaults);
+      if (stratSel) stratSel.value = plannerState.draft.missing_strategy || "mean";
+      if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+      document.getElementById("plannerSave").disabled = false;
+      _renderPlannerFields();
+      _setPlannerStatus("已恢复默认参数，正在预览...");
+      _schedulePlannerPreview();
+    });
+  }
+  if (btnSave) {
+    btnSave.addEventListener("click", async () => {
+      if (!plannerState.draft) return;
+      btnSave.disabled = true;
+      _setPlannerStatus("正在保存设置...");
+      try {
+        const res = await api("/api/settings/planner", {
+          method: "POST",
+          body: JSON.stringify({ weights: plannerState.draft }),
+        });
+        plannerState.weights = res.weights;
+        closePlannerDialog();
+        await refreshRouteAndRender();
+        if (ui.selectedBoothId) openBoothPopover(ui.selectedBoothId);
+        showToast("✅ 规划设置已保存并重新计算路线");
+      } catch (err) {
+        _setPlannerStatus("保存失败：" + err.message, "err");
+        btnSave.disabled = false;
+      }
+    });
+  }
+})();
+
 // ========== BOOT ==========
 async function boot() {
+  captureShareTargetParams();
   const [cfg, me] = await Promise.all([
     api("/api/config", { skipAuthRedirect: true }),
     api("/api/auth/me", { skipAuthRedirect: true }),
   ]);
   applyConfig(cfg);
+  // Best-effort preload of M13 corridor nav-mesh for client-side realtime reroute parity
+  if (window.ComiketRouter && typeof window.ComiketRouter.setNavGraph === "function") {
+    api("/api/nav-graph", { skipAuthRedirect: true })
+      .then((ng) => {
+        if (ng && ng.maps) {
+          window.ComiketRouter.setNavGraph(ng, cfg && cfg.event_code);
+          window.__COMIKET_NAV_GRAPH__ = ng;
+        }
+      })
+      .catch(() => {});
+  }
   ui.authConfig = {
     google_client_id: (me && me.google_client_id !== undefined) ? me.google_client_id : (cfg.google_client_id || ""),
     allow_registration: (me && me.allow_registration !== undefined) ? me.allow_registration : (cfg.allow_registration !== false),
