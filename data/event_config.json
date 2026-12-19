@@ -10,9 +10,34 @@
     { "day": 3, "date": "2026-12-31", "label": "3日目 12/31", "full_label": "3日目：2026年12月31日（木）" }
   ],
   "maps": {
-    "e123": { "id": "e123", "label": "東1・2・3", "image": "/maps/e123.svg", "width": 1800, "height": 1270 },
-    "e7":   { "id": "e7",   "label": "東7",       "image": "/maps/e7.svg",   "width": 1800, "height": 1270 },
-    "w12":  { "id": "w12",  "label": "西1・2",    "image": "/maps/w12.svg",  "width": 1800, "height": 1270 }
+    "e123": {
+      "id": "e123",
+      "label": "東1・2・3",
+      "image": "/maps/e123.svg",
+      "width": 1031.81,
+      "height": 728.504
+    },
+    "e7": {
+      "id": "e7",
+      "label": "東7",
+      "image": "/maps/e7.svg",
+      "width": 1031.81,
+      "height": 728.504
+    },
+    "w12": {
+      "id": "w12",
+      "label": "西1・2",
+      "image": "/maps/w12.svg",
+      "width": 1031.81,
+      "height": 728.504
+    },
+    "s12": {
+      "id": "s12",
+      "label": "南1・2",
+      "image": "/maps/s12.svg",
+      "width": 1031.81,
+      "height": 728.504
+    }
   },
   "booth_halls": [
     {
@@ -27,7 +52,9 @@
       "map_id": "w12", "halls": ["西1", "西2"], "keyboard": "hiragana",
       "fallback_blocks": { "西1": "つてとなにぬねのはひふへほまみむめ", "西2": "あいうえおかきくけこさしすせそたち" }
     },
-    { "map_id": "w3", "halls": ["西3", "西4"], "keyboard": "corporate" }
+    { "map_id": "w3", "halls": ["西3", "西4"], "keyboard": "corporate" },
+    { "map_id": "s12", "halls": ["南1", "南2"], "keyboard": "south",
+      "fallback_blocks": { "南1": "aklmnopqrst", "南2": "abcdefghij" } }
   ],
   "hall_entrances": {
     "event_code": "C109",
@@ -75,6 +102,10 @@
     "w3->w12":   { "meters": 180, "mins": 5,  "via": "西アトリウム扶梯 4F → 1F（西1・2）" }
   },
   "corridor_grids": {
+    "s12": {
+      "xs": [8.8, 13.6, 17.3, 21.9, 26.55, 30.3, 34.6, 38.9, 42.6, 46.3, 51.3, 56.3, 60.35, 65.4, 70.5, 74.75, 78.9, 83.15, 87.2, 91.8],
+      "ys": [18.85, 32.9, 48.3, 67.2]
+    },
     "e123": {
       "xs": [5.5, 18.0, 24.4, 36.0, 45.9, 48.6, 53.9, 57.0, 60.6, 65.1, 67.6, 70.4, 74.8, 77.6, 80.6, 84.0, 84.8, 85.1, 89.6, 94.6],
       "ys": [24.5, 34.4, 45.2, 56.2, 65.5],

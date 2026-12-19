@@ -92,3 +92,7 @@ flowchart TB
 ## 个人表格绑定
 
 `backend/sync_settings.py` 在 SQLite 初始化时仅保留有本人授权标记的表格目标，不更改规划偏好或摊位。`backend/cloud_sync.py` 使用本人 `drive.file` 授权访问表格，数据库快照独立运行。切换表格时自动推送默认关闭。
+
+## M32 · C109 室内图
+
+合册页 1–4 → fetch_maps.py 去位图 SVG / build_booth_cells.py 格表 → event_config.maps → 标签、总览、录入与清单。SVG 1031.81 × 728.504，百分比独立于显示画布。旧格复用几何一致的校准 aisle_xy；南馆 57 个岛段按 M23 分席。南馆导航与离线资源由 M33/M36 接入。

@@ -165,10 +165,10 @@ class TestM23IslandRingRule(unittest.TestCase):
                 self.assertAlmostEqual(cb[0], b[0], delta=0.01)
                 self.assertAlmostEqual(cb[1], b[1], delta=0.01)
 
-    def test_island_ring_rule_across_e123_e7_w12(self) -> None:
-        """Every island ring row in all three maps uses the shared M23 dir rule."""
+    def test_island_ring_rule_across_e123_e7_w12_s12(self) -> None:
+        """Every island ring row in all four maps uses the shared M23 dir rule."""
         islands = _reconstruct_islands()
-        self.assertEqual(len(islands), 279, "Unexpected number of C109 island sub-blocks")
+        self.assertEqual(len(islands), 336, "Unexpected number of C109 island sub-blocks")
         by_map: dict[str, int] = defaultdict(int)
         vertical_rows = 0
         seen_dirs: set[str] = set()
@@ -193,14 +193,14 @@ class TestM23IslandRingRule(unittest.TestCase):
                     if kind in ("top", "bottom"):
                         vertical_rows += 1
                     by_map[cell["map_id"]] += 1
-        self.assertEqual(vertical_rows, 1116, "4 vertical-split ring cells per island")
-        self.assertEqual(set(by_map), {"e123", "e7", "w12"})
+        self.assertEqual(vertical_rows, 1344, "4 vertical-split ring cells per island")
+        self.assertEqual(set(by_map), {"e123", "e7", "w12", "s12"})
         self.assertEqual(seen_dirs, {"left", "right", "up", "down"})
 
     def test_all_cells_follow_upstream_a_downstream_b(self) -> None:
-        """Global invariant: a is upstream, b downstream for all 4701 cells (incl. walls/doors)."""
-        self.assertEqual(len(CELLS), 4701)
-        self.assertEqual(DATA["stats"]["by_map"], {"e123": 2187, "e7": 1014, "w12": 1500})
+        """Global invariant: a is upstream, b downstream for all 5601 cells (incl. walls/doors)."""
+        self.assertEqual(len(CELLS), 5601)
+        self.assertEqual(DATA["stats"]["by_map"], {"e123": 2187, "e7": 1014, "w12": 1500, "s12": 900})
         tiers: dict[str, int] = defaultdict(int)
         for key, cell in CELLS.items():
             with self.subTest(cell=key):

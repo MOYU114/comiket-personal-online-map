@@ -130,8 +130,9 @@
       Object.assign(row, { color, priority: mapping[color], day: dayFor(values[5], config), circle: values[10], artist: values[12] || values[10],
         notes: [values[13], values[16]].filter(Boolean).join('\n'), memo: values[17] });
       for (const field of [values[14], ...values.slice(22)]) appendLinks(row, field, '参考');
-      const [area, block, number] = values.slice(6, 9).map(value => coords.toHalfWidth(value).trim().toUpperCase());
-      const maps = ({ '東': ['e123', 'e7'], '西': ['w12'] })[area] || [];
+      const [area, rawBlock, number] = values.slice(6, 9).map(value => coords.toHalfWidth(value).trim().toUpperCase());
+      const block = area === '南' ? rawBlock.toLowerCase() : rawBlock;
+      const maps = ({ '東': ['e123', 'e7'], '西': ['w12'], '南': ['s12'] })[area] || [];
       const half = ['a', 'b'][values[21].trim()] || 'ab';
       const space = /^\d{1,3}$/.test(number) ? Number(number) : 0;
       const cell = maps.map(zone => cells[`${zone}:${block}:${space}`]).find(Boolean);
