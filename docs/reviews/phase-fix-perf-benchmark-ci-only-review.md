@@ -10,12 +10,12 @@ status: APPROVED_TERMINATE
 spec_partial: false
 docs_exempt: 只改测试文件中的计时断言条件，无新模块、无接口、无依赖变化
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: claude
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:20:00+08:00
+updated_at: 2026-12-19T17:23:05+08:00
 ---
 
 # 评审单：路线规划速度基准只在 CI 上校验耗时
@@ -47,5 +47,8 @@ updated_at: 2026-12-19T17:20:00+08:00
 - CI 仍校验耗时：GitHub Actions 自动设置 `CI=true`；工作流对 `fix/**` push 触发并运行 `unittest discover -s tests`，该测试无 skip。17ac67a 的 CI run 50467854913 `verify` 成功。
 - 本机抽查：不设 CI 时 `tests.test_nav_mesh_routing` 9 项 OK；`CI=1` 时耗时断言生效（983ms > 500ms 失败），证明开关有效。
 - 非阻塞备注：`tests/test_m11_pdf_export.py` 全天 PDF 导出在本机高负载下也会超过客户端 15s 超时，属同类问题，不在本单范围。
+
+### 主管终审 · 2026-12-19 17:23（看板按钮）
+jing 于 2026-12-19 17:23 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
