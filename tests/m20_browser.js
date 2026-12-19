@@ -224,7 +224,7 @@ async function exercise(browser, data, mobile) {
       await page.locator(`.map-pin[data-id="${initial[1]}"]`).first().dispatchEvent("click");
       await click("#popMoveUpBtn");
       assert.equal((await order())[0], initial[1]);
-      await page.selectOption("#popMoveTo", "3");
+      await page.selectOption("#popMoveTo", "4");
       await wait();
       assert.equal((await order())[3], initial[1]);
       await click("#popCloseBtn");

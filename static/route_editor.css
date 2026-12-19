@@ -1,0 +1,77 @@
+/* M22 · merged checklist table (editor scope). Loaded after styles.css / mobile.css. */
+#listContainer { overflow: auto; }
+#listContainer .merged-list-table { width: 100%; min-width: 780px; table-layout: auto; }
+#listContainer .merged-list-table th,
+#listContainer .merged-list-table td { padding: 6px 7px; vertical-align: middle; }
+#listContainer .merged-list-table th { font-size: 11px; white-space: nowrap; }
+#listContainer .merged-list-table .col-order { width: 104px; }
+#listContainer .merged-list-table .col-artist { min-width: 130px; }
+#listContainer .merged-list-table .col-booth { min-width: 96px; white-space: nowrap; }
+#listContainer .merged-list-table .col-day { width: 52px; white-space: nowrap; }
+#listContainer .merged-list-table .col-prio { width: 150px; }
+#listContainer .merged-list-table .col-bought { width: 58px; white-space: nowrap; }
+#listContainer .merged-list-table .col-memo { min-width: 130px; }
+#listContainer.is-compact .col-extra { display: none; }
+#listContainer .col-edit { width: 150px; }
+#listContainer .row-tags { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; margin-top: 2px; }
+#listContainer .rs-name { font-weight: 700; }
+#listContainer .memo-notes { font-size: 11px; color: #475569; margin-bottom: 3px; }
+#listContainer .memo-input { width: 100%; min-width: 90px; font-size: 11.5px; }
+#listContainer .budget-input { width: 82px; }
+#listContainer .row-chk-lbl { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); margin-top: 3px; }
+#listContainer .prio-seg { display: inline-flex; gap: 2px; }
+#listContainer .prio-btn[data-prio="NONE"] { min-width: 30px; font-size: 10.5px; }
+#listContainer .prio-select { display: none; width: 100%; min-width: 72px; }
+#listContainer .order-na { color: var(--muted); }
+#listContainer .col-order .step-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 22px; border-radius: 6px; color: #fff; font-weight: 800; font-size: 11px;
+  background: var(--primary);
+}
+#listContainer .order-num-input { width: 46px; padding: 3px 4px; font-size: 11.5px; }
+#listContainer .order-move-select { width: 100%; max-width: 104px; font-size: 11px; padding: 2px; margin-top: 2px; }
+#listContainer .drag-handle { cursor: grab; color: var(--muted); font-size: 12px; }
+#listContainer .move-btns { display: inline-flex; gap: 2px; }
+#listContainer .move-btn { width: 22px; height: 22px; font-size: 11px; }
+#listContainer .route-bought-lbl { font-size: 11px; color: var(--muted); white-space: nowrap; }
+#listContainer .chk-bought, #listContainer .row-chk { width: 17px; height: 17px; accent-color: var(--primary); cursor: pointer; }
+#listContainer .route-lock { max-width: 160px; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+
+/* The merged rows are <tr>, not the old flex cards. */
+#listContainer tr.route-step { display: table-row; }
+#listContainer tr.route-step:hover { background: #f8fafc; }
+#listContainer tr.route-step.dragging { opacity: .4; }
+#listContainer tr.route-step.drag-over { box-shadow: inset 0 2px 0 0 var(--primary); background: #dbeafe; }
+#listContainer tr.route-step.bought { background: #f0fdf4; }
+#listContainer tr.route-step.bought .rs-name { text-decoration: line-through; }
+#listContainer tr.route-step.is-locked { border-left: 3px solid #234e81; }
+#listContainer tr.route-step.is-picked { background: #f1f7ff; }
+#listContainer tr.route-step.is-locked .route-lock { background: #234e81; color: #fff; }
+#listContainer tr.route-start, #listContainer tr.route-transfer { display: table-row; }
+#listContainer tr.route-start td { background: #eff6ff; color: #1d4ed8; font-size: 11.5px; font-weight: 700; }
+#listContainer tr.route-transfer td { background: #fffbeb; color: #92400e; font-size: 11.5px; }
+.itinerary-hint { padding: 6px 8px; font-size: 11.5px; color: var(--muted); }
+
+@media (max-width: 1140px) {
+  #listContainer .merged-list-table { min-width: 720px; }
+}
+
+@media (max-width: 767px) {
+  /* One merged table is available on both the route and the checklist tab. */
+  body[data-mobile-tab="route"] .panel[data-panel="list"] { display: block; margin-top: 10px; }
+  body[data-mobile-tab="route"] .panel[data-panel="list"] .panel-header { display: flex; }
+  body[data-mobile-tab="route"] .list-scroll { max-height: 340px; overflow: auto; -webkit-overflow-scrolling: touch; }
+  body[data-mobile-tab="route"] .itinerary-list { max-height: 140px; }
+  #listContainer .merged-list-table { min-width: 690px; font-size: 11.5px; }
+  #listContainer .merged-list-table th, #listContainer .merged-list-table td { padding: 5px 5px; }
+  #listContainer .merged-list-table .col-order { width: 82px; }
+  #listContainer .merged-list-table .col-prio { width: 82px; }
+  #listContainer .merged-list-table .col-memo { min-width: 108px; }
+  #listContainer .prio-seg { display: none; }
+  #listContainer .prio-select { display: block; min-height: 32px; font-size: 14px; }
+  #listContainer .order-num-input { min-height: 32px; font-size: 14px; }
+  #listContainer .order-move-select { min-height: 32px; font-size: 13px; }
+  #listContainer .move-btn { width: 28px; height: 28px; }
+  #listContainer .row-chk-lbl { display: none; }
+  #listContainer .memo-input, #listContainer .budget-input { min-height: 32px; }
+}
