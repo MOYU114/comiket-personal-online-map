@@ -22,8 +22,14 @@
             day: body.day, mode: body.mode, entryId: body.entry, ticketType: body.ticket,
           }) : provider.savePlannerWeights(body.weights);
         case "/api/booths":
-          if (method === "GET") return { booths: await provider.listBooths() };
+          if (method === "GET") {
+            if (new URLSearchParams(query).get("scope") === "unassigned") return { booths: await provider.listUnassignedBooths() };
+            return provider.listBoothsWithStatus();
+          }
           return provider.upsertBooth(body, { forceNew: body.force_new });
+        case "/api/booths/confirm-event":
+          if (method !== "POST") throw new Error("请明确确认旧清单所属届次");
+          return provider.confirmBoothEvent(body);
         case "/api/booths/batch": return { booths: await provider.batchUpdateBooths(body.action, body.day, body) };
         case "/api/booths/import-preview": return provider.previewCsv(body.csv_text, body.column_map);
         case "/api/booths/import-csv": return provider.importRows(body.rows, { colorMap: body.color_map, replace: body.replace });

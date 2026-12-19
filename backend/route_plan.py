@@ -46,29 +46,26 @@ def _trace(pair, by_id, config):
     return {"pair": list(pair), "map_id": first["map_id"], **path}
 
 
-def _read(conn, uid, config, day, entry, ticket, mode, weights=None):
+def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot=None):
     event = config["event_code"]
     if type(day) is not int or day not in {item["day"] for item in config["days"]}:
         raise ValueError("请选择具体日期")
-    row = conn.execute("SELECT plan FROM route_plans WHERE user_id=? AND event=? AND day=?",
-                       (uid, event, day)).fetchone()
-    saved = json.loads(row[0]) if row else {}
+    booths, plans = snapshot or db.read_booths_and_plans(conn, uid, config)
+    saved = plans.get(day, {})
     pref = conn.execute("SELECT preferred_side, revision FROM route_preferences WHERE user_id=?", (uid,)).fetchone()
     side = "right" if pref and pref[0] == "right" else "left"
     if weights is None:
-        row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id=?", (uid,)).fetchone()
-        weights = json.loads(row[0]) if row else {}
-    booths = [db._row_to_booth(row) for row in conn.execute(
-        "SELECT * FROM booths WHERE user_id=? ORDER BY day, id", (uid,))]
+        weights = db.read_planner_weights(conn, uid)
     targets = {booth["id"]: booth for booth in booths if booth["day"] == day and booth["priority"] != "NONE"}
-    entry = entry or saved.get("entry") or config["default_entries"][str(day)]
-    ticket = ticket or saved.get("ticket") or "early"
+    if entry is None or entry == "":
+        entry = saved.get("entry") or config["default_entries"][str(day)]
+    if ticket is None or ticket == "":
+        ticket = saved.get("ticket") or "early"
     if (not isinstance(entry, str) or day not in config["entrances"].get(entry, {}).get("days", [])
             or not isinstance(ticket, str) or ticket not in router.TICKET_META):
         raise ValueError("该日入口或票种无效")
-    fixed = bool(saved) or any(booth["route_order"] > 0 for booth in targets.values())
-    if saved:
-        db.project_route_order(booths, day, saved)
+    legacy = not saved and any(booth["route_order"] > 0 for booth in targets.values())
+    fixed = bool(saved) or legacy
     options = dict(day=day, entry_id=entry, ticket_type=ticket, config=config,
                    planner_weights=weights, keep_completed=True)
     route = router.plan_route(booths, mode="custom" if fixed else mode, **options)
@@ -84,15 +81,21 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None):
             if any(step["booth_id"] in pair for pair in invalid):
                 step["corridor_pts"] = None
     mesh = _version(config.get("nav_graph") or router.load_nav_graph(event))
+    heat = {step["booth_id"]: step["heat_score"] for step in route["steps"]}
     route["preferred_side"] = side
     route["edit"] = {
-        "fixed": fixed, "revision": saved.get("revision", 0),
+        "fixed": fixed, "legacy": legacy, "revision": saved.get("revision", 0),
         "context_changed": bool(saved) and (entry != saved["entry"] or ticket != saved["ticket"]),
-        "version": _version(uid, event, day, saved, entry, ticket, targets, weights, mesh),
+        "version": _version(uid, event, day, saved, entry, ticket, targets, weights, heat, mesh),
         "side_version": _version(uid, pref[1] if pref else 0), "mesh": mesh,
         "locks": [leg["pair"] for leg in legs], "invalid_locks": invalid,
     }
     return booths, targets, options, route
+
+
+def _check_export(route):
+    if route["edit"]["invalid_locks"]:
+        raise ValueError("有失效的锁定路段，请修复后再导出")
 
 
 def read_route(uid, day=1, entry=None, ticket=None, mode="smart", *, db_path=None, weights=None, export=False):
@@ -100,9 +103,42 @@ def read_route(uid, day=1, entry=None, ticket=None, mode="smart", *, db_path=Non
     with db.get_conn(db_path) as conn:
         conn.execute("BEGIN")
         route = _read(conn, uid, load_event_config(), day, entry, ticket, mode, weights)[-1]
-    if export and route["edit"]["invalid_locks"]:
-        raise ValueError("有失效的锁定路段，请修复后再导出")
+    if export:
+        _check_export(route)
     return route
+
+
+def save_legacy_order(uid, body, *, db_path=None):
+    day = body.get("day", 1)
+    db.init_db(db_path)
+    with db.get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        config = load_event_config()
+        db.write_route_order(conn, uid, config, day, body.get("ordered_ids"), legacy=True)
+        booths, _targets, _options, route = _read(conn, uid, config, day, body.get("entry"), body.get("ticket"), "custom")
+        return {"booths": booths, "route": route}
+
+
+def export_routes(config, days, entries, ticket, mode, *, booths=None, user_id=None, db_path=None):
+    entries = entries or {}
+    if booths is not None or user_id is None:
+        items = router.event_booths(booths or [], config)
+        weights = db.get_planner_weights(user_id, db_path=db_path) if user_id else None
+        routes = {day: router.plan_route(items, day=day, entry_id=entries.get(day), mode=mode,
+                                         ticket_type=ticket or "early", config=config, planner_weights=weights)
+                  for day in days}
+        return items, routes
+
+    db.init_db(db_path)
+    with db.get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        snapshot = db.read_booths_and_plans(conn, user_id, config)
+        routes = {}
+        for day in days:
+            route = _read(conn, user_id, config, day, entries.get(day), ticket, mode, snapshot=snapshot)[-1]
+            _check_export(route)
+            routes[day] = route
+        return snapshot[0], routes
 
 
 def _draft(body, booths, targets, options, current):
@@ -174,10 +210,7 @@ def edit_route(uid, body, *, confirm=False, db_path=None):
                              (uid, config["event_code"], day, json.dumps(plan, allow_nan=False)))
             else:
                 conn.execute("DELETE FROM route_plans WHERE user_id=? AND event=? AND day=?", (uid, config["event_code"], day))
-            conn.execute("UPDATE booths SET route_order=0 WHERE user_id=? AND day=?", (uid, day))
-            now = db._utcnow()
-            conn.executemany("UPDATE booths SET route_order=?, updated_at=? WHERE user_id=? AND day=? AND id=?",
-                             [(rank, now, uid, day, key) for rank, key in enumerate(plan["ordered_ids"], 1)])
+            db.write_route_order(conn, uid, config, day, plan["ordered_ids"])
         if "preferred_side" in body:
             conn.execute("""INSERT INTO route_preferences VALUES (?, ?, 1) ON CONFLICT(user_id) DO UPDATE SET
                             preferred_side=excluded.preferred_side, revision=revision+1""", (uid, body["preferred_side"]))

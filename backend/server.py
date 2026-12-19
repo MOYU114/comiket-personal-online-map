@@ -30,6 +30,7 @@ from .auth import (
     register_email_user,
     set_or_change_password,
 )
+from .booth_identity import BoothHallError, validate_location
 from .cloud_sync import (
     CloudAPIError,
     DriveAuthRequiredError,
@@ -57,14 +58,13 @@ from .db import (
     list_user_booths,
     patch_user_booth,
     save_planner_weights,
-    save_user_route_order,
     save_user_settings,
     upsert_user_booth,
 )
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
-from .route_plan import RouteConflict, edit_route, read_route
-from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, plan_route, validate_planner_weights
+from .route_plan import RouteConflict, edit_route, read_route, save_legacy_order
+from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, validate_planner_weights
 from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -200,6 +200,14 @@ def _schedule_user_sync(user_id: str) -> None:
     """Schedule GCS SQLite snapshot backup only (user Sheets auto-sync runs on frontend with memory OAuth token)."""
     _ = user_id
     schedule_gcs_backup()
+
+
+def _booth_list_payload(user_id: str, *, unassigned_only: bool = False) -> dict[str, Any]:
+    rows = list_user_booths(user_id)
+    if unassigned_only:
+        return {"booths": [record for record in rows if record["event_code"] == ""]}
+    current = [record for record in rows if record["event_code"]]
+    return {"booths": current, "unassigned_count": len(rows) - len(current)}
 
 
 def parse_cookie_value(raw_cookie: str | None, name: str) -> str | None:
@@ -533,7 +541,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             uid = user["id"]
 
             if path == "/api/booths":
-                self._send_json({"booths": list_user_booths(uid)})
+                self._send_json(_booth_list_payload(uid, unassigned_only=qs.get("scope") == ["unassigned"]))
                 return
 
             if path == "/api/settings/planner":
@@ -752,13 +760,25 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/booths":
+                config = load_event_config()
+                if "booth" in body:
+                    validate_location(str(body["booth"]), str(body.get("hall") or ""), config)
+                if "event_code" not in body and "id" not in body:
+                    body.setdefault("day", 1)
+                body.setdefault("event_code", config["event_code"])
                 force_new = bool(body.pop("force_new", False))
                 booth, updated = upsert_user_booth(uid, body, force_new=force_new)
                 _schedule_user_sync(uid)
                 self._send_json(
-                    {"booth": booth, "updated": updated, "booths": list_user_booths(uid)},
+                    {"booth": booth, "updated": updated, **_booth_list_payload(uid)},
                     HTTPStatus.CREATED if not updated else HTTPStatus.OK,
                 )
+                return
+
+            if path == "/api/booths/confirm-event":
+                booths = db.confirm_user_booth_event(uid, body.get("event_code"), body.get("versions"))
+                _schedule_user_sync(uid)
+                self._send_json({"booths": booths, "unassigned_count": 0})
                 return
 
             if path == "/api/booths/batch":
@@ -818,7 +838,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 req_ids = {str(x) for x in (body.get("booth_ids") or []) if x}
                 day_filter = int(body.get("day", 0) or 0)
                 force = bool(body.get("force", False))
-                all_booths = list_user_booths(uid)
+                all_booths = list_user_booths(uid, include_unassigned=False)
                 targets = []
                 for b in all_booths:
                     if req_ids and b["id"] not in req_ids:
@@ -865,7 +885,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     "checked": len(targets),
                     "updated": updated_cnt,
                     "failed": failed_cnt,
-                    "booths": list_user_booths(uid),
+                    **_booth_list_payload(uid),
                 })
                 return
 
@@ -878,20 +898,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/route/order":
-                day = body.get("day", 1)
-                ordered_ids = body.get("ordered_ids")
-                eligible = {booth["id"] for booth in list_user_booths(uid) if booth["day"] == day and booth["priority"] != "NONE"}
-                if (type(day) is not int or day not in (1, 2, 3) or not isinstance(ordered_ids, list)
-                        or not all(isinstance(key, str) and key in eligible for key in ordered_ids)
-                        or len(set(ordered_ids)) != len(ordered_ids)):
-                    raise ValueError("无效的手排站点或日期")
-                entry_id = body.get("entry")
-                ticket_type = str(body.get("ticket") or "early")
-                booths = save_user_route_order(uid, day, ordered_ids)
+                result = save_legacy_order(uid, body)
                 _schedule_user_sync(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom", ticket_type=ticket_type,
-                                   planner_weights=get_planner_weights(uid))
-                self._send_json({"booths": booths, "route": route})
+                self._send_json(result)
                 return
 
             if path == "/api/coords/resolve":
@@ -995,6 +1004,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc), "code": "DRIVE_PERMISSION_DENIED"}, HTTPStatus.FORBIDDEN)
         except RouteConflict as exc:
             self._send_json({"error": str(exc), "code": "ROUTE_CONFLICT"}, HTTPStatus.CONFLICT)
+        except db.BoothConflict as exc:
+            self._send_json({"error": str(exc), "code": exc.code, "candidates": exc.candidates}, HTTPStatus.CONFLICT)
+        except BoothHallError as exc:
+            self._send_json({"error": str(exc), "code": "BOOTH_HALL_CONFLICT"}, HTTPStatus.BAD_REQUEST)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except CloudAPIError as exc:
@@ -1022,26 +1035,27 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/booths/"):
                 booth_id = unquote(path[len("/api/booths/") :]).strip("/")
                 body = self._read_json_body()
-                if isinstance(body.get("new_link"), dict):
-                    lnk = body.pop("new_link")
-                    if lnk.get("url"):
-                        existing = next((b for b in list_user_booths(uid) if b["id"] == booth_id), None)
-                        if existing is not None:
-                            cur_links = list(existing.get("links") or [])
-                            if not any(x.get("url") == lnk["url"] for x in cur_links):
-                                body["links"] = [lnk, *cur_links]
+                if {"day", "booth", "hall"}.intersection(body):
+                    config = load_event_config()
+                    if "booth" in body:
+                        validate_location(str(body["booth"]), str(body.get("hall") or ""), config)
+                    body.setdefault("event_code", config["event_code"])
                 updated = patch_user_booth(uid, booth_id, body)
                 if not updated:
                     self._send_json({"error": "Booth not found"}, HTTPStatus.NOT_FOUND)
                     return
                 _schedule_user_sync(uid)
-                self._send_json({"booth": updated, "booths": list_user_booths(uid)})
+                self._send_json({"booth": updated, "updated": True, **_booth_list_payload(uid)})
                 return
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
         except PayloadTooLargeError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         except UnsupportedMediaTypeError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        except db.BoothConflict as exc:
+            self._send_json({"error": str(exc), "code": exc.code, "candidates": exc.candidates}, HTTPStatus.CONFLICT)
+        except BoothHallError as exc:
+            self._send_json({"error": str(exc), "code": "BOOTH_HALL_CONFLICT"}, HTTPStatus.BAD_REQUEST)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
@@ -1068,7 +1082,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"error": "Booth not found"}, HTTPStatus.NOT_FOUND)
                     return
                 _schedule_user_sync(uid)
-                self._send_json({"deleted": booth_id, "booths": list_user_booths(uid)})
+                self._send_json({"deleted": booth_id, **_booth_list_payload(uid)})
                 return
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:

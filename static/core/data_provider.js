@@ -26,8 +26,14 @@
     typeof module !== "undefined" && module.exports
       ? require("./router.js")
       : (root && root.ComiketRouter);
-  const routePlans = typeof module !== "undefined" && module.exports ? require("./route_plan.js") : root.ComiketRoutePlan;
-  const pendingByDriver = new WeakMap();
+  let routePlans = root.ComiketRoutePlan;
+  if (typeof module !== "undefined" && module.exports) {
+    try {
+      routePlans = require("./route_plan.js");
+    } catch (error) {
+      if (error.code !== "MODULE_NOT_FOUND" || !error.message.includes("'./route_plan.js'")) throw error;
+    }
+  }
 
   const CSV_FIELDS = [
     "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
@@ -42,6 +48,21 @@
 
   const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
   const socialFields = ['followers', 'post_likes', 'post_retweets', 'post_bookmarks'];
+  const editableFields = [
+    "priority", "bought", "route_order", "artist", "handle", "circle", "is_wall", "is_r18", "menu_ready", "genre",
+    "characters", "budget", "budget_confirmed", "notes", "memo", "booth_tier", ...socialFields,
+    "venue_only", "queue_mins_override", "heat_override", "popularity_preset",
+  ];
+  const storageFields = [...CSV_FIELDS, "event_code", "updated_at"];
+  const databaseQueues = new Map();
+
+  function boothError(code, message, candidates = []) {
+    return Object.assign(new Error(message), { code, candidates: Array.isArray(candidates) ? candidates : [] });
+  }
+
+  function staleBooth(existing) {
+    return boothError("BOOTH_STALE", "记录已变更、已删除或不属于本届，请重新核对", existing ? [existing] : []);
+  }
 
   function boothIdentity(row) {
     const name = row.circle && row.circle !== '（未填社团）' ? `circle:${row.circle}` : `artist:${row.artist}`;
@@ -51,6 +72,7 @@
   const SQLITE_SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS booths (
       id TEXT PRIMARY KEY,
+      event_code TEXT NOT NULL DEFAULT '',
       day INTEGER NOT NULL DEFAULT 1,
       priority TEXT NOT NULL DEFAULT 'A',
       bought INTEGER NOT NULL DEFAULT 0,
@@ -94,8 +116,8 @@
     );
   `;
 
-  function utcNowIso() {
-    return new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  function utcNowIso(previous) {
+    return new Date(Math.max(Date.now(), (Date.parse(previous) || 0) + 1)).toISOString();
   }
 
   function genId() {
@@ -159,7 +181,7 @@
     return "";
   }
 
-  function parseLinks(raw) {
+  function parseLinks(raw, strict = false) {
     let items = [];
     if (Array.isArray(raw)) {
       items = raw;
@@ -170,7 +192,9 @@
         try {
           const parsed = JSON.parse(s);
           if (Array.isArray(parsed)) items = parsed;
-        } catch (_) {}
+        } catch (error) {
+          if (strict) throw error;
+        }
       } else {
         for (const chunk of s.split(";;")) {
           const c = chunk.trim();
@@ -187,11 +211,11 @@
     const out = [];
     const seen = new Set();
     for (const it of items) {
-      if (!it || typeof it !== "object") continue;
-      const url = safeHttpUrl(it.url);
+      const url = safeHttpUrl(it?.url);
+      if (!url && strict) throw new Error("仅允许 http:// 或 https:// 链接");
       if (!url || seen.has(url)) continue;
       seen.add(url);
-      out.push({ label: String(it.label || "参考").trim() || "参考", url });
+      out.push({ label: String(it.label || "参考").trim() || "参考", url: String(it.url).trim() });
     }
     return out;
   }
@@ -201,9 +225,8 @@
   }
 
   function normalizeHandle(raw) {
-    const h = String(raw || "").trim();
-    if (!h) return "";
-    return h.startsWith("@") ? h : `@${h}`;
+    const handle = String(raw || "").normalize("NFKC").trim().replace(/^'?@/, "");
+    return handle ? `@${handle}` : "";
   }
 
   function sanitizeCsvCell(val) {
@@ -313,8 +336,8 @@
       : Boolean(resolved && resolved.is_double_space);
     const hasCell = Boolean(resolved && resolved.exact && Array.isArray(resolved.cell_bbox));
     const spaceHalf = cellGeomMod
-      ? cellGeomMod.parseSpaceHalf(finalBooth, isDoubleSpace)
-      : (isDoubleSpace ? "ab" : (/a\s*$/i.test(finalBooth) ? "a" : (/b\s*$/i.test(finalBooth) ? "b" : "ab")));
+      ? cellGeomMod.parseSpaceHalf(finalBooth, isDoubleSpace, "")
+      : (isDoubleSpace ? "ab" : (finalBooth.match(/(ab|a|b)$/i)?.[1].toLowerCase() || ""));
 
     return {
       id: String(raw.id || "").trim() || genId(),
@@ -399,7 +422,7 @@
           headers: { "Content-Type": "application/json", ...(headers || {}) },
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (!res.ok) throw boothError(data.code, data.error || `HTTP ${res.status}`, data.candidates);
         return data;
       });
 
@@ -413,7 +436,12 @@
         return req(`/api/booth-cells${qs}`);
       },
       async listBooths() { const d = await req("/api/booths"); return d.booths || []; },
-      async upsertBooth(payload, { forceNew = false } = {}) {
+      async listBoothsWithStatus() { return req("/api/booths"); },
+      async listUnassignedBooths() { return (await req("/api/booths?scope=unassigned")).booths || []; },
+      async confirmBoothEvent(payload) {
+        return req("/api/booths/confirm-event", { method: "POST", body: JSON.stringify(payload) });
+      },
+      async upsertBooth(payload, { forceNew = payload.force_new } = {}) {
         return req("/api/booths", { method: "POST", body: JSON.stringify({ ...payload, force_new: forceNew }) });
       },
       async patchBooth(id, patch) {
@@ -452,7 +480,7 @@
       async savePlannerWeights(weights) {
         return req("/api/settings/planner", { method: "POST", body: JSON.stringify({ weights }) });
       },
-      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
+      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType } = {}) {
         return req("/api/settings/planner", {
           method: "POST",
           body: JSON.stringify({ weights, preview: true, day, entry: entryId || "", mode, ticket: ticketType }),
@@ -466,7 +494,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
       },
-      async exportMarkdown({ mode = "smart", ticketType = "early", entriesByDay = {} } = {}) {
+      async exportMarkdown({ mode = "smart", ticketType = "", entriesByDay = {} } = {}) {
         const qs = new URLSearchParams({ mode, ticket: ticketType });
         for (const d of [1, 2, 3]) if (entriesByDay[d]) qs.set(`entry_${d}`, entriesByDay[d]);
         const res = await req(`/api/export/markdown?${qs.toString()}`);
@@ -479,12 +507,56 @@
   // 2. AndroidSqliteProvider (Offline-First SQLite Source of Truth)
   // =========================================================================
   function createAndroidSqliteProvider({ driver, config = null, cloudTransport = null, dbName = "comiket_offline" } = {}) {
+    const identity = root.ComiketBoothIdentity || (typeof require === "function" && require("./booth_identity.js"));
+    const selector = root.ComiketBoothSelector;
     let resolvedConfig = config;
     let boothCellsLoadedFor = null;
     let navGraphLoadedFor = null;
     let initialized = false;
     const plans = routePlans?.create({ driver, dbName, loadConfig, listBooths, getMeta: _getMeta,
-      setMeta: _setMeta, bump: _bumpSyncVersion, weights: _loadSavedPlannerWeights });
+      setMeta: _setMeta, bump: _bumpSyncVersion, weights: _loadSavedPlannerWeights, writeOrder });
+    let mutationTime;
+    let observedVersions = new Map();
+
+    function remember(rows) {
+      observedVersions = new Map(rows.map(row => [row.id, row.updated_at]));
+      return rows;
+    }
+
+    function enqueue(task) {
+      const previous = databaseQueues.get(dbName) || Promise.resolve();
+      const result = previous.then(task, task);
+      databaseQueues.set(dbName, result);
+      const release = () => {
+        if (databaseQueues.get(dbName) === result) databaseQueues.delete(dbName);
+      };
+      result.then(release, release);
+      return result;
+    }
+
+    function serialized(operation) {
+      return (...args) => enqueue(() => operation(...args));
+    }
+
+    function write(operation) {
+      return (...args) => enqueue(async () => {
+        await ensureInit();
+        const step = (method, sql) => driver.transactionStep ? driver.transactionStep(method, sql) : driver.execute(sql);
+        await step("beginTransaction", "BEGIN IMMEDIATE;");
+        let result;
+        try {
+          mutationTime = utcNowIso(await _getMeta("last_local_mutation_at"));
+          result = await operation(...args);
+          await step("commitTransaction", "COMMIT;");
+        } catch (error) {
+          await step("rollbackTransaction", "ROLLBACK;");
+          throw error;
+        }
+        if (result.booths) remember(result.booths);
+        else if (Array.isArray(result)) remember(result);
+        return result;
+      });
+    }
 
     async function loadNavGraphForEvent(cfg) {
       const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
@@ -533,18 +605,19 @@
       }
       await driver.open(dbName);
       await driver.execute(SQLITE_SCHEMA_SQL);
-      try {
-        const cols = await driver.query("PRAGMA table_info(booths)", []);
-        const colNames = new Set((cols || []).map((c) => c.name));
-        if (colNames.size > 0) {
-          if (!colNames.has("heat_override")) {
-            await driver.execute("ALTER TABLE booths ADD COLUMN heat_override REAL;");
-          }
-          if (!colNames.has("popularity_preset")) {
-            await driver.execute("ALTER TABLE booths ADD COLUMN popularity_preset TEXT;");
-          }
+      const cols = await driver.query("PRAGMA table_info(booths)", []);
+      const colNames = new Set((cols || []).map(column => column.name));
+      if (colNames.size) {
+        if (!colNames.has("heat_override")) {
+          await driver.execute("ALTER TABLE booths ADD COLUMN heat_override REAL;");
         }
-      } catch (_) {}
+        if (!colNames.has("popularity_preset")) {
+          await driver.execute("ALTER TABLE booths ADD COLUMN popularity_preset TEXT;");
+        }
+        if (!colNames.has("event_code")) {
+          await driver.execute("ALTER TABLE booths ADD COLUMN event_code TEXT NOT NULL DEFAULT '';");
+        }
+      }
       const curVer = await _getMeta("sync_version");
       if (curVer === null) {
         await _setMeta("sync_version", "0");
@@ -575,20 +648,18 @@
       const cur = parseIntSafe(await _getMeta("sync_version"), 0);
       const next = cur + 1;
       await _setMeta("sync_version", String(next));
-      await _setMeta("last_local_mutation_at", utcNowIso());
+      await _setMeta("last_local_mutation_at", mutationTime);
       return next;
     }
 
     function _rowToBooth(r) {
       const boothStr = r.booth || "";
-      const resolved = boothStr && resolvedConfig && coordsMod ? coordsMod.resolveBoothCoords(boothStr, resolvedConfig) : null;
-      const isDoubleSpace = Boolean(r.is_double_space);
+      const resolved = boothStr && r.map_id !== "pending" && resolvedConfig && coordsMod ? coordsMod.resolveBoothCoords(boothStr, resolvedConfig) : null;
+      const spaceHalf = selector.splitBooth(boothStr).seat;
       const hasCell = Boolean(resolved && resolved.exact && Array.isArray(resolved.cell_bbox));
-      const spaceHalf = cellGeomMod
-        ? cellGeomMod.parseSpaceHalf(boothStr, isDoubleSpace)
-        : (isDoubleSpace ? "ab" : (/a\s*$/i.test(boothStr) ? "a" : (/b\s*$/i.test(boothStr) ? "b" : "ab")));
       return {
         id: r.id,
+        event_code: r.event_code,
         day: Number(r.day),
         priority: r.priority,
         bought: Boolean(r.bought),
@@ -620,7 +691,8 @@
         facing_aisle: hasCell ? String(resolved.facing_aisle || "") : "",
         is_custom: Boolean(r.is_custom),
         booth_tier: r.booth_tier || "",
-        is_double_space: isDoubleSpace,
+        effective_tier: r.booth_tier || resolved?.booth_tier || (r.is_wall ? "wall" : "island"),
+        is_double_space: spaceHalf === "ab",
         ...Object.fromEntries(socialFields.map(key => [key, r[key] === -1 ? null : Number(r[key] || 0)])),
         venue_only: Boolean(r.venue_only),
         queue_mins_override: Number(r.queue_mins_override || 0),
@@ -630,38 +702,27 @@
       };
     }
 
-    async function _saveBoothRow(b) {
+    async function _saveBoothRow(record, original = null) {
+      if (Date.parse(record.updated_at) >= Date.parse(mutationTime)) mutationTime = utcNowIso(record.updated_at);
+      record.updated_at = mutationTime;
+      const fields = original ? storageFields.filter(key => original[key] !== record[key]) : storageFields;
+      const columns = fields.map(key => key === "links" ? "links_json" : key);
+      const values = fields.map(key => {
+        if (key === "links") return JSON.stringify(record.links);
+        if (socialFields.includes(key)) return record[key] ?? -1;
+        return typeof record[key] === "boolean" ? Number(record[key]) : record[key];
+      });
+      if (original) {
+        const changes = columns.map(column => `${column} = ?`).join(", ");
+        const result = await driver.run(
+          `UPDATE booths SET ${changes} WHERE id = ? AND event_code = ? AND updated_at = ?`,
+          [...values, original.id, original.event_code, original.updated_at]
+        );
+        if (result?.changes === 0 || result?.changes?.changes === 0) throw staleBooth();
+        return;
+      }
       await driver.run(
-        `INSERT INTO booths (
-          id, day, priority, bought, route_order, artist, handle, circle, hall, map_id, booth,
-          is_wall, is_r18, menu_ready, genre, characters, budget, budget_confirmed, notes, memo,
-          links_json, x, y, ax, ay, is_custom, booth_tier, is_double_space, followers,
-          post_likes, post_retweets, post_bookmarks, venue_only, queue_mins_override,
-          heat_override, popularity_preset, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET
-          day=excluded.day, priority=excluded.priority, bought=excluded.bought, route_order=excluded.route_order,
-          artist=excluded.artist, handle=excluded.handle, circle=excluded.circle, hall=excluded.hall,
-          map_id=excluded.map_id, booth=excluded.booth, is_wall=excluded.is_wall, is_r18=excluded.is_r18,
-          menu_ready=excluded.menu_ready, genre=excluded.genre, characters=excluded.characters,
-          budget=excluded.budget, budget_confirmed=excluded.budget_confirmed, notes=excluded.notes,
-          memo=excluded.memo, links_json=excluded.links_json, x=excluded.x, y=excluded.y,
-          ax=excluded.ax, ay=excluded.ay, is_custom=excluded.is_custom, booth_tier=excluded.booth_tier,
-          is_double_space=excluded.is_double_space, followers=excluded.followers,
-          post_likes=excluded.post_likes, post_retweets=excluded.post_retweets,
-          post_bookmarks=excluded.post_bookmarks, venue_only=excluded.venue_only,
-          queue_mins_override=excluded.queue_mins_override,
-          heat_override=excluded.heat_override, popularity_preset=excluded.popularity_preset,
-          updated_at=excluded.updated_at`,
-        [
-          b.id, b.day, b.priority, b.bought ? 1 : 0, b.route_order, b.artist, b.handle, b.circle,
-          b.hall, b.map_id, b.booth, b.is_wall ? 1 : 0, b.is_r18 ? 1 : 0, b.menu_ready ? 1 : 0,
-          b.genre, b.characters, b.budget, b.budget_confirmed ? 1 : 0, b.notes, b.memo,
-          JSON.stringify(b.links || []), b.x, b.y, b.ax, b.ay, b.is_custom ? 1 : 0,
-          b.booth_tier, b.is_double_space ? 1 : 0, ...socialFields.map(key => b[key] ?? -1),
-          b.venue_only ? 1 : 0, b.queue_mins_override,
-          b.heat_override ?? null, b.popularity_preset ?? null, b.updated_at,
-        ]
+        `INSERT INTO booths (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`, values
       );
     }
 
@@ -682,76 +743,162 @@
       throw new Error("Offline event_config.json not loaded");
     }
 
-    async function listBooths() {
+    async function eventRows(event) {
+      const rows = await driver.query("SELECT * FROM booths WHERE event_code = ? ORDER BY day ASC, route_order ASC, id ASC", [event]);
+      return (rows || []).map(_rowToBooth);
+    }
+
+    async function currentRows() {
       await ensureInit();
-      const rows = await driver.query("SELECT * FROM booths ORDER BY day ASC, route_order ASC, id ASC", []);
-      const booths = (rows || []).map(_rowToBooth);
+      const event = identity.eventCode((await loadConfig()).event_code);
+      if (!event) throw staleBooth();
+      return eventRows(event);
+    }
+
+    async function listBooths() {
+      const booths = await currentRows();
       return plans ? plans.project(booths) : booths;
     }
 
-    async function upsertBooth(payload, { forceNew = false } = {}) {
+    async function unassignedCount() {
+      const [status] = await driver.query("SELECT COUNT(*) AS total FROM booths WHERE event_code = ''", []);
+      return Number(status.total);
+    }
+
+    async function listBoothsWithStatus() {
+      const booths = await listBooths();
+      return { booths: remember(booths), unassigned_count: await unassignedCount() };
+    }
+
+    async function listUnassignedBooths() {
       await ensureInit();
+      return eventRows("");
+    }
+
+    async function confirmBoothEvent(payload) {
+      const event = identity.eventCode((await loadConfig()).event_code);
+      const versions = payload?.versions;
+      if (!event || payload?.event_code !== event || !Array.isArray(versions) || !versions.length) throw staleBooth();
+      const expected = new Map();
+      for (const pair of versions) {
+        if (!Array.isArray(pair) || pair.length !== 2) throw staleBooth();
+        const [id, version] = pair;
+        if (typeof id !== "string" || !id.trim() || typeof version !== "string" || !version.trim() || expected.has(id)) {
+          throw staleBooth();
+        }
+        expected.set(id, version);
+      }
+      const current = await driver.query("SELECT id FROM booths WHERE event_code = ? LIMIT 1", [event]);
+      if (current.length) throw staleBooth();
+      const pending = await driver.query("SELECT id, updated_at FROM booths WHERE event_code = ''", []);
+      if (pending.length !== expected.size) throw staleBooth();
+      for (const row of pending) {
+        if (expected.get(row.id) !== row.updated_at) throw staleBooth();
+        if (Date.parse(row.updated_at) >= Date.parse(mutationTime)) mutationTime = utcNowIso(row.updated_at);
+      }
+      await driver.run("UPDATE booths SET event_code = ?, updated_at = ? WHERE event_code = ''", [event, mutationTime]);
+      const booths = await listBooths();
+      if (booths.length !== expected.size || await unassignedCount()) throw staleBooth();
+      await _bumpSyncVersion();
+      return { booths, unassigned_count: 0 };
+    }
+
+    function applyChanges(existing, payload, cfg, catalog) {
+      const day = payload.day === undefined ? existing?.day : payload.day;
+      if (!identity.validDay(day, cfg)) throw boothError("BOOTH_INVALID", "请选择本届参展日期");
+      const moved = !existing || (payload.booth !== undefined && (payload.booth !== existing.booth || existing.map_id === "pending"));
+      const changedDay = existing && Number(day) !== existing.day;
+      const fields = {};
+      for (const key of editableFields) {
+        if (payload[key] !== undefined) fields[key] = payload[key];
+      }
+      let position;
+      if (moved || changedDay) {
+        position = identity.address(moved ? payload.booth : existing.booth, catalog);
+        if (!position.code) {
+          const { errors } = position;
+          if (errors.hall || errors.block) throw boothError("BOOTH_HALL_CONFLICT", errors.hall || errors.block);
+          throw boothError("BOOTH_INVALID", errors.number || errors.seat || "请核对展位");
+        }
+        if (moved) fields.booth = position.code;
+      }
+      const normalized = normalizeBooth(fields, cfg);
+      const target = existing ? { ...existing } : { ...normalized, is_custom: true, event_code: identity.eventCode(cfg.event_code) };
+      for (const key of Object.keys(fields)) target[key] = normalized[key];
+      if (fields.artist !== undefined) target.artist = String(fields.artist || "").trim();
+      target.day = Number(day);
+      if (changedDay) target.route_order = 0;
+      if (moved) {
+        if (normalized.hall !== position.hall) {
+          throw boothError("BOOTH_HALL_CONFLICT", `官方格表显示该格在${normalized.hall}，请核对展馆或摊号`);
+        }
+        for (const key of ["hall", "map_id", "x", "y", "ax", "ay", "is_double_space", "is_wall"]) {
+          target[key] = normalized[key];
+        }
+        if (existing && existing.map_id !== "pending" && fields.is_wall === undefined && fields.booth_tier === undefined) {
+          const previous = coordsMod.resolveBoothCoords(existing.booth, cfg);
+          if (previous && previous.is_wall !== existing.is_wall) target.is_wall = existing.is_wall;
+        }
+      }
+      if (moved || fields.booth_tier !== undefined) {
+        if (target.booth_tier) target.is_wall = ["shutter", "wall"].includes(target.booth_tier);
+        else if (!moved && fields.is_wall === undefined) target.is_wall = Boolean(coordsMod.resolveBoothCoords(target.booth, cfg)?.is_wall);
+      }
+      if (payload.links !== undefined) {
+        target.links = parseLinks([...target.links, ...parseLinks(payload.links, true)]);
+      }
+      return target;
+    }
+
+    const saveBooth = write(async (payload, allowLegacyCreate) => {
       const cfg = await loadConfig();
-      const all = await listBooths();
-      const normalized = normalizeBooth(payload, cfg);
-      let existing = null;
-
-      if (!forceNew) {
-        if (payload.id) existing = all.find((x) => x.id === payload.id) || null;
-        if (!existing && normalized.handle) {
-          const hl = normalized.handle.toLowerCase();
-          existing = all.find((x) => x.handle && x.handle.toLowerCase() === hl && x.day === normalized.day) || null;
-        }
-        if (!existing && !normalized.handle && normalized.booth) {
-          existing = all.find(item => !item.handle && boothIdentity(item) === boothIdentity(normalized));
-        }
+      const event = identity.eventCode(cfg.event_code);
+      if (!event || (payload.event_code !== undefined && identity.eventCode(payload.event_code) !== event)) throw staleBooth();
+      const all = await eventRows(event);
+      const existing = payload.id && all.find(row => row.id === payload.id);
+      if (allowLegacyCreate) {
+        const collision = await driver.query("SELECT id FROM booths WHERE id = ?", [payload.id]);
+        if (collision.length) throw staleBooth(existing);
+      } else if (payload.id) {
+        if (!existing || !payload.expected_updated_at || existing.updated_at !== payload.expected_updated_at) throw staleBooth(existing);
+      } else if (payload.expected_updated_at !== undefined) {
+        throw staleBooth();
       }
-
-      let updated = false;
-      let target = normalized;
-      if (existing) {
-        updated = true;
-        target = {
-          ...existing,
-          ...normalized,
-          id: existing.id,
-          route_order: payload.route_order === undefined ? existing.route_order : normalized.route_order,
-          bought: payload.bought !== undefined ? normalized.bought : existing.bought,
-          links: parseLinks([...(existing.links || []), ...(normalized.links || [])]),
-          updated_at: utcNowIso(),
-        };
-      } else {
-        target.updated_at = utcNowIso();
+      const catalog = selector.createCatalog(cfg);
+      const target = applyChanges(existing, payload, cfg, catalog);
+      if (existing) await plans?.checkEndpoint(existing, target, payload);
+      else if (target.route_order) await plans?.protect(target.day, null, true);
+      const { exact, conflicts } = identity.match(all, target, cfg, existing?.id, catalog);
+      if (exact || conflicts.length) {
+        throw boothError("BOOTH_CONFLICT", "该展位已有记录，请核对", exact ? [exact] : conflicts);
       }
-
-      if (existing) await plans.checkEndpoint(existing, target);
-      await _saveBoothRow(target);
+      if (!existing && all.some(row => row.id === target.id)) throw staleBooth();
+      await _saveBoothRow(target, existing);
       const syncVersion = await _bumpSyncVersion();
-      return { booth: target, updated, booths: await listBooths(), sync_version: syncVersion };
+      const booths = await listBooths();
+      const booth = booths.find(row => row.id === target.id);
+      if (booth?.updated_at !== target.updated_at) throw staleBooth(booth);
+      return { booth, updated: Boolean(existing), booths, sync_version: syncVersion };
+    });
+
+    function upsertBooth(payload, { forceNew = payload.force_new } = {}) {
+      const fields = { ...payload };
+      const legacy = fields.id && fields.event_code === undefined &&
+        fields.expected_updated_at === undefined && fields.updated_at === undefined;
+      if (legacy) fields.expected_updated_at = observedVersions.get(fields.id);
+      return saveBooth(fields, legacy && forceNew && !fields.expected_updated_at);
     }
 
     async function patchBooth(id, patch) {
-      await ensureInit();
-      const cfg = await loadConfig();
-      const all = await listBooths();
-      const existing = all.find((x) => x.id === id);
-      if (!existing) return null;
-      const changed = { ...existing, ...patch, id: existing.id };
-      if (patch.booth && patch.booth !== existing.booth) {
-        for (const field of ['map_id', 'hall', 'x', 'y', 'ax', 'ay', 'is_double_space']) delete changed[field];
-      }
-      const merged = normalizeBooth(changed, cfg);
-      await plans.checkEndpoint(existing, merged);
-      merged.updated_at = utcNowIso();
-      await _saveBoothRow(merged);
-      const syncVersion = await _bumpSyncVersion();
-      return { booth: merged, booths: await listBooths(), sync_version: syncVersion };
+      if (!id || (patch.id !== undefined && patch.id !== id)) throw staleBooth();
+      return upsertBooth({ ...patch, id }, { forceNew: false });
     }
 
     async function deleteBooth(id) {
-      await ensureInit();
-      await plans.protect(0, new Set([id]));
-      await driver.run("DELETE FROM booths WHERE id = ?", [id]);
+      const event = identity.eventCode((await loadConfig()).event_code);
+      if (!event) throw staleBooth();
+      await plans?.protect(0, new Set([id]));
+      await driver.run("DELETE FROM booths WHERE id = ? AND event_code = ?", [id, event]);
       const syncVersion = await _bumpSyncVersion();
       return { ok: true, booths: await listBooths(), sync_version: syncVersion };
     }
@@ -780,56 +927,42 @@
     }
 
     async function batchUpdateBooths(action, day = 0, opts = {}) {
-      await ensureInit();
-      const all = await listBooths();
-      const now = utcNowIso();
+      const all = await currentRows();
       const idSet = Array.isArray(opts && opts.booth_ids) && opts.booth_ids.length
         ? new Set(opts.booth_ids.map((x) => String(x)))
         : null;
       if (!idSet && ["set_priority", "set_bought", "remove_from_route", "add_to_route"].includes(action)) {
         throw new Error("请先选择要批量操作的摊位");
       }
-      if (["clear_day", "remove_from_route", "reset_order"].includes(action) ||
+      const affected = all.filter(row => idSet ? idSet.has(row.id) : day === 0 || row.day === day);
+      if (action === "reset_order") {
+        const days = idSet ? new Set(affected.map(row => row.day)) : [day];
+        for (const targetDay of days) await plans?.protect(targetDay, null, true);
+      } else if (["clear_day", "remove_from_route"].includes(action) ||
           (action === "set_priority" && String(opts.priority).trim().toUpperCase() === "NONE")) {
-        await plans.protect(idSet ? 0 : day, idSet, action === "reset_order");
+        await plans?.protect(0, new Set(affected.map(row => row.id)));
       }
-      for (const b of all) {
-        if (idSet) {
-          if (!idSet.has(b.id)) continue;
-        } else if (day !== 0 && b.day !== day) {
-          continue;
-        }
-        if ((action === "walls_s" || action === "wall_to_s") && b.is_wall) {
-          b.priority = "S";
-          b.updated_at = now;
-          await _saveBoothRow(b);
+      for (const original of affected) {
+        const changed = { ...original };
+        if ((action === "walls_s" || action === "wall_to_s") && original.is_wall) {
+          changed.priority = "S";
         } else if (action === "clear_day" || action === "remove_from_route") {
-          b.priority = "NONE";
-          b.route_order = 0;
-          b.updated_at = now;
-          await _saveBoothRow(b);
+          changed.priority = "NONE";
+          changed.route_order = 0;
         } else if (action === "reset_order") {
-          b.route_order = 0;
-          b.updated_at = now;
-          await _saveBoothRow(b);
+          changed.route_order = 0;
         } else if (action === "set_priority") {
           const prio = String((opts && opts.priority) || "").trim().toUpperCase();
-          if (["S", "A", "B", "C", "NONE"].includes(prio)) {
-            b.priority = prio;
-            if (prio === "NONE") b.route_order = 0;
-            b.updated_at = now;
-            await _saveBoothRow(b);
-          }
+          if (!["S", "A", "B", "C", "NONE"].includes(prio)) continue;
+          changed.priority = prio;
+          if (prio === "NONE") changed.route_order = 0;
         } else if (action === "set_bought") {
-          b.bought = Boolean(opts && opts.bought);
-          b.updated_at = now;
-          await _saveBoothRow(b);
-        } else if (action === "add_to_route" && b.priority === "NONE") {
+          changed.bought = Boolean(opts && opts.bought);
+        } else if (action === "add_to_route" && original.priority === "NONE") {
           const prio = String((opts && opts.priority) || "A").trim().toUpperCase();
-          b.priority = ["S", "A", "B", "C"].includes(prio) ? prio : "A";
-          b.updated_at = now;
-          await _saveBoothRow(b);
-        }
+          changed.priority = ["S", "A", "B", "C"].includes(prio) ? prio : "A";
+        } else continue;
+        await _saveBoothRow(changed, original);
       }
       await _bumpSyncVersion();
       return listBooths();
@@ -860,44 +993,47 @@
       return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS };
     }
 
-    async function previewPlannerWeights(rawWeights, { day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
-      await ensureInit();
+    async function previewPlannerWeights(rawWeights, options) {
       const weights = routerMod.validatePlannerWeights(rawWeights || {});
-      const { route } = await plans.read({ day: day || 1, entry: entryId, mode, ticket: ticketType }, weights);
+      const route = await planRoute(options, weights);
       return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS, route };
     }
 
-    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
-      await ensureInit();
-      await plans.protect(day, null, true);
-      const all = await listBooths();
+    async function writeOrder(day, orderedIds) {
+      const all = await currentRows();
       const eligible = new Set(all.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => booth.id));
-      if (![1, 2, 3].includes(day) || !Array.isArray(orderedIds) || new Set(orderedIds).size !== orderedIds.length ||
-          !orderedIds.every(id => eligible.has(id))) throw new Error("无效的手排站点或日期");
-      const orderMap = new Map();
-      (orderedIds || []).forEach((id, idx) => orderMap.set(id, idx + 1));
-      const now = utcNowIso();
-      for (const b of all) {
-        if (b.day !== day) continue;
-        const nextOrder = orderMap.get(b.id) || 0;
-        if (b.route_order !== nextOrder) {
-          b.route_order = nextOrder;
-          b.updated_at = now;
-          await _saveBoothRow(b);
+      if (!Number.isInteger(day) || !identity.validDay(day, resolvedConfig) || !Array.isArray(orderedIds) ||
+          new Set(orderedIds).size !== orderedIds.length || !orderedIds.every(id => eligible.has(id))) {
+        throw new Error("无效的手排站点或日期");
+      }
+      const orderMap = new Map(orderedIds.map((id, index) => [id, index + 1]));
+      for (const original of all) {
+        if (original.day !== day) continue;
+        const nextOrder = orderMap.get(original.id) || 0;
+        if (original.route_order !== nextOrder) {
+          await _saveBoothRow({ ...original, route_order: nextOrder }, original);
         }
       }
+    }
+
+    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
+      await plans?.protect(day, null, true);
+      await writeOrder(day, orderedIds);
       await _bumpSyncVersion();
       const booths = await listBooths();
-      const cfg = await loadConfig();
-      const weights = await _loadSavedPlannerWeights();
-      const route = routerMod.planRoute(booths, { day, entryId, mode: "custom", ticketType, config: cfg, plannerWeights: weights });
+      const route = await planRoute({ day, entryId, mode: "custom", ticketType });
       return { booths, route };
     }
 
-    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType = null } = {}) {
+    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType } = {}, plannerWeights) {
       await ensureInit();
-      const { route } = await plans.read({ day: day || 1, entry: entryId, mode, ticket: ticketType });
-      return route;
+      if (plans) {
+        const { route } = await plans.read({ day: day || 1, entry: entryId, mode, ticket: ticketType }, plannerWeights);
+        return route;
+      }
+      return routerMod.planRoute(await listBooths(), {
+        day, entryId, mode, ticketType, config: await loadConfig(), plannerWeights: plannerWeights || await _loadSavedPlannerWeights(),
+      });
     }
 
     async function previewCsv(csvText, columnMap) {
@@ -909,21 +1045,23 @@
 
     async function importCsvText(csvText, options = {}) {
       const preview = await previewCsv(csvText, options.columnMap);
+      if (preview.event_mismatch) throw staleBooth();
       if (options.colorMap) {
         for (const row of preview.rows) if (options.colorMap[row.color]) row.priority = options.colorMap[row.color];
       }
       return importRows(preview.rows, options);
     }
 
-    async function importRows(rows, { replace = false, colorMap } = {}) {
-      await ensureInit();
+    async function importRows(rows, { replace = false, colorMap } = {}, snapshot = false) {
       const cfg = await loadConfig();
+      const event = identity.eventCode(cfg.event_code);
+      if (!event || rows.some(row => row.event_code && identity.eventCode(row.event_code) !== event)) throw staleBooth();
       if (!rows.length || rows.some(row => !row.day || !(row.artist || row.circle || row.booth))) throw new Error('请先检查日期和列映射');
       if (colorMap) await _setMeta('catalog_color_map', JSON.stringify(colorMap));
-      if (replace) {
-        await driver.run("DELETE FROM booths", []);
+      if (replace && (!snapshot || rows.some(row => row.event_code))) {
+        await driver.run("DELETE FROM booths WHERE event_code = ?", [event]);
       }
-      const existing = await listBooths();
+      const existing = await eventRows(event);
       const byId = new Map(existing.map((b) => [b.id, b]));
       const byHandleDay = new Map();
       const byArtistBoothDay = new Map();
@@ -932,32 +1070,36 @@
         byArtistBoothDay.set(boothIdentity(b), b);
       }
 
-      for (const r of rows) {
-        const pending = !r.booth || (r.status === 'booth_unresolved' && !coordsMod.resolveBoothCoords(r.booth, cfg)?.exact);
-        const n = normalizeBooth(pending ? { ...r, priority: 'NONE', map_id: 'pending' } : r, cfg, { strictHeat: false });
-        let prev = (!replace && r.id && byId.get(r.id)) || null;
-        if (!prev && !replace && n.handle) prev = byHandleDay.get(`${n.handle.toLowerCase()}|${n.day}`) || null;
-        if (!prev && !n.handle) prev = byArtistBoothDay.get(boothIdentity(n)) || null;
+      const imported = [];
+      for (const row of rows) {
+        const pending = !row.booth || (row.status === 'booth_unresolved' && !coordsMod.resolveBoothCoords(row.booth, cfg)?.exact);
+        const record = normalizeBooth(pending ? { ...row, priority: 'NONE', map_id: 'pending' } : row, cfg, { strictHeat: false });
+        record.event_code = snapshot ? identity.eventCode(row.event_code) : event;
+        if (snapshot) record.booth = row.booth || "";
+        if (row.id && (!byId.has(record.id) || !record.event_code)) {
+          const collision = await driver.query("SELECT id FROM booths WHERE id = ?", [record.id]);
+          if (collision.length) record.id = genId();
+        }
+        let prev = !replace && record.event_code && byId.get(record.id);
+        if (!snapshot && !prev && !replace && record.handle) prev = byHandleDay.get(`${record.handle.toLowerCase()}|${record.day}`);
+        if (!snapshot && !prev && !record.handle && !row.id) prev = byArtistBoothDay.get(boothIdentity(record));
 
         if (prev) {
-          const merged = {
-            ...prev,
-            ...n,
+          prev = byId.get(prev.id) || prev;
+          Object.assign(record, {
             id: prev.id,
-            bought: prev.bought || n.bought,
-            links: parseLinks([...(prev.links || []), ...(n.links || [])]),
-            updated_at: utcNowIso(),
-          };
-          await _saveBoothRow(merged);
-          byArtistBoothDay.set(boothIdentity(merged), merged);
-        } else {
-          n.updated_at = utcNowIso();
-          await _saveBoothRow(n);
-          byArtistBoothDay.set(boothIdentity(n), n);
+            bought: prev.bought || record.bought,
+            links: parseLinks([...prev.links, ...record.links]),
+            updated_at: prev.updated_at,
+          });
         }
+        await _saveBoothRow(record, prev);
+        byId.set(record.id, record);
+        byArtistBoothDay.set(boothIdentity(record), record);
+        imported.push(record);
       }
       const syncVersion = await _bumpSyncVersion();
-      const booths = await listBooths();
+      const booths = imported.every(row => !row.event_code) ? imported : await listBooths();
       return { booths, count: booths.length, sync_version: syncVersion };
     }
 
@@ -972,16 +1114,20 @@
       return JSON.stringify({ version: 1, exported_at: utcNowIso(), sync_meta: meta, booths }, null, 2);
     }
 
+    function snapshotRows(snapshot) {
+      const rows = Array.isArray(snapshot) ? snapshot : snapshot?.booths || parseCsvText(snapshot?.csv_text);
+      return rows.map(row => ({ ...row, event_code: identity.eventCode(row.event_code ?? snapshot.event_code) }));
+    }
+
     async function importJsonSnapshot(jsonText, { replace = true } = {}) {
       const parsed = JSON.parse(String(jsonText || "{}"));
-      const list = Array.isArray(parsed) ? parsed : (parsed.booths || []);
-      const csv = exportBoothsToCsv(list);
-      return importCsvText(csv, { replace });
+      return importRows(snapshotRows(parsed), { replace }, true);
     }
 
     async function exportMarkdown(opts = {}) {
       const cfg = await loadConfig();
       const booths = await listBooths();
+      if (!plans) return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: await _loadSavedPlannerWeights() });
       const routes = {};
       for (const { day } of cfg.days) {
         routes[day] = await planRoute({ ...opts, day, entryId: opts.entriesByDay?.[day] });
@@ -1001,84 +1147,124 @@
       };
     }
 
-    // Local-First Cloud Sync: ALWAYS pushes local SQLite to overwrite remote (Source of Truth = local)
+    async function checkReconnect(remote, local) {
+      const cfg = await loadConfig();
+      const event = identity.eventCode(cfg.event_code);
+      const previous = new Map(JSON.parse(await _getMeta(`cloud_versions:${event}`) || "[]"));
+      const byId = new Map(local.map(row => [row.id, row]));
+      const catalog = selector.createCatalog(cfg);
+      for (const row of remote) {
+        if (!row.event_code) continue;
+        if (row.event_code !== event) throw staleBooth();
+        const existing = byId.get(row.id);
+        if (existing && existing.updated_at !== row.updated_at && (!previous.has(row.id) || previous.get(row.id) !== row.updated_at)) {
+          throw staleBooth(existing);
+        }
+        const { exact, conflicts } = identity.match(local, row, cfg, row.id, catalog);
+        if (exact || conflicts.length) {
+          throw boothError("BOOTH_CONFLICT", "云端与本地展位重叠，请核对后同步", exact ? [exact] : conflicts);
+        }
+      }
+    }
+
+    async function rememberCloud(rows) {
+      const event = identity.eventCode((await loadConfig()).event_code);
+      const versions = rows.filter(row => row.event_code === event).map(row => [row.id, row.updated_at]);
+      await _setMeta(`cloud_versions:${event}`, JSON.stringify(versions));
+    }
+
     async function pushLocalToCloud() {
-      await ensureInit();
       if (!cloudTransport || typeof cloudTransport.pushSnapshot !== "function") {
         throw new Error("未配置云端同步通道（离线模式下请使用本地 CSV/JSON 备份）");
       }
-      const booths = await listBooths();
-      const meta = await getSyncMeta();
+      async function ensureReviewed() {
+        await ensureInit();
+        if (await unassignedCount()) throw boothError("BOOTH_STALE", "旧清单的届次尚未核对，已暂停云端推送");
+      }
+      if (cloudTransport.pullSnapshot) await enqueue(ensureReviewed);
+      const remote = cloudTransport.pullSnapshot ? snapshotRows(await cloudTransport.pullSnapshot()) : [];
+      const { booths, meta } = await enqueue(async () => {
+        await ensureReviewed();
+        const booths = await listBooths();
+        await checkReconnect(remote, booths);
+        return { booths, meta: await getSyncMeta() };
+      });
       const res = await cloudTransport.pushSnapshot({
         booths,
         csv_text: exportBoothsToCsv(booths),
         sync_version: meta.sync_version,
         policy: "local_overrides_cloud",
       });
+      if (res?.code === "BOOTH_CONFLICT" || res?.code === "BOOTH_STALE") {
+        throw boothError(res.code, res.error || "云端记录已变更，请重新核对", res.candidates);
+      }
       const now = utcNowIso();
-      await _setMeta("last_cloud_push_at", now);
-      await _setMeta("last_cloud_push_version", String(meta.sync_version));
+      await enqueue(async () => {
+        await rememberCloud(booths);
+        await _setMeta("last_cloud_push_at", now);
+        await _setMeta("last_cloud_push_version", String(meta.sync_version));
+      });
       return { ok: true, direction: "local_to_cloud", synced_at: now, sync_version: meta.sync_version, remote: res };
     }
 
     // Explicit opt-in only (e.g. new phone initial restore): pull remote to overwrite local SQLite
     async function pullCloudOverwriteLocal({ confirmOverwrite = false } = {}) {
-      await ensureInit();
       if (!confirmOverwrite) {
         throw new Error("从云端覆盖本地必须由用户显式确认（confirmOverwrite: true）");
       }
       if (!cloudTransport || typeof cloudTransport.pullSnapshot !== "function") {
         throw new Error("未配置云端同步通道");
       }
-      const remote = await cloudTransport.pullSnapshot();
-      const csvText = remote && typeof remote.csv_text === "string"
-        ? remote.csv_text
-        : exportBoothsToCsv((remote && remote.booths) || []);
-      const imported = await importCsvText(csvText, { replace: true });
-      await _setMeta("last_cloud_pull_at", utcNowIso());
-      return { ok: true, direction: "cloud_to_local", ...imported };
+      const before = await enqueue(getSyncMeta);
+      const remote = snapshotRows(await cloudTransport.pullSnapshot());
+      return write(async () => {
+        if ((await getSyncMeta()).sync_version !== before.sync_version) throw staleBooth();
+        await checkReconnect(remote, await listBooths());
+        const imported = await importRows(remote, { replace: true }, true);
+        await rememberCloud(remote);
+        await _setMeta("last_cloud_pull_at", utcNowIso());
+        return { ok: true, direction: "cloud_to_local", ...imported };
+      })();
     }
 
-    const provider = {
+    return {
       mode: "android_sqlite",
       isOffline: true,
-      init: ensureInit,
+      init: serialized(ensureInit),
       loadConfig,
-      loadBoothCells,
-      listBooths,
+      loadBoothCells: serialized(loadBoothCells),
+      listBooths: serialized(async () => remember(await listBooths())),
+      listBoothsWithStatus: serialized(listBoothsWithStatus),
+      listUnassignedBooths: serialized(listUnassignedBooths),
+      confirmBoothEvent: write(confirmBoothEvent),
       upsertBooth,
       patchBooth,
-      deleteBooth,
-      batchUpdateBooths,
-      saveRouteOrder,
-      planRoute,
-      async previewRoute(body) { await ensureInit(); return plans.preview(body); },
-      async confirmRoute(body) { await ensureInit(); return plans.confirm(body); },
-      getPlannerWeights,
-      savePlannerWeights,
-      previewPlannerWeights,
-      previewCsv,
-      importRows,
-      importCsvText,
-      exportCsvText,
-      exportJsonSnapshot,
-      importJsonSnapshot,
-      exportMarkdown,
-      getSyncMeta,
+      deleteBooth: write(deleteBooth),
+      batchUpdateBooths: write(batchUpdateBooths),
+      saveRouteOrder: write(saveRouteOrder),
+      planRoute: serialized(async options => {
+        const route = await planRoute(options);
+        for (const { booth } of route.steps) observedVersions.set(booth.id, booth.updated_at);
+        return route;
+      }),
+      ...(plans && {
+        previewRoute: serialized(async body => { await ensureInit(); return plans.preview(body); }),
+        confirmRoute: write(plans.confirm),
+      }),
+      getPlannerWeights: serialized(getPlannerWeights),
+      savePlannerWeights: serialized(savePlannerWeights),
+      previewPlannerWeights: serialized(previewPlannerWeights),
+      previewCsv: serialized(previewCsv),
+      importRows: write(importRows),
+      importCsvText: write(importCsvText),
+      exportCsvText: serialized(exportCsvText),
+      exportJsonSnapshot: serialized(exportJsonSnapshot),
+      importJsonSnapshot: write(importJsonSnapshot),
+      exportMarkdown: serialized(exportMarkdown),
+      getSyncMeta: serialized(getSyncMeta),
       pushLocalToCloud,
       pullCloudOverwriteLocal,
     };
-    for (const [key, action] of Object.entries(provider)) {
-      if (typeof action !== "function") continue;
-      provider[key] = (...args) => {
-        if (!driver) return action(...args);
-        const pending = pendingByDriver.get(driver) || Promise.resolve();
-        const request = pending.then(() => action(...args));
-        pendingByDriver.set(driver, request.catch(() => {}));
-        return request;
-      };
-    }
-    return provider;
   }
 
   function createCapacitorSqliteDriver() {
@@ -1111,22 +1297,16 @@
       async execute(statements) {
         return sqlitePlugin.execute({ database: conn, statements, transaction: true });
       },
+      async transactionStep(method, sql) {
+        if (typeof sqlitePlugin[method] === "function") {
+          await sqlitePlugin[method]({ database: conn });
+        } else {
+          await sqlitePlugin.execute({ database: conn, statements: sql, transaction: false });
+        }
+        inTransaction = method === "beginTransaction";
+      },
       async run(statement, values = []) {
         return sqlitePlugin.run({ database: conn, statement, values, transaction: !inTransaction });
-      },
-      async transaction(action) {
-        await sqlitePlugin.beginTransaction({ database: conn });
-        inTransaction = true;
-        try {
-          const result = await action();
-          await sqlitePlugin.commitTransaction({ database: conn });
-          return result;
-        } catch (error) {
-          await sqlitePlugin.rollbackTransaction({ database: conn });
-          throw error;
-        } finally {
-          inTransaction = false;
-        }
       },
       async query(statement, values = []) {
         const res = await sqlitePlugin.query({ database: conn, statement, values });

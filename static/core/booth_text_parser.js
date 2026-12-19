@@ -12,7 +12,7 @@
     throw new Error("ComiketBoothTextParser requires ComiketCoords");
   }
 
-  const BOOTH_RE = /西\s*[34]\s*No\.?\s*\d{3,4}(?!\d)|(?:(東\s*[1237]?|西\s*[12]?)\s*-?\s*)?([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})(?!\d)(?:\s*(ab|a|b)(?![a-z]))?/gi;
+  const BOOTH_RE = /西\s*[34]\s*(?:企業(?:ブ-ス)?)?\s*No\.?\s*\d+(?![a-z0-9_]|\.\d)|(?:[東西]\s*\d*\s*-?\s*)?[ア-ンあ-んA-Z]\s*-?\s*\d+(?:\s*(?:a\s*b|a|b))?(?![a-z0-9_]|\.\d)/gi;
   const URL_RE = /https?:\/\/[^\s<>"'。、，！？「」【】()]+/gi;
   const X_LINK_RE = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([a-z0-9_]{1,15})(\/status\/\d+)?\/?(?:[?#].*)?$/i;
   const HANDLE_RE = /(?:^|[^a-z0-9_@.])@([a-z0-9_]{1,15})(?![a-z0-9_])/i;
@@ -46,15 +46,13 @@
     return null;
   }
 
-  function _booth(line, config) {
+  function _booth(line, config, forSelector) {
     let clean = line.replace(/[【】「」『』\[\]()]/g, " ");
     clean = clean.replace(/[東西]\s*地区/g, " ");
-    clean = clean.replace(/([1-7])\s*(?:ホ-ル|館)/g, "$1 ");
+    clean = clean.replace(/(\d)\s*(?:ホ-ル|館)/g, "$1 ");
     clean = clean.trim().replace(/\s+/g, " ");
 
-    const cells = (config && config.booth_cells && typeof config.booth_cells === "object")
-      ? config.booth_cells
-      : coords.loadBoothCells((config && config.event_code) || "C109");
+    const cells = coords.cellsForConfig(config);
 
     const mapIds = config && config.maps
       ? (Array.isArray(config.maps) ? config.maps : Object.keys(config.maps))
@@ -64,58 +62,38 @@
     BOOTH_RE.lastIndex = 0;
     let match;
     while ((match = BOOTH_RE.exec(clean)) !== null) {
-      let hall = match[1] || "";
-      const block = match[2];
-      const number = match[3];
-      const half = match[4] || "";
-      let raw = match[0].trim();
-
-      if (!block) {
-        if (best[0] < 2) {
-          best = [2, raw, raw.replace(/\s/g, "").slice(0, 2), "w3"];
-        }
-        continue;
-      }
-
-      hall = hall.trim();
+      const raw = match[0].trim();
+      const draft = coords.splitBooth(raw);
+      const { hall, block, number, seat } = draft;
+      const explicit = hall.length > 1;
+      if (!coords.validBoothNumber(number, !block) && !(forSelector && explicit)) continue;
       if (!hall) {
         if (match.index > 0 && /[A-Za-z0-9_@ァ-ンぁ-ん]/.test(clean[match.index - 1])) {
           continue;
         }
         const isAscii = /^[\x00-\x7F]+$/.test(block);
-        if (isAscii && !half && (!raw.includes("-") || raw.toUpperCase() === "R-18")) {
+        if (isAscii && !seat && (!raw.includes("-") || raw.toUpperCase() === "R-18")) {
           continue;
         }
       }
 
-      const explicit = hall.length > 1;
-      const score = 2 * (explicit ? 1 : 0) + (half ? 1 : 0);
+      const score = 2 * (explicit ? 1 : 0) + (seat ? 1 : 0);
       if (score <= best[0]) {
         continue;
       }
 
-      if (!explicit) {
-        const key = `:${block.toUpperCase()}:${parseInt(number, 10)}`;
-        const matches = [];
-        for (const mapId of mapIds) {
-          const cell = cells[mapId + key];
-          if (cell && String(cell.hall || "").startsWith(hall)) {
-            matches.push(cell);
-          }
-        }
-        if (matches.length > 1) {
-          best = [score, null, null, null];
-          continue;
-        }
-        if (matches.length === 0) {
-          continue;
-        }
-        raw = `${matches[0].hall} ${block}-${number}${half}`;
+      if (explicit) {
+        const group = config.booth_halls?.find(entry => entry.halls.includes(hall));
+        best = [score, coords.formatBooth(draft), hall, group?.map_id || null];
+        continue;
       }
-
-      const resolved = coords.resolveBoothCoords(raw, config);
-      if (resolved) {
-        best = [score, resolved.booth, resolved.hall, resolved.map_id];
+      const matches = mapIds.map(mapId => cells[`${mapId}:${block}:${Number(number)}`])
+        .filter(cell => cell?.hall?.startsWith(hall));
+      if (matches.length > 1) {
+        best = [score, null, null, null];
+      } else if (matches.length === 1) {
+        const [cell] = matches;
+        best = [score, coords.formatBooth({ ...draft, hall: cell.hall }), cell.hall, cell.map_id];
       }
     }
     return best;
@@ -141,7 +119,7 @@
     return [circle ? circle[1].trim() : null, name];
   }
 
-  function parseBoothText(text, config) {
+  function parseBoothText(text, config, { forSelector = false } = {}) {
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
     if (!cfg) {
       throw new Error("parseBoothText requires event config");
@@ -164,7 +142,7 @@
     for (let i = 0; i < lines.length; i++) {
       const lineNo = i + 1;
       const original = lines[i].trim();
-      let line = coords.toHalfWidth(original);
+      let line = coords.normalizeBoothText(original);
       if (!line) continue;
 
       URL_RE.lastIndex = 0;
@@ -183,7 +161,7 @@
 
       line = line.replace(URL_RE, " ");
       const handleMatch = line.match(HANDLE_RE);
-      const [score, booth, hall, mapId] = _booth(line, cfg);
+      const [score, booth, hall, mapId] = _booth(line, cfg, forSelector);
       const [circle, artist] = _names(original);
 
       const fields = {

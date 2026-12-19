@@ -121,6 +121,7 @@
     </div>
     <div id="routeDraftStrip" class="route-draft-strip" hidden>
       <button type="button" class="btn btn-sm" id="btnDraftPanel">草稿 · 未生效</button>
+      <button type="button" class="btn btn-sm" id="btnDraftFold" aria-expanded="true" aria-controls="draftStripStatus btnDraftUndo btnDraftCancel btnDraftSave">收起</button>
       <span id="draftStripStatus"></span>
       <button type="button" class="btn btn-sm" id="btnDraftUndo">撤销一步</button>
       <button type="button" class="btn btn-sm" id="btnDraftCancel">取消</button>
@@ -284,6 +285,7 @@
           <option value="西1">西1</option>
           <option value="西2">西2</option>
           <option value="西3">西3 (企业)</option>
+          <option value="西4">西4 (企业)</option>
         </select>
         <select id="sortSelect">
           <option value="route">按规划路线排序</option>
@@ -304,6 +306,12 @@
       </div>
     </div>
 
+    <details id="boothHistory" hidden>
+      <summary></summary>
+      <div id="boothHistoryRows" role="status"></div>
+      <button class="btn btn-sm" id="boothHistoryExport" type="button" disabled>导出待核对 CSV</button>
+      <button class="btn btn-sm" id="boothHistoryConfirm" type="button" disabled>确认全部属于本届</button>
+    </details>
     <div class="list-scroll" id="listContainer"></div>
   </section>
 </main>
@@ -362,10 +370,10 @@
 
 <!-- Modal: Add / Edit Booth from X URL -->
 <div class="modal-backdrop" id="xModalBackdrop">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="xModalTitle" style="width:min(780px, 100%);">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="xModalTitle">
     <div class="modal-head">
       <span id="xModalTitle">➕ 添加 / 编辑摊位</span>
-      <button class="pop-close" id="xModalClose">×</button>
+      <button class="pop-close" id="xModalClose" aria-label="取消并关闭">×</button>
     </div>
     <div class="modal-body">
       <div class="import-modes" id="importModes" role="group" aria-label="添加方式">
@@ -388,35 +396,80 @@
       </details>
       <div class="x-status" id="xFetchStatus" role="status"></div>
       <div class="x-media-strip" id="xMediaStrip" style="display:none;"></div>
-      <div class="x-dup-banner" id="xDupBanner">
-        <span id="xDupText"></span>
-        <label class="inline-chk"><input type="checkbox" id="xForceNew" /> 另增一条（不合并）</label>
-      </div>
-
       <section class="paste-card" id="pasteResult" aria-labelledby="pasteResultTitle">
         <div class="paste-heading">
           <strong id="pasteResultTitle">识别结果</strong>
           <span id="pasteSummary" role="status">可直接修改下方字段</span>
         </div>
-        <div class="form-grid">
+        <div class="form-grid booth-fields">
           <div class="form-field">
             <label for="xfDay">参展日期 * <small id="source-day"></small></label>
-            <select id="xfDay" required></select>
+            <select id="xfDay" required aria-describedby="xfDayError"></select>
+            <span class="booth-error" id="xfDayError" role="alert"></span>
           </div>
           <div class="form-field">
-            <label for="xfBooth">展馆与展位号 * <small id="source-booth"></small></label>
-            <input type="text" id="xfBooth" required placeholder="例：東1 ア-31a" />
+            <label for="xfEditLocation">展馆与展位号 * <small id="source-booth"></small></label>
+            <button type="button" id="xfEditLocation" aria-haspopup="dialog" aria-controls="xfLocation" aria-describedby="xfLocationError"><span id="xfAddress">请选择</span> ›</button>
+            <input type="hidden" id="xfBooth" />
+            <span class="booth-error" id="xfLocationError" role="alert"></span>
           </div>
+          <section class="x-dup-banner" id="xDupBanner" aria-label="已有记录" aria-live="polite"></section>
+          <dialog id="xfLocation" aria-labelledby="xfLocationTitle">
+            <div class="modal-head">
+              <button type="button" class="btn" id="xfCancelLocation">取消</button>
+              <strong id="xfLocationTitle">编辑展位</strong>
+              <span id="xfLocationDay"></span>
+            </div>
+            <div class="modal-body form-grid booth-fields">
+              <div class="form-field">
+                <label for="xfHall">展馆 *</label>
+                <select id="xfHall" required aria-describedby="xfHallError"></select>
+                <span class="booth-error" id="xfHallError" role="alert"></span>
+                <input type="hidden" id="xfLocationValue" />
+              </div>
+              <div class="form-field" id="xfBlockField">
+                <label for="xfBlock">区块 *</label>
+                <button type="button" id="xfBlock" aria-expanded="false" aria-controls="xfKeyboard" aria-describedby="xfBlockError" disabled>请先选择展馆</button>
+                <span class="booth-error" id="xfBlockError" role="alert"></span>
+              </div>
+              <div class="form-field" id="xfNumberField">
+                <label for="xfNumber" id="xfNumberLabel">摊号 *</label>
+                <input type="text" id="xfNumber" inputmode="numeric" autocomplete="off" required aria-describedby="xfNumberError" />
+                <span class="booth-error" id="xfNumberError" role="alert"></span>
+              </div>
+              <div class="form-field full" id="xfKeyboard" hidden>
+                <div class="paste-heading"><strong id="xfKeyboardTitle"></strong><span>灰色区块不可选</span></div>
+                <div id="xfBlockKeys" role="group" aria-labelledby="xfKeyboardTitle" lang="ja"></div>
+              </div>
+              <div class="form-field full" id="xfSeatField">
+                <span class="booth-field-label" id="xfSeatLabel">席位</span>
+                <div id="xfSeat" role="group" aria-labelledby="xfSeatLabel" aria-describedby="xfSeatError">
+                  <button type="button" data-seat="a" aria-pressed="false">A</button>
+                  <button type="button" data-seat="b" aria-pressed="false">B</button>
+                  <button type="button" data-seat="ab" aria-pressed="false">AB（整桌）</button>
+                  <button type="button" data-seat="" aria-pressed="true">未标注</button>
+                </div>
+                <span class="booth-error" id="xfSeatError" role="alert"></span>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <output id="xfLocationPreview" aria-live="polite"></output>
+              <button type="button" class="btn btn-primary" id="xfConfirmLocation">确认展位</button>
+            </div>
+          </dialog>
           <div class="booth-preview">
             <svg id="xfMapPreview" role="img" aria-label="展位半格高亮预览" hidden>
               <image width="1800" height="1270" preserveAspectRatio="none" id="xfMapImage" />
               <polygon id="xfMapFill" fill-opacity="0.68" stroke-width="1.4" vector-effect="non-scaling-stroke" />
             </svg>
             <div class="booth-preview-body">
+              <strong id="xfBoothLabel" role="status"></strong>
               <div id="xfCoordHint"></div>
-              <button type="button" class="btn btn-sm" id="btnPickBoothOnMap" hidden>📍 在地图上点选展位</button>
+              <button type="button" class="btn btn-sm" id="btnPickBoothOnMap">📍 在地图上点选展位</button>
             </div>
           </div>
+        </div>
+        <div class="form-grid">
           <div class="form-field">
             <label for="xfArtist">画师名称 <small id="source-artist"></small></label>
             <input type="text" id="xfArtist" placeholder="画师、社团至少填写一个" />
@@ -431,7 +484,7 @@
           </div>
           <div class="form-field">
             <label for="xfUrl">链接 <small id="source-links"></small></label>
-            <textarea id="xfUrl" rows="1" placeholder="选填，每行一个链接"></textarea>
+            <textarea id="xfUrl" rows="2" placeholder="每行一个链接，已有链接保留"></textarea>
           </div>
         </div>
       </section>
@@ -448,6 +501,7 @@
             </select>
             <input type="number" id="xfBudget" aria-label="预估预算（日元）" step="500" min="0" value="2000" style="width:96px;" />
           </div>
+          <label class="inline-chk"><input id="xfBudgetConfirmed" type="checkbox" /> 预算已确认</label>
         </div>
         <div class="form-field full booth-heat" id="xfHeatFields"></div>
       </div>
@@ -500,6 +554,7 @@
         </div>
       </details>
     </div>
+    <div id="xfSaveStatus" role="alert"></div>
     <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
       <div>
         <button class="btn btn-sm" id="btnDeleteBooth" style="display:none;color:#dc2626;border-color:#fca5a5;">🗑 删除此摊位</button>
@@ -816,6 +871,9 @@
 <script src="/core/map_viewport.js"></script>
 <script src="/core/route_playback.js"></script>
 <script src="/core/coords.js"></script>
+<script src="/core/booth_selector.js"></script>
+<script src="/core/booth_identity.js"></script>
+<script src="/core/booth_form.js"></script>
 <script src="/core/booth_text_parser.js"></script>
 <script src="/core/x_parser.js"></script>
 <script src="/core/cell_geometry.js"></script>

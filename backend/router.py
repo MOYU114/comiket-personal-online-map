@@ -1280,6 +1280,11 @@ def _build_warnings(
     return warnings
 
 
+def event_booths(booths: list[dict[str, Any]], config: dict[str, Any]) -> list[dict[str, Any]]:
+    event = config.get("event_code")
+    return [booth for booth in booths if "event_code" not in booth or (event and booth["event_code"] == event)]
+
+
 def plan_route(
     booths: list[dict[str, Any]],
     day: int = 1,
@@ -1306,6 +1311,7 @@ def plan_route(
     """
     weights = validate_planner_weights({} if planner_weights is None else planner_weights)
     cfg = config or load_event_config()
+    booths = event_booths(booths, cfg)
     effective_day = 1 if day == 0 else day
     entrances = cfg["entrances"]
     default_entry_id = cfg["default_entries"].get(str(effective_day), "e1_galleria")

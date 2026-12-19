@@ -134,19 +134,17 @@
     return "up";
   }
 
-  function parseSpaceHalf(boothCode, isDoubleSpace) {
+  function parseSpaceHalf(boothCode, isDoubleSpace, fallback = "ab") {
     if (isDoubleSpace) return "ab";
     const s = String(boothCode || "").trim();
-    if (!s) return "ab";
+    if (!s) return fallback;
     let norm = "";
     for (let i = 0; i < s.length; i++) {
       const code = s.charCodeAt(i);
       norm += code >= 0xff01 && code <= 0xff5e ? String.fromCharCode(code - 0xfee0) : s[i];
     }
-    const m = norm.trim().match(/(ab|a|b)\s*$/i);
-    if (!m) return "ab";
-    const val = m[1].toLowerCase();
-    return val === "a" || val === "b" || val === "ab" ? val : "ab";
+    const suffix = norm.replace(/\s+/g, "").match(/[ア-ンあ-んA-Zｦ-ﾝ][-−ー―‐–—ｰ]?\d+(ab|a|b)[】」』\])]?$/i);
+    return suffix ? suffix[1].toLowerCase() : fallback;
   }
 
   function normalizeSpaceHalf(spaceHalf) {

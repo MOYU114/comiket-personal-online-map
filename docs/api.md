@@ -23,8 +23,9 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `POST` | `/api/auth/password` | 设置或修改登录密码 |
-| `GET` | `/api/booths` | 读取当前用户的全部摊位 |
-| `POST` | `/api/booths` | 新增，或按 `@handle + day` 合并更新摊位 |
+| `GET` | `/api/booths` | 返回当前用户本届 `booths`（含 `event_code` 和 `updated_at`）、待核对数 `unassigned_count`；`?scope=unassigned` 仅读取本人无届次的旧记录 |
+| `POST` | `/api/booths` | 按参展日及展位核对占用；无 `id` 新增，有 `id` 按版本更新 |
+| `POST` | `/api/booths/confirm-event` | 用户核对后提交 `event_code` 和全部待核对 `versions: [[id, updated_at], …]`，仅在本届为空、旧记录与版本完整匹配时补记届次，否则不写入。并发变动返回 409 `BOOTH_STALE` |
 | `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
 | `DELETE` | `/api/booths/<id>` | 删除指定摊位 |
 | `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`；以及按 `booth_ids` 定向的 `set_priority`、`set_bought`、`remove_from_route`、`add_to_route`） |
@@ -45,7 +46,7 @@
 
 ### 动线草稿与确认（M20 第 1～2 期）
 
-`GET /api/route?day=1` 顶层 `preferred_side` 缺省为 `left`。`edit` 提供 `fixed`（含旧手排）、`revision`（从 0 开始）、`version`、`side_version`、`context_changed`、`mesh`、`locks` 和 `invalid_locks`。两个版本为不透明字符串，不能互换。未传入口和票种时优先还原当天确认值。日程切换后重新读取，不能复用上日版本。
+`GET /api/route?day=1` 顶层 `preferred_side` 缺省为 `left`。`edit` 提供 `fixed`（含旧手排）、`legacy`（仅有旧手排，尚未确认完整方案）、`revision`（从 0 开始）、`version`、`side_version`、`context_changed`、`mesh`、`locks` 和 `invalid_locks`。两个版本为不透明字符串，不能互换。未传入口和票种时优先还原当天确认值。日程切换后重新读取，不能复用上日版本。
 
 预览请求示例（假定当天仅有以下三个虚构站点）：
 
@@ -57,6 +58,13 @@
 - `strategy` 可选 `smart`、`strict`、`shortest`；不传时只校验手排。省略 `selected_ids` 为全天，空数组不生成。`groups` 返回从 1 起的 `first`、`last`、`reason` 和变化的 `boundaries`。仅预览支持这两个策略字段。可选整数 `request_id` 原样返回。
 - 确认提交**预览后的完整站序与锁对**，不再调用生成策略。混合确认加 `preferred_side`（`left` / `right`）及 `side_version`。仅改偏好示例：`{"day":1,"preferred_side":"right","side_version":"<edit.side_version>"}`，不固定建议，不改变路线版本。任何一项失败全部回滚。版本冲突返回 HTTP 409 `ROUTE_CONFLICT`，非法输入、主动拆锁或删除锁端点返回 400。
 - Sheets/CSV 仍只交换清单与兼容站序，不包含锁或通行偏好。若外部覆盖导致锁失效，保留原记录、提示修复，拒绝导出错误路线。离线 Provider 对应 `planRoute`、`previewRoute`、`confirmRoute`，以本地 SQLite 身份为边界，确认成功后才推进 `sync_version`。
+- 站点范围限本人、本届和指定日期。移日或变更锁定端点的位置前须先解锁；未锁站移日后保留两日其余站点相对顺序，在目标日已确认的动线末尾追加。确认站序后应使用响应中的最新清单版本再编辑展位。
+
+### 单条展位写入（M21）
+
+登录用户由会话确定。表单新增提交 `event_code`、`day`（本届具体参展日）、`booth` 和摊位信息，例 `{"event_code":"C109","day":1,"booth":"東1 カ-04a","circle":"架空样例社"}`。不以账号或名称作为合并键。显式编辑或回填后提交 `id`、`event_code`、读取时的 `expected_updated_at` 和实际修改项。例如只加链接时传 `links: [{"label":"目录","url":"https://example.test/catalog"}]`，保留原标签、顺序和隐藏字段。仅接受 HTTP(S)。`updated_at` 作为不透明版本原样回传。
+
+成功新增返回 201，更新返回 200，均含 `booth`、`booths`、`updated`。同一用户同届同日的 A、B 可独立添加；整桌与半桌重叠、席位不明且同桌已有记录、同一企业馆号及编号重复均返回 409 `BOOTH_CONFLICT`，`force_new` 不能绕过。目标版本已变、记录已删除或不属本届返回 409 `BOOTH_STALE`。冲突响应含 `error`、`code` 和仅限本人可见的 `candidates`；先重读并核对，不自动另存或覆盖。显式馆号不符返回 400 `BOOTH_HALL_CONFLICT`，其他无效字段返回 400。影响位置的 `PATCH` 同样核对占用。Android 离线 `upsertBooth` 使用相同的版本与冲突语义。
 
 ### 热度计算与手动覆盖
 

@@ -79,8 +79,8 @@
     return { route, groups: reports, plan };
   }
 
-  function create({ driver, dbName, loadConfig, listBooths, getMeta, setMeta, bump, weights }) {
-    const keyFor = (config, day) => `route_plan:${config.event_code}:${day}`;
+  function create({ driver, dbName, loadConfig, listBooths, getMeta, setMeta, bump, weights, writeOrder }) {
+    const keyFor = (config, day) => `route_plan:${config.event_code.trim().toUpperCase()}:${day}`;
     const readMeta = async key => JSON.parse(await getMeta(key) || "{}");
 
     async function project(booths) {
@@ -94,7 +94,7 @@
         let rank = 0;
         for (const id of ids) targets.get(id).route_order = ++rank;
       }
-      return booths;
+      return booths.sort((first, second) => first.day - second.day || first.route_order - second.route_order);
     }
 
     async function read({ day, entry, ticket, mode = "smart" }, plannerWeights) {
@@ -111,7 +111,8 @@
           typeof ticketType !== "string" || !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
         throw new Error("该日入口或票种无效");
       }
-      const fixed = !!saved.ordered_ids || [...targets.values()].some(booth => booth.route_order > 0);
+      const legacy = !saved.ordered_ids && [...targets.values()].some(booth => booth.route_order > 0);
+      const fixed = !!saved.ordered_ids || legacy;
       const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
       const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode });
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)));
@@ -123,11 +124,13 @@
         for (const step of route.steps) if (invalid.some(pair => pair.includes(step.booth_id))) step.corridor_pts = null;
       }
       const mesh = await version(config.nav_graph || router.loadNavGraph(config.event_code));
+      const heat = route.steps.map(step => [step.booth_id, step.heat_score])
+        .sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0);
       route.preferred_side = pref.preferred_side === "right" ? "right" : "left";
       route.edit = {
-        fixed, revision: saved.revision || 0, mesh,
+        fixed, legacy, revision: saved.revision || 0, mesh,
         context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
-        version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh),
+        version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat),
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
       };
       return { booths, targets, options, route, key, pref };
@@ -152,11 +155,7 @@
         if (!confirm) return { route, groups, request_id: body.request_id };
         if (plan.ordered_ids.length) await setMeta(context.key, encode(plan));
         else await driver.run("DELETE FROM sync_meta WHERE key=?", [context.key]);
-        await driver.run("UPDATE booths SET route_order=0 WHERE day=?", [body.day]);
-        const now = new Date().toISOString();
-        for (const [index, id] of plan.ordered_ids.entries()) {
-          await driver.run("UPDATE booths SET route_order=?, updated_at=? WHERE id=? AND day=?", [index + 1, now, id, body.day]);
-        }
+        await writeOrder(body.day, plan.ordered_ids);
       }
       if ("preferred_side" in body) {
         await setMeta(sideKey, encode({ preferred_side: body.preferred_side, revision: (context.pref.revision || 0) + 1 }));
@@ -166,19 +165,6 @@
       return { route, booths, sync_version, request_id: body.request_id };
     }
 
-    async function confirm(body) {
-      if (driver.transaction) return driver.transaction(() => edit(body, true));
-      await driver.execute("BEGIN IMMEDIATE");
-      try {
-        const result = await edit(body, true);
-        await driver.execute("COMMIT");
-        return result;
-      } catch (error) {
-        await driver.execute("ROLLBACK");
-        throw error;
-      }
-    }
-
     async function protect(day, ids, legacy = false) {
       const config = await loadConfig();
       for (const item of config.days) {
@@ -186,20 +172,22 @@
         const saved = await readMeta(keyFor(config, item.day));
         if (!saved.ordered_ids) continue;
         if (legacy) throw new Error("已有确认动线，请在编辑动线中调整并确认");
-        if (saved.locked_legs.some(leg => !ids || leg.pair.some(id => ids.has(id)))) {
+        if (saved.locked_legs?.some(leg => !ids || leg.pair.some(id => ids.has(id)))) {
           throw new Error("该站属于已锁定路段，请在编辑动线中先解锁并确认");
         }
       }
     }
 
-    async function checkEndpoint(before, after) {
-      if (before.route_order !== after.route_order) await protect(before.day, null, true);
-      if (after.priority === "NONE" || ["day", "booth", "map_id", "x", "y", "ax", "ay"].some(field => before[field] !== after[field])) {
-        await protect(before.day, new Set([before.id]));
+    async function checkEndpoint(before, after, payload) {
+      if (before.day === after.day && before.route_order !== after.route_order) await protect(before.day, null, true);
+      const moved = before.day !== after.day || before.booth !== after.booth || ["map_id", "x", "y", "ax", "ay"].some(field =>
+        before[field] !== after[field] || (payload[field] !== undefined && payload[field] !== before[field]));
+      if (moved || (after.priority === "NONE" && before.priority !== "NONE")) {
+        await protect(0, new Set([before.id]));
       }
     }
 
-    return { read, preview: body => edit(body, false), confirm, protect, checkEndpoint, project };
+    return { read, preview: body => edit(body, false), confirm: body => edit(body, true), protect, checkEndpoint, project };
   }
 
   const api = { create };

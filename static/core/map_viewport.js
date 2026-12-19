@@ -166,6 +166,13 @@
       return apply();
     }
 
+    function restoreViewBox(view) {
+      if (!view || ![view.x, view.y, view.w, view.h].every(Number.isFinite)) return getViewBox();
+      Object.assign(vb, view);
+      _clampViewBox();
+      return apply();
+    }
+
     function focusPoint(xPct, yPct, targetScale) {
       const s = clamp(Number.isFinite(targetScale) ? targetScale : 2.4, MIN_SCALE, MAX_SCALE);
       const nw = BASE_W / s;
@@ -216,6 +223,7 @@
       zoomAround,
       panByPx,
       focusPoint,
+      restoreViewBox,
       lerpToWorldPoint,
       getScale,
       getViewBox,

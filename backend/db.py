@@ -9,16 +9,16 @@ import re
 import secrets
 import sqlite3
 import threading
-import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .booth_identity import BoothLocation, parse_location, validate_location
 from .cell_geometry import parse_space_half
 from .config import DB_PATH, EXAMPLE_CSV_PATH, load_event_config
-from .coords import resolve_booth_coords
+from .coords import resolve_booth_coords, to_half_width
 
 CSV_FIELDS = [
     "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
@@ -38,6 +38,22 @@ _DB_LOCK = threading.RLock()
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _booth_version(previous: str = "") -> str:
+    now = datetime.now(timezone.utc)
+    if previous:
+        try:
+            last = datetime.fromisoformat(previous).astimezone(timezone.utc)
+        except ValueError:
+            last = None
+        if last and last >= now:
+            now = last + timedelta(microseconds=1)
+    return now.isoformat(timespec="microseconds")
+
+
+def _current_event() -> str:
+    return load_event_config()["event_code"]
 
 
 def _parse_bool(val: Any) -> bool:
@@ -258,6 +274,8 @@ def init_db(db_path: Path | None = None) -> None:
                 CREATE TABLE IF NOT EXISTS booths (
                     id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    event_code TEXT NOT NULL DEFAULT '',
+                    is_example INTEGER NOT NULL DEFAULT 0,
                     day INTEGER NOT NULL DEFAULT 1,
                     priority TEXT NOT NULL DEFAULT 'A',
                     bought INTEGER NOT NULL DEFAULT 0,
@@ -317,6 +335,8 @@ def init_db(db_path: Path | None = None) -> None:
 
             booth_cols = {r["name"] for r in conn.execute("PRAGMA table_info(booths)").fetchall()}
             booth_migrations = [
+                ("event_code", "TEXT NOT NULL DEFAULT ''"),
+                ("is_example", "INTEGER NOT NULL DEFAULT 0"),
                 ("booth_tier", "TEXT NOT NULL DEFAULT ''"),
                 ("followers", "INTEGER NOT NULL DEFAULT 0"),
                 ("post_likes", "INTEGER NOT NULL DEFAULT 0"),
@@ -349,9 +369,11 @@ def catalog_colors(user_id, mapping=None, db_path=None):
 SOCIAL_FIELDS = ('followers', 'post_likes', 'post_retweets', 'post_bookmarks')
 
 
-def normalize_booth_dict(raw: dict[str, Any], user_id: str, *, strict_heat: bool = True) -> dict[str, Any]:
+def normalize_booth_dict(
+    raw: dict[str, Any], user_id: str, *, strict_heat: bool = True, config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     booth_str = str(raw.get("booth", "")).strip()
-    resolved = resolve_booth_coords(booth_str) if booth_str else None
+    resolved = resolve_booth_coords(booth_str, config) if booth_str else None
 
     x = _parse_float(raw.get("x"))
     y = _parse_float(raw.get("y"))
@@ -398,7 +420,7 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str, *, strict_heat: bool
     cell_bbox = list(resolved["cell_bbox"]) if has_cell else None
     cell_dir = str(resolved.get("dir", "")) if has_cell else ""
     facing_aisle = str(resolved.get("facing_aisle", "")) if has_cell else ""
-    space_half = parse_space_half(final_booth, is_double_space=is_double_space)
+    space_half = parse_space_half(final_booth, is_double_space=is_double_space, fallback="")
 
     return {
         "id": bid,
@@ -444,10 +466,10 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str, *, strict_heat: bool
     }
 
 
-def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_booth(row: sqlite3.Row, config: dict[str, Any] | None = None) -> dict[str, Any]:
     keys = set(row.keys())
     booth_str = row["booth"]
-    resolved = resolve_booth_coords(booth_str) if booth_str else None
+    resolved = resolve_booth_coords(booth_str, config) if booth_str and row["map_id"] != "pending" else None
     raw_tier = (row["booth_tier"] if "booth_tier" in keys else "") or ""
     booth_tier = raw_tier if raw_tier in VALID_BOOTH_TIERS else ""
     auto_tier = resolved["booth_tier"] if resolved else ("wall" if bool(row["is_wall"]) else "island")
@@ -458,7 +480,7 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
     cell_bbox = list(resolved["cell_bbox"]) if has_cell else None
     cell_dir = str(resolved.get("dir", "")) if has_cell else ""
     facing_aisle = str(resolved.get("facing_aisle", "")) if has_cell else ""
-    space_half = parse_space_half(booth_str, is_double_space=is_double_space)
+    space_half = parse_space_half(booth_str, is_double_space=is_double_space, fallback="")
     # Upgrade coordinates dynamically when exact CAD cell lookup succeeds (so legacy DB rows snap cleanly)
     use_resolved_xy = bool(resolved and resolved.get("exact") and resolved.get("map_id") != "w3")
     x_val = resolved["x"] if use_resolved_xy else row["x"]
@@ -467,6 +489,8 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
     ay_val = resolved["ay"] if use_resolved_xy else row["ay"]
     return {
         "id": row["id"],
+        "event_code": row["event_code"],
+        "updated_at": row["updated_at"],
         "day": row["day"],
         "priority": row["priority"],
         "bought": bool(row["bought"]),
@@ -508,21 +532,21 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> None:
-    conn.execute(
+def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any], event_code: str, *, example: bool = False) -> None:
+    result = conn.execute(
         """
         INSERT INTO booths (
             id, user_id, day, priority, bought, route_order, artist, handle, circle,
             hall, map_id, booth, booth_tier, is_wall, is_r18, menu_ready, genre, characters,
             budget, budget_confirmed, followers, post_likes, post_retweets, post_bookmarks,
             venue_only, queue_mins_override, heat_override, popularity_preset,
-            notes, memo, links_json, x, y, ax, ay, is_custom, updated_at
+            notes, memo, links_json, x, y, ax, ay, is_custom, updated_at, event_code, is_example
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
             day=excluded.day, priority=excluded.priority, bought=excluded.bought,
@@ -538,8 +562,8 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             heat_override=excluded.heat_override, popularity_preset=excluded.popularity_preset,
             memo=excluded.memo, links_json=excluded.links_json,
             x=excluded.x, y=excluded.y, ax=excluded.ax, ay=excluded.ay,
-            is_custom=excluded.is_custom, updated_at=excluded.updated_at
-        WHERE booths.user_id = excluded.user_id
+            is_custom=excluded.is_custom, updated_at=excluded.updated_at, is_example=excluded.is_example
+        WHERE booths.user_id = excluded.user_id AND booths.event_code = excluded.event_code
         """,
         (
             nb["id"], nb["user_id"], nb["day"], nb["priority"], int(nb["bought"]),
@@ -552,24 +576,11 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
             nb["heat_override"], nb["popularity_preset"],
             nb["notes"], nb["memo"],
             json.dumps(nb["links"], ensure_ascii=False),
-            nb["x"], nb["y"], nb["ax"], nb["ay"], int(nb["is_custom"]), _utcnow(),
+            nb["x"], nb["y"], nb["ax"], nb["ay"], int(nb["is_custom"]), _booth_version(), event_code, example,
         ),
     )
-
-
-def list_user_booths(user_id: str, db_path: Path | None = None) -> list[dict[str, Any]]:
-    init_db(db_path)
-    with _DB_LOCK, get_conn(db_path) as conn:
-        conn.execute("BEGIN")
-        rows = conn.execute(
-            "SELECT * FROM booths WHERE user_id = ? ORDER BY day ASC, id ASC",
-            (user_id,),
-        ).fetchall()
-        booths = [_row_to_booth(row) for row in rows]
-        for row in conn.execute("SELECT day, plan FROM route_plans WHERE user_id=? AND event=?",
-                                (user_id, load_event_config()["event_code"])):
-            project_route_order(booths, row["day"], json.loads(row["plan"]))
-        return booths
+    if not result.rowcount:
+        raise ValueError("摊位 ID 已被占用")
 
 
 def project_route_order(booths, day, plan):
@@ -582,13 +593,42 @@ def project_route_order(booths, day, plan):
         targets[key]["route_order"] = rank
 
 
-def replace_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Path | None = None) -> list[dict[str, Any]]:
+def read_booths_and_plans(conn, user_id, config, *, include_unassigned=False):
+    event = config["event_code"]
+    rows = conn.execute(
+        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, id",
+        (user_id, event, include_unassigned),
+    )
+    booths = [_row_to_booth(row, config) for row in rows]
+    plans = {row["day"]: json.loads(row["plan"]) for row in conn.execute(
+        "SELECT day, plan FROM route_plans WHERE user_id = ? AND event = ?", (user_id, event),
+    )}
+    current = [booth for booth in booths if booth["event_code"] == event]
+    for day, plan in plans.items():
+        project_route_order(current, day, plan)
+    return booths, plans
+
+
+def list_user_booths(user_id: str, db_path: Path | None = None, *, include_unassigned: bool = True) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        booths, _plans = read_booths_and_plans(conn, user_id, load_event_config(), include_unassigned=include_unassigned)
+        return booths
+
+
+def replace_user_booths(
+    user_id: str, raw_rows: list[dict[str, Any]], db_path: Path | None = None, *, examples: bool = False,
+) -> list[dict[str, Any]]:
     """Replace all booths belonging to user_id with the provided list (e.g. Sheets pull / CSV import)."""
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
-        conn.execute("DELETE FROM booths WHERE user_id = ?", (user_id,))
-        used_ids: set[str] = set()
+        event_code = _current_event()
+        conn.execute("DELETE FROM booths WHERE user_id = ? AND event_code = ?", (user_id, event_code))
+        used_ids = {row["id"] for row in conn.execute("SELECT id FROM booths WHERE user_id = ?", (user_id,))}
         for idx, row in enumerate(raw_rows):
+            if row.get("event_code", event_code) != event_code:
+                raise ValueError("请核对导入记录的届次")
             if not (row.get("artist") or row.get("booth")):
                 continue
             # Scope IDs per user so two users importing the same CSV never collide on PRIMARY KEY
@@ -598,32 +638,287 @@ def replace_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: P
                 scoped_id = f"{user_id[:8]}_{uuid.uuid4().hex[:8]}"
             used_ids.add(scoped_id)
             nb = normalize_booth_dict({**row, "id": scoped_id}, user_id, strict_heat=False)
-            _insert_or_replace_booth(conn, nb)
-    return list_user_booths(user_id, db_path=db_path)
+            _insert_or_replace_booth(conn, nb, event_code, example=examples)
+    return list_user_booths(user_id, db_path=db_path, include_unassigned=False)
 
 
-def _protect_route(conn, user_id, ids, day=0, *, legacy=False):
-    if not conn.in_transaction:
+class BoothConflict(ValueError):
+    def __init__(self, code: str, rows: list[sqlite3.Row]):
+        self.code = code
+        config = load_event_config()
+        self.candidates = [_row_to_booth(row, config) for row in rows]
+        super().__init__("该展位已有记录，请核对" if code == "BOOTH_CONFLICT" else "摊位已变更或不存在，请重新读取")
+
+
+def confirm_user_booth_event(
+    user_id: str, event_code: Any, versions: Any, db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    if not isinstance(versions, list) or not versions:
+        raise BoothConflict("BOOTH_STALE", [])
+    expected: dict[str, str] = {}
+    for pair in versions:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise BoothConflict("BOOTH_STALE", [])
+        booth_id, version = pair
+        if not all(isinstance(value, str) and value.strip() for value in pair) or booth_id in expected:
+            raise BoothConflict("BOOTH_STALE", [])
+        expected[booth_id] = version
+
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        config = load_event_config()
+        if not isinstance(event_code, str) or not event_code.strip() or event_code != config["event_code"]:
+            raise BoothConflict("BOOTH_STALE", [])
+        current = conn.execute(
+            "SELECT 1 FROM booths WHERE user_id = ? AND event_code = ? LIMIT 1", (user_id, event_code),
+        ).fetchone()
+        unassigned = dict(conn.execute(
+            "SELECT id, updated_at FROM booths WHERE user_id = ? AND event_code = ''", (user_id,),
+        ))
+        if current or unassigned != expected:
+            raise BoothConflict("BOOTH_STALE", [])
+        result = conn.executemany(
+            "UPDATE booths SET event_code = ?, updated_at = ? "
+            "WHERE user_id = ? AND event_code = '' AND id = ? AND updated_at = ?",
+            ((event_code, _booth_version(version), user_id, booth_id, version) for booth_id, version in expected.items()),
+        )
+        if result.rowcount != len(expected):
+            raise BoothConflict("BOOTH_STALE", [])
+        booths, _plans = read_booths_and_plans(conn, user_id, config)
+        return booths
+
+
+_LOCATION_FIELDS = ("booth", "hall", "map_id", "x", "y", "ax", "ay")
+_EDIT_FIELDS = set(CSV_FIELDS) - {"id", "is_custom", "links", *_LOCATION_FIELDS}
+
+
+def _overlapping_rows(
+    conn: sqlite3.Connection, user_id: str, event_code: str, day: int, location: BoothLocation, exclude_id: str,
+) -> list[sqlite3.Row]:
+    rows = conn.execute(
+        "SELECT * FROM booths WHERE user_id = ? AND event_code = ? AND day = ? AND id != ? "
+        "AND map_id != 'pending' ORDER BY id",
+        (user_id, event_code, day, exclude_id),
+    )
+    matches = []
+    for row in rows:
+        other = parse_location(row["booth"], row["hall"])
+        if other and location.overlaps(other):
+            matches.append(row)
+    return matches
+
+
+def _legacy_match(row: sqlite3.Row, payload: dict[str, Any], location: BoothLocation) -> bool:
+    if (location.block and not location.seat) or parse_location(row["booth"], row["hall"]) != location:
+        return False
+    handle = str(payload.get("handle") or "").strip().lstrip("@").casefold()
+    circle = str(payload.get("circle") or "").strip().casefold()
+    artist = str(payload.get("artist") or "").strip().casefold()
+    if handle or row["handle"]:
+        if circle and row["circle"] not in ("", "（未填社团）") and circle != row["circle"].casefold():
+            return False
+        if artist and row["artist"] and artist != row["artist"].casefold():
+            return False
+        return bool(handle and handle == row["handle"].lstrip("@").casefold())
+    return bool(not row["is_custom"] and circle and circle != "（未填社团）" and circle == row["circle"].casefold())
+
+
+def _append_links(row: sqlite3.Row | None, payload: dict[str, Any]) -> list[dict[str, str]]:
+    links = parse_links(row["links_json"]) if row else []
+    known = {link["url"] for link in links}
+    incoming = payload.get("links", [])
+    if isinstance(incoming, str):
+        parsed = parse_links(incoming)
+        if incoming.strip() and not parsed:
+            raise ValueError("仅允许 HTTP(S) 链接")
+        incoming = parsed
+    if not isinstance(incoming, list):
+        raise ValueError("请检查链接格式")
+    if "new_link" in payload:
+        incoming = [*incoming, payload["new_link"]]
+    for item in incoming:
+        parsed = parse_links([item])
+        if not parsed:
+            raise ValueError("仅允许 HTTP(S) 链接")
+        link = parsed[0]
+        if link["url"] not in known:
+            known.add(link["url"])
+            links.append(link)
+    return links
+
+
+def _update_booth(
+    conn: sqlite3.Connection, row: sqlite3.Row, payload: dict[str, Any], day: int, location: BoothLocation | None,
+    config: dict[str, Any],
+) -> None:
+    fields = _EDIT_FIELDS.intersection(payload)
+    source = {key: payload[key] for key in fields}
+    moved = location and (payload["booth"] != row["booth"] or row["map_id"] == "pending")
+    if moved or "booth_tier" in fields or "is_wall" in fields:
+        source["booth"] = location.code if moved else row["booth"]
+        source.setdefault("booth_tier", row["booth_tier"])
+        fields.add("is_wall")
+    if moved:
+        fields.update(_LOCATION_FIELDS)
+        if row["is_wall"] and not row["booth_tier"] and "booth_tier" not in payload:
+            old_position = resolve_booth_coords(row["booth"], config)
+            if not old_position or not old_position["is_wall"]:
+                source.setdefault("is_wall", True)
+    normalized = normalize_booth_dict(source, row["user_id"], config=config)
+    changes = {key: normalized[key] for key in fields}
+    for key in ("artist", "circle", "genre", "characters", "notes", "memo"):
+        if key in fields:
+            changes[key] = str(payload[key] or "").strip()
+    if "handle" in fields and payload["handle"] is None:
+        changes["handle"] = ""
+    for key in SOCIAL_FIELDS:
+        if key in fields and changes[key] is None:
+            changes[key] = -1
+    if day != row["day"]:
+        changes["route_order"] = 0
+    if "links" in payload or "new_link" in payload:
+        changes["links_json"] = json.dumps(_append_links(row, payload), ensure_ascii=False)
+    if row["is_example"]:
+        changes["is_example"] = 0
+    changes["updated_at"] = _booth_version(row["updated_at"])
+    assignments = ", ".join(f"{column} = ?" for column in changes)
+    conn.execute(
+        f"UPDATE booths SET {assignments} WHERE id = ? AND user_id = ? AND event_code = ?",
+        (*changes.values(), row["id"], row["user_id"], row["event_code"]),
+    )
+
+
+def _write_booth(
+    user_id: str, payload: dict[str, Any], db_path: Path | None, *, patch_id: str | None = None, force_new: bool = False,
+) -> tuple[dict[str, Any] | None, bool]:
+    config = load_event_config()
+    event_code = config["event_code"]
+    legacy = not {"event_code", "expected_updated_at", "updated_at"}.intersection(payload)
+    if payload.get("event_code", event_code) != event_code:
+        raise BoothConflict("BOOTH_STALE", [])
+    booth_id = patch_id if patch_id is not None else payload.get("id")
+    if patch_id is not None and payload.get("id", patch_id) != patch_id:
+        raise ValueError("不能更换编辑对象")
+    if ("id" in payload or patch_id is not None or "expected_updated_at" in payload) and not (
+        isinstance(booth_id, str) and booth_id.strip()
+    ):
+        raise ValueError("请指定要更新的摊位 ID")
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        lookup = "SELECT * FROM booths WHERE id = ? AND user_id = ? AND event_code = ?"
+        row = None
+        if booth_id:
+            row = conn.execute(lookup, (booth_id, user_id, event_code)).fetchone()
+            if row is None:
+                if legacy and patch_id is not None:
+                    return None, False
+                raise BoothConflict("BOOTH_STALE", [])
+            if not legacy and payload.get("expected_updated_at") != row["updated_at"]:
+                raise BoothConflict("BOOTH_STALE", [row])
+
+        default_day = 1 if legacy else None
+        raw_day = payload.get("day", row["day"] if row else default_day)
+        day_text = to_half_width(str(raw_day)).strip()
+        if day_text not in {str(entry["day"]) for entry in config["days"]}:
+            raise ValueError("请选择本届有效参展日")
+        day = int(day_text)
+        if row:
+            _protect_endpoint(conn, row, payload, day)
+        location = None
+        if not row or "booth" in payload or "hall" in payload or day != row["day"]:
+            code = str(payload.get("booth", row["booth"] if row else "") or "")
+            hall = str(payload.get("hall", "") or "")
+            if legacy and not row and (not parse_location(code, hall) or payload.get("priority") == "NONE"):
+                resolved = resolve_booth_coords(code, config)
+                if resolved:
+                    code = resolved["booth"]
+            location = validate_location(code, hall, config)
+        elif row["map_id"] != "pending":
+            location = parse_location(row["booth"], row["hall"])
+        if location:
+            matches = _overlapping_rows(conn, user_id, event_code, day, location, booth_id or "")
+            if legacy and not row:
+                matches = [match for match in matches if not match["is_example"]]
+            if matches:
+                if (not row and legacy and not force_new and len(matches) == 1
+                        and _legacy_match(matches[0], payload, location)):
+                    row = matches[0]
+                    _protect_endpoint(conn, row, payload, day)
+                else:
+                    raise BoothConflict("BOOTH_CONFLICT", matches)
+        if row:
+            booth_id = row["id"]
+            _update_booth(conn, row, payload, day, location if "booth" in payload else None, config)
+        else:
+            booth_id = f"{user_id[:8]}_c_{uuid.uuid4().hex}"
+            if _parse_int(payload.get("route_order")):
+                _protect_route(conn, user_id, event_code, set(), day, legacy=True)
+            source = {key: payload[key] for key in _EDIT_FIELDS.intersection(payload)}
+            source.update(id=booth_id, day=day, booth=location.code, links=_append_links(None, payload), is_custom=True)
+            if legacy and not location.block:
+                source["booth"] = code
+            _insert_or_replace_booth(conn, normalize_booth_dict(source, user_id, config=config), event_code)
+        saved = conn.execute(lookup, (booth_id, user_id, event_code)).fetchone()
+        _update_route_membership(conn, row, saved)
+        return _row_to_booth(saved, config), row is not None
+
+
+def _update_route_membership(conn, before, after):
+    old_day = before["day"] if before and before["priority"] != "NONE" else None
+    new_day = after["day"] if after and after["priority"] != "NONE" else None
+    if old_day == new_day:
+        return
+    record = after or before
+    user_id, event, booth_id = record["user_id"], record["event_code"], record["id"]
+    plans = conn.execute(
+        "SELECT day, plan FROM route_plans WHERE user_id=? AND event=? AND day IN (?, ?)",
+        (user_id, event, old_day, new_day),
+    ).fetchall()
+    for row in plans:
+        plan = json.loads(row["plan"])
+        ordered = [key for key in plan["ordered_ids"] if key != booth_id]
+        if row["day"] == new_day:
+            known = set(ordered)
+            others = conn.execute(
+                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=? AND priority!='NONE' AND id!=? ORDER BY id",
+                (user_id, event, new_day, booth_id),
+            )
+            ordered.extend(other["id"] for other in others if other["id"] not in known)
+            ordered.append(booth_id)
+        if ordered != plan["ordered_ids"]:
+            plan["ordered_ids"] = ordered
+            plan["revision"] += 1
+            conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
+                         (json.dumps(plan, allow_nan=False), user_id, event, row["day"]))
+
+
+def _protect_route(conn, user_id, event, ids, day=0, *, legacy=False):
     rows = conn.execute("SELECT day, plan FROM route_plans WHERE user_id=? AND event=?",
-                        (user_id, load_event_config()["event_code"]))
+                        (user_id, event))
     for row in rows:
         if day and day != row["day"]:
             continue
         if legacy:
+            if ids and not any(record["id"] in ids for record in conn.execute(
+                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=?", (user_id, event, row["day"]),
+            )):
+                continue
             raise ValueError("已有确认动线，请在编辑动线中调整并确认")
         for leg in json.loads(row["plan"])["locked_legs"]:
             if not ids or any(endpoint in ids for endpoint in leg["pair"]):
                 raise ValueError("该站属于已锁定路段，请在编辑动线中先解锁并确认")
 
 
-def _protect_endpoint(conn, existing, changed):
-    if existing["route_order"] != changed["route_order"]:
-        _protect_route(conn, changed["user_id"], set(), existing["day"], legacy=True)
-    if changed["day"] != existing["day"] or changed["priority"] == "NONE" or any(
-        changed[field] != existing[field] for field in ("booth", "map_id", "x", "y", "ax", "ay")
-    ):
-        _protect_route(conn, changed["user_id"], {existing["id"]}, existing["day"])
+def _protect_endpoint(conn, existing, payload, day):
+    moved = day != existing["day"] or any(
+        field in payload and payload[field] != existing[field] for field in _LOCATION_FIELDS
+    )
+    if moved or str(payload.get("priority", "")).strip().upper() == "NONE":
+        _protect_route(conn, existing["user_id"], existing["event_code"], {existing["id"]})
+    if day == existing["day"] and "route_order" in payload and _parse_int(payload["route_order"]) != existing["route_order"]:
+        _protect_route(conn, existing["user_id"], existing["event_code"], set(), day, legacy=True)
 
 
 def upsert_user_booth(
@@ -632,64 +927,9 @@ def upsert_user_booth(
     force_new: bool = False,
     db_path: Path | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    init_db(db_path)
-    booth_str = str(payload.get("booth", "")).strip()
-    resolved = resolve_booth_coords(booth_str) if booth_str else None
-    if resolved:
-        payload = {
-            **payload,
-            "hall": resolved["hall"],
-            "map_id": resolved["map_id"],
-            "booth": resolved["booth"],
-            "x": resolved["x"],
-            "y": resolved["y"],
-            "ax": resolved["ax"],
-            "ay": resolved["ay"],
-        }
-
-    handle = str(payload.get("handle", "")).strip()
-    if handle and not handle.startswith("@"):
-        handle = f"@{handle}"
-    day = int(payload.get("day") or 1)
-
-    with _DB_LOCK, get_conn(db_path) as conn:
-        existing_row = None
-        if payload.get("id"):
-            existing_row = conn.execute(
-                "SELECT * FROM booths WHERE id = ? AND user_id = ?",
-                (str(payload["id"]), user_id),
-            ).fetchone()
-        elif handle and not force_new:
-            existing_row = conn.execute(
-                "SELECT * FROM booths WHERE user_id = ? AND lower(handle) = lower(?) AND day = ? LIMIT 1",
-                (user_id, handle, day),
-            ).fetchone()
-        elif not force_new and booth_str:
-            circle = str(payload.get('circle') or '').strip()
-            existing_row = conn.execute(
-                "SELECT * FROM booths WHERE user_id=? AND day=? AND booth=? AND handle='' "
-                "AND lower(circle)=lower(?) AND (? != '' OR lower(artist)=lower(?)) LIMIT 1",
-                (user_id, day, payload['booth'], circle or '（未填社团）', circle, str(payload.get('artist', '')).strip()),
-            ).fetchone()
-
-        if existing_row is not None:
-            existing = _row_to_booth(existing_row)
-            merged_links = list(existing["links"])
-            for lnk in parse_links(payload.get("links")):
-                if lnk["url"] and not any(x["url"] == lnk["url"] for x in merged_links):
-                    merged_links.insert(0, lnk)
-            nb = normalize_booth_dict(
-                {**existing, **payload, "id": existing["id"], "links": merged_links, "is_custom": existing["is_custom"]},
-                user_id,
-            )
-            _protect_endpoint(conn, existing, nb)
-            _insert_or_replace_booth(conn, nb)
-            return {k: v for k, v in nb.items() if k != "user_id"}, True
-
-        new_id = f"{user_id[:8]}_c_{int(time.time() * 1000)}_{uuid.uuid4().hex[:4]}"
-        nb = normalize_booth_dict({**payload, "id": new_id, "is_custom": True}, user_id)
-        _insert_or_replace_booth(conn, nb)
-        return {k: v for k, v in nb.items() if k != "user_id"}, False
+    booth, updated = _write_booth(user_id, payload, db_path, force_new=force_new or bool(payload.get("force_new")))
+    assert booth is not None
+    return booth, updated
 
 
 def patch_user_booth(
@@ -698,32 +938,23 @@ def patch_user_booth(
     patch: dict[str, Any],
     db_path: Path | None = None,
 ) -> dict[str, Any] | None:
-    init_db(db_path)
-    with _DB_LOCK, get_conn(db_path) as conn:
-        row = conn.execute("SELECT * FROM booths WHERE id = ? AND user_id = ?", (booth_id, user_id)).fetchone()
-        if row is None:
-            return None
-        current = _row_to_booth(row)
-        merged = {**current, **patch, "id": booth_id}
-        if "booth" in patch and patch["booth"] != current["booth"]:
-            res = resolve_booth_coords(str(patch["booth"]))
-            if res:
-                merged.update({
-                    "hall": res["hall"], "map_id": res["map_id"], "booth": res["booth"],
-                    "x": res["x"], "y": res["y"], "ax": res["ax"], "ay": res["ay"],
-                })
-        nb = normalize_booth_dict(merged, user_id)
-        _protect_endpoint(conn, current, nb)
-        _insert_or_replace_booth(conn, nb)
-        return {k: v for k, v in nb.items() if k != "user_id"}
+    booth, _updated = _write_booth(user_id, patch, db_path, patch_id=booth_id)
+    return booth
 
 
 def delete_user_booth(user_id: str, booth_id: str, db_path: Path | None = None) -> bool:
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
-        _protect_route(conn, user_id, {booth_id})
-        cur = conn.execute("DELETE FROM booths WHERE id = ? AND user_id = ?", (booth_id, user_id))
-        return cur.rowcount > 0
+        conn.execute("BEGIN IMMEDIATE")
+        event_code = _current_event()
+        scope = (booth_id, user_id, event_code)
+        row = conn.execute("SELECT * FROM booths WHERE id=? AND user_id=? AND event_code=?", scope).fetchone()
+        if row is None:
+            return False
+        _protect_route(conn, user_id, event_code, {booth_id})
+        conn.execute("DELETE FROM booths WHERE id=? AND user_id=? AND event_code=?", scope)
+        _update_route_membership(conn, row, None)
+        return True
 
 
 def batch_update_user_booths(
@@ -740,9 +971,10 @@ def batch_update_user_booths(
     if action in ("set_priority", "set_bought", "remove_from_route", "add_to_route") and not clean_ids:
         raise ValueError("请先选择要批量操作的摊位")
     with _DB_LOCK, get_conn(db_path) as conn:
-        now = _utcnow()
-        params: list[Any] = [now, user_id]
-        scope_clause = ""
+        conn.execute("BEGIN IMMEDIATE")
+        event = _current_event()
+        params: list[Any] = [_booth_version(), user_id, event]
+        scope_clause = " AND event_code = ?"
         if clean_ids:
             placeholders = ",".join("?" for _ in clean_ids)
             scope_clause += f" AND id IN ({placeholders})"
@@ -754,7 +986,7 @@ def batch_update_user_booths(
         if action in ("clear_day", "remove_from_route", "reset_order") or (
             action == "set_priority" and str(priority).strip().upper() == "NONE"
         ):
-            _protect_route(conn, user_id, set(clean_ids), 0 if clean_ids else day, legacy=action == "reset_order")
+            _protect_route(conn, user_id, event, set(clean_ids), 0 if clean_ids else day, legacy=action == "reset_order")
         if action == "wall_to_s":
             conn.execute(f"UPDATE booths SET priority = 'S', updated_at = ? WHERE user_id = ? AND is_wall = 1{scope_clause}", params)
         elif action == "clear_day":
@@ -794,21 +1026,41 @@ def batch_update_user_booths(
                 f"UPDATE booths SET priority = ?, updated_at = ? WHERE user_id = ? AND priority = 'NONE'{scope_clause}",
                 [prio, *params],
             )
-    return list_user_booths(user_id, db_path=db_path)
+    return list_user_booths(user_id, db_path=db_path, include_unassigned=False)
+
+
+def write_route_order(conn, user_id, config, day, ordered_ids, *, legacy=False, strict=True):
+    event = config["event_code"]
+    if type(day) is not int or day not in {item["day"] for item in config["days"]}:
+        raise ValueError("无效的手排站点或日期")
+    if legacy:
+        _protect_route(conn, user_id, event, set(), day, legacy=True)
+    rows = conn.execute(
+        "SELECT id, priority, route_order, updated_at FROM booths WHERE user_id=? AND event_code=? AND day=?",
+        (user_id, event, day),
+    ).fetchall()
+    eligible = {row["id"] for row in rows if not strict or row["priority"] != "NONE"}
+    if (not isinstance(ordered_ids, list) or not all(isinstance(key, str) and key in eligible for key in ordered_ids)
+            or len(set(ordered_ids)) != len(ordered_ids)):
+        if strict:
+            raise ValueError("无效的手排站点或日期")
+        return
+    ranks = {key: rank for rank, key in enumerate(ordered_ids, 1)}
+    conn.executemany(
+        "UPDATE booths SET route_order=?, updated_at=? WHERE user_id=? AND event_code=? AND day=? AND id=?",
+        ((ranks.get(row["id"], 0), _booth_version(row["updated_at"]), user_id, event, day, row["id"])
+         for row in rows if row["id"] in ranks or row["route_order"]),
+    )
 
 
 def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_path: Path | None = None) -> list[dict[str, Any]]:
     init_db(db_path)
-    now = _utcnow()
     with _DB_LOCK, get_conn(db_path) as conn:
-        _protect_route(conn, user_id, set(), day, legacy=True)
-        conn.execute("UPDATE booths SET route_order = 0, updated_at = ? WHERE user_id = ? AND day = ?", (now, user_id, day))
-        for idx, bid in enumerate(ordered_ids, start=1):
-            conn.execute(
-                "UPDATE booths SET route_order = ?, updated_at = ? WHERE id = ? AND user_id = ? AND day = ?",
-                (idx, now, bid, user_id, day),
-            )
-    return list_user_booths(user_id, db_path=db_path)
+        conn.execute("BEGIN IMMEDIATE")
+        config = load_event_config()
+        write_route_order(conn, user_id, config, day, ordered_ids, legacy=True, strict=False)
+        booths, _plans = read_booths_and_plans(conn, user_id, config)
+        return booths
 
 
 def _circle_identity(row):
@@ -840,7 +1092,10 @@ def merge_user_booths(
     init_db(db_path)
     skipped = 0
     with _DB_LOCK, get_conn(db_path) as conn:
-        existing_rows = conn.execute("SELECT * FROM booths WHERE user_id = ?", (user_id,)).fetchall()
+        event_code = _current_event()
+        conn.execute("BEGIN IMMEDIATE")
+        existing_rows = conn.execute("SELECT * FROM booths WHERE user_id = ? AND event_code = ?",
+                                     (user_id, event_code)).fetchall()
         by_id: dict[str, dict[str, Any]] = {}
         by_handle_day: dict[tuple[str, int], dict[str, Any]] = {}
         by_artist_booth_day: dict[tuple[str, str, int], dict[str, Any]] = {}
@@ -860,6 +1115,8 @@ def merge_user_booths(
             _index(_row_to_booth(r))
 
         for raw in raw_rows:
+            if raw.get("event_code", event_code) != event_code:
+                raise ValueError("请核对导入记录的届次")
             if not (raw.get("artist") or raw.get("booth")):
                 continue
             raw_day_val = raw.get("day")
@@ -933,14 +1190,14 @@ def merge_user_booths(
                         user_id,
                         strict_heat=False,
                     )
-                    _insert_or_replace_booth(conn, nb)
+                    _insert_or_replace_booth(conn, nb, event_code)
                     _index({k: v for k, v in nb.items() if k != "user_id"})
                 else:
                     new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
                     while new_id in by_id:
                         new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
                     nb = normalize_booth_dict({**raw, "day": day, "id": new_id}, user_id, strict_heat=False)
-                    _insert_or_replace_booth(conn, nb)
+                    _insert_or_replace_booth(conn, nb, event_code)
                     _index({k: v for k, v in nb.items() if k != "user_id"})
             except (ValueError, TypeError):
                 skipped += 1
@@ -948,7 +1205,7 @@ def merge_user_booths(
 
     if stats is not None:
         stats["skipped"] = skipped
-    return list_user_booths(user_id, db_path=db_path)
+    return list_user_booths(user_id, db_path=db_path, include_unassigned=False)
 
 
 def import_csv_text_for_user(user_id: str, csv_text: str, replace: bool = True, db_path: Path | None = None) -> list[dict[str, Any]]:
@@ -965,7 +1222,7 @@ def import_csv_text_for_user(user_id: str, csv_text: str, replace: bool = True, 
 
 def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[list[str]]:
     """Build raw 2D string rows for Google Sheets (used with valueInputOption=RAW)."""
-    booths = list_user_booths(user_id, db_path=db_path)
+    booths = list_user_booths(user_id, db_path=db_path, include_unassigned=False)
     rows: list[list[str]] = [list(CSV_FIELDS)]
     for b in booths:
         row_map = {
@@ -995,7 +1252,7 @@ def export_user_booths_rows(user_id: str, db_path: Path | None = None) -> list[l
 
 
 def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
-    booths = list_user_booths(user_id, db_path=db_path)
+    booths = list_user_booths(user_id, db_path=db_path, include_unassigned=False)
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=CSV_FIELDS)
     writer.writeheader()
@@ -1037,14 +1294,19 @@ def export_user_booths_csv(user_id: str, db_path: Path | None = None) -> bytes:
 def seed_example_booths_for_user(user_id: str, db_path: Path | None = None) -> list[dict[str, Any]]:
     if not EXAMPLE_CSV_PATH.exists():
         return []
-    return import_csv_text_for_user(user_id, EXAMPLE_CSV_PATH.read_text(encoding="utf-8-sig"), replace=True, db_path=db_path)
+    with EXAMPLE_CSV_PATH.open(encoding="utf-8-sig", newline="") as template:
+        return replace_user_booths(user_id, list(csv.DictReader(template)), db_path=db_path, examples=True)
 
 
 def get_planner_weights(user_id: str, db_path: Path | None = None) -> dict[str, Any]:
     """Return the user's saved settings. The router supplies defaults for an empty dict."""
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
-        row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+        return read_planner_weights(conn, user_id)
+
+
+def read_planner_weights(conn: sqlite3.Connection, user_id: str) -> dict[str, Any]:
+    row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
     if row is None:
         return {}
     try:

@@ -36,9 +36,7 @@ from .cell_geometry import (
 )
 from .config import STATIC_DIR, load_event_config
 from .coords import load_booth_cells, resolve_booth_coords, to_half_width
-from .db import get_planner_weights, list_user_booths
-from .router import plan_route
-from .route_plan import read_route
+from .route_plan import export_routes
 
 # B4 landscape dimensions matching official Comiket SVG maps (1031.81 x 728.504 pt)
 PAGE_W = 1031.81
@@ -1188,18 +1186,6 @@ def generate_route_pdf(
     """
     fitz = _require_fitz()
     cfg = config or load_event_config()
-    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
-    if booths is not None:
-        items = booths
-    elif user_id is not None:
-        items = list_user_booths(user_id, db_path=db_path)
-    else:
-        items = []
-
-    entries = dict(entries_by_day or {})
-    for k, v in (cfg.get("default_entries") or {}).items():
-        entries.setdefault(int(k), v)
-
     event_code = str(cfg.get("event_code") or "C109")
     days_cfg = cfg.get("days") or []
     valid_days = [int(d["day"]) for d in days_cfg]
@@ -1213,13 +1199,11 @@ def generate_route_pdf(
     else:
         raise ValueError(f"无效的日程参数：day={day}")
 
+    _items, routes = export_routes(cfg, target_days, entries_by_day, ticket_type, mode,
+                                   booths=booths, user_id=user_id, db_path=db_path)
     day_plans: list[tuple[int, dict[str, Any], int]] = []
     for d in target_days:
-        if user_id and booths is None:
-            route = read_route(user_id, d, (entries_by_day or {}).get(d), ticket_type, mode, db_path=db_path, export=True)
-        else:
-            route = plan_route(items, planner_weights=weights, day=d, entry_id=entries.get(d), mode=mode,
-                               ticket_type=ticket_type or "early", config=cfg)
+        route = routes[d]
         if not route["steps"]:
             continue
         day_budget = sum(int(s["booth"].get("budget") or 0) for s in route["steps"])

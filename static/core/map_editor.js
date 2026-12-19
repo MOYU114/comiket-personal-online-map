@@ -236,34 +236,26 @@
     };
   }
 
-  function findOccupyingBooth(booths, hit, activeDay) {
-    if (!hit || !Array.isArray(booths)) return null;
+  function findOccupyingBooths(booths, hit, activeDay) {
+    if (!hit || !Array.isArray(booths)) return [];
     const hitKey = cellGeomMod
       ? cellGeomMod.boothCellKey({ map_id: hit.map_id, cell_bbox: hit.cell_bbox })
       : null;
-    const targetHalf = hit.spaceHalf || "ab";
+    const targetHalf = hit.spaceHalf ?? cellGeomMod?.parseSpaceHalf(hit.boothCode, false, "");
     const normHitCode = String(hit.boothCode || "").replace(/\s+/g, "").toLowerCase();
-
-    for (const b of booths) {
-      if (!b) continue;
-      if (activeDay && activeDay !== 0 && Number(b.day) !== Number(activeDay)) continue;
-      if (hit.map_id && b.map_id && String(b.map_id) !== String(hit.map_id)) continue;
-
-      if (hitKey && cellGeomMod && Array.isArray(b.cell_bbox) && b.cell_bbox.length === 4) {
-        const bKey = cellGeomMod.boothCellKey(b);
-        if (bKey === hitKey) {
-          const bHalf = b.space_half || cellGeomMod.parseSpaceHalf(b.booth, b.is_double_space);
-          if (bHalf === "ab" || targetHalf === "ab" || bHalf === targetHalf) {
-            return b;
-          }
-        }
+    return booths.filter(record => {
+      if (!record || (activeDay && Number(record.day) !== Number(activeDay))) return false;
+      if (hit.map_id && record.map_id && record.map_id !== hit.map_id) return false;
+      if (hitKey && cellGeomMod.boothCellKey(record) === hitKey) {
+        const half = record.space_half ?? cellGeomMod.parseSpaceHalf(record.booth, false, "");
+        return !half || !targetHalf || half === "ab" || targetHalf === "ab" || half === targetHalf;
       }
-      const normB = String(b.booth || "").replace(/\s+/g, "").toLowerCase();
-      if (normB && normB === normHitCode) {
-        return b;
-      }
-    }
-    return null;
+      return Boolean(normHitCode) && String(record.booth || "").replace(/\s+/g, "").toLowerCase() === normHitCode;
+    });
+  }
+
+  function findOccupyingBooth(booths, hit, activeDay) {
+    return findOccupyingBooths(booths, hit, activeDay)[0] || null;
   }
 
   function buildCellGridSvgPaths(cellsMap, islands, scale, opts) {
@@ -515,6 +507,7 @@
     computeIslandRects,
     createCellSpatialIndex,
     findOccupyingBooth,
+    findOccupyingBooths,
     buildCellGridSvgPaths,
     createModeController,
     findBoothsInRect,
