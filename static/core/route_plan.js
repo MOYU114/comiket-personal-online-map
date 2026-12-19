@@ -101,7 +101,7 @@
       return booths.sort((first, second) => first.day - second.day || first.route_order - second.route_order);
     }
 
-    async function read({ day, entry, ticket, mode = "smart" }, plannerWeights) {
+    async function read({ day, entry, ticket, mode = "smart", visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds }, plannerWeights) {
       const config = await loadConfig();
       if (!config.days.some(item => item.day === day)) throw new Error("请选择具体日期");
       const key = keyFor(config, day);
@@ -117,8 +117,11 @@
       }
       const legacy = !saved.ordered_ids && [...targets.values()].some(booth => booth.route_order > 0);
       const fixed = !!saved.ordered_ids || legacy;
+      if (saved.ordered_ids && orderedIds != null && encode(orderedIds) !== encode([...targets.keys()])) {
+        throw new Error("站序与已确认动线不符，请重新载入后再选择入口");
+      }
       const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
-      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode });
+      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
         end === firstPending || targets.get(start).bought === targets.get(end).bought));
@@ -136,7 +139,8 @@
       route.edit = {
         fixed, legacy, revision: saved.revision || 0, mesh,
         context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
-        version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat),
+        version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat,
+          route.entry, config.hall_entrances),
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
       };
       return { booths, targets, options, route, key, pref };
@@ -151,7 +155,8 @@
       if (!changing && (!confirm || !("preferred_side" in body) || ["locks", "unlocked", "version"].some(key => key in body))) {
         throw new Error("缺少当天动线");
       }
-      const context = await read(body);
+      const scope = { day: body.day, entry: body.entry, ticket: body.ticket };
+      const context = await read(scope);
       if ("preferred_side" in body) {
         if (!["left", "right"].includes(body.preferred_side)) throw new Error("无效的通行偏好");
         if (body.side_version !== context.route.edit.side_version) conflict("通行偏好已变更");
@@ -167,7 +172,7 @@
         await setMeta(sideKey, encode({ preferred_side: body.preferred_side, revision: (context.pref.revision || 0) + 1 }));
       }
       const sync_version = await bump();
-      const { route, booths } = await read(body);
+      const { route, booths } = await read(scope);
       return { route, booths, sync_version, request_id: body.request_id };
     }
 
