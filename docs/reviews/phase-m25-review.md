@@ -7,7 +7,7 @@ scope_exempt:
   - backend/coords.py: 统一南馆坐标规范化，与 parser 的南馆正则同步
   - static/core/coords.js: 统一南馆坐标规范化，与 parser 的南馆正则同步
 branch: feat/m25-catalog-paste
-reviewed_commit: f85387634d361df8ee4af0820acd9e82eca66e4c
+reviewed_commit: eb2e3a6
 round: 2
 status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
@@ -26,9 +26,9 @@ updated_at: 2026-12-19T22:00:00+08:00
 - Python/JS 同构测试覆盖 KS' Works、多社团、缺执笔者、馆区块编号、无半格与空行过滤。
 
 ## 验证
-- `python tests/test_m18_manual_paste_import.py`：10/10 通过。
+- `python tests/test_m18_manual_paste_import.py`：11/11 通过。
 - `python scripts/agent_guard.py run-tests`：with/without pymupdf 两套均通过，40 个测试模块。
-- Round 2 修复提交：`f60470dc98`；reviewed_commit 将在本轮文档提交后统一更新。
+- Round 2 修复提交：`298f873`；reviewed_commit 绑定为当前复审基线前的实现提交。
 - 未操作 main，未修改 supervisor_signoff。
 
 ## Round 2 修复回复
