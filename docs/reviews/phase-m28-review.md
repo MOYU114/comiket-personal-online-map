@@ -13,8 +13,17 @@ reviewer: workbuddy-review
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T01:27:21+08:00
+updated_at: 2026-12-20T01:44:35+08:00
 ---
+## 独立代审 · Round 3 · WorkBuddy（受委托接手）
+
+**R5 通过，R1–R5 的技术意见已关闭，本轮未发现新的阻塞项。** 结论仅对应 `b65e73f27bf3e345eda4087b3e9c0f126b72b6cd`。[修复提交](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50516986556)与集成提交 `494f1eb` 的两项 verify 均通过。修复分支随后仅变动评审单。按 AGENTS.md §4.2，此处记录独立技术结论，正式签发仍待 Claude。
+
+- **恢复与撤销**：核对 `pwa_startup.js`、`idb_offline_ui.js`、`data_provider.js` 和 `app.js`。快速恢复、请求回退、手动查看和数据提供层共用当前标签页与本地账号一致性检查；读取完成后复核。独立工作树用临时数据库和虚拟账号实跑 Chrome，`node tests/m28_field.js` 通过：独立未绑定窗口、错配账号均拒绝恢复；跨窗口退出后延迟读取未恢复旧身份，第二账号不显示原清单；联网恢复无需额外 online 事件。
+- **离线修改**：`node tests/m17_pwa_browser.js` 通过。新窗口断网时不展示私人数据；已授权原页离线刷新后仍有 3 条待同步，状态栏数量一致，取消退出能保留修改，联网回放及确认退出后的清理通过。
+- **既有功能**：`node tests/m28_browser.js` 通过，覆盖 375/393/1440 视口、模拟 A→B→C 版本升级、坏包回退、旧标签页读取、延迟正文、配置 401、超时及身份过期。启动守卫 5 个场景、会话恢复 9 项、PWA 离线 9 项通过；Spec、隐私与差异格式检查通过。与当前主线 `deea372` 合并模拟无冲突。
+- **验证范围**：本轮并行运行多组测试，20 次刷新均完成，地图操作 P50/P95/最大为 788/1386/1659 ms；业务接口全挂起时清单与地图 220 ms、操作 632 ms（单次）。与开发方 P95 593 ms 不同，测试负载未统一，不能据此判定性能回归。Python 有 SQLite 连接未关闭的 ResourceWarning，建议后续清理测试资源。未验证手机真机及生产旧包迁移。建议补齐 roadmap 中已完成项。
+
 ## 独立代审 · Round 2 · WorkBuddy（受委托接手）
 
 **结论：R1–R4 已通过本轮定向复核；新增 R5 阻塞，修复后请从原单再次提审。** 本轮基线 `598a003ff6331ab48d5f385545cdfd108d89d8d9`，集成快照 `3995a47`。
