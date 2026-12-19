@@ -246,6 +246,19 @@ def init_db(db_path: Path | None = None) -> None:
                 );
                 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+                CREATE TABLE IF NOT EXISTS route_plans (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    event TEXT NOT NULL,
+                    day INTEGER NOT NULL,
+                    plan TEXT NOT NULL,
+                    PRIMARY KEY(user_id, event, day)
+                );
+                CREATE TABLE IF NOT EXISTS route_preferences (
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    preferred_side TEXT NOT NULL CHECK(preferred_side IN ('left','right')),
+                    revision INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS user_settings (
                     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                     google_sheet_id TEXT NOT NULL DEFAULT '',
@@ -573,15 +586,38 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any], event
         raise ValueError("摊位 ID 已被占用")
 
 
+def project_route_order(booths, day, plan):
+    """Keep legacy consumers and Sheet exports on the confirmed order after external replacement."""
+    targets = {booth["id"]: booth for booth in booths if booth["day"] == day and booth["priority"] != "NONE"}
+    known = set(plan["ordered_ids"])
+    ids = [key for key in plan["ordered_ids"] if key in targets]
+    ids.extend(key for key in targets if key not in known)
+    for rank, key in enumerate(ids, 1):
+        targets[key]["route_order"] = rank
+
+
+def read_booths_and_plans(conn, user_id, config, *, include_unassigned=False):
+    event = config["event_code"]
+    rows = conn.execute(
+        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, id",
+        (user_id, event, include_unassigned),
+    )
+    booths = [_row_to_booth(row, config) for row in rows]
+    plans = {row["day"]: json.loads(row["plan"]) for row in conn.execute(
+        "SELECT day, plan FROM route_plans WHERE user_id = ? AND event = ?", (user_id, event),
+    )}
+    current = [booth for booth in booths if booth["event_code"] == event]
+    for day, plan in plans.items():
+        project_route_order(current, day, plan)
+    return booths, plans
+
+
 def list_user_booths(user_id: str, db_path: Path | None = None, *, include_unassigned: bool = True) -> list[dict[str, Any]]:
     init_db(db_path)
-    config = load_event_config()
     with _DB_LOCK, get_conn(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, id",
-            (user_id, config["event_code"], include_unassigned),
-        ).fetchall()
-        return [_row_to_booth(row, config) for row in rows]
+        conn.execute("BEGIN")
+        booths, _plans = read_booths_and_plans(conn, user_id, load_event_config(), include_unassigned=include_unassigned)
+        return booths
 
 
 def replace_user_booths(
@@ -649,10 +685,8 @@ def confirm_user_booth_event(
         )
         if result.rowcount != len(expected):
             raise BoothConflict("BOOTH_STALE", [])
-        rows = conn.execute(
-            "SELECT * FROM booths WHERE user_id = ? AND event_code = ? ORDER BY day, id", (user_id, event_code),
-        )
-        return [_row_to_booth(row, config) for row in rows]
+        booths, _plans = read_booths_and_plans(conn, user_id, config)
+        return booths
 
 
 _LOCATION_FIELDS = ("booth", "hall", "map_id", "x", "y", "ax", "ay")
@@ -790,6 +824,8 @@ def _write_booth(
         if day_text not in {str(entry["day"]) for entry in config["days"]}:
             raise ValueError("请选择本届有效参展日")
         day = int(day_text)
+        if row:
+            _protect_endpoint(conn, row, payload, day)
         location = None
         if not row or "booth" in payload or "hall" in payload or day != row["day"]:
             code = str(payload.get("booth", row["booth"] if row else "") or "")
@@ -809,6 +845,7 @@ def _write_booth(
                 if (not row and legacy and not force_new and len(matches) == 1
                         and _legacy_match(matches[0], payload, location)):
                     row = matches[0]
+                    _protect_endpoint(conn, row, payload, day)
                 else:
                     raise BoothConflict("BOOTH_CONFLICT", matches)
         if row:
@@ -816,13 +853,72 @@ def _write_booth(
             _update_booth(conn, row, payload, day, location if "booth" in payload else None, config)
         else:
             booth_id = f"{user_id[:8]}_c_{uuid.uuid4().hex}"
+            if _parse_int(payload.get("route_order")):
+                _protect_route(conn, user_id, event_code, set(), day, legacy=True)
             source = {key: payload[key] for key in _EDIT_FIELDS.intersection(payload)}
             source.update(id=booth_id, day=day, booth=location.code, links=_append_links(None, payload), is_custom=True)
             if legacy and not location.block:
                 source["booth"] = code
             _insert_or_replace_booth(conn, normalize_booth_dict(source, user_id, config=config), event_code)
         saved = conn.execute(lookup, (booth_id, user_id, event_code)).fetchone()
+        _update_route_membership(conn, row, saved)
         return _row_to_booth(saved, config), row is not None
+
+
+def _update_route_membership(conn, before, after):
+    old_day = before["day"] if before and before["priority"] != "NONE" else None
+    new_day = after["day"] if after and after["priority"] != "NONE" else None
+    if old_day == new_day:
+        return
+    record = after or before
+    user_id, event, booth_id = record["user_id"], record["event_code"], record["id"]
+    plans = conn.execute(
+        "SELECT day, plan FROM route_plans WHERE user_id=? AND event=? AND day IN (?, ?)",
+        (user_id, event, old_day, new_day),
+    ).fetchall()
+    for row in plans:
+        plan = json.loads(row["plan"])
+        ordered = [key for key in plan["ordered_ids"] if key != booth_id]
+        if row["day"] == new_day:
+            known = set(ordered)
+            others = conn.execute(
+                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=? AND priority!='NONE' AND id!=? ORDER BY id",
+                (user_id, event, new_day, booth_id),
+            )
+            ordered.extend(other["id"] for other in others if other["id"] not in known)
+            ordered.append(booth_id)
+        if ordered != plan["ordered_ids"]:
+            plan["ordered_ids"] = ordered
+            plan["revision"] += 1
+            conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
+                         (json.dumps(plan, allow_nan=False), user_id, event, row["day"]))
+
+
+def _protect_route(conn, user_id, event, ids, day=0, *, legacy=False):
+    rows = conn.execute("SELECT day, plan FROM route_plans WHERE user_id=? AND event=?",
+                        (user_id, event))
+    for row in rows:
+        if day and day != row["day"]:
+            continue
+        if legacy:
+            if ids and not any(record["id"] in ids for record in conn.execute(
+                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=?", (user_id, event, row["day"]),
+            )):
+                continue
+            raise ValueError("已有确认动线，请在编辑动线中调整并确认")
+        for leg in json.loads(row["plan"])["locked_legs"]:
+            if not ids or any(endpoint in ids for endpoint in leg["pair"]):
+                raise ValueError("该站属于已锁定路段，请在编辑动线中先解锁并确认")
+
+
+def _protect_endpoint(conn, existing, payload, day):
+    moved = day != existing["day"] or any(
+        field in payload and payload[field] != existing[field] for field in _LOCATION_FIELDS
+    )
+    if moved or str(payload.get("priority", "")).strip().upper() == "NONE":
+        _protect_route(conn, existing["user_id"], existing["event_code"], {existing["id"]})
+    if day == existing["day"] and "route_order" in payload and _parse_int(payload["route_order"]) != existing["route_order"]:
+        _protect_route(conn, existing["user_id"], existing["event_code"], set(), day, legacy=True)
 
 
 def upsert_user_booth(
@@ -849,9 +945,16 @@ def patch_user_booth(
 def delete_user_booth(user_id: str, booth_id: str, db_path: Path | None = None) -> bool:
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
-        cur = conn.execute("DELETE FROM booths WHERE id = ? AND user_id = ? AND event_code = ?",
-                           (booth_id, user_id, _current_event()))
-        return cur.rowcount > 0
+        conn.execute("BEGIN IMMEDIATE")
+        event_code = _current_event()
+        scope = (booth_id, user_id, event_code)
+        row = conn.execute("SELECT * FROM booths WHERE id=? AND user_id=? AND event_code=?", scope).fetchone()
+        if row is None:
+            return False
+        _protect_route(conn, user_id, event_code, {booth_id})
+        conn.execute("DELETE FROM booths WHERE id=? AND user_id=? AND event_code=?", scope)
+        _update_route_membership(conn, row, None)
+        return True
 
 
 def batch_update_user_booths(
@@ -868,8 +971,9 @@ def batch_update_user_booths(
     if action in ("set_priority", "set_bought", "remove_from_route", "add_to_route") and not clean_ids:
         raise ValueError("请先选择要批量操作的摊位")
     with _DB_LOCK, get_conn(db_path) as conn:
-        now = _booth_version()
-        params: list[Any] = [now, user_id, _current_event()]
+        conn.execute("BEGIN IMMEDIATE")
+        event = _current_event()
+        params: list[Any] = [_booth_version(), user_id, event]
         scope_clause = " AND event_code = ?"
         if clean_ids:
             placeholders = ",".join("?" for _ in clean_ids)
@@ -879,6 +983,10 @@ def batch_update_user_booths(
             scope_clause += " AND day = ?"
             params.append(day)
 
+        if action in ("clear_day", "remove_from_route", "reset_order") or (
+            action == "set_priority" and str(priority).strip().upper() == "NONE"
+        ):
+            _protect_route(conn, user_id, event, set(clean_ids), 0 if clean_ids else day, legacy=action == "reset_order")
         if action == "wall_to_s":
             conn.execute(f"UPDATE booths SET priority = 'S', updated_at = ? WHERE user_id = ? AND is_wall = 1{scope_clause}", params)
         elif action == "clear_day":
@@ -921,19 +1029,38 @@ def batch_update_user_booths(
     return list_user_booths(user_id, db_path=db_path, include_unassigned=False)
 
 
+def write_route_order(conn, user_id, config, day, ordered_ids, *, legacy=False, strict=True):
+    event = config["event_code"]
+    if type(day) is not int or day not in {item["day"] for item in config["days"]}:
+        raise ValueError("无效的手排站点或日期")
+    if legacy:
+        _protect_route(conn, user_id, event, set(), day, legacy=True)
+    rows = conn.execute(
+        "SELECT id, priority, route_order, updated_at FROM booths WHERE user_id=? AND event_code=? AND day=?",
+        (user_id, event, day),
+    ).fetchall()
+    eligible = {row["id"] for row in rows if not strict or row["priority"] != "NONE"}
+    if (not isinstance(ordered_ids, list) or not all(isinstance(key, str) and key in eligible for key in ordered_ids)
+            or len(set(ordered_ids)) != len(ordered_ids)):
+        if strict:
+            raise ValueError("无效的手排站点或日期")
+        return
+    ranks = {key: rank for rank, key in enumerate(ordered_ids, 1)}
+    conn.executemany(
+        "UPDATE booths SET route_order=?, updated_at=? WHERE user_id=? AND event_code=? AND day=? AND id=?",
+        ((ranks.get(row["id"], 0), _booth_version(row["updated_at"]), user_id, event, day, row["id"])
+         for row in rows if row["id"] in ranks or row["route_order"]),
+    )
+
+
 def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_path: Path | None = None) -> list[dict[str, Any]]:
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
-        now = _booth_version()
-        event_code = _current_event()
-        conn.execute("UPDATE booths SET route_order = 0, updated_at = ? WHERE user_id = ? AND day = ? AND event_code = ?",
-                     (now, user_id, day, event_code))
-        for idx, bid in enumerate(ordered_ids, start=1):
-            conn.execute(
-                "UPDATE booths SET route_order = ?, updated_at = ? WHERE id = ? AND user_id = ? AND day = ? AND event_code = ?",
-                (idx, now, bid, user_id, day, event_code),
-            )
-    return list_user_booths(user_id, db_path=db_path, include_unassigned=False)
+        conn.execute("BEGIN IMMEDIATE")
+        config = load_event_config()
+        write_route_order(conn, user_id, config, day, ordered_ids, legacy=True, strict=False)
+        booths, _plans = read_booths_and_plans(conn, user_id, config)
+        return booths
 
 
 def _circle_identity(row):
@@ -1175,7 +1302,11 @@ def get_planner_weights(user_id: str, db_path: Path | None = None) -> dict[str, 
     """Return the user's saved settings. The router supplies defaults for an empty dict."""
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
-        row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+        return read_planner_weights(conn, user_id)
+
+
+def read_planner_weights(conn: sqlite3.Connection, user_id: str) -> dict[str, Any]:
+    row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
     if row is None:
         return {}
     try:

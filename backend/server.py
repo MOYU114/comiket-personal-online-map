@@ -58,13 +58,13 @@ from .db import (
     list_user_booths,
     patch_user_booth,
     save_planner_weights,
-    save_user_route_order,
     save_user_settings,
     upsert_user_booth,
 )
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
-from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, plan_route, validate_planner_weights
+from .route_plan import RouteConflict, edit_route, read_route, save_legacy_order
+from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, validate_planner_weights
 from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -553,23 +553,20 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 day = int((qs.get("day") or ["1"])[0])
                 entry_id = (qs.get("entry") or [None])[0]
                 mode = (qs.get("mode") or ["smart"])[0]
-                ticket_type = (qs.get("ticket") or ["early"])[0]
-                booths = list_user_booths(uid, include_unassigned=False)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode=mode, ticket_type=ticket_type,
-                                   planner_weights=get_planner_weights(uid))
+                ticket_type = (qs.get("ticket") or [None])[0]
+                route = read_route(uid, day or 1, entry_id, ticket_type, mode)
                 self._send_json(route)
                 return
 
             if path == "/api/export/markdown":
                 mode = (qs.get("mode") or ["smart"])[0]
-                ticket_type = (qs.get("ticket") or ["early"])[0]
+                ticket_type = (qs.get("ticket") or [None])[0]
                 entries: dict[int, str] = {}
                 for d in (1, 2, 3):
                     val = (qs.get(f"entry_{d}") or [None])[0]
                     if val:
                         entries[d] = val
                 md = generate_markdown(
-                    booths=list_user_booths(uid, include_unassigned=False),
                     user_id=uid,
                     entries_by_day=entries or None,
                     mode=mode,
@@ -592,7 +589,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     raise ValueError(f"无效的日程参数：day={raw_day}") from exc
                 mode = (qs.get("mode") or ["smart"])[0]
-                ticket_type = (qs.get("ticket") or ["early"])[0]
+                ticket_type = (qs.get("ticket") or [None])[0]
                 entries: dict[int, str] = {}
                 for d in (1, 2, 3):
                     val = (qs.get(f"entry_{d}") or [None])[0]
@@ -603,7 +600,6 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     entries[day] = single_entry
                 cfg = load_event_config()
                 pdf_bytes = generate_route_pdf(
-                    booths=list_user_booths(uid, include_unassigned=False),
                     user_id=uid,
                     day=day,
                     entries_by_day=entries or None,
@@ -742,10 +738,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     day = body.get("day", 1)
                     if type(day) is not int or day not in (0, 1, 2, 3):
                         raise ValueError("无效的预览日期")
-                    result["route"] = plan_route(
-                        list_user_booths(uid, include_unassigned=False), day=day, entry_id=str(body.get("entry") or "") or None,
-                        mode=str(body.get("mode") or "smart"), ticket_type=str(body.get("ticket") or "early"),
-                        planner_weights=weights,
+                    result["route"] = read_route(
+                        uid, day or 1, body.get("entry"), body.get("ticket"),
+                        mode=str(body.get("mode") or "smart"), weights=weights,
                     )
                 else:
                     save_planner_weights(uid, weights)
@@ -894,16 +889,18 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path in ("/api/route/preview", "/api/route/confirm"):
+                confirm = path == "/api/route/confirm"
+                result = edit_route(uid, body, confirm=confirm)
+                if confirm:
+                    _schedule_user_sync(uid)
+                self._send_json(result)
+                return
+
             if path == "/api/route/order":
-                day = int(body.get("day", 1))
-                ordered_ids = [str(x) for x in (body.get("ordered_ids") or [])]
-                entry_id = body.get("entry")
-                ticket_type = str(body.get("ticket") or "early")
-                booths = save_user_route_order(uid, day, ordered_ids)
+                result = save_legacy_order(uid, body)
                 _schedule_user_sync(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom", ticket_type=ticket_type,
-                                   planner_weights=get_planner_weights(uid))
-                self._send_json({"booths": booths, "route": route})
+                self._send_json(result)
                 return
 
             if path == "/api/coords/resolve":
@@ -1005,6 +1002,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc), "code": "DRIVE_AUTH_REQUIRED"}, HTTPStatus.UNAUTHORIZED)
         except DrivePermissionError as exc:
             self._send_json({"error": str(exc), "code": "DRIVE_PERMISSION_DENIED"}, HTTPStatus.FORBIDDEN)
+        except RouteConflict as exc:
+            self._send_json({"error": str(exc), "code": "ROUTE_CONFLICT"}, HTTPStatus.CONFLICT)
         except db.BoothConflict as exc:
             self._send_json({"error": str(exc), "code": exc.code, "candidates": exc.candidates}, HTTPStatus.CONFLICT)
         except BoothHallError as exc:
@@ -1086,6 +1085,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"deleted": booth_id, **_booth_list_payload(uid)})
                 return
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
             print(f"[server] DELETE {path} error: {exc}")
             self._send_json({"error": "服务器内部错误"}, HTTPStatus.INTERNAL_SERVER_ERROR)

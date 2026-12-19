@@ -26,6 +26,14 @@
     typeof module !== "undefined" && module.exports
       ? require("./router.js")
       : (root && root.ComiketRouter);
+  let routePlans = root.ComiketRoutePlan;
+  if (typeof module !== "undefined" && module.exports) {
+    try {
+      routePlans = require("./route_plan.js");
+    } catch (error) {
+      if (error.code !== "MODULE_NOT_FOUND" || !error.message.includes("'./route_plan.js'")) throw error;
+    }
+  }
 
   const CSV_FIELDS = [
     "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
@@ -41,7 +49,7 @@
   const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
   const socialFields = ['followers', 'post_likes', 'post_retweets', 'post_bookmarks'];
   const editableFields = [
-    "priority", "bought", "artist", "handle", "circle", "is_wall", "is_r18", "menu_ready", "genre",
+    "priority", "bought", "route_order", "artist", "handle", "circle", "is_wall", "is_r18", "menu_ready", "genre",
     "characters", "budget", "budget_confirmed", "notes", "memo", "booth_tier", ...socialFields,
     "venue_only", "queue_mins_override", "heat_override", "popularity_preset",
   ];
@@ -374,13 +382,13 @@
     };
   }
 
-  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null } = {}) {
+  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null, routes = {} } = {}) {
     const title = (config && config.event_name) || "Comiket Planner";
     const lines = [`# ${title} 参展清单（离线导出）`, ""];
     for (const day of [1, 2, 3]) {
       const dayBooths = (booths || []).filter((b) => b.day === day);
       if (!dayBooths.length) continue;
-      const route = routerMod.planRoute(booths, {
+      const route = routes[day] || routerMod.planRoute(booths, {
         day,
         entryId: entriesByDay[day] || null,
         mode,
@@ -389,6 +397,7 @@
         plannerWeights,
       });
       lines.push(`## Day ${day}（${route.steps.length} 摊 · 预计 ${route.total_meters}m / ${route.total_mins} 分钟）`, "");
+      if (route.preferred_side) lines.push(route.preferred_side === "right" ? "右行优先" : "左行优先");
       for (const s of route.steps) {
         const b = s.booth;
         const chk = b.bought ? "x" : " ";
@@ -455,8 +464,14 @@
           body: JSON.stringify({ day, ordered_ids: orderedIds, entry, ticket }),
         });
       },
-      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
-        const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType });
+      async previewRoute(body) {
+        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body) });
+      },
+      async confirmRoute(body) {
+        return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+      },
+      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "" } = {}) {
+        const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType || "" });
         return req(`/api/route?${qs.toString()}`);
       },
       async getPlannerWeights() {
@@ -465,7 +480,7 @@
       async savePlannerWeights(weights) {
         return req("/api/settings/planner", { method: "POST", body: JSON.stringify({ weights }) });
       },
-      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
+      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType } = {}) {
         return req("/api/settings/planner", {
           method: "POST",
           body: JSON.stringify({ weights, preview: true, day, entry: entryId || "", mode, ticket: ticketType }),
@@ -479,7 +494,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
       },
-      async exportMarkdown({ mode = "smart", ticketType = "early", entriesByDay = {} } = {}) {
+      async exportMarkdown({ mode = "smart", ticketType = "", entriesByDay = {} } = {}) {
         const qs = new URLSearchParams({ mode, ticket: ticketType });
         for (const d of [1, 2, 3]) if (entriesByDay[d]) qs.set(`entry_${d}`, entriesByDay[d]);
         const res = await req(`/api/export/markdown?${qs.toString()}`);
@@ -498,6 +513,8 @@
     let boothCellsLoadedFor = null;
     let navGraphLoadedFor = null;
     let initialized = false;
+    const plans = routePlans?.create({ driver, dbName, loadConfig, listBooths, getMeta: _getMeta,
+      setMeta: _setMeta, bump: _bumpSyncVersion, weights: _loadSavedPlannerWeights, writeOrder });
     let mutationTime;
     let observedVersions = new Map();
 
@@ -745,11 +762,16 @@
       return (rows || []).map(_rowToBooth);
     }
 
-    async function listBooths() {
+    async function currentRows() {
       await ensureInit();
       const event = identity.eventCode((await loadConfig()).event_code);
       if (!event) throw staleBooth();
       return eventRows(event);
+    }
+
+    async function listBooths() {
+      const booths = await currentRows();
+      return plans ? plans.project(booths) : booths;
     }
 
     async function unassignedCount() {
@@ -787,7 +809,7 @@
         if (Date.parse(row.updated_at) >= Date.parse(mutationTime)) mutationTime = utcNowIso(row.updated_at);
       }
       await driver.run("UPDATE booths SET event_code = ?, updated_at = ? WHERE event_code = ''", [event, mutationTime]);
-      const booths = await eventRows(event);
+      const booths = await listBooths();
       const confirmed = booths.filter(row => expected.has(row.id) && row.updated_at === mutationTime);
       if (confirmed.length !== expected.size || await unassignedCount()) throw staleBooth();
       await _bumpSyncVersion();
@@ -800,7 +822,6 @@
       const moved = !existing || (payload.booth !== undefined && (payload.booth !== existing.booth || existing.map_id === "pending"));
       const changedDay = existing && Number(day) !== existing.day;
       const fields = {};
-      if (!existing && payload.route_order !== undefined) fields.route_order = payload.route_order;
       for (const key of editableFields) {
         if (payload[key] !== undefined) fields[key] = payload[key];
       }
@@ -842,19 +863,24 @@
       return target;
     }
 
-    const saveBooth = write(async payload => {
+    const saveBooth = write(async (payload, allowLegacyCreate) => {
       const cfg = await loadConfig();
       const event = identity.eventCode(cfg.event_code);
       if (!event || (payload.event_code !== undefined && identity.eventCode(payload.event_code) !== event)) throw staleBooth();
       const all = await eventRows(event);
       const existing = payload.id && all.find(row => row.id === payload.id);
-      if (payload.id) {
+      if (allowLegacyCreate) {
+        const collision = await driver.query("SELECT id FROM booths WHERE id = ?", [payload.id]);
+        if (collision.length) throw staleBooth(existing);
+      } else if (payload.id) {
         if (!existing || !payload.expected_updated_at || existing.updated_at !== payload.expected_updated_at) throw staleBooth(existing);
       } else if (payload.expected_updated_at !== undefined) {
         throw staleBooth();
       }
       const catalog = selector.createCatalog(cfg);
       const target = applyChanges(existing, payload, cfg, catalog);
+      if (existing) await plans?.checkEndpoint(existing, target, payload);
+      else if (target.route_order) await plans?.protect(target.day, null, true);
       const { exact, conflicts } = identity.match(all, target, cfg, existing?.id, catalog);
       if (exact || conflicts.length) {
         throw boothError("BOOTH_CONFLICT", "该展位已有记录，请核对", exact ? [exact] : conflicts);
@@ -862,7 +888,7 @@
       if (!existing && all.some(row => row.id === target.id)) throw staleBooth();
       await _saveBoothRow(target, existing);
       const syncVersion = await _bumpSyncVersion();
-      const booths = await eventRows(event);
+      const booths = await listBooths();
       const booth = booths.find(row => row.id === target.id);
       if (booth?.updated_at !== target.updated_at) throw staleBooth(booth);
       return { booth, updated: Boolean(existing), booths, sync_version: syncVersion };
@@ -870,11 +896,10 @@
 
     function upsertBooth(payload, { forceNew = payload.force_new } = {}) {
       const fields = { ...payload };
-      if (fields.id && fields.event_code === undefined && fields.expected_updated_at === undefined) {
-        if (forceNew && !observedVersions.has(fields.id)) delete fields.id;
-        else fields.expected_updated_at = observedVersions.get(fields.id);
-      }
-      return saveBooth(fields);
+      const legacy = fields.id && fields.event_code === undefined &&
+        fields.expected_updated_at === undefined && fields.updated_at === undefined;
+      if (legacy) fields.expected_updated_at = observedVersions.get(fields.id);
+      return saveBooth(fields, legacy && forceNew && !fields.expected_updated_at);
     }
 
     async function patchBooth(id, patch) {
@@ -885,6 +910,7 @@
     async function deleteBooth(id) {
       const event = identity.eventCode((await loadConfig()).event_code);
       if (!event) throw staleBooth();
+      await plans?.protect(0, new Set([id]));
       await driver.run("DELETE FROM booths WHERE id = ? AND event_code = ?", [id, event]);
       const syncVersion = await _bumpSyncVersion();
       return { ok: true, booths: await listBooths(), sync_version: syncVersion };
@@ -914,19 +940,22 @@
     }
 
     async function batchUpdateBooths(action, day = 0, opts = {}) {
-      const all = await listBooths();
+      const all = await currentRows();
       const idSet = Array.isArray(opts && opts.booth_ids) && opts.booth_ids.length
         ? new Set(opts.booth_ids.map((x) => String(x)))
         : null;
       if (!idSet && ["set_priority", "set_bought", "remove_from_route", "add_to_route"].includes(action)) {
         throw new Error("请先选择要批量操作的摊位");
       }
-      for (const original of all) {
-        if (idSet) {
-          if (!idSet.has(original.id)) continue;
-        } else if (day !== 0 && original.day !== day) {
-          continue;
-        }
+      const affected = all.filter(row => idSet ? idSet.has(row.id) : day === 0 || row.day === day);
+      if (action === "reset_order") {
+        const days = idSet ? new Set(affected.map(row => row.day)) : [day];
+        for (const targetDay of days) await plans?.protect(targetDay, null, true);
+      } else if (["clear_day", "remove_from_route"].includes(action) ||
+          (action === "set_priority" && String(opts.priority).trim().toUpperCase() === "NONE")) {
+        await plans?.protect(0, new Set(affected.map(row => row.id)));
+      }
+      for (const original of affected) {
         const changed = { ...original };
         if ((action === "walls_s" || action === "wall_to_s") && original.is_wall) {
           changed.priority = "S";
@@ -977,19 +1006,20 @@
       return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS };
     }
 
-    async function previewPlannerWeights(rawWeights, { day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
-      await ensureInit();
+    async function previewPlannerWeights(rawWeights, options) {
       const weights = routerMod.validatePlannerWeights(rawWeights || {});
-      const cfg = await loadConfig();
-      const booths = await listBooths();
-      const route = routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
+      const route = await planRoute(options, weights);
       return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS, route };
     }
 
-    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
-      const all = await listBooths();
-      const orderMap = new Map();
-      (orderedIds || []).forEach((id, idx) => orderMap.set(id, idx + 1));
+    async function writeOrder(day, orderedIds) {
+      const all = await currentRows();
+      const eligible = new Set(all.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => booth.id));
+      if (!Number.isInteger(day) || !identity.validDay(day, resolvedConfig) || !Array.isArray(orderedIds) ||
+          new Set(orderedIds).size !== orderedIds.length || !orderedIds.every(id => eligible.has(id))) {
+        throw new Error("无效的手排站点或日期");
+      }
+      const orderMap = new Map(orderedIds.map((id, index) => [id, index + 1]));
       for (const original of all) {
         if (original.day !== day) continue;
         const nextOrder = orderMap.get(original.id) || 0;
@@ -997,20 +1027,26 @@
           await _saveBoothRow({ ...original, route_order: nextOrder }, original);
         }
       }
+    }
+
+    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
+      await plans?.protect(day, null, true);
+      await writeOrder(day, orderedIds);
       await _bumpSyncVersion();
       const booths = await listBooths();
-      const cfg = await loadConfig();
-      const weights = await _loadSavedPlannerWeights();
-      const route = routerMod.planRoute(booths, { day, entryId, mode: "custom", ticketType, config: cfg, plannerWeights: weights });
+      const route = await planRoute({ day, entryId, mode: "custom", ticketType });
       return { booths, route };
     }
 
-    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
+    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType } = {}, plannerWeights) {
       await ensureInit();
-      const cfg = await loadConfig();
-      const booths = await listBooths();
-      const weights = await _loadSavedPlannerWeights();
-      return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
+      if (plans) {
+        const { route } = await plans.read({ day: day || 1, entry: entryId, mode, ticket: ticketType }, plannerWeights);
+        return route;
+      }
+      return routerMod.planRoute(await listBooths(), {
+        day, entryId, mode, ticketType, config: await loadConfig(), plannerWeights: plannerWeights || await _loadSavedPlannerWeights(),
+      });
     }
 
     async function previewCsv(csvText, columnMap) {
@@ -1076,7 +1112,7 @@
         imported.push(record);
       }
       const syncVersion = await _bumpSyncVersion();
-      const booths = imported.every(row => !row.event_code) ? imported : await eventRows(event);
+      const booths = imported.every(row => !row.event_code) ? imported : await listBooths();
       return { booths, count: booths.length, sync_version: syncVersion };
     }
 
@@ -1104,8 +1140,13 @@
     async function exportMarkdown(opts = {}) {
       const cfg = await loadConfig();
       const booths = await listBooths();
-      const weights = await _loadSavedPlannerWeights();
-      return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: weights });
+      if (!plans) return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: await _loadSavedPlannerWeights() });
+      const routes = {};
+      for (const { day } of cfg.days) {
+        routes[day] = await planRoute({ ...opts, day, entryId: opts.entriesByDay?.[day] });
+        if (routes[day].edit.invalid_locks.length) throw new Error("有失效的锁定路段，请修复后再导出");
+      }
+      return generateOfflineMarkdown(booths, cfg, { ...opts, routes });
     }
 
     async function getSyncMeta() {
@@ -1209,7 +1250,15 @@
       deleteBooth: write(deleteBooth),
       batchUpdateBooths: write(batchUpdateBooths),
       saveRouteOrder: write(saveRouteOrder),
-      planRoute: serialized(planRoute),
+      planRoute: serialized(async options => {
+        const route = await planRoute(options);
+        for (const { booth } of route.steps) observedVersions.set(booth.id, booth.updated_at);
+        return route;
+      }),
+      ...(plans && {
+        previewRoute: serialized(async body => { await ensureInit(); return plans.preview(body); }),
+        confirmRoute: write(plans.confirm),
+      }),
       getPlannerWeights: serialized(getPlannerWeights),
       savePlannerWeights: serialized(savePlannerWeights),
       previewPlannerWeights: serialized(previewPlannerWeights),

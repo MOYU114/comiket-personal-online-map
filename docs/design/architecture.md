@@ -47,5 +47,9 @@ flowchart TB
 - **M16（热度设置）**：`backend/router.py` 与 `static/core/router.js` 在单个用户的清单内按天计算缺失项的估算值，样本不足时扩大到该用户全部天数。服务端从 `user_settings.planner_weights` 读取参数，离线端从本地 SQLite 读取。预览只计算路线，保存后调序和导出共用设置。手动分与档位随清单同步，个人权重不写入共享表格。
 - **M4（GPS 定位与保底路线跟随）**：基于 M2 的地图坐标空间与 M3 的 Android 定位能力，提供自由开关、Big Sight 坐标校准与蓝点跟随（不破坏既有路线）。
 - **M5（实时动态路径重算）**：建立在 M4 实时位置与现有热度/时间路由模型之上，以实验性双模式开关形式提供非破坏性重算建议。
+- **M20（动线编辑，第 1～2 期）**：`static/core/route_editor.js` 管理可撤销的内存草稿、请求序号和显示偏移，`static/core/route_editor_ui.js` 连接动线列表、地图卡片、切日保护与全局偏好。地图和动线列表可以显示 `ui.routeDraft`，GPS、回放、导出和同步不消费草稿。M5 临时建议不能拆锁，M16 保存权重不重排确认版。
+  - `backend/route_plan.py` 与 `static/core/route_plan.js` 重建当天目标、核对版本及有向锁，对调用方只接受 ID。M13 寻路器提供接入边、经过顶点、原始路径及展示折线；重新计算与已存走法不一致时标为失效而非静默覆盖。`backend/route_groups.py` 与 `static/core/route_groups.js` 以未选站、已买站、部分命中链为边界，把完整链作为整体比较，复用热度成本与路网距离缓存并重新仿真时间线。
+  - Web 的 `route_plans(user_id,event,day)` 和独立 `route_preferences(user_id)` 与 `booths.route_order` 在同一 SQLite 事务更新。离线的展位和动线共用 `static/core/data_provider.js` 的连接与按库串行的写队列，由 `static/core/route_native.js` 在 Capacitor 下接入本地清单与打包路网。`sync_meta` 按届次/日期存计划，独立键保存全局偏好，在同一事务内复核、确认和推进同步版本。旧表不承载完整方案；外部清单覆盖后按已确认 ID 顺序投影，新站追加，缺失的锁端点等待显式解锁。
+  - M21 与 M20 使用相同的届次边界和记录版本。未归属记录不参与当日动线；调整站序时刷新记录版本，移动展位时核对锁定端点。页面在编辑动线与选图改位之间互斥，按日期和请求序号丢弃迟到的预览。
 - **M13（官方通道导航图与零穿墙路径规划）**：由 `scripts/build_nav_graph.py` 结合 `data/booth_cells_C109.json` 与 `data/nav_obstacles_C109.json` 生成 `data/nav_graph_C109.json`（并由 `scripts/verify_nav_graph.py` 生成叠图自检），`backend/router.py` 与 `static/core/router.js` 同构执行朝向感知无碰撞边挂载与 Dijkstra 寻路，并经 `GET /api/nav-graph` 与 `scripts/sync_mobile_assets.py` 同步至 Web 与 Android 离线端。
 - **M15（以地图为主的编辑交互与点选添加）**：新增 `static/core/map_editor.js` 纯核心引擎（2×2% 空间网格索引、双级 LOD 合批 SVG 格线、`pan`/`add`/`select` 交互状态机、框选几何、平移惯性与路由调序辅助）及 `GET /api/booth-cells` 懒加载接口，与 M12 半格涂色、M1 移动端底部抽屉及 M18 粘贴识别无缝协同。

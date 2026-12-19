@@ -338,6 +338,7 @@
         const step = target.closest(".route-step");
         if (
           step &&
+          !target.closest(".route-select, .route-lock") &&
           !target.closest(".move-btns") &&
           !target.closest(".route-bought-lbl") &&
           !target.closest(".chk-bought")

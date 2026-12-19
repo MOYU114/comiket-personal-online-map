@@ -19,6 +19,20 @@
       return root.__COMIKET_UI__ || root.ui || null;
     }
 
+    function canSwitch(appUi) {
+      return appUi?.route && !appUi.routeLoading && !appUi.editingRoute && !appUi.route.edit?.invalid_locks?.length;
+    }
+
+    function switchRoute(appUi, route) {
+      if (typeof root.switchGuidanceRoute === "function") {
+        root.switchGuidanceRoute(route);
+      } else {
+        appUi.route = route;
+        root.ComiketGpsNav?.refreshRoute?.();
+      }
+      if (typeof root.renderAll === "function") root.renderAll();
+    }
+
     function syncUi() {
       if (toggleBtn) {
         toggleBtn.classList.toggle("active", ctrl.state.enabled);
@@ -62,12 +76,10 @@
 
     if (acceptBtn) {
       acceptBtn.addEventListener("click", () => {
-        const nextRoute = ctrl.acceptSuggestion();
         const appUi = getUi();
-        if (nextRoute && appUi) {
-          appUi.route = nextRoute;
-          if (typeof root.renderAll === "function") root.renderAll();
-        }
+        if (!canSwitch(appUi)) return;
+        const nextRoute = ctrl.acceptSuggestion();
+        if (nextRoute) switchRoute(appUi, nextRoute);
         syncUi();
       });
     }
@@ -81,11 +93,11 @@
 
     if (restoreBtn) {
       restoreBtn.addEventListener("click", () => {
-        const orig = ctrl.restoreOriginalRoute();
         const appUi = getUi();
-        if (orig && appUi) {
-          appUi.route = orig;
-          if (typeof root.renderAll === "function") root.renderAll();
+        if (!canSwitch(appUi)) return;
+        const orig = ctrl.restoreOriginalRoute();
+        if (orig) {
+          switchRoute(appUi, orig);
           if (typeof root.showToast === "function") root.showToast("已一键还原原始既定路线");
         }
         syncUi();
@@ -94,7 +106,7 @@
 
     root.addEventListener("comiket:gps-position", (ev) => {
       const appUi = getUi();
-      if (!ctrl.state.enabled || !appUi || !appUi.route || !ev.detail) return;
+      if (!ctrl.state.enabled || !canSwitch(appUi) || !ev.detail) return;
       ctrl.evaluate({
         pos: ev.detail,
         currentRoute: appUi.route,

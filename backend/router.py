@@ -273,6 +273,7 @@ def _find_nav_mesh_path(
     start_pt: dict[str, Any],
     end_pt: dict[str, Any],
     config: dict[str, Any],
+    *, trace: bool = False,
 ) -> dict[str, Any] | None:
     att_s = _attach_point_to_nav_graph(start_pt, map_graph, config)
     att_e = _attach_point_to_nav_graph(end_pt, map_graph, config)
@@ -339,6 +340,7 @@ def _find_nav_mesh_path(
         return None
 
     chain: list[dict[str, float]] = []
+    vertices = []
     cur = e_idx
     while cur != -1:
         if cur == s_idx:
@@ -347,6 +349,8 @@ def _find_nav_mesh_path(
             chain.append({"x": att_e["proj_x"], "y": att_e["proj_y"]})
         else:
             chain.append({"x": nodes[cur][0], "y": nodes[cur][1]})
+            if trace:
+                vertices.append(cur)
         cur = prev[cur]
     chain.reverse()
 
@@ -357,6 +361,9 @@ def _find_nav_mesh_path(
     ]
     cleaned = _clean_polyline(raw_pts)
     meters = round(dist[e_idx] + att_s["attach_m"] + att_e["attach_m"] + 2.0)
+    if trace:
+        return {"pts": cleaned, "meters": meters, "vertices": vertices[::-1],
+                "edges": [att_s["edge_idx"], att_e["edge_idx"]], "path": raw_pts}
     return {"pts": cleaned, "meters": meters}
 
 
@@ -373,12 +380,16 @@ def _point_cache_key(pt: dict[str, Any]) -> Any:
     )
 
 
+_DistanceCache = dict[tuple[Any, Any], float]
+
+
 def _build_distance_cache(
     points: list[dict[str, Any]],
     config: dict[str, Any],
-) -> dict[tuple[tuple[Any, ...], tuple[Any, ...]], int]:
+    strict_mesh: bool = False,
+) -> _DistanceCache:
     """Precompute exact same-map nav-mesh distances via one single-source Dijkstra per unique point."""
-    cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] = {}
+    cache: _DistanceCache = {}
     by_map: dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]] = {}
     seen_keys: set[tuple[Any, ...]] = set()
     for pt in points:
@@ -394,6 +405,11 @@ def _build_distance_cache(
     for mid, items in by_map.items():
         if len(items) < 2:
             continue
+        if strict_mesh:
+            for source, _ in items:
+                for target, _ in items:
+                    if source != target:
+                        cache[source, target] = math.inf
         map_graph = _get_map_nav_graph(mid, config)
         if map_graph is None:
             continue
@@ -697,6 +713,10 @@ def _compute_booth_heat(
     }
 
 
+def _clock(minute: float, editor_clock: bool) -> float:
+    return round(minute, 1) if editor_clock else minute
+
+
 def _queue_mins_at(heat_info: dict[str, Any], arrival_min: float) -> float:
     base_q = heat_info["base_queue_mins"]
     tier = heat_info["effective_tier"]
@@ -712,6 +732,12 @@ def _queue_mins_at(heat_info: dict[str, Any], arrival_min: float) -> float:
     else:
         mult = 0.85
     return max(1.0, round(base_q * mult, 1))
+
+
+def _after_stop(minute: float, walk: float, heat: dict[str, Any], editor_clock: bool) -> float:
+    arrival = _clock(minute + walk, editor_clock)
+    queue = _queue_mins_at(heat, arrival)
+    return round(arrival + queue, 1) if editor_clock else minute + (walk + queue)
 
 
 def find_corridor_path(
@@ -876,12 +902,12 @@ def travel_cost(
     b: dict[str, Any],
     config: dict[str, Any],
     t_min: float = 0.0,
-    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
+    dist_cache: _DistanceCache | None = None,
 ) -> dict[str, Any]:
     """Time-dependent walk / cross-hall travel cost (includes peak West->East congestion)."""
     if a["map_id"] == b["map_id"]:
         mid = a["map_id"]
-        cached_m: int | None = None
+        cached_m: float | None = None
         if dist_cache is not None:
             cached_m = dist_cache.get((_point_cache_key(a), _point_cache_key(b)))
         if cached_m is not None:
@@ -939,7 +965,8 @@ def _evaluate_route_cost(
     heat_map: dict[str, dict[str, Any]],
     start_min: float,
     config: dict[str, Any],
-    dist_cache: dict[tuple[Any, Any], int] | None = None,
+    dist_cache: _DistanceCache | None = None,
+    editor_clock: bool = False,
 ) -> float:
     """Global objective J(route): walk/transfer time + urgency earliness + deadline lateness + backtrack penalty."""
     if not route:
@@ -959,7 +986,7 @@ def _evaluate_route_cost(
         z = str(b.get("map_id") or "")
         peak_w2e = False
         if cur_zone == z:
-            meters: int | None = None
+            meters: float | None = None
             if dist_cache is not None and cur_id is not None:
                 meters = dist_cache.get((cur_id, b_id))
             if meters is None:
@@ -984,7 +1011,9 @@ def _evaluate_route_cost(
             else:
                 leg_mins = base_mins
 
-        t += leg_mins
+        if not math.isfinite(leg_mins):
+            return math.inf
+        t = _clock(t + leg_mins, editor_clock)
         h = heat_map[b_id]
         u = h["urgency"]
         hs = h["heat_score"] * 0.01
@@ -1020,7 +1049,7 @@ def _evaluate_route_cost(
         else:
             q_mult = 0.85
         q_mins = round(h["base_queue_mins"] * q_mult, 1)
-        t += 1.0 if q_mins < 1.0 else q_mins
+        t = _clock(t + (1.0 if q_mins < 1.0 else q_mins), editor_clock)
         cur = b
         cur_id = b_id
         cur_zone = z
@@ -1033,7 +1062,7 @@ def _optimize_group_geometric(
     start_node: dict[str, Any],
     group: list[dict[str, Any]],
     config: dict[str, Any],
-    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
+    dist_cache: _DistanceCache | None = None,
 ) -> list[dict[str, Any]]:
     """Pure geometric shortest path (used for 'shortest' mode)."""
     if len(group) <= 1:
@@ -1080,11 +1109,16 @@ def _local_search_time_aware(
     heat_map: dict[str, dict[str, Any]],
     start_min: float,
     config: dict[str, Any],
-    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
+    dist_cache: _DistanceCache | None = None,
+    editor_clock: bool = False,
 ) -> tuple[list[dict[str, Any]], float]:
     """Optimize route via Or-opt (single-node relocate) + 2-opt (segment reverse) under J(route)."""
     route = list(init_route)
-    best_cost = _evaluate_route_cost(start_node, route, heat_map, start_min, config, dist_cache=dist_cache)
+
+    def cost(candidate):
+        return _evaluate_route_cost(start_node, candidate, heat_map, start_min, config, dist_cache, editor_clock)
+
+    best_cost = cost(route)
     n = len(route)
     if n <= 1:
         return route, best_cost
@@ -1105,7 +1139,7 @@ def _local_search_time_aware(
                 if j == i:
                     continue
                 cand = base[:j] + [item] + base[j:]
-                c = _evaluate_route_cost(start_node, cand, heat_map, start_min, config, dist_cache=dist_cache)
+                c = cost(cand)
                 if c + 0.05 < best_c:
                     best_c = c
                     best_pos = j
@@ -1121,7 +1155,7 @@ def _local_search_time_aware(
         for i in range(n - 1):
             for k in range(i + 1, n):
                 cand = route[:i] + list(reversed(route[i : k + 1])) + route[k + 1 :]
-                c = _evaluate_route_cost(start_node, cand, heat_map, start_min, config, dist_cache=dist_cache)
+                c = cost(cand)
                 if c + 0.05 < best_cost:
                     route = cand
                     best_cost = c
@@ -1139,7 +1173,8 @@ def _optimize_time_aware(
     heat_map: dict[str, dict[str, Any]],
     start_min: float,
     config: dict[str, Any],
-    dist_cache: dict[tuple[tuple[Any, ...], tuple[Any, ...]], int] | None = None,
+    dist_cache: _DistanceCache | None = None,
+    editor_clock: bool = False,
 ) -> list[dict[str, Any]]:
     """Multi-start construction + Or-opt/2-opt local search."""
     if len(group) <= 1:
@@ -1186,14 +1221,16 @@ def _optimize_time_aware(
     while rem:
         def step_score(b: dict[str, Any]) -> float:
             tc = travel_cost(cur, b, config, t_min=t_cur, dist_cache=dist_cache)
+            if not math.isfinite(tc["mins"]):
+                return math.inf
             h = heat_map[b["id"]]
-            arr = t_cur + tc["mins"]
+            arr = _clock(t_cur + tc["mins"], editor_clock)
             return tc["mins"] - 22.0 * h["urgency"] + 1.5 * h["urgency"] * max(0.0, arr - h["soft_deadline_min"])
 
         best_i = min(range(len(rem)), key=lambda i: step_score(rem[i]))
         nxt = rem.pop(best_i)
         tc = travel_cost(cur, nxt, config, t_min=t_cur, dist_cache=dist_cache)
-        t_cur += tc["mins"] + _queue_mins_at(heat_map[nxt["id"]], t_cur + tc["mins"])
+        t_cur = _after_stop(t_cur, tc["mins"], heat_map[nxt["id"]], editor_clock)
         s3.append(nxt)
         cur = nxt
 
@@ -1206,7 +1243,7 @@ def _optimize_time_aware(
             continue
         seen_orders.add(key)
         opt_route, opt_cost = _local_search_time_aware(
-            start_node, cand_init, heat_map, start_min, config, dist_cache=dist_cache
+            start_node, cand_init, heat_map, start_min, config, dist_cache, editor_clock
         )
         if opt_cost < best_cost:
             best_cost = opt_cost
@@ -1273,6 +1310,11 @@ def _build_warnings(
     return warnings
 
 
+def event_booths(booths: list[dict[str, Any]], config: dict[str, Any]) -> list[dict[str, Any]]:
+    event = config.get("event_code")
+    return [booth for booth in booths if "event_code" not in booth or (event and booth["event_code"] == event)]
+
+
 def plan_route(
     booths: list[dict[str, Any]],
     day: int = 1,
@@ -1284,6 +1326,9 @@ def plan_route(
     start_min_override: float | None = None,
     exclude_bought: bool = False,
     planner_weights: dict[str, Any] | None = None,
+    reorder=None,
+    keep_completed: bool = False,
+    strict_mesh: bool = False,
 ) -> dict[str, Any]:
     """Plan an ordered Comiket route with HeatScore, timeline simulation, and risk warnings.
 
@@ -1296,6 +1341,7 @@ def plan_route(
     """
     weights = validate_planner_weights({} if planner_weights is None else planner_weights)
     cfg = config or load_event_config()
+    booths = event_booths(booths, cfg)
     effective_day = 1 if day == 0 else day
     entrances = cfg["entrances"]
     default_entry_id = cfg["default_entries"].get(str(effective_day), "e1_galleria")
@@ -1349,7 +1395,9 @@ def plan_route(
         b["id"]: _compute_booth_heat(b, t_type, cfg, weights, social[b["id"]], estimates)
         for b in selected
     }
-    dist_cache = _build_distance_cache([entry, *selected], cfg)
+    custom = mode == "custom" and any(booth.get("route_order", 0) > 0 for booth in selected)
+    editor_clock = keep_completed or strict_mesh or reorder is not None
+    dist_cache = {} if custom and not reorder else _build_distance_cache([entry, *selected], cfg, strict_mesh)
 
     ordered: list[dict[str, Any]] = []
     if mode == "custom":
@@ -1366,7 +1414,7 @@ def plan_route(
                 ),
             )
         else:
-            ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache=dist_cache)
+            ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache, editor_clock)
     elif mode == "shortest":
         ordered = _optimize_group_geometric(entry, selected, cfg, dist_cache=dist_cache)
     elif mode == "strict":
@@ -1376,15 +1424,18 @@ def plan_route(
         for pr in ("S", "A", "B", "C"):
             grp = [b for b in selected if b["priority"] == pr]
             if grp:
-                sub = _optimize_time_aware(cur, grp, heat_map, t_cur, cfg, dist_cache=dist_cache)
+                sub = _optimize_time_aware(cur, grp, heat_map, t_cur, cfg, dist_cache, editor_clock)
                 ordered.extend(sub)
                 for b in sub:
                     tc = travel_cost(cur, b, cfg, t_min=t_cur, dist_cache=dist_cache)
-                    t_cur += tc["mins"] + _queue_mins_at(heat_map[b["id"]], t_cur + tc["mins"])
+                    t_cur = _after_stop(t_cur, tc["mins"], heat_map[b["id"]], editor_clock)
                     cur = b
     else:
         # Default 'smart': Comiket battle-tested heat + timeline + anti-backtrack optimization
-        ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache=dist_cache)
+        ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache, editor_clock)
+
+    if reorder:
+        ordered = reorder(ordered, entry, start_min, heat_map, cfg, dist_cache)
 
     # Simulate exact timeline & build corridor SVG polylines
     steps: list[dict[str, Any]] = []
@@ -1397,8 +1448,18 @@ def plan_route(
 
     for idx, b in enumerate(ordered, start=1):
         h = heat_map[b["id"]]
-        if prev["map_id"] == b["map_id"] and b["map_id"] in cfg["corridor_grids"]:
-            cp = find_corridor_path(b["map_id"], prev, b, cfg)
+        completed = keep_completed and b.get("bought")
+        if completed:
+            corridor_pts, leg_meters, leg_mins = None, 0, 0
+            cross_hall, via, peak_w2e = False, "", False
+        elif prev["map_id"] == b["map_id"] and (strict_mesh or b["map_id"] in cfg["corridor_grids"]):
+            if strict_mesh:
+                graph = _get_map_nav_graph(b["map_id"], cfg)
+                cp = graph and _find_nav_mesh_path(graph, prev, b, cfg)
+                if not cp:
+                    raise ValueError(f"第 {idx} 站无可达馆内通道")
+            else:
+                cp = find_corridor_path(b["map_id"], prev, b, cfg)
             corridor_pts = cp["pts"]
             leg_meters = cp["meters"]
             speed = _walk_speed_at(cur_min)
@@ -1417,10 +1478,10 @@ def plan_route(
             if cross_hall:
                 transfers += 1
 
-        eta_min = cur_min + leg_mins
-        queue_mins = _queue_mins_at(h, eta_min)
-        leave_min = eta_min + queue_mins
-        late_risk = eta_min > h["soft_deadline_min"]
+        eta_min = _clock(cur_min + leg_mins, editor_clock)
+        queue_mins = 0 if completed else _queue_mins_at(h, eta_min)
+        leave_min = _clock(eta_min + queue_mins, editor_clock)
+        late_risk = not completed and eta_min > h["soft_deadline_min"]
 
         total_meters += leg_meters
         total_walk_mins += leg_mins
@@ -1450,10 +1511,11 @@ def plan_route(
             "via": via,
             "corridor_pts": corridor_pts,
         })
-        prev = b
+        if not completed:
+            prev = b
 
-    warnings = _build_warnings(steps, t_type)
-    total_mins = round(total_walk_mins + total_queue_mins)
+    warnings = _build_warnings([step for step in steps if not keep_completed or not step["booth"].get("bought")], t_type)
+    total_mins = round(_clock(total_walk_mins + total_queue_mins, editor_clock))
 
     return {
         "day": effective_day,
@@ -1467,7 +1529,7 @@ def plan_route(
         "warnings": warnings,
         "total_meters": round(total_meters),
         "total_mins": total_mins,
-        "total_walk_mins": round(total_walk_mins),
-        "total_queue_mins": round(total_queue_mins),
+        "total_walk_mins": round(_clock(total_walk_mins, editor_clock)),
+        "total_queue_mins": round(_clock(total_queue_mins, editor_clock)),
         "transfers": transfers,
     }

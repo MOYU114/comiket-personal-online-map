@@ -2,20 +2,20 @@
 
 [方案单](requirements.md) · [设计](design.md) · [分期](roadmap.md)
 
-## 纯需求评审 · 2026-12-19
+## 规划阶段验证 · 2026-12-19
 
-本轮共 22 个验收场景，覆盖 AC1～AC7。T19～T22 分别对应多选分组、路段锁、定向吸附和未走通道匹配。**功能场景均待实现后执行。** 以下为现有应用的回归结果，评审单中的 `reviewed_commit` 指向最终规划提交。
+本轮共 22 个验收场景，覆盖 AC1～AC7。T19～T22 分别对应多选分组、路段锁、定向吸附和未走通道匹配。**功能场景均待实现后执行。** 以下保留原规划阶段的回归记录。后续在 `feat/m20-route-editor` 补充实现版本和实测结果，随实现一起提审。
 
 | 版本 | `python3 -B -m unittest discover -s tests -v` | `node tests/test_js_router_parity.js` |
 | --- | --- | --- |
-| 需求分支 `1977d72`，已同步主线 `9828032` | 165 项通过，0 失败 | 11 对路径、9 站、2019 米，一致 |
+| 原规划分支 `1977d72`，已同步主线 `9828032` | 165 项通过，0 失败 | 11 对路径、9 站、2019 米，一致 |
 | 集成版本 `26969ae` | 165 项通过，0 失败 | 11 对路径、9 站、2019 米，一致 |
 
 核对了文档链接、总索引、AC1～AC7 映射与 T1～T22 编号。独立试算按站序去重、剔除部分命中的锁链、分割连续组并过滤落单站。T19 的乱序样例得到三组，去掉 11 后只保留 3～5 和 17～18。原样例遇到 5→6→7 锁链时第一组只剩 3～4。空选、单选均无可排组。这五次试算只核对分组定义。
 
 ## 初版基线与路网试算
 
-2026-12-19，需求分支 `chore/plan-m20-route-editor`，实现基线 `7fe7655`。本轮没有修改应用。以下结果只反映现有程序和示例数据，M20 功能用例均待实现后验证。
+2026-12-19，原规划分支 `chore/plan-m20-route-editor`，实现基线 `7fe7655`。本轮没有修改应用。以下结果只反映现有程序和示例数据，M20 功能用例均待实现后验证。
 
 | 命令或核对方法 | 结果 |
 | --- | --- |
@@ -79,3 +79,51 @@
 | T22 | AC2、AC4、AC6 | 仅走过一条 100 米边的前 40 米，反向经过整条最多新增 60 米。换侧、重复点和草稿预览不改历史。已走 100 米直达，另有 130 米合法新路，应允许推荐并提示多走 30 米。无实走记录时标明按计划避重，当前被替换的旧线不算已走。核对切日、用户隔离、离线和版本失效 |
 
 实现提审时补记实际提交、执行命令、通过项数、新增回归及未覆盖项。文档门禁使用 `python3 scripts/agent_guard.py check-branch`、`python3 scripts/agent_guard.py check-spec specs/m20-route-editor`、`python3 scripts/agent_guard.py check-privacy` 和 `git diff --cached --check`。
+
+## 2026-12-19 · 第 1～2 期独立基线实测
+
+`feat/m20-route-editor` 从 `7b2aaa0919ca791ad57d00f2f1ecca49e3359c88` 开发，实测实现提交 `f5dbcced2f85a25b457a5e3f38cd159330f1be5d`。本记录仅对应 M20 本地基线，不含 M21 或集成分支。使用虚构清单、临时账号和临时 SQLite；Python 3.9.6、Node 22.18.0、Playwright 1.62.1。
+
+| 命令 | 结果 |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests -v` | 178 项通过，0 失败，35.206 秒。原有 165 项，加 `tests/test_m20_route_editor.py` 13 项（含 Node 离线与双端对照） |
+| `node tests/test_js_router_parity.js` | `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2019` |
+| `node tests/m20_browser.js`（需本机 Chrome，Playwright 可由 `NODE_PATH` 指定） | `1440px HTTP + SQLite OK`、`375px Capacitor bridge + SQLite OK`。脚本自启回环 HTTP 服务；移动视口模拟 Capacitor 插件，接真实 `node:sqlite`，拦截并检查无 `/api/` 请求 |
+| `node --check` 逐个检查 `static/app.js`、`static/mobile.js`、`static/gps_nav.js`、`static/realtime_reroute_ui.js`、`static/core/*.js`、`tests/*m20*.js` | 全部通过 |
+| `python3 -B scripts/agent_guard.py` 分别执行 `check-branch`、`check-spec specs/m20-route-editor`、`check-privacy`，另执行 `git diff --cached --check` | 实现和新增文件暂存后均通过 |
+
+### 新增回归范围
+
+| 场景 | 实测内容 |
+| --- | --- |
+| T1、T2 | 旧手排与建议、拖排、地图卡片和 ↑↓、重置、撤销、取消、乱序响应、重复确认、HTTP 503 后保留并重试。票种与入口切换保护、下午票 12:30、重开与跨日。Web 同版本并发仅一方成功，离线同驱动双 Provider 串行、版本冲突、写失败回滚 |
+| T3、T4、T19 | 5～8 严格等级排序后再手排；三策略按站序去重分为 3～5、10～12、17～18，跳过孤站和空档，检查进出口、已买站、整批撤销。Python 与 JS 逐站比对站位、距离、预计到达时间和折线 |
+| T7、T20（现有 M13 自动走法） | 有向链移动保留原走法，拒绝插站、反向、部分扩选与静默解锁；等级冲突保留原组。主动改日、改摊、改坐标、删除或批量移出受保护，外部删除、清空或走法失效后须显式解锁 |
+| T10、T12 | 锁冲突 GPS 建议不采纳，打卡使旧稿过期；确认版拒绝旧 `route/order`、`reset_order`，旧表覆盖后保留计划并追加新站。检查 Markdown、失效阻断导出、预览不调度同步、跨用户/日、重复缺失 ID、越界、伪造走法、跨图锁和特殊字符显示 |
+| T17（显示偏好） | 默认左行、横竖双向偏移、浏览器实测切侧改变 SVG 路径且撤销恢复。仅保存偏好不固定建议或改变路线版本，跨日重开、账号隔离、混合确认原子回滚 |
+
+### 独立基线当时的边界与交接（最新结果见下节）
+
+- 本次只覆盖第 1～2 期；后续期保留手绘泳道、途经点、局部靠侧与单行/禁行/时段、探索及实走记录。未按完整 T7、T17、T19、T20 或全部 AC 验收。多选用列表勾选与地图卡片，未实现起止站连续选择、地图拖动插入或单独的折叠底栏。
+- 未跑 Android 真机或 APK、真实云同步及 M21 联合用例。Sheets/CSV 只交换清单和兼容站序，不同步锁与偏好。离线并发只测共享驱动，不代表多个独立连接或进程。
+- 交接复核项：离线 `forceNew` 携带已有 ID 时可能绕过端点检查；旧手排无站序/锁变化时不能直接确认入口和票种；M16 权重变更叠加锁链及未显式传票种的预览需补联合验证。分期未完，后续提审标记 `spec_partial: true`。
+
+## 2026-12-19 · 第 1～2 期与 M21 R1 联调
+
+功能实现及回归 `949bf6c70e4f8945f60d2941dc2d995f50d793c1`，依赖 M21 R1 `d2718e7`。在 `test/integration` 基线 `caf2d27` 暂合，实测 Git 树 `080259d1edd89f2042f6f71b37c9b00d19d6d5a4`。与功能分支相比，仅评审目录不同。后续仅补齐设计、测试记录与独立评审单。用临时账号、虚构画师和社团、临时 SQLite、回环 HTTP，未使用真实清单。
+
+| 命令（Node 22、Playwright 可通过 `NODE_PATH` 指定、本机 Chrome） | 功能分支 | 集成树 |
+| --- | --- | --- |
+| `M21_BROWSER=1 python3 -B -m unittest discover -s tests -q` | **260/260**，59.361 秒 | **260/260**，79.036 秒 |
+| `node tests/m20_browser.js` | 1440px Web 与 375px 离线通过 | 两端通过，离线无 `/api/` 网络请求 |
+| `node tests/test_js_router_parity.js` | 11 对路径、9 站、2019 米 | 相同 |
+| `node --check` 逐个检查 `static/*.js`、`static/core/*.js`、`tests/*.js`；`python3 -B scripts/agent_guard.py` 分别执行 `check-branch`、`check-spec specs/m20-route-editor` 和 `check-privacy`；`git diff --cached --check` | 通过 | 通过 |
+
+两次全量均零失败、零跳过。相对 M21 的 208 项，新增 52 项：动线与存储 19、编辑状态 9、分组成本 8、打卡与锁 5、导航 10、PDF 1。另行执行的 M20 浏览器用例不计入 260 项。
+
+- **T1、T2、T10、T12、T17**：旧手排不换站也可确认入口和票种；单存偏好不固定当日。权重预览沿用原票种，保存不拆锁，跨日热度变化使过期草稿失效。离线 `forceNew` 携带已有 ID 不能绕过锁或版本检查。两端复跑 M21 无届次列旧库升级，原站序、清单、导出、编辑、删除保持可用，离线桥接还验证自动补 C109 后可移日和推送。
+- **T3、T4、T19**：勾选与反向起止连选合并为 3～4、6～7 两组。对照高峰起止、半分钟取整、已买站之后的出口变化和不可达候选；无解组保留原序，其他组继续。地图卡片支持指定插入站位，手机地图草稿栏可折叠。
+- **T7、T10、T20**：模拟锁与移日并发，锁端点改日失败仍保留表单，未锁站移日只追加到目标日末尾，重开核对两天站序、票种和锁。验证写失败原子回滚、越序打卡使锁失效、GPS 快捷打卡复核、临时建议从当前位置重建、还原和登出丢弃迟到定位。PDF 验证换侧后白边和路线均保持开放折线。
+- **截图**：功能树以 `M20_SCREENSHOTS=specs/m20-route-editor/design node tests/m20_browser.js` 留证。[手机分组](design/groups-375.png) · [桌面分组](design/groups-1440.png) · [手机锁链](design/locked-375.png) · [桌面锁链](design/locked-1440.png) · [手机地图草稿栏](design/map-draft-375.png)。
+
+**未覆盖**：离线验证为 Chrome 移动视口、模拟 Capacitor 插件与真实 `node:sqlite`，另有同库双连接测试，未测 Android 真机、APK、iPhone Safari、真实 GPS 或云同步。第 3～4 期的手绘、泳道、单行与局部规则、探索和实走记录尚未实现，本单 `spec_partial: true`，不代表完整 AC1～AC7 验收。
