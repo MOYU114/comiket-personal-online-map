@@ -135,7 +135,7 @@
 
   function splitBooth(value, fallbackHall = "") {
     const text = normalizeBoothText(value).replace(/\s+/g, "")
-      .replace(/^([東西]\d+)(?:ホ-ル|館)/, "$1")
+      .replace(/^([東西南]\d+)(?:ホ-ル|館)/, "$1")
       .replace(/^([東西]\d+)?[【「『\[(](.+)[】」』\])]$/, "$1$2");
     const fallback = toHalfWidth(String(fallbackHall || "")).replace(/\s+/g, "");
     const corporate = text.match(/^(西[34])?(?:企業(?:ブ-ス)?)?No\.?(\d+)$/i);

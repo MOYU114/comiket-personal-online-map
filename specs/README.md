@@ -48,6 +48,8 @@
 | **M22** | [archive/m22-list-merge-order](./archive/m22-list-merge-order/) | 已合入 `main`（`8674861`） | ✅ 已归档（合入时自动） | [phase-m22-review.md](../docs/reviews/phase-m22-review.md) |
 | **M24** | [archive/m24-hall-fold](./archive/m24-hall-fold/) | 已合入 `main`（`2f7997f`） | ✅ 已归档（合入时自动） | [phase-m24-review.md](../docs/reviews/phase-m24-review.md) |
 | **—** | [archive/fix-p0-session-restore](./archive/fix-p0-session-restore/) | 已合入 `main`（`dae6932`） | ✅ 已归档（合入时自动） | [phase-fix-p0-session-restore-review.md](../docs/reviews/phase-fix-p0-session-restore-review.md) |
+| **—** | [archive/m25-catalog-paste](./archive/m25-catalog-paste/) | 已合入 `main`（`72ab687`） | ✅ 已归档（合入时自动） | [phase-m25-review.md](../docs/reviews/phase-m25-review.md) |
+| **M27** | [archive/m27-desktop-gate-fold](./archive/m27-desktop-gate-fold/) | 已合入 `main`（`76802a9`） | ✅ 已归档（合入时自动） | [phase-m27-review.md](../docs/reviews/phase-m27-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)

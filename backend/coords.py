@@ -50,7 +50,7 @@ def normalize_booth_text(value: str) -> str:
 
 def split_booth(value: str, fallback_hall: str = "") -> dict[str, str]:
     text = "".join(normalize_booth_text(value).split())
-    text = re.sub(r"^([東西][0-9]+)(?:ホ-ル|館)", r"\1", text)
+    text = re.sub(r"^([東西南][0-9]+)(?:ホ-ル|館)", r"\1", text)
     text = re.sub(r"^([東西][0-9]+)?[【「『\[(](.+)[】」』\])]$", r"\1\2", text)
     fallback = "".join(to_half_width(fallback_hall).split())
     corporate = re.fullmatch(r"(西[34])?(?:企業(?:ブ-ス)?)?No\.?(\d+)", text, re.I | re.ASCII)
