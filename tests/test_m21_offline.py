@@ -15,6 +15,7 @@ const coords = require('./static/core/coords.js');
 const config = require('./data/event_config.json');
 global.fetch = undefined;
 const database = new DatabaseSync(process.argv[1]);
+const legacySchema = providers.SQLITE_SCHEMA_SQL.replace("event_code TEXT NOT NULL DEFAULT '',", '');
 function connect(connection = database, options = {}) {
   const driver = {
     open() {},
@@ -85,13 +86,17 @@ assert.deepEqual(identity.match(others, base, config), empty);
         self.run_node(r"""
 const vm = require('node:vm');
 const fs = require('node:fs');
+database.exec(legacySchema);
 const steps = [];
 const plugin = {
   createConnection() {}, open() {},
-  execute({ statements }) { database.exec(statements); },
+  execute({ statements, transaction }) {
+    if (statements.includes('ALTER TABLE')) assert.equal(transaction, false);
+    database.exec(statements);
+  },
   query({ statement, values }) { return { values: database.prepare(statement).all(...values) }; },
   run({ statement, values, transaction }) {
-    if (statement.includes('INTO booths')) assert.equal(transaction, false);
+    if (statement.includes('INTO booths') || statement.includes('UPDATE booths')) assert.equal(transaction, false);
     database.prepare(statement).run(...values);
   },
   beginTransaction() { steps.push('begin'); database.exec('BEGIN IMMEDIATE'); },
@@ -112,7 +117,7 @@ const saved = await offline.upsertBooth(base);
 assert.equal(browser.ComiketBoothIdentity.match(saved.booths, base, config).exact.id, saved.booth.id);
 assert.equal(saved.booth.exact, true);
 await assert.rejects(offline.upsertBooth(base), { code: 'BOOTH_CONFLICT' });
-assert.deepEqual(steps, ['begin', 'commit', 'begin', 'rollback']);
+assert.deepEqual(steps, ['begin', 'commit', 'begin', 'commit', 'begin', 'rollback']);
 assert.equal((await offline.listBooths()).length, 1);
 """)
 
@@ -272,9 +277,66 @@ assert.equal(retried.booths.length, 1);
 assert.equal(retried.sync_version, 1);
 """)
 
-    def test_schema_migration_other_events_and_historical_duplicates(self):
+    def test_pre_event_sqlite_upgrade_preserves_routes_exports_and_edits(self):
         self.run_node(r"""
-database.exec(providers.SQLITE_SCHEMA_SQL.replace("event_code TEXT NOT NULL DEFAULT '',", ''));
+database.exec(legacySchema);
+const hasEvent = () => database.prepare('PRAGMA table_info(booths)').all().some(column => column.name === 'event_code');
+assert.equal(hasEvent(), false);
+database.exec(`INSERT INTO sync_meta (key, value) VALUES ('sync_version', '9'), ('last_local_mutation_at', 'legacy-time')`);
+const insert = database.prepare(`INSERT INTO booths
+  (id, booth, route_order, artist, circle, x, y, ax, ay, memo, budget, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '  原始内容  ', 450, ?)`);
+for (const [id, booth, order, name] of [
+  ['first', '東1 カ-04a', 2, '甲'], ['second', '東１ カ４Ａ', 1, '乙'], ['third', '東1 カ-06b', 3, '丙'],
+]) {
+  const point = coords.resolveBoothCoords(booth, config);
+  insert.run(id, booth, order, `架空画师${name}`, `虚构社团${name}`, point.x, point.y, point.ax, point.ay, `old-${id}`);
+}
+const raw = () => database.prepare('SELECT * FROM booths ORDER BY id').all().map(row => ({...row}));
+const before = raw();
+database.exec(`CREATE TRIGGER abort_upgrade BEFORE UPDATE ON booths WHEN OLD.id = 'second'
+  BEGIN SELECT RAISE(ABORT, 'upgrade failure'); END`);
+await assert.rejects(store.init(), /upgrade failure/);
+assert.equal(hasEvent(), false);
+assert.deepEqual(raw(), before);
+database.exec('DROP TRIGGER abort_upgrade');
+await store.init();
+assert.equal(hasEvent(), true);
+assert.deepEqual(raw(), before.map(row => ({...row, event_code: 'C109'})));
+const meta = await store.getSyncMeta();
+assert.equal(meta.sync_version, 9);
+assert.equal(meta.last_local_mutation_at, 'legacy-time');
+const listed = await store.listBooths();
+const ids = ['second', 'first', 'third'];
+assert.deepEqual(listed.map(row => row.id), ids);
+assert.deepEqual(await store.listBoothsWithStatus(), { booths: listed, unassigned_count: 0 });
+const route = await store.planRoute({day: 1, mode: 'custom'});
+assert.deepEqual(route.steps.map(step => step.booth_id), ids);
+const csv = await store.exportCsvText();
+assert.deepEqual(providers.parseCsvText(csv).map(row => [row.id, row.circle, row.route_order]),
+  [['second', '虚构社团乙', '1'], ['first', '虚构社团甲', '2'], ['third', '虚构社团丙', '3']]);
+const markdown = await store.exportMarkdown({mode: 'custom'});
+assert.match(markdown, /#1 .*架空画师乙.*\n.*#2 .*架空画师甲.*\n.*#3 .*架空画师丙/);
+const second = new DatabaseSync(process.argv[1]);
+const reopened = connect(second);
+assert.deepEqual(await reopened.listBooths(), listed);
+assert.deepEqual(await reopened.getSyncMeta(), meta);
+assert.deepEqual(await reopened.planRoute({day: 1, mode: 'custom'}), route);
+assert.equal(await reopened.exportCsvText(), csv);
+assert.equal(await reopened.exportMarkdown({mode: 'custom'}), markdown);
+await rejected(reopened.upsertBooth(base), 'BOOTH_CONFLICT', ['first', 'second']);
+const edited = (await reopened.patchBooth('third', update(listed[2], {memo: '编辑后'}))).booth;
+assert.deepEqual(edited, {...listed[2], memo: '编辑后', updated_at: edited.updated_at});
+await reopened.deleteBooth('second');
+second.close();
+const restarted = connect();
+assert.deepEqual(await restarted.listBooths(), [listed[1], edited]);
+assert.equal((await restarted.getSyncMeta()).sync_version, 11);
+""")
+
+    def test_existing_event_column_other_events_and_historical_duplicates(self):
+        self.run_node(r"""
+database.exec(providers.SQLITE_SCHEMA_SQL);
 database.prepare('INSERT INTO booths (id, booth, updated_at) VALUES (?, ?, ?)').run('unknown', base.booth, 'legacy');
 assert.deepEqual(await store.listBooths(), []);
 const prior = connect(database, { config: { ...config, event_code: 'C108' } });
@@ -315,9 +377,9 @@ assert.deepEqual(calls, [['/api/booths', undefined], ['/api/booths', undefined],
   ['/api/booths?scope=unassigned', undefined], ['/api/booths/confirm-event', { method: 'POST', body: JSON.stringify(payload) }]]);
 """)
 
-    def test_confirm_legacy_whole_list_preserves_raw_rows_and_unblocks_push(self):
+    def test_confirm_whole_list_preserves_raw_rows_and_pushes_only_current_event(self):
         self.run_node(r"""
-database.exec(providers.SQLITE_SCHEMA_SQL.replace("event_code TEXT NOT NULL DEFAULT '',", ''));
+database.exec(providers.SQLITE_SCHEMA_SQL);
 const insert = database.prepare(`INSERT INTO booths (id, booth, artist, memo, bought, route_order, budget,
   heat_override, followers, links_json, updated_at) VALUES (?, ?, '架空甲', '  旧备忘  ', 1, 8, 5000, 82, -1, ?, ?)`);
 const links = '[ { "label": "旧标签", "url": "https://example.test/legacy" } ]';
@@ -328,7 +390,8 @@ const pushes = [];
 const cloud = connect(database, { cloudTransport: { pushSnapshot: async payload => pushes.push(payload) } });
 assert.deepEqual(await cloud.listBoothsWithStatus(), { booths: [], unassigned_count: 3 });
 assert.deepEqual(await cloud.listBooths(), []);
-database.exec(`INSERT INTO booths (id, event_code, updated_at) VALUES ('prior', 'C108', 'prior-version')`);
+database.exec(`INSERT INTO booths (id, event_code, updated_at) VALUES ('prior', 'C108', 'prior-version'),
+  ('current', 'C109', 'current-version')`);
 const readAll = () => database.prepare('SELECT * FROM booths ORDER BY id').all();
 const before = readAll();
 const pending = await cloud.listUnassignedBooths();
@@ -336,21 +399,21 @@ assert.deepEqual(pending.map(row => row.id), ['first', 'raw', 'second']);
 assert(pending.every(row => row.event_code === ''));
 assert.equal(pending[0].booth, '東１ カ４Ａ');
 assert.equal(pending[0].links[0].label, '旧标签');
-await rejected(cloud.pushLocalToCloud(), 'BOOTH_STALE', []);
-assert.equal(pushes.length, 0);
+await cloud.pushLocalToCloud();
+assert.deepEqual(pushes[0].booths.map(row => row.id), ['current']);
 assert.deepEqual(readAll(), before);
 assert.equal((await cloud.getSyncMeta()).sync_version, 0);
 const versions = pending.map(row => [row.id, row.updated_at]).reverse();
 const result = await cloud.confirmBoothEvent({ event_code: base.event_code, versions });
 assert.equal(result.unassigned_count, 0);
-assert.equal(result.booths.length, 3);
+assert.deepEqual(result.booths.map(row => row.id), ['current', 'first', 'raw', 'second']);
 assert.deepEqual(await connect().listBoothsWithStatus(), result);
 assert.deepEqual(await cloud.listBooths(), result.booths);
 assert.deepEqual(await cloud.listUnassignedBooths(), []);
 assert.equal((await cloud.getSyncMeta()).sync_version, 1);
 const after = readAll();
 for (const [index, row] of before.entries()) {
-  if (row.id === 'prior') assert.deepEqual(after[index], row);
+  if (row.event_code) assert.deepEqual(after[index], row);
   else {
     assert.deepEqual({ ...after[index] }, { ...row, event_code: base.event_code, updated_at: after[index].updated_at });
     assert.notEqual(after[index].updated_at, row.updated_at);
@@ -359,11 +422,11 @@ for (const [index, row] of before.entries()) {
 }
 await rejected(cloud.upsertBooth(base), 'BOOTH_CONFLICT', ['first', 'second']);
 await cloud.pushLocalToCloud();
-assert.equal(pushes[0].policy, 'local_overrides_cloud');
-assert.deepEqual(pushes[0].booths, result.booths);
+assert.equal(pushes[1].policy, 'local_overrides_cloud');
+assert.deepEqual(pushes[1].booths, result.booths);
 """)
 
-    def test_confirm_requires_exact_nonempty_version_set_and_empty_event(self):
+    def test_confirm_requires_exact_pending_versions_even_with_current_rows(self):
         self.run_node(r"""
 await store.init();
 database.exec(`INSERT INTO booths (id, updated_at) VALUES ('one', 'v1'), ('two', 'v2')`);
@@ -386,13 +449,19 @@ await fail(request);
 database.exec(`DELETE FROM booths WHERE id = 'new'`);
 assert.equal((await store.getSyncMeta()).sync_version, 0);
 const added = await store.upsertBooth(base);
-await fail(request);
+await fail({ ...request, versions: [versions[0], [added.booth.id, added.booth.updated_at]] });
 assert.deepEqual(await store.listBoothsWithStatus(), { booths: added.booths, unassigned_count: 2 });
 assert.deepEqual(await store.listUnassignedBooths(), pending);
-const cloud = connect(database, { cloudTransport: { pullSnapshot: () => assert.fail('unexpected pull'),
-  pushSnapshot: () => assert.fail('unexpected push') } });
-await rejected(cloud.pushLocalToCloud(), 'BOOTH_STALE', []);
+const cloud = connect(database, { cloudTransport: { pullSnapshot: () => ({booths: []}),
+  pushSnapshot: payload => assert.deepEqual(payload.booths, added.booths) } });
+await cloud.pushLocalToCloud();
 assert.equal((await store.getSyncMeta()).sync_version, 1);
+const result = await store.confirmBoothEvent(request);
+assert.deepEqual(result, await store.listBoothsWithStatus());
+assert.equal(result.booths.length, 3);
+assert.deepEqual(result.booths.find(row => row.id === added.booth.id), added.booth);
+await fail(request);
+assert.equal((await store.getSyncMeta()).sync_version, 2);
 """)
 
     def test_confirm_rolls_back_partial_update_and_serializes_retries(self):
