@@ -486,15 +486,18 @@
       event.currentTarget?.setAttribute?.("aria-expanded", String(!collapsed));
     });
     document.addEventListener?.("keydown", event => { if (event.key === "Escape" && modalOpen) leave(); });
-    byId("itineraryList").addEventListener("change", event => {
-      if (event.target.dataset.routeSelect) selection(event.target.dataset.routeSelect);
-    });
-    byId("itineraryList").addEventListener("click", event => {
-      const button = event.target.closest("[data-lock-index]");
-      if (!button) return;
-      if (!editor.state) { showPanel(); return; }
-      if (!editor.state.previewing) editor.toggleLock(Number(button.dataset.lockIndex));
-    });
+    // M22: the merged checklist now owns the station rows; keep both containers wired.
+    for (const host of [byId("itineraryList"), byId("listContainer")].filter(Boolean)) {
+      host.addEventListener("change", event => {
+        if (event.target.dataset?.routeSelect) selection(event.target.dataset.routeSelect);
+      });
+      host.addEventListener("click", event => {
+        const button = event.target.closest("[data-lock-index]");
+        if (!button) return;
+        if (!editor.state) { showPanel(); return; }
+        if (!editor.state.previewing) editor.toggleLock(Number(button.dataset.lockIndex));
+      });
+    }
     root.addEventListener("beforeunload", event => {
       if (!editor.state) return;
       event.preventDefault();

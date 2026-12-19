@@ -204,6 +204,20 @@ const routeEditor = window.ComiketRouteEditorUI.create({
   },
 });
 
+// M22: one merged checklist table + one shared "移到第 N 位" logic (editor scope module).
+const mergedList = window.ComiketRouteEditorList.create({
+  container: document.getElementById("listContainer"),
+  state: () => ({ ui, route: routeEditor.visible() }),
+  helpers: { escapeHtml, prioMeta, renderTierTag, renderSafeLinks, fmtShortNum },
+  actions: {
+    patch: patchBooth, focus: focusBooth, edit: openXModalForEdit, toast: showToast,
+    move: (from, to, arrow) => routeEditor.move(from, to, arrow),
+    selected: () => routeEditor.selected,
+    stationControls: (route, index) => routeEditor.stationControls(route, index),
+    busy: () => routeEditor.saving,
+  },
+});
+
 const draftFold = document.getElementById("btnDraftFold");
 function setDraftExpanded(expanded) {
   draftFold.setAttribute("aria-expanded", String(expanded));
@@ -1495,6 +1509,7 @@ function renderOverviewMap(svg, route) {
 }
 
 function renderItinerary() {
+  if (typeof mergedList !== "undefined") return mergedList.renderItinerary();
   const route = routeEditor.visible();
   const stats = document.getElementById("itineraryStats");
   const warnBox = document.getElementById("itineraryWarnings");
@@ -1698,6 +1713,8 @@ function renderList() {
     </div>
   `;
 
+  if (typeof mergedList !== "undefined") { mergedList.render(rows, container); return; }
+
   if (ui.viewMode === "table") {
     container.innerHTML = `
       <table class="booth-table">
@@ -1840,19 +1857,7 @@ function renderList() {
 }
 
 function addMoveDestinations(select, route, index) {
-  if (!select || !route.edit || route.edit.invalid_locks.length) return;
-  const groups = window.ComiketRouteGroups.splitGroups(route.steps.map(step => step.booth), route.edit.locks, routeEditor.selected);
-  const group = groups.find(run => !run.reason && run.start <= index && index < run.end);
-  if (!group || group.blocks.length < 2) return;
-  let start = group.start;
-  for (const block of group.blocks) {
-    const end = start + block.length - 1;
-    if (index < start) select.add(new Option(`第 ${end + 1} 站之后`, String(end)));
-    else if (index > end) select.add(new Option(`第 ${start + 1} 站之前`, String(start)));
-    else if (block.length > 1) select.options[0].textContent = "整段移至…";
-    start = end + 1;
-  }
-  select.hidden = false;
+  mergedList.fillMoveSelect(select, route, index);
 }
 
 function openBoothPopover(id) {
@@ -1903,7 +1908,7 @@ function openBoothPopover(id) {
       <button type="button" class="btn btn-sm" id="popRouteToggleBtn">${isInRoute ? "✖ 移出路线" : "➕ 加入路线"}</button>
       ${step && !b.bought ? `<button type="button" class="btn btn-sm" id="popMoveUpBtn"${canMoveUp ? "" : " disabled"}>↑ 提前</button>` : ""}
       ${step && !b.bought ? `<button type="button" class="btn btn-sm" id="popMoveDownBtn"${canMoveDown ? "" : " disabled"}>↓ 推后</button>` : ""}
-      ${step && !b.bought && ui.day ? '<select id="popMoveTo" aria-label="移动站点或整条锁链" hidden><option value="" disabled selected>移至…</option></select>' : ""}
+      ${step && !b.bought && ui.day ? '<select id="popMoveTo" aria-label="移到第 N 位" hidden><option value="" disabled selected>移到第 N 位…</option></select>' : ""}
       ${step && !b.bought && routeEditor.selected ? `<button type="button" class="btn btn-sm" id="popRouteSelect">${routeEditor.selected.has(id) ? "取消选中" : "选入本段"}</button>` : ""}
       <button type="button" class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
       <button type="button" class="btn btn-sm btn-danger" id="popDeleteBtn">🗑 删除</button>
@@ -1941,7 +1946,9 @@ function openBoothPopover(id) {
   }
   const destinations = document.getElementById("popMoveTo");
   addMoveDestinations(destinations, route, stepIdx);
-  destinations?.addEventListener("change", () => moveTo(Number(destinations.value), false));
+  destinations?.addEventListener("change", () => mergedList.applyExternal({
+    details: { steps, locks: route.edit?.locks || [], selected: routeEditor.selected, index: stepIdx },
+    position: Number(destinations.value), move: to => moveTo(to, false), toast: showToast }));
   for (const [buttonId, direction] of [["popMoveUpBtn", -1], ["popMoveDownBtn", 1]]) {
     document.getElementById(buttonId)?.addEventListener("click", () => moveTo(stepIdx + direction, true));
   }
