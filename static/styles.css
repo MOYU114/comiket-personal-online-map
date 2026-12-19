@@ -421,6 +421,10 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
 .booth-cell-poly--none {
   stroke-width: 1.1px;
 }
+.map-cell-hit[data-space-half=""] .booth-cell-poly {
+  fill: transparent;
+  stroke-dasharray: 3 2;
+}
 .booth-cell-poly.is-focused {
   stroke-width: 2.6px;
 }
@@ -582,8 +586,36 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
 .paste-card label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
 .paste-card small { color: #475569; }
 .paste-card select, .paste-card input { min-height: 34px; background-color: white; }
+.paste-card .booth-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
+.booth-fields select, .booth-fields input, .booth-fields button { min-height: 42px; }
+.booth-field-label { font-size: 12px; color: var(--muted); font-weight: 700; }
+.booth-error { font-size: 12px; line-height: 1.4; color: #b42318; overflow-wrap: anywhere; }
+.booth-error:empty, #xfBoothLabel:empty, #xfCoordHint:empty { display: none; }
+#xfSeat, #xfBlockKeys { display: grid; gap: 5px; }
+#xfSeat { grid-template-columns: 1fr 1fr 1.7fr 1.35fr; }
+#xfBlockKeys { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#xfKeyboard { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+#xfBlock, #xfSeat button, #xfBlockKeys button {
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; padding: 4px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 7px;
+}
+#xfBlock { display: flex; justify-content: space-between; align-items: center; padding-inline: 10px; }
+#xfBlock::after { content: "▾"; }
+#xfBlock[aria-expanded="true"]::after { transform: rotate(180deg); }
+#xfBlockKeys button { font-size: 17px; }
+#xfBlockKeys button:disabled, #xfBlock:disabled { cursor: default; color: #94a3b8; background: var(--bg); border-color: transparent; }
+#xfSeat button[aria-pressed="true"], #xfBlockKeys button[aria-pressed="true"]:enabled {
+  color: white; background: var(--primary); border-color: var(--primary);
+}
+#xfBlock[aria-expanded="true"], #xfBlockKeys button:enabled:hover { border-color: var(--primary); }
+.booth-fields [aria-invalid="true"] { outline: 1px solid #b42318; }
+#xfBlockField[hidden] + #xfNumberField { grid-column: 1 / -1; }
+#xfBoothLabel { font-size: 15px; color: var(--text); }
+@media (max-width: 400px) {
+  #xfSeat button { font-size: 12px; padding-inline: 1px; }
+  #xfBlock { padding-inline: 5px; font-size: 13px; }
+}
 .booth-preview { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; font-size: 12px; line-height: 1.5; }
-.booth-preview:has(#xfCoordHint:empty):has(#btnPickBoothOnMap[hidden]) { display: none; }
 .booth-preview-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 #xfMapPreview { width: 125px; height: 74px; flex-shrink: 0; border-radius: 7px; border: 1px solid var(--border); background: white; }
 #xfCoordHint { color: var(--muted); overflow-wrap: anywhere; }

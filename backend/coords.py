@@ -200,9 +200,9 @@ def legacy_estimate_booth_coords(raw_booth: str, config: dict[str, Any] | None =
     shutter_cfg = cfg.get("shutter_ranges") or _DEFAULT_SHUTTER_RANGES
 
     # Corporate West 3/4
-    if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
+    if re.search(r"西\s*[34]|企業|No\.\d+", s, re.IGNORECASE):
         return {
-            "hall": "西3",
+            "hall": "西4" if re.search(r"西\s*4", s) else "西3",
             "map_id": "w3",
             "booth": raw_booth.strip(),
             "is_wall": False,
@@ -532,21 +532,8 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         return None
 
     # Corporate West 3/4 (overview-only)
-    if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
-        return {
-            "hall": "西3",
-            "map_id": "w3",
-            "booth": raw_booth.strip(),
-            "is_wall": False,
-            "booth_tier": "corporate",
-            "is_double_space": False,
-            "x": 50.0,
-            "y": 50.0,
-            "ax": 50.0,
-            "ay": 50.0,
-            "exact": True,
-            "note": "西3・4 企业摊（全体总览定位）",
-        }
+    if re.search(r"西\s*[34]|企業|No\.\d+", s, re.IGNORECASE):
+        return legacy_estimate_booth_coords(raw_booth, config=cfg)
 
     # Try exact lookup in official PDF cell table first
     # 1. East 7: 東7 A-22ab / 東7 G-10a

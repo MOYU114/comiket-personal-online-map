@@ -34,6 +34,12 @@ const ui = {
 };
 window.__COMIKET_UI__ = ui;
 
+const providers = window.ComiketDataProvider;
+const boothData = window.ComiketData?.isOffline ? window.ComiketData
+  : providers.isCapacitorNative()
+    ? providers.createAndroidSqliteProvider({ driver: providers.createCapacitorSqliteDriver() })
+    : providers.createWebApiProvider({ apiFetch: api });
+
 const simState = {
   ctrl: null,
   timeline: null,
@@ -225,6 +231,7 @@ const mapModeCtrl = window.ComiketMapEditor
     };
 
 function syncMapModeUI(mode, hasExternal) {
+  if (!hasExternal && pickingForForm) resumeBoothForm();
   mapStageWrap.classList.toggle("mode-pan", mode === "pan");
   mapStageWrap.classList.toggle("mode-add", mode === "add");
   mapStageWrap.classList.toggle("mode-select", mode === "select");
@@ -271,8 +278,7 @@ async function ensureBoothCellsLoaded(mapId) {
   const entry = { cells: null, islands: null, index: null, promise: null };
   entry.promise = (async () => {
     try {
-      const qs = `?map_id=${encodeURIComponent(mapId)}`;
-      const data = await api(`/api/booth-cells${qs}`, { skipAuthRedirect: true });
+      const data = await boothData.loadBoothCells(mapId);
       const cells = (data && data.cells) || {};
       const islands = Array.isArray(data && data.islands) ? data.islands : null;
       const me = window.ComiketMapEditor;
@@ -423,13 +429,10 @@ async function handleMapTapAtClient(clientX, clientY) {
   const hit = cached.index.hitTest(pt.xPct, pt.yPct);
   if (!hit) return false;
 
+  if (mapModeCtrl.consumeExternalPick(hit)) return true;
   const existing = window.ComiketMapEditor.findOccupyingBooth(ui.booths, hit, ui.day);
   if (existing) {
     openBoothPopover(existing.id);
-    return true;
-  }
-  if (mapModeCtrl.hasExternalPick()) {
-    mapModeCtrl.consumeExternalPick(hit);
     return true;
   }
   openXModalWithCell(hit);
@@ -682,17 +685,19 @@ async function ensureParserBoothCellsLoaded(cfg) {
   if (!cfg || !window.ComiketCoords || typeof window.ComiketCoords.setBoothCells !== "function") return;
   const eventCode = String(cfg.event_code || "C109").trim().toUpperCase();
   if (_boothCellsLoadedFor === eventCode) return;
-  if (window.ComiketData && window.ComiketData.isOffline) {
+  if (boothData.isOffline) {
     _boothCellsLoadedFor = eventCode;
     return;
   }
   try {
-    const res = await fetch("/api/booth-cells", { credentials: "same-origin" });
+    const res = await fetch(`/api/booth-cells?event=${encodeURIComponent(eventCode)}`, { credentials: "same-origin" });
     if (res && res.ok) {
       const data = await res.json();
+      if (eventCode !== String(ui.config?.event_code || "C109").trim().toUpperCase()) return;
       window.ComiketCoords.setBoothCells(data, eventCode);
       window.__COMIKET_BOOTH_CELLS__ = data;
       _boothCellsLoadedFor = eventCode;
+      boothSelector.configure(ui.config);
       if (document.getElementById("xModalBackdrop")?.classList.contains("open")) {
         const pasteEl = document.getElementById("pasteInput");
         if (pasteEl && pasteEl.value.trim()) applyPasteRecognition(pasteEl.value);
@@ -728,6 +733,7 @@ function applyConfig(cfg) {
     if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
   }
   populateModalDaySelect(cfg);
+  boothSelector.configure(cfg);
   ensureParserBoothCellsLoaded(cfg);
   document.getElementById("eventBadge").textContent = cfg.event_code || "C109";
   document.getElementById("eventTitle").textContent = `${cfg.event_name || "Comiket"} 参展助手 & 路径规划`;
@@ -743,8 +749,7 @@ async function refreshRouteAndRender() {
   stopRouteSimulation(true);
   const effDay = ui.day === 0 ? 1 : ui.day;
   const entry = ui.entryByDay[effDay] || ui.config.default_entries[String(effDay)] || "e1_galleria";
-  const qs = new URLSearchParams({ day: String(effDay), entry, mode: ui.routeMode, ticket: ui.ticketType });
-  ui.route = await api(`/api/route?${qs.toString()}`);
+  ui.route = await boothData.planRoute({ day: effDay, entryId: entry, mode: ui.routeMode, ticketType: ui.ticketType });
   window.dispatchEvent(new CustomEvent("comiket:route-refreshed", { detail: { route: ui.route } }));
   renderAll();
 }
@@ -791,8 +796,7 @@ async function loadUserData() {
     const cfg = await api("/api/config", { skipAuthRedirect: true });
     applyConfig(cfg);
   }
-  const boothsRes = await api("/api/booths");
-  ui.booths = boothsRes.booths || [];
+  ui.booths = await boothData.listBooths();
   ui.lastPrioById = {};
   for (const b of ui.booths) {
     if (b.priority !== "NONE") ui.lastPrioById[b.id] = b.priority;
@@ -838,10 +842,7 @@ async function applyCustomOrder(orderedIds) {
 }
 
 async function patchBooth(id, patch) {
-  const res = await api(`/api/booths/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: JSON.stringify(patch),
-  });
+  const res = await boothData.patchBooth(id, patch);
   ui.booths = res.booths;
   if (patch.priority && patch.priority !== "NONE") ui.lastPrioById[id] = patch.priority;
   scheduleFrontendAutoSync();
@@ -1007,7 +1008,7 @@ function renderMap() {
     const isFocused = ui.selectedBoothId === b.id;
     const isBatchSel = batchSelectedSet.has(b.id);
     const ord = orderMap.get(b.id);
-    const spaceHalf = b.space_half || cg.parseSpaceHalf(b.booth, b.is_double_space);
+    const spaceHalf = cg.parseSpaceHalf(b.booth, false, "");
     const cellDir = b.cell_dir || b.dir || "up";
     const polyPct = cg.computeHalfCellPolygon(b.cell_bbox, cellDir, spaceHalf);
     if (!polyPct) continue;
@@ -1800,7 +1801,7 @@ function openBoothPopover(id) {
   }
   document.getElementById("popDeleteBtn").onclick = async () => {
     if (!confirm(`确定删除摊位「${b.artist} (${b.booth})」吗？`)) return;
-    const res = await api(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const res = await boothData.deleteBooth(id);
     ui.booths = res.booths;
     ui.selectedBoothId = null;
     pop.classList.remove("open");
@@ -2116,6 +2117,8 @@ function renderAll() {
 
 // ========== ADD / EDIT BOOTH MODAL (M18 LOCAL PASTE RECOGNITION + MANUAL + OPTIONAL X FETCH) ==========
 let xEditId = null;
+let xRequestId = 0;
+let pickingForForm = false;
 let xLastAuthor = "";
 let xLastBio = "";
 let xLastRetweets = 0;
@@ -2135,6 +2138,29 @@ const PASTE_FIELD_MAP = {
   handle: "xfHandle",
   links: "xfUrl",
 };
+
+const boothSelector = window.ComiketBoothSelector.mount(() => {
+  markFieldTouched("booth");
+  updateCoordAndDupPreview();
+});
+
+function markFieldTouched(field) {
+  pasteTouchedFields.add(field);
+  pasteAutoFilledFields.delete(field);
+  setFieldSource(field, null);
+  if (field === "booth") pasteWarnings = [];
+}
+
+function writeImportField(field, value) {
+  if (field === "booth") boothSelector.setValue(value);
+  else document.getElementById(PASTE_FIELD_MAP[field]).value = value;
+  if (field === "day") showDayError("");
+}
+
+function showDayError(message) {
+  document.getElementById("xfDayError").textContent = message;
+  document.getElementById("xfDay").setAttribute("aria-invalid", String(Boolean(message)));
+}
 
 function setXStatus(msg, cls = "") {
   const el = document.getElementById("xFetchStatus");
@@ -2173,7 +2199,7 @@ function setImportMode(mode, { focus = false } = {}) {
   }
   if (focus) {
     setTimeout(() => {
-      const target = document.getElementById(isPaste ? "pasteInput" : "xfBooth");
+      const target = document.getElementById(isPaste ? "pasteInput" : "xfHall");
       if (target) target.focus();
     }, 40);
   }
@@ -2216,8 +2242,7 @@ function applyPasteRecognition(rawText) {
     pasteWarnings = [];
     for (const field of Array.from(pasteAutoFilledFields)) {
       if (!pasteTouchedFields.has(field)) {
-        const el = document.getElementById(PASTE_FIELD_MAP[field]);
-        if (el) el.value = "";
+        writeImportField(field, "");
       }
       pasteAutoFilledFields.delete(field);
     }
@@ -2227,8 +2252,8 @@ function applyPasteRecognition(rawText) {
     return;
   }
 
-  const parsed = parser.parseBoothText(text, ui.config);
-  pasteWarnings = Array.isArray(parsed.warnings) ? parsed.warnings.slice() : [];
+  const parsed = parser.parseBoothText(text, ui.config, { forSelector: true });
+  pasteWarnings = pasteTouchedFields.has("booth") ? [] : parsed.warnings;
 
   const nextValues = {
     day: parsed.day ? String(parsed.day) : "",
@@ -2240,21 +2265,19 @@ function applyPasteRecognition(rawText) {
   };
 
   let recognizedCount = 0;
-  for (const [field, elId] of Object.entries(PASTE_FIELD_MAP)) {
+  for (const field of Object.keys(PASTE_FIELD_MAP)) {
     const val = nextValues[field];
     if (val) recognizedCount += 1;
     if (pasteTouchedFields.has(field)) {
       setFieldSource(field, null);
       continue;
     }
-    const el = document.getElementById(elId);
-    if (!el) continue;
     if (val) {
-      el.value = val;
+      writeImportField(field, val);
       pasteAutoFilledFields.add(field);
       setFieldSource(field, parsed.sources ? parsed.sources[field] : null);
     } else if (pasteAutoFilledFields.has(field)) {
-      el.value = "";
+      writeImportField(field, "");
       pasteAutoFilledFields.delete(field);
       setFieldSource(field, null);
     } else {
@@ -2283,17 +2306,17 @@ function renderMiniBoothPreview(resolved) {
   const cg = window.ComiketCellGeometry;
   const mapMeta = resolved && ui.config && ui.config.maps ? ui.config.maps[resolved.map_id] : null;
   if (!resolved || !resolved.cell_bbox || !cg || !mapMeta) {
-    svg.hidden = true;
+    svg.setAttribute("hidden", "");
     poly.setAttribute("points", "");
     return;
   }
 
   const w = Number(mapMeta.width) || 1800;
   const h = Number(mapMeta.height) || 1270;
-  const half = cg.parseSpaceHalf(resolved.booth, resolved.is_double_space);
+  const half = cg.parseSpaceHalf(resolved.booth, false, "");
   const polyPct = cg.computeHalfCellPolygon(resolved.cell_bbox, resolved.dir, half);
   if (!polyPct) {
-    svg.hidden = true;
+    svg.setAttribute("hidden", "");
     return;
   }
   const worldPoly = cg.polygonToWorld(polyPct, w, h, 0, 0);
@@ -2313,9 +2336,10 @@ function renderMiniBoothPreview(resolved) {
   img.setAttribute("href", mapMeta.image);
   svg.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${boxW.toFixed(1)} ${boxH.toFixed(1)}`);
   poly.setAttribute("points", cg.polygonPointsAttr(worldPoly));
-  poly.setAttribute("fill", style.fill);
+  poly.setAttribute("fill", half ? style.fill : "none");
+  poly.setAttribute("stroke-dasharray", half ? "none" : "3 2");
   poly.setAttribute("stroke", style.stroke);
-  svg.hidden = false;
+  svg.removeAttribute("hidden");
 }
 
 let coordTimer = null;
@@ -2324,56 +2348,29 @@ function scheduleCoordPreview() {
   coordTimer = setTimeout(updateCoordAndDupPreview, 140);
 }
 
-async function updateCoordAndDupPreview() {
+function updateCoordAndDupPreview() {
   const boothStr = document.getElementById("xfBooth").value.trim();
   const hint = document.getElementById("xfCoordHint");
-  const pickBtn = document.getElementById("btnPickBoothOnMap");
   const pasteHasText = Boolean(document.getElementById("pasteInput")?.value.trim());
-
-  let resolved = null;
-  if (boothStr) {
-    if (window.ComiketCoords && ui.config) {
-      try {
-        resolved = window.ComiketCoords.resolveBoothCoords(boothStr, ui.config);
-      } catch (_) {}
-    }
-    if (!resolved && !window.ComiketCoords) {
-      try {
-        const resp = await api("/api/coords/resolve", { method: "POST", body: JSON.stringify({ booth: boothStr }) });
-        resolved = resp.resolved || null;
-      } catch (_) {}
-    }
-    if (resolved) {
-      hint.className = resolved.exact === false ? "warning" : "exact";
-      if (resolved.exact === false) {
-        hint.innerHTML = `⚠️ 估算位置（${escapeHtml(resolved.note)}）：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)`;
-      } else {
-        hint.innerHTML = `✅ ${escapeHtml(resolved.note)}：${escapeHtml(resolved.booth)} (${Number(resolved.x)}%, ${Number(resolved.y)}%)`;
-      }
-      if (resolved.is_wall) document.getElementById("xfWall").checked = true;
-      renderMiniBoothPreview(resolved);
-      if (pickBtn) pickBtn.hidden = true;
-    } else {
-      hint.className = "warning";
-      hint.textContent = "⚠️ 未识别标准格式（例：東1 ア-31ab / 東7 A-10b / 西2 あ-12a），可在地图上点选或手动确认";
-      renderMiniBoothPreview(null);
-      if (pickBtn) pickBtn.hidden = false;
+  const resolved = boothStr && ui.config ? window.ComiketCoords.resolveBoothCoords(boothStr, ui.config) : null;
+  document.getElementById("xfBoothLabel").textContent = boothStr;
+  renderMiniBoothPreview(resolved);
+  if (resolved) {
+    const unmarked = resolved.map_id !== "w3" && !window.ComiketBoothSelector.splitBooth(boothStr).seat;
+    hint.className = resolved.exact ? "exact" : "warning";
+    hint.textContent = `${resolved.note}${unmarked ? " · 席位未标注" : ""}`;
+    if (!pasteTouchedFields.has("wall") && (!xEditId || pasteTouchedFields.has("booth"))) {
+      document.getElementById("xfWall").checked = Boolean(resolved.is_wall);
     }
   } else if (pasteWarnings.length) {
     hint.className = "warning";
     hint.textContent = `⚠️ ${pasteWarnings.join("；")}，请补充展馆或在地图上点选展位`;
-    renderMiniBoothPreview(null);
-    if (pickBtn) pickBtn.hidden = false;
-  } else if (pasteHasText) {
+  } else if (pasteHasText && !pasteTouchedFields.has("booth") && !pasteAutoFilledFields.has("booth")) {
     hint.className = "warning";
     hint.textContent = "未识别出展位号，可在地图上点选展位或手动填写（已保留识别的名称）";
-    renderMiniBoothPreview(null);
-    if (pickBtn) pickBtn.hidden = false;
   } else {
     hint.className = "";
     hint.textContent = "";
-    renderMiniBoothPreview(null);
-    if (pickBtn) pickBtn.hidden = true;
   }
 
   const dupBanner = document.getElementById("xDupBanner");
@@ -2399,6 +2396,11 @@ async function updateCoordAndDupPreview() {
 
 function resetXForm(defaultDay) {
   cancelPendingPasteParse();
+  cancelXFetch();
+  if (pickingForForm) {
+    pickingForForm = false;
+    mapModeCtrl.exitToPan();
+  }
   xEditId = null; xLastAuthor = ""; xLastBio = ""; xLastRetweets = 0; xLastBookmarks = 0;
   pasteWarnings = [];
   pasteTouchedFields.clear();
@@ -2420,7 +2422,8 @@ function resetXForm(defaultDay) {
   document.getElementById("xfCircle").value = "";
   populateModalDaySelect(ui.config);
   document.getElementById("xfDay").value = defaultDay ? String(defaultDay) : "";
-  document.getElementById("xfBooth").value = "";
+  showDayError("");
+  boothSelector.setValue("");
   document.getElementById("xfPrio").value = "A";
   document.getElementById("xfBudget").value = "2000";
   document.getElementById("xfGenre").value = "";
@@ -2471,14 +2474,18 @@ function openXModal(prefillPasteText) {
       applyPasteRecognition(prefillPasteText);
     }
   }
-  setTimeout(() => document.getElementById("pasteInput")?.focus(), 60);
+  setTimeout(() => {
+    if (importMode === "paste" && !pasteTouchedFields.size) document.getElementById("pasteInput")?.focus();
+  }, 60);
 }
 
 function openXModalWithCell(hit) {
   const defaultDay = ui.day === 0 ? 1 : ui.day;
   resetXForm(defaultDay);
   document.getElementById("xModalTitle").textContent = `➕ 地图点选添加：${hit.boothCode}`;
-  document.getElementById("xfBooth").value = hit.boothCode;
+  setImportMode("manual");
+  boothSelector.setValue(hit.boothCode);
+  markFieldTouched("booth");
   document.getElementById("xfWall").checked = Boolean(hit.is_wall);
   document.getElementById("xfTier").value = hit.tier || "";
   document.getElementById("xModalBackdrop").classList.add("open");
@@ -2502,7 +2509,7 @@ function openXModalForEdit(id) {
   document.getElementById("xfHandle").value = b.handle || "";
   document.getElementById("xfCircle").value = b.circle || "";
   document.getElementById("xfDay").value = String(b.day);
-  document.getElementById("xfBooth").value = b.booth || "";
+  boothSelector.setValue(b.booth, b.hall);
   document.getElementById("xfPrio").value = b.priority || "A";
   document.getElementById("xfBudget").value = String(b.budget ?? 2000);
   document.getElementById("xfGenre").value = b.genre || "";
@@ -2528,21 +2535,29 @@ function openXModalForEdit(id) {
 
 function closeXModal() {
   cancelPendingPasteParse();
+  cancelXFetch();
   document.getElementById("xModalBackdrop").classList.remove("open");
 }
 
+function cancelXFetch() {
+  xRequestId += 1;
+  const button = document.getElementById("btnFetchX");
+  button.disabled = false;
+  button.textContent = "从链接抓取";
+}
+
 function applyMetaToForm(meta, url, handle) {
-  if (meta.artist) document.getElementById("xfArtist").value = meta.artist;
-  if (handle) document.getElementById("xfHandle").value = handle;
-  if (meta.circle) document.getElementById("xfCircle").value = meta.circle;
-  if (meta.day) document.getElementById("xfDay").value = String(meta.day);
-  if (meta.booth) document.getElementById("xfBooth").value = meta.booth;
+  const values = { artist: meta.artist, handle, circle: meta.circle, day: meta.day, booth: meta.booth, links: url };
+  for (const [field, value] of Object.entries(values)) {
+    if (!value || pasteTouchedFields.has(field)) continue;
+    writeImportField(field, value);
+    pasteAutoFilledFields.delete(field);
+    setFieldSource(field, null);
+  }
   if (meta.genre) document.getElementById("xfGenre").value = meta.genre;
   if (meta.notes) document.getElementById("xfNotes").value = meta.notes;
   if (meta.budget) document.getElementById("xfBudget").value = String(meta.budget);
-  if (url) document.getElementById("xfUrl").value = url;
   if (meta.link_label) document.getElementById("xfLinkLabel").value = meta.link_label;
-  document.getElementById("xfWall").checked = !!(meta.resolved && meta.resolved.is_wall);
   document.getElementById("xfR18").checked = !!meta.is_r18;
   document.getElementById("xfMenu").checked = !!meta.menu_ready;
   if (meta.venue_only) document.getElementById("xfVenueOnly").checked = true;
@@ -2556,6 +2571,7 @@ function applyMetaToForm(meta, url, handle) {
 async function fetchXViaPython() {
   const url = document.getElementById("xUrlInput").value.trim();
   if (!url) { setXStatus("请先输入 X 推文、主页链接或 @账号", "err"); return; }
+  const requestId = ++xRequestId;
   const btn = document.getElementById("btnFetchX");
   btn.disabled = true; btn.textContent = "⏳ 抓取中...";
   setXStatus("正在抓取 X 公开信息并解析展位号...");
@@ -2563,6 +2579,7 @@ async function fetchXViaPython() {
 
   try {
     const res = await api("/api/x/parse", { method: "POST", body: JSON.stringify({ url }) });
+    if (requestId !== xRequestId) return;
     xLastAuthor = res.author_name || "";
     xLastBio = res.bio || "";
 
@@ -2574,17 +2591,23 @@ async function fetchXViaPython() {
         strip.style.display = "flex";
       }
     }
-    applyMetaToForm(res.meta, res.canonical_url, res.handle);
-    if (res.meta.resolved) {
-      setXStatus(`✅ 抓取成功！已自动识别「${res.meta.artist || res.meta.circle || res.handle} · ${res.meta.day}日目 ${res.meta.booth}」并定位官方地图。`, "ok");
+    const source = [res.raw_text, res.bio].filter(Boolean).join("\n");
+    const written = window.ComiketBoothTextParser.parseBoothText(source, ui.config, { forSelector: true });
+    const booth = written.booth || res.meta.booth;
+    applyMetaToForm({ ...res.meta, booth }, res.canonical_url, res.handle);
+    if (pasteTouchedFields.has("booth")) {
+      setXStatus("已抓取，保留手动修改的展位。", "ok");
+    } else if (booth) {
+      setXStatus("已抓取，请核对下方的展位与日期。", "ok");
     } else {
       setXStatus(`✅ 已抓回「${res.meta.artist || res.handle}」推文，但未识别标准展位号（可能写在配图里），请查看配图补填或粘贴到上方。`, "warn");
     }
   } catch (err) {
+    if (requestId !== xRequestId) return;
     setImportMode("paste");
     setXStatus(err.message, "warn");
   } finally {
-    btn.disabled = false; btn.textContent = "从链接抓取";
+    if (requestId === xRequestId) cancelXFetch();
   }
 }
 
@@ -2646,15 +2669,35 @@ for (const [field, elId] of Object.entries(PASTE_FIELD_MAP)) {
   const el = document.getElementById(elId);
   if (!el) continue;
   const markTouched = () => {
-    pasteTouchedFields.add(field);
-    pasteAutoFilledFields.delete(field);
-    setFieldSource(field, null);
+    markFieldTouched(field);
+    if (field === "day") showDayError("");
   };
   el.addEventListener("input", markTouched);
   el.addEventListener("change", markTouched);
 }
+document.getElementById("xfWall").addEventListener("change", () => markFieldTouched("wall"));
+
+function resumeBoothForm() {
+  pickingForForm = false;
+  document.getElementById("xModalBackdrop").classList.add("open");
+  updateCoordAndDupPreview();
+}
 
 document.getElementById("btnPickBoothOnMap").addEventListener("click", () => {
+  flushPendingPasteParse();
+  closeXModal();
+  const session = xRequestId;
+  pickingForForm = true;
+  const onPick = hit => {
+    if (session !== xRequestId) return;
+    const code = typeof hit === "string" ? hit : hit?.boothCode;
+    if (code) {
+      boothSelector.setValue(code);
+      markFieldTouched("booth");
+      setImportMode("manual");
+    }
+    resumeBoothForm();
+  };
   if (window.ComiketMapPick && typeof window.ComiketMapPick.startAdd === "function") {
     const draft = {
       day: document.getElementById("xfDay").value,
@@ -2663,30 +2706,20 @@ document.getElementById("btnPickBoothOnMap").addEventListener("click", () => {
       handle: document.getElementById("xfHandle").value.trim(),
       links: document.getElementById("xfUrl").value.trim(),
     };
-    closeXModal();
-    window.ComiketMapPick.startAdd(draft, (pickedBooth) => {
-      openXModal();
-      setImportMode("manual");
-      if (draft.day) document.getElementById("xfDay").value = draft.day;
-      if (draft.artist) document.getElementById("xfArtist").value = draft.artist;
-      if (draft.circle) document.getElementById("xfCircle").value = draft.circle;
-      if (draft.handle) document.getElementById("xfHandle").value = draft.handle;
-      if (draft.links) document.getElementById("xfUrl").value = draft.links;
-      if (pickedBooth) document.getElementById("xfBooth").value = pickedBooth;
-      updateCoordAndDupPreview();
-    });
+    window.ComiketMapPick.startAdd(draft, onPick);
     return;
   }
-  const hint = document.getElementById("xfCoordHint");
-  if (hint) {
-    hint.className = "warning";
-    hint.textContent = "地图点选尚未开放（M15 待合入），已保留已识别名称，请先手动填写展位号";
+  document.querySelector('[data-mobile-tab-target="map"]')?.click();
+  const mapId = boothSelector.mapId();
+  if (mapId && ui.config.maps[mapId] && ui.mapId !== mapId) {
+    ui.mapId = mapId;
+    resetZoom();
+    renderAll();
   }
-  showToast("地图点选尚未开放，已保留名称，请先手动填写展位号");
-  document.getElementById("xfBooth")?.focus();
+  window.ComiketMapPickBooth(onPick);
 });
 
-["xfBooth", "xfHandle", "xfDay", "xfPrio", "xForceNew"].forEach(id => {
+["xfHandle", "xfDay", "xfPrio", "xForceNew"].forEach(id => {
   document.getElementById(id).addEventListener("input", scheduleCoordPreview);
   document.getElementById(id).addEventListener("change", scheduleCoordPreview);
 });
@@ -2696,9 +2729,10 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
   const dayVal = Number(document.getElementById("xfDay").value);
   const artist = document.getElementById("xfArtist").value.trim();
   const circle = document.getElementById("xfCircle").value.trim();
-  const booth = document.getElementById("xfBooth").value.trim();
-  if (!dayVal) { alert("请选择参展日期"); return; }
-  if (!booth) { alert("请填写展馆与展位号"); return; }
+  const booth = boothSelector.sync(true);
+  showDayError(dayVal ? "" : "请选择参展日期");
+  if (!dayVal) document.getElementById("xfDay").focus();
+  if (!dayVal || !booth) return;
   if (!artist && !circle) { alert("请至少填写画师名称或社团名"); return; }
 
   const rawLines = document.getElementById("xfUrl").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -2743,7 +2777,7 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
   };
 
   try {
-    const res = await api("/api/booths", { method: "POST", body: JSON.stringify(payload) });
+    const res = await boothData.upsertBooth(payload, { forceNew: payload.force_new });
     ui.booths = res.booths;
     const saved = res.booth;
     ui.day = saved.day;
@@ -2755,13 +2789,18 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     showToast(res.updated ? `已更新「${savedLabel}」并刷新规划路线` : `已新增「${savedLabel} · ${saved.booth}」并加入清单`);
     scheduleFrontendAutoSync();
   } catch (err) {
+    if (err.code === "BOOTH_HALL_CONFLICT") {
+      boothSelector.showError("hall", err.message);
+      document.getElementById("xfHall").focus();
+      return;
+    }
     alert("保存失败：" + err.message);
   }
 };
 
 document.getElementById("btnDeleteBooth").onclick = async () => {
   if (!xEditId || !confirm("确定删除这个摊位吗？")) return;
-  const res = await api(`/api/booths/${encodeURIComponent(xEditId)}`, { method: "DELETE" });
+  const res = await boothData.deleteBooth(xEditId);
   ui.booths = res.booths;
   if (ui.selectedBoothId === xEditId) ui.selectedBoothId = null;
   closeXModal();
@@ -4881,6 +4920,14 @@ function closePlannerDialog() {
 // ========== BOOT ==========
 async function boot() {
   captureShareTargetParams();
+  if (boothData.isOffline) {
+    await boothData.init();
+    applyConfig(await boothData.loadConfig());
+    document.getElementById("xFetchDetails").hidden = true;
+    closeAuthOverlay();
+    await loadUserData();
+    return;
+  }
   const [cfg, me] = await Promise.all([
     api("/api/config", { skipAuthRedirect: true }),
     api("/api/auth/me", { skipAuthRedirect: true }),

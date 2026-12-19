@@ -385,7 +385,7 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str, *, strict_heat: bool
     cell_bbox = list(resolved["cell_bbox"]) if has_cell else None
     cell_dir = str(resolved.get("dir", "")) if has_cell else ""
     facing_aisle = str(resolved.get("facing_aisle", "")) if has_cell else ""
-    space_half = parse_space_half(final_booth, is_double_space=is_double_space)
+    space_half = parse_space_half(final_booth, is_double_space=is_double_space, fallback="")
 
     return {
         "id": bid,
@@ -445,7 +445,7 @@ def _row_to_booth(row: sqlite3.Row) -> dict[str, Any]:
     cell_bbox = list(resolved["cell_bbox"]) if has_cell else None
     cell_dir = str(resolved.get("dir", "")) if has_cell else ""
     facing_aisle = str(resolved.get("facing_aisle", "")) if has_cell else ""
-    space_half = parse_space_half(booth_str, is_double_space=is_double_space)
+    space_half = parse_space_half(booth_str, is_double_space=is_double_space, fallback="")
     # Upgrade coordinates dynamically when exact CAD cell lookup succeeds (so legacy DB rows snap cleanly)
     use_resolved_xy = bool(resolved and resolved.get("exact") and resolved.get("map_id") != "w3")
     x_val = resolved["x"] if use_resolved_xy else row["x"]

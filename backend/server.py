@@ -46,7 +46,7 @@ from .cloud_sync import (
     verify_user_drive_token,
 )
 from .config import COMIKET_X_RESEARCH_SKILL_PATH, DATA_DIR, DB_PATH, STATIC_DIR, load_event_config
-from .coords import get_booth_cells_for_map, resolve_booth_coords
+from .coords import get_booth_cells_for_map, resolve_booth_coords, to_half_width
 from .db import (
     batch_update_user_booths,
     delete_user_booth,
@@ -754,6 +754,15 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/booths":
+                code = to_half_width(str(body.get("booth") or "")).strip()
+                explicit = re.match(r"([東西])\s*(\d)", code)
+                resolved = resolve_booth_coords(code) if explicit else None
+                if resolved and resolved.get("cell_bbox") and "".join(explicit.groups()) != resolved["hall"]:
+                    self._send_json({
+                        "error": f"官方格表显示该格在{resolved['hall']}，请核对展馆或摊号",
+                        "code": "BOOTH_HALL_CONFLICT",
+                    }, HTTPStatus.BAD_REQUEST)
+                    return
                 force_new = bool(body.pop("force_new", False))
                 booth, updated = upsert_user_booth(uid, body, force_new=force_new)
                 _schedule_user_sync(uid)

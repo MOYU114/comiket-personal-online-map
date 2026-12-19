@@ -12,7 +12,7 @@
     throw new Error("ComiketBoothTextParser requires ComiketCoords");
   }
 
-  const BOOTH_RE = /西\s*[34]\s*No\.?\s*\d{3,4}(?!\d)|(?:(東\s*[1237]?|西\s*[12]?)\s*-?\s*)?([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})(?!\d)(?:\s*(ab|a|b)(?![a-z]))?/gi;
+  const BOOTH_RE = /西\s*[34]\s*No\.?\s*\d+|(?:(東\s*[1237]?|西\s*[12]?)\s*-?\s*)?([ア-ンあ-んA-Z])\s*-?\s*(\d+)(?:\s*(ab|a|b)(?![a-z]))?/gi;
   const URL_RE = /https?:\/\/[^\s<>"'。、，！？「」【】()]+/gi;
   const X_LINK_RE = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([a-z0-9_]{1,15})(\/status\/\d+)?\/?(?:[?#].*)?$/i;
   const HANDLE_RE = /(?:^|[^a-z0-9_@.])@([a-z0-9_]{1,15})(?![a-z0-9_])/i;
@@ -46,7 +46,7 @@
     return null;
   }
 
-  function _booth(line, config) {
+  function _booth(line, config, forSelector) {
     let clean = line.replace(/[【】「」『』\[\]()]/g, " ");
     clean = clean.replace(/[東西]\s*地区/g, " ");
     clean = clean.replace(/([1-7])\s*(?:ホ-ル|館)/g, "$1 ");
@@ -71,6 +71,7 @@
       let raw = match[0].trim();
 
       if (!block) {
+        if (!forSelector && !/No\.?\s*\d{3,4}$/i.test(raw)) continue;
         if (best[0] < 2) {
           best = [2, raw, raw.replace(/\s/g, "").slice(0, 2), "w3"];
         }
@@ -89,6 +90,7 @@
       }
 
       const explicit = hall.length > 1;
+      if (number.length > 2 && !(forSelector && explicit)) continue;
       const score = 2 * (explicit ? 1 : 0) + (half ? 1 : 0);
       if (score <= best[0]) {
         continue;
@@ -113,6 +115,12 @@
         raw = `${matches[0].hall} ${block}-${number}${half}`;
       }
 
+      if (forSelector && explicit) {
+        const writtenHall = hall.replace(/\s/g, "");
+        const group = config.booth_halls?.find(entry => entry.halls.includes(writtenHall));
+        best = [score, raw, writtenHall, group?.map_id || null];
+        continue;
+      }
       const resolved = coords.resolveBoothCoords(raw, config);
       if (resolved) {
         best = [score, resolved.booth, resolved.hall, resolved.map_id];
@@ -141,7 +149,7 @@
     return [circle ? circle[1].trim() : null, name];
   }
 
-  function parseBoothText(text, config) {
+  function parseBoothText(text, config, { forSelector = false } = {}) {
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
     if (!cfg) {
       throw new Error("parseBoothText requires event config");
@@ -183,7 +191,7 @@
 
       line = line.replace(URL_RE, " ");
       const handleMatch = line.match(HANDLE_RE);
-      const [score, booth, hall, mapId] = _booth(line, cfg);
+      const [score, booth, hall, mapId] = _booth(line, cfg, forSelector);
       const [circle, artist] = _names(original);
 
       const fields = {

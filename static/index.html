@@ -255,6 +255,7 @@
           <option value="西1">西1</option>
           <option value="西2">西2</option>
           <option value="西3">西3 (企业)</option>
+          <option value="西4">西4 (企业)</option>
         </select>
         <select id="sortSelect">
           <option value="route">按规划路线排序</option>
@@ -369,14 +370,41 @@
           <strong id="pasteResultTitle">识别结果</strong>
           <span id="pasteSummary" role="status">可直接修改下方字段</span>
         </div>
-        <div class="form-grid">
+        <div class="form-grid booth-fields">
           <div class="form-field">
             <label for="xfDay">参展日期 * <small id="source-day"></small></label>
-            <select id="xfDay" required></select>
+            <select id="xfDay" required aria-describedby="xfDayError"></select>
+            <span class="booth-error" id="xfDayError" role="alert"></span>
           </div>
           <div class="form-field">
-            <label for="xfBooth">展馆与展位号 * <small id="source-booth"></small></label>
-            <input type="text" id="xfBooth" required placeholder="例：東1 ア-31a" />
+            <label for="xfHall">展馆 * <small id="source-booth"></small></label>
+            <select id="xfHall" required aria-describedby="xfHallError"></select>
+            <span class="booth-error" id="xfHallError" role="alert"></span>
+            <input type="hidden" id="xfBooth" />
+          </div>
+          <div class="form-field" id="xfBlockField">
+            <label for="xfBlock">区块 *</label>
+            <button type="button" id="xfBlock" aria-expanded="false" aria-controls="xfKeyboard" aria-describedby="xfBlockError" disabled>请先选择展馆</button>
+            <span class="booth-error" id="xfBlockError" role="alert"></span>
+          </div>
+          <div class="form-field" id="xfNumberField">
+            <label for="xfNumber" id="xfNumberLabel">摊号 *</label>
+            <input type="text" id="xfNumber" inputmode="numeric" autocomplete="off" required aria-describedby="xfNumberError" />
+            <span class="booth-error" id="xfNumberError" role="alert"></span>
+          </div>
+          <div class="form-field full" id="xfKeyboard" hidden>
+            <div class="paste-heading"><strong id="xfKeyboardTitle"></strong><span>灰色区块不可选</span></div>
+            <div id="xfBlockKeys" role="group" aria-labelledby="xfKeyboardTitle" lang="ja"></div>
+          </div>
+          <div class="form-field full" id="xfSeatField">
+            <span class="booth-field-label" id="xfSeatLabel">席位</span>
+            <div id="xfSeat" role="group" aria-labelledby="xfSeatLabel" aria-describedby="xfSeatError">
+              <button type="button" data-seat="a" aria-pressed="false">A</button>
+              <button type="button" data-seat="b" aria-pressed="false">B</button>
+              <button type="button" data-seat="ab" aria-pressed="false">AB（整桌）</button>
+              <button type="button" data-seat="" aria-pressed="true">未标注</button>
+            </div>
+            <span class="booth-error" id="xfSeatError" role="alert"></span>
           </div>
           <div class="booth-preview">
             <svg id="xfMapPreview" role="img" aria-label="展位半格高亮预览" hidden>
@@ -384,10 +412,13 @@
               <polygon id="xfMapFill" fill-opacity="0.68" stroke-width="1.4" vector-effect="non-scaling-stroke" />
             </svg>
             <div class="booth-preview-body">
+              <strong id="xfBoothLabel" role="status"></strong>
               <div id="xfCoordHint"></div>
-              <button type="button" class="btn btn-sm" id="btnPickBoothOnMap" hidden>📍 在地图上点选展位</button>
+              <button type="button" class="btn btn-sm" id="btnPickBoothOnMap">📍 在地图上点选展位</button>
             </div>
           </div>
+        </div>
+        <div class="form-grid">
           <div class="form-field">
             <label for="xfArtist">画师名称 <small id="source-artist"></small></label>
             <input type="text" id="xfArtist" placeholder="画师、社团至少填写一个" />
@@ -787,6 +818,7 @@
 <script src="/core/map_viewport.js"></script>
 <script src="/core/route_playback.js"></script>
 <script src="/core/coords.js"></script>
+<script src="/core/booth_selector.js"></script>
 <script src="/core/booth_text_parser.js"></script>
 <script src="/core/x_parser.js"></script>
 <script src="/core/cell_geometry.js"></script>

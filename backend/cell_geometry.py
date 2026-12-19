@@ -134,13 +134,13 @@ def normalize_cell_dir(cell_dir: str | None) -> str:
     return "up"
 
 
-def parse_space_half(booth_code: str | None, is_double_space: bool = False) -> str:
-    """Extract `'a'`, `'b'`, or `'ab'` half-cell specifier from a booth code string."""
+def parse_space_half(booth_code: str | None, is_double_space: bool = False, fallback: str = "ab") -> str:
+    """Extract the seat suffix, defaulting to full geometry unless the caller requests an unmarked seat."""
     if is_double_space:
         return "ab"
     s = str(booth_code or "").strip()
     if not s:
-        return "ab"
+        return fallback
     # Normalize full-width ASCII letters
     norm_chars = []
     for ch in s:
@@ -151,10 +151,7 @@ def parse_space_half(booth_code: str | None, is_double_space: bool = False) -> s
             norm_chars.append(ch)
     norm = "".join(norm_chars).strip()
     m = _SPACE_HALF_RE.search(norm)
-    if not m:
-        return "ab"
-    val = m.group(1).lower()
-    return val if val in ("a", "b", "ab") else "ab"
+    return m.group(1).lower() if m else fallback
 
 
 def normalize_space_half(space_half: str | None) -> str:

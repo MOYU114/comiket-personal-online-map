@@ -311,8 +311,8 @@
       : Boolean(resolved && resolved.is_double_space);
     const hasCell = Boolean(resolved && resolved.exact && Array.isArray(resolved.cell_bbox));
     const spaceHalf = cellGeomMod
-      ? cellGeomMod.parseSpaceHalf(finalBooth, isDoubleSpace)
-      : (isDoubleSpace ? "ab" : (/a\s*$/i.test(finalBooth) ? "a" : (/b\s*$/i.test(finalBooth) ? "b" : "ab")));
+      ? cellGeomMod.parseSpaceHalf(finalBooth, isDoubleSpace, "")
+      : (isDoubleSpace ? "ab" : (finalBooth.match(/(ab|a|b)$/i)?.[1].toLowerCase() || ""));
 
     return {
       id: String(raw.id || "").trim() || genId(),
@@ -574,8 +574,8 @@
       const isDoubleSpace = Boolean(r.is_double_space);
       const hasCell = Boolean(resolved && resolved.exact && Array.isArray(resolved.cell_bbox));
       const spaceHalf = cellGeomMod
-        ? cellGeomMod.parseSpaceHalf(boothStr, isDoubleSpace)
-        : (isDoubleSpace ? "ab" : (/a\s*$/i.test(boothStr) ? "a" : (/b\s*$/i.test(boothStr) ? "b" : "ab")));
+        ? cellGeomMod.parseSpaceHalf(boothStr, isDoubleSpace, "")
+        : (isDoubleSpace ? "ab" : (boothStr.match(/(ab|a|b)$/i)?.[1].toLowerCase() || ""));
       return {
         id: r.id,
         day: Number(r.day),
@@ -682,6 +682,12 @@
       const cfg = await loadConfig();
       const all = await listBooths();
       const normalized = normalizeBooth(payload, cfg);
+      const explicit = coordsMod.toHalfWidth(String(payload.booth || "")).trim().match(/^([東西])\s*(\d)/);
+      if (explicit && normalized.cell_bbox && explicit[1] + explicit[2] !== normalized.hall) {
+        const error = new Error(`官方格表显示该格在${normalized.hall}，请核对展馆或摊号`);
+        error.code = "BOOTH_HALL_CONFLICT";
+        throw error;
+      }
       let existing = null;
 
       if (!forceNew) {

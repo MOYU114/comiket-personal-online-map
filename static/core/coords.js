@@ -186,9 +186,9 @@
     const shutterCfg = cfg.shutter_ranges || DEFAULT_SHUTTER_RANGES;
 
     // Corporate West 3/4
-    if (/西[34]|企業|No\.\d+/i.test(s)) {
+    if (/西\s*[34]|企業|No\.\d+/i.test(s)) {
       return {
-        hall: "西3",
+        hall: /西\s*4/.test(s) ? "西4" : "西3",
         map_id: "w3",
         booth: String(rawBooth || "").trim(),
         is_wall: false,
@@ -546,21 +546,8 @@
     }
 
     // Corporate West 3/4
-    if (/西[34]|企業|No\.\d+/i.test(s)) {
-      return {
-        hall: "西3",
-        map_id: "w3",
-        booth: String(rawBooth || "").trim(),
-        is_wall: false,
-        booth_tier: "corporate",
-        is_double_space: false,
-        x: 50.0,
-        y: 50.0,
-        ax: 50.0,
-        ay: 50.0,
-        exact: true,
-        note: "西3・4 企业摊（全体总览定位）",
-      };
+    if (/西\s*[34]|企業|No\.\d+/i.test(s)) {
+      return legacyEstimateBoothCoords(rawBooth, cfg);
     }
 
     const cells = loadBoothCells(cfg.event_code || "C109");
