@@ -120,21 +120,27 @@
     return Number.isFinite(n) ? n : fallback;
   }
 
-  function parseHeatOverride(v) {
+  function parseHeatOverride(v, strict = true) {
     if (v === null || v === undefined) return null;
+    if (typeof v === "boolean") {
+      if (strict) throw new Error("手动热度分 heat_override 必须在 0 至 100 之间");
+      return null;
+    }
     if (typeof v === "string" && !v.trim()) return null;
-    const n = typeof v === "number" ? v : parseFloat(String(v).trim());
+    const n = typeof v === "number" ? v : Number(String(v).trim());
     if (!Number.isFinite(n) || n < 0 || n > 100) {
-      throw new Error("手动热度分 heat_override 必须在 0 至 100 之间");
+      if (strict) throw new Error("手动热度分 heat_override 必须在 0 至 100 之间");
+      return null;
     }
     return n;
   }
 
-  function parsePopularityPreset(v) {
+  function parsePopularityPreset(v, strict = true) {
     const s = v === null || v === undefined ? "" : String(v).trim();
     if (!s) return null;
     if (!VALID_POPULARITY_PRESETS.has(s)) {
-      throw new Error("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot");
+      if (strict) throw new Error("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot");
+      return null;
     }
     return s;
   }
@@ -291,7 +297,7 @@
     return "\uFEFF" + lines.join("\r\n") + "\r\n";
   }
 
-  function normalizeBooth(raw, config) {
+  function normalizeBooth(raw, config, { strictHeat = true } = {}) {
     const boothStr = String(raw.booth || "").trim();
     const resolved = boothStr && config && coordsMod ? coordsMod.resolveBoothCoords(boothStr, config) : null;
     const prioRaw = String(raw.priority || "A").trim().toUpperCase();
@@ -345,8 +351,8 @@
       ...Object.fromEntries(socialFields.map(key => [key, raw[key] === null || raw[key] === "" ? null : Math.max(0, parseIntSafe(raw[key], 0))])),
       venue_only: parseBool(raw.venue_only),
       queue_mins_override: Math.max(0, parseIntSafe(raw.queue_mins_override, 0)),
-      heat_override: parseHeatOverride(raw.heat_override),
-      popularity_preset: parsePopularityPreset(raw.popularity_preset),
+      heat_override: parseHeatOverride(raw.heat_override, strictHeat),
+      popularity_preset: parsePopularityPreset(raw.popularity_preset, strictHeat),
       updated_at: String(raw.updated_at || utcNowIso()),
     };
   }
@@ -845,7 +851,7 @@
 
       for (const r of rows) {
         const pending = !r.booth || (r.status === 'booth_unresolved' && !coordsMod.resolveBoothCoords(r.booth, cfg)?.exact);
-        const n = normalizeBooth(pending ? { ...r, priority: 'NONE', map_id: 'pending' } : r, cfg);
+        const n = normalizeBooth(pending ? { ...r, priority: 'NONE', map_id: 'pending' } : r, cfg, { strictHeat: false });
         let prev = (!replace && r.id && byId.get(r.id)) || null;
         if (!prev && !replace && n.handle) prev = byHandleDay.get(`${n.handle.toLowerCase()}|${n.day}`) || null;
         if (!prev && !n.handle) prev = byArtistBoothDay.get(boothIdentity(n)) || null;
@@ -958,11 +964,11 @@
       batchUpdateBooths,
       saveRouteOrder,
       planRoute,
-      previewCsv,
-      importRows,
       getPlannerWeights,
       savePlannerWeights,
       previewPlannerWeights,
+      previewCsv,
+      importRows,
       importCsvText,
       exportCsvText,
       exportJsonSnapshot,
@@ -1028,6 +1034,8 @@
     csvRecords,
     unescapeCsvCell,
     parseCsvText,
+    parseHeatOverride,
+    parsePopularityPreset,
     exportBoothsToCsv,
     normalizeBooth,
     generateOfflineMarkdown,

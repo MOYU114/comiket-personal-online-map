@@ -14,6 +14,7 @@ from unittest.mock import patch
 from urllib import error as urlerror
 from urllib import request as urlrequest
 
+from backend import catalog_csv
 from backend import db as db_mod
 from backend import server as server_mod
 from backend.auth import create_session, register_email_user
@@ -26,6 +27,7 @@ from backend.db import (
     import_csv_text_for_user,
     init_db,
     list_user_booths,
+    merge_user_booths,
     patch_user_booth,
     save_planner_weights,
     upsert_user_booth,
@@ -497,6 +499,177 @@ function createDriver(filePath) {{
             res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"Offline M16 SQLite test failed:\n{res.stderr}\n{res.stdout}")
             self.assertIn("OFFLINE_M16_OK", res.stdout)
+
+    def test_r1_m14_nullable_followers_imputed_in_python_and_offline_js(self) -> None:
+        """R1: Booth with followers=None (M14 unknown) is imputed with '(估算)' in both Python/Web and offline JS."""
+        booths = [
+            _make_booth("obs1", 1, "Obs1", "東1 ア-04ab", "S", followers=100000, post_likes=5000),
+            _make_booth("obs2", 1, "Obs2", "東2 ア-44ab", "S", followers=40000, post_likes=2000),
+            _make_booth("obs3", 1, "Obs3", "東2 ス-27ab", "A", followers=10000, post_likes=500),
+            _make_booth(
+                "unk1", 1, "UnknownSocial", "東1 ア-08a", "A",
+                followers=None, post_likes=None, post_retweets=None, post_bookmarks=None,
+            ),
+        ]
+        cfg = load_event_config()
+        py_route = plan_route(booths, day=1, config=cfg)
+        py_unk = next(s for s in py_route["steps"] if s["booth_id"] == "unk1")
+        self.assertTrue(any("粉丝分" in r and "(估算)" in r for r in py_unk["heat_reasons"]), py_unk["heat_reasons"])
+        self.assertTrue(any("互动分" in r and "(估算)" in r for r in py_unk["heat_reasons"]), py_unk["heat_reasons"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sqlite_file = str(Path(tmp) / "r1_nullable_social.db")
+            node_script = f"""
+const assert = require("assert");
+const fs = require("fs");
+const {{ DatabaseSync }} = require("node:sqlite");
+const router = require({json.dumps(str(STATIC_DIR / "core" / "router.js"))});
+const dp = require({json.dumps(str(STATIC_DIR / "core" / "data_provider.js"))});
+const cfg = JSON.parse(fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8"));
+const booths = {json.dumps(booths, ensure_ascii=False)};
+const pyHeatScore = {py_unk["heat_score"]};
+
+// 1. Direct ComiketRouter check
+const jsRoute = router.planRoute(booths, {{ day: 1, config: cfg }});
+const jsUnk = jsRoute.steps.find((s) => s.booth_id === "unk1");
+assert.strictEqual(jsUnk.heat_score, pyHeatScore);
+assert(jsUnk.heat_reasons.some((r) => r.includes("粉丝分") && r.includes("(估算)")), JSON.stringify(jsUnk.heat_reasons));
+assert(jsUnk.heat_reasons.some((r) => r.includes("互动分") && r.includes("(估算)")), JSON.stringify(jsUnk.heat_reasons));
+
+// 2. AndroidSqliteProvider round-trip (-1 sentinel -> null + catalog_color_map + planner_weights)
+const db = new DatabaseSync({json.dumps(sqlite_file)});
+const driver = {{
+  async open() {{}},
+  async close() {{ db.close(); }},
+  async execute(sql) {{ db.exec(sql); }},
+  async run(sql, params = []) {{ return db.prepare(sql).run(...params); }},
+  async query(sql, params = []) {{ return db.prepare(sql).all(...params); }},
+}};
+
+(async () => {{
+  const p = dp.createAndroidSqliteProvider({{ driver, config: cfg }});
+  await p.init();
+  for (const b of booths) {{
+    await p.upsertBooth(b, {{ forceNew: true }});
+  }}
+  const listed = await p.listBooths();
+  const storedUnk = listed.find((b) => b.artist === "UnknownSocial");
+  assert.strictEqual(storedUnk.followers, null);
+  assert.strictEqual(storedUnk.post_likes, null);
+  const offlineRoute = await p.planRoute({{ day: 1 }});
+  const offStep = offlineRoute.steps.find((s) => s.booth.artist === "UnknownSocial");
+  assert.strictEqual(offStep.heat_score, pyHeatScore);
+  assert(offStep.heat_reasons.some((r) => r.includes("粉丝分") && r.includes("(估算)")), JSON.stringify(offStep.heat_reasons));
+  await driver.close();
+  console.log("R1_NULLABLE_IMPUTED_OK");
+}})().catch((e) => {{ console.error(e); process.exit(1); }});
+"""
+            res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"R1 JS check failed:\n{res.stderr}\n{res.stdout}")
+            self.assertIn("R1_NULLABLE_IMPUTED_OK", res.stdout)
+
+    def test_r2_tolerant_batch_import_and_preview_warnings(self) -> None:
+        """R2: Invalid heat_override/popularity_preset in CSV/Sheet batch import becomes None + preview warning."""
+        bad_csv = (
+            "day,priority,artist,handle,booth,heat_override,popularity_preset\n"
+            "1,S,BadHeatArtist,@badheat,東1 ア-04ab,很热,invalid\n"
+            "1,A,GoodHeatArtist,@goodheat,東2 ス-27a,82,hot\n"
+        )
+        # 1. Preview surfaces row warning with line number and coerces invalid fields to None
+        prev = catalog_csv.preview(bad_csv)
+        self.assertEqual(len(prev["rows"]), 2)
+        bad_row = prev["rows"][0]
+        good_row = prev["rows"][1]
+        self.assertIsNone(bad_row["heat_override"])
+        self.assertIsNone(bad_row["popularity_preset"])
+        self.assertIn("warnings", bad_row)
+        self.assertTrue(any("第 2 行" in w and "很热" in w for w in bad_row["warnings"]), bad_row["warnings"])
+        self.assertTrue(any("第 2 行" in w and "invalid" in w for w in bad_row["warnings"]), bad_row["warnings"])
+        self.assertEqual(len(prev["warnings"]), 2)
+        self.assertEqual(good_row["heat_override"], 82.0)
+        self.assertEqual(good_row["popularity_preset"], "hot")
+        self.assertNotIn("warnings", good_row)
+
+        # 2. Batch CSV import (replace=True & replace=False) and merge_user_booths do NOT fail
+        imported = import_csv_text_for_user(self.uid, bad_csv, replace=True, db_path=self.db_path)
+        self.assertEqual(len(imported), 2)
+        by_artist = {b["artist"]: b for b in imported}
+        self.assertIsNone(by_artist["BadHeatArtist"]["heat_override"])
+        self.assertIsNone(by_artist["BadHeatArtist"]["popularity_preset"])
+        self.assertEqual(by_artist["GoodHeatArtist"]["heat_override"], 82.0)
+        self.assertEqual(by_artist["GoodHeatArtist"]["popularity_preset"], "hot")
+
+        # Sheet/merge path with bad values on both existing and new rows does not abort or skip
+        stats: dict[str, int] = {}
+        merged = merge_user_booths(
+            self.uid,
+            [
+                {"day": 1, "artist": "GoodHeatArtist", "handle": "@goodheat", "booth": "東2 ス-27a", "heat_override": "很热", "popularity_preset": "invalid"},
+                {"day": 1, "artist": "SheetNewArtist", "handle": "@sheetnew", "booth": "東2 ア-44ab", "heat_override": "999", "popularity_preset": "super"},
+            ],
+            db_path=self.db_path,
+            stats=stats,
+        )
+        self.assertEqual(stats.get("skipped", 0), 0)
+        by_artist2 = {b["artist"]: b for b in merged}
+        self.assertIn("SheetNewArtist", by_artist2)
+        self.assertIsNone(by_artist2["SheetNewArtist"]["heat_override"])
+        self.assertIsNone(by_artist2["SheetNewArtist"]["popularity_preset"])
+        self.assertIsNone(by_artist2["GoodHeatArtist"]["heat_override"])
+        self.assertIsNone(by_artist2["GoodHeatArtist"]["popularity_preset"])
+
+        # 3. Explicit direct edit (patch_user_booth) still rejects invalid values strictly
+        with self.assertRaises(ValueError):
+            patch_user_booth(self.uid, by_artist2["GoodHeatArtist"]["id"], {"heat_override": "很热"}, db_path=self.db_path)
+        with self.assertRaises(ValueError):
+            patch_user_booth(self.uid, by_artist2["GoodHeatArtist"]["id"], {"popularity_preset": "invalid"}, db_path=self.db_path)
+
+        # 4. Offline JS preview + AndroidSqliteProvider importCsvText parity
+        with tempfile.TemporaryDirectory() as tmp:
+            sqlite_file = str(Path(tmp) / "r2_tolerant.db")
+            node_script = f"""
+const assert = require("assert");
+const fs = require("fs");
+const {{ DatabaseSync }} = require("node:sqlite");
+const dp = require({json.dumps(str(STATIC_DIR / "core" / "data_provider.js"))});
+const catalog = require({json.dumps(str(STATIC_DIR / "core" / "catalog_csv.js"))});
+const cfg = JSON.parse(fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8"));
+const badCsv = {json.dumps(bad_csv, ensure_ascii=False)};
+
+const prev = catalog.preview(badCsv, cfg);
+assert.strictEqual(prev.rows.length, 2);
+assert.strictEqual(prev.rows[0].heat_override, null);
+assert.strictEqual(prev.rows[0].popularity_preset, null);
+assert(Array.isArray(prev.rows[0].warnings) && prev.rows[0].warnings.length === 2);
+assert(prev.warnings.some((w) => w.includes("第 2 行") && w.includes("很热")));
+
+const db = new DatabaseSync({json.dumps(sqlite_file)});
+const driver = {{
+  async open() {{}},
+  async close() {{ db.close(); }},
+  async execute(sql) {{ db.exec(sql); }},
+  async run(sql, params = []) {{ return db.prepare(sql).run(...params); }},
+  async query(sql, params = []) {{ return db.prepare(sql).all(...params); }},
+}};
+
+(async () => {{
+  const p = dp.createAndroidSqliteProvider({{ driver, config: cfg }});
+  await p.init();
+  const imported = await p.importCsvText(badCsv, {{ replace: true }});
+  assert.strictEqual(imported.count, 2);
+  const bad = imported.booths.find((b) => b.artist === "BadHeatArtist");
+  const good = imported.booths.find((b) => b.artist === "GoodHeatArtist");
+  assert.strictEqual(bad.heat_override, null);
+  assert.strictEqual(bad.popularity_preset, null);
+  assert.strictEqual(good.heat_override, 82);
+  assert.strictEqual(good.popularity_preset, "hot");
+  await driver.close();
+  console.log("R2_OFFLINE_TOLERANT_OK");
+}})().catch((e) => {{ console.error(e); process.exit(1); }});
+"""
+            res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"R2 offline JS test failed:\n{res.stderr}\n{res.stdout}")
+            self.assertIn("R2_OFFLINE_TOLERANT_OK", res.stdout)
 
     def test_frontend_ui_elements_and_strict_csp(self) -> None:
         """Verify M16 UI hooks exist and strict CSP (zero inline onclick=) is preserved."""

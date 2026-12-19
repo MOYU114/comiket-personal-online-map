@@ -4,9 +4,9 @@ from __future__ import annotations
 import heapq
 import json
 import math
-from statistics import median
 import re
 from functools import lru_cache
+from statistics import median
 from typing import Any
 
 from .config import DATA_DIR, PRIO_META, load_event_config

@@ -41,15 +41,15 @@
 | `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`entry` 或 `entry_1`–`entry_3`；`mode` 默认 `smart`；`ticket` 默认 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
 | `GET` | `/api/export/csv` | 下载 CSV |
 
-### CSV 预览与确认
-
-浏览器先按 Header 指定编码或 UTF-8、CP932、EUC-JP 顺序解码。`column_map` 用原始列名映射标准字段，空字符串表示忽略。`rows` 中有来源行号 `source_line` 和 `status`，取值为 `ok`、`day_mismatch`（确认前须修正）、`booth_unresolved`（空展位保留为待补，不参与规划）。`color_map` 的键为 0–9 的字符串，值为 S/A/B/C。无账号时按日期、标准展位、社团合并，缺社团时按画师名替代。
-
 ### 热度计算与手动覆盖
 
 提交空的 `weights` 对象可恢复默认。类型基础分 `tier_base`、连摊加分 `double_bonus` 和风险分 `risk_points` 均为 0–100。四项 `component_weights` 各为 0–1，不能全为零。优先级系数 `priority_urgency` 为 0–5。越界时返回 HTTP 400。缺失策略 `missing_strategy` 默认 `mean`，可选 `median` 或沿用旧版 `ignore`。预览不会保存权重或改写清单。
 
 摊位接受 `heat_override`（0–100，清空恢复自动）和 `popularity_preset`（cold、normal、hot、very_hot）。手动分优先。路线、调序、Markdown 和 PDF 均读取登录用户的设置。
+
+### CSV 预览与确认
+
+浏览器先按 Header 指定编码或 UTF-8、CP932、EUC-JP 顺序解码。`column_map` 用原始列名映射标准字段，空字符串表示忽略。`rows` 中有来源行号 `source_line` 和 `status`，取值为 `ok`、`day_mismatch`（确认前须修正）、`booth_unresolved`（空展位保留为待补，不参与规划）。`color_map` 的键为 0–9 的字符串，值为 S/A/B/C。无账号时按日期、标准展位、社团合并，缺社团时按画师名替代。
 
 ## 云盘同步接口（需登录）
 

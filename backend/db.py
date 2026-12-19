@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import re
 import secrets
 import sqlite3
@@ -85,19 +86,27 @@ def _parse_float(val: Any, default: float | None = None) -> float | None:
         return default
 
 
-def _parse_heat_override(val: Any) -> float | None:
+def _parse_heat_override(val: Any, strict: bool = True) -> float | None:
     if val is None or (isinstance(val, str) and not val.strip()):
         return None
+    if isinstance(val, bool):
+        if strict:
+            raise ValueError("手动热度分 heat_override 必须在 0 至 100 之间")
+        return None
     score = _parse_float(val)
-    if score is None or not 0 <= score <= 100:
-        raise ValueError("手动热度分 heat_override 必须在 0 至 100 之间")
+    if score is None or not math.isfinite(score) or not 0 <= score <= 100:
+        if strict:
+            raise ValueError("手动热度分 heat_override 必须在 0 至 100 之间")
+        return None
     return score
 
 
-def _parse_popularity_preset(val: Any) -> str | None:
+def _parse_popularity_preset(val: Any, strict: bool = True) -> str | None:
     preset = str(val).strip() if val is not None else ""
     if preset and preset not in VALID_POPULARITY_PRESETS:
-        raise ValueError("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot")
+        if strict:
+            raise ValueError("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot")
+        return None
     return preset or None
 
 
@@ -327,7 +336,7 @@ def catalog_colors(user_id, mapping=None, db_path=None):
 SOCIAL_FIELDS = ('followers', 'post_likes', 'post_retweets', 'post_bookmarks')
 
 
-def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
+def normalize_booth_dict(raw: dict[str, Any], user_id: str, *, strict_heat: bool = True) -> dict[str, Any]:
     booth_str = str(raw.get("booth", "")).strip()
     resolved = resolve_booth_coords(booth_str) if booth_str else None
 
@@ -404,8 +413,8 @@ def normalize_booth_dict(raw: dict[str, Any], user_id: str) -> dict[str, Any]:
         **{key: None if raw.get(key, 0) in (None, '') else _parse_int(raw.get(key), 0) for key in SOCIAL_FIELDS},
         "venue_only": _parse_bool(raw.get("venue_only", False)),
         "queue_mins_override": min(180, _parse_int(raw.get("queue_mins_override"), 0)),
-        "heat_override": _parse_heat_override(raw.get("heat_override")),
-        "popularity_preset": _parse_popularity_preset(raw.get("popularity_preset")),
+        "heat_override": _parse_heat_override(raw.get("heat_override"), strict=strict_heat),
+        "popularity_preset": _parse_popularity_preset(raw.get("popularity_preset"), strict=strict_heat),
         "notes": str(raw.get("notes", "")).strip(),
         "memo": str(raw.get("memo", "")).strip(),
         "links": links,
@@ -560,7 +569,7 @@ def replace_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: P
             while scoped_id in used_ids:
                 scoped_id = f"{user_id[:8]}_{uuid.uuid4().hex[:8]}"
             used_ids.add(scoped_id)
-            nb = normalize_booth_dict({**row, "id": scoped_id}, user_id)
+            nb = normalize_booth_dict({**row, "id": scoped_id}, user_id, strict_heat=False)
             _insert_or_replace_booth(conn, nb)
     return list_user_booths(user_id, db_path=db_path)
 
@@ -813,6 +822,7 @@ def merge_user_booths(
                             "is_custom": matched["is_custom"],
                         },
                         user_id,
+                        strict_heat=False,
                     )
                     _insert_or_replace_booth(conn, nb)
                     _index({k: v for k, v in nb.items() if k != "user_id"})
@@ -820,7 +830,7 @@ def merge_user_booths(
                     new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
                     while new_id in by_id:
                         new_id = f"{user_id[:8]}_m_{uuid.uuid4().hex[:10]}"
-                    nb = normalize_booth_dict({**raw, "day": day, "id": new_id}, user_id)
+                    nb = normalize_booth_dict({**raw, "day": day, "id": new_id}, user_id, strict_heat=False)
                     _insert_or_replace_booth(conn, nb)
                     _index({k: v for k, v in nb.items() if k != "user_id"})
             except (ValueError, TypeError):

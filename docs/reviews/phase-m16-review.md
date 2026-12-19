@@ -3,16 +3,16 @@ phase: phase-m16
 specs:
   - specs/m16-heat-weight-settings
 branch: test/integration
-reviewed_commit: 073085ba1464e39e8d9dec2e6d690b949076e3ea
+reviewed_commit: b15da28dc211aa0947563f780cac82af8d3d6ef1
 round: 1
-status: CHANGES_REQUESTED
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T03:05:00+08:00
+updated_at: 2026-12-19T09:30:00+08:00
 ---
 
 # Phase M16 评审单（热度档位、缺失值补全与用户规划权重设置）
@@ -57,8 +57,34 @@ updated_at: 2026-12-19T03:05:00+08:00
 
 非阻塞：README 使用说明请补“⚙️ 规划设置”和热度档位的用法。
 
+### Round 2 · Claude 复核 + 代为同步（2026-12-19，jing 要求）
+
+审核基线: b15da28dc211aa0947563f780cac82af8d3d6ef1
+
+结论：**APPROVED_TERMINATE**。
+
+- **R2 已修（Antigravity `b69a674`）**：批量导入（CSV / Google 表格）里的非法手动热度分或档位改为置空，并在导入预览里提示是哪一行；单条编辑仍严格校验。Python 与离线 JS 都有测试覆盖（`test_r2_tolerant_batch_import_and_preview_warnings`）。
+- **R1 已修（Claude 代为同步，jing 要求不再转给 Antigravity）**：
+  - 合入最新 main（含 M13 通道网、归档 + 补文档），冲突在 `backend/router.py`、`backend/server.py`、`static/core/router.js` 的 import / export 列表，两边都保留；
+  - 再合入已通过的 M18（`116f523`），冲突在 `static/index.html`（规划设置弹窗与热度模板，保留）和 `static/app.js` 保存摊位的字段（同时保留 M16 的热度字段与 M18 的多链接字段）；
+  - 新增 `tests/test_m13_m16_integration.py`：東1–3、東7、西1–2 用自定义权重排路线，断言路线不穿任何摊位格、且权重确实改变了热度分。
+- **验证**：全量 148 个测试 OK（装 / 不装 PyMuPDF）；M13 前后端寻路一致性 OK；前端 JS 语法 OK；页面无重复 id。本地起服务在浏览器实测：粘贴虚构告知文字能识别出日期、展位、X 账号；同一弹窗里能设热度档位，保存后档位写入、地图浮层显示“当前使用：自动 75”，控制台无报错。`check-privacy` OK。
+- 本单基于 main + M18：**请先合 M18，再合本单**（M18 未合入时，看板会因包含未合入内容而拒绝）。
+
+#### 合入说明（给 jing）
+- **改了什么**：新增“⚙️ 规划设置”，可以调热度各项权重、看排名变化预览、一键恢复默认；没有粉丝数的摊位默认用其他摊位的均值补上并标“估算”；每个摊位可以选“冷门 / 一般 / 热门 / 超热门”档位，或直接填手动热度分。导入表格时写错的热度格会被跳过并提示，不会整批失败。
+- **为什么**：大多数人不会去填粉丝数，之前缺数据的摊位热度偏低、排序不准。
+- **影响范围**：排路线算法（与 M13 通道网共存）、数据库新增字段（自动迁移）、添加摊位弹窗与地图浮层、离线安卓版。**合入后需要重新部署**（看板自动触发）。
+- **风险**：中低。默认排序会变化（缺数据的摊位不再被当成 0 热度），这是需求本意。
+- **测试**：148 个测试全过；浏览器实测粘贴识别 + 热度档位一起使用正常。
+- **合入后要做的**：部署后打开“⚙️ 规划设置”看一眼预览；给几个摊位设热度档位，看路线顺序是否符合预期。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
