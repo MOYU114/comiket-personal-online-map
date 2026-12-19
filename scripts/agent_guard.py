@@ -22,7 +22,8 @@ Subcommands:
         Pre-submission self-check the implementer MUST run before asking for review:
         pushed branch, complete review frontmatter, reviewed_commit on the feature branch
         (not a test/integration merge), based on latest origin/main, clean worktree,
-        scope (reported as a note only), and both test environments green (local record or GitHub CI).
+        scope (reported as a note only), mobile + desktop screenshots (or screenshots_exempt),
+        and both test environments green (local record or GitHub CI).
     install-hooks
         Install local git pre-commit and pre-push hooks protecting `main` / `master`.
 """
@@ -543,6 +544,56 @@ def _read_review_for_submit(review_path: Path, cwd: Path) -> tuple[str | None, s
     return None, rel
 
 
+# jing 2026-12-19: every review jing finally merges must show the changed feature on a phone (375px)
+# and on desktop (1440px). Pure backend / process reviews set `screenshots_exempt: <reason>`.
+_IMG_RE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)|<img\b[^>]*\bsrc=[\"']([^\"']+)[\"'][^>]*>", re.I)
+_MOBILE_HINTS = ("mobile", "phone", "375", "手机", "移动")
+_DESKTOP_HINTS = ("desktop", "1440", "pc", "桌面", "电脑")
+
+
+def _screenshot_exists(ref: str, review_where: str, cwd: Path) -> bool:
+    if re.match(r"https?://", ref):
+        return True
+    ref = ref.split("#")[0].split("?")[0]
+    disk_review = Path(review_where)
+    if disk_review.is_file():
+        if (disk_review.parent / ref).resolve().is_file():
+            return True
+    rel_dir = review_where.split(":", 1)[1].rsplit("/", 1)[0] if ":" in review_where and not disk_review.is_file() else "docs/reviews"
+    rel = os.path.normpath(f"{rel_dir}/{ref}").replace("\\", "/")
+    if (cwd / rel).is_file():
+        return True
+    for git_ref in (f"origin/{INTEGRATION_BRANCH}", "HEAD"):
+        if _run_git(["cat-file", "-e", f"{git_ref}:{rel}"], cwd=cwd, check=False).returncode == 0:
+            return True
+    return False
+
+
+def check_screenshots(meta: dict[str, Any], body: str, review_where: str, cwd: Path = ROOT_DIR) -> tuple[list[str], list[str]]:
+    """Returns (errors, notes). Needs >=1 mobile and >=1 desktop screenshot that actually exist."""
+    exempt = str(meta.get("screenshots_exempt", "") or "").strip()
+    if exempt:
+        return [], [f"截图豁免：{exempt}"]
+    mobile = desktop = 0
+    missing: list[str] = []
+    for m in _IMG_RE.finditer(body):
+        alt, ref = (m.group(1) or ""), (m.group(2) or m.group(3) or "")
+        key = f"{alt} {ref}".lower()
+        if not _screenshot_exists(ref, review_where, cwd):
+            missing.append(ref)
+            continue
+        mobile += any(h in key for h in _MOBILE_HINTS)
+        desktop += any(h in key for h in _DESKTOP_HINTS)
+    errors = [f"截图文件找不到（先提交并推送）：{r}" for r in missing]
+    if not mobile or not desktop:
+        lack = "、".join(x for x, n in (("手机端（375px）", mobile), ("桌面端（1440px）", desktop)) if not n)
+        errors.append(
+            f"评审单缺少{lack}功能截图。在正文「#### 功能截图」里贴图，文件名或图片说明写明 mobile/375 或 desktop/1440，"
+            "例：![mobile-375 动线编辑](screenshots/phase-m1-demo/mobile-375-editor.png)；"
+            "纯后端/流程单在 frontmatter 写 screenshots_exempt: <理由>")
+    return errors, ([f"截图：手机端 {mobile} 张、桌面端 {desktop} 张"] if not errors else [])
+
+
 def check_submit(
     review_path: Path,
     cwd: Path = ROOT_DIR,
@@ -585,7 +636,10 @@ def check_submit(
         errors.append(f"找不到评审单 {where}（磁盘、origin/{INTEGRATION_BRANCH}、HEAD 都没有）")
         return errors, notes
     notes.append(f"评审单读取自 {where}")
-    meta, _ = parse_frontmatter(text)
+    meta, review_body = parse_frontmatter(text)
+    shot_errors, shot_notes = check_screenshots(meta, review_body, where, cwd=cwd)
+    errors.extend(shot_errors)
+    notes.extend(shot_notes)
     for key in ("phase", "scope", "status", "reviewed_commit"):
         if not str(meta.get(key, "") if not isinstance(meta.get(key), list) else " ".join(meta.get(key))).strip():
             errors.append(f"评审单 frontmatter 缺少 `{key}`")

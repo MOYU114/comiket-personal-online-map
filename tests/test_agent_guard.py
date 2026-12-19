@@ -411,6 +411,7 @@ def _submit_review(rc: str, **overrides: str) -> str:
         "status": "READY_FOR_REVIEW",
         "reviewed_commit": rc,
         "tests_synced": "true",
+        "screenshots_exempt": "demo fixture",
     }
     meta.update(overrides)
     lines = ["---", "specs:", "  - specs/m1-demo"] + [f"{k}: {v}" for k, v in meta.items() if v != "__drop__"] + ["---", "", "# review", ""]
@@ -515,6 +516,24 @@ class TestCheckSubmit(unittest.TestCase):
         _git(self.repo, "push", "-q", "origin", "main")
         _git(self.repo, "checkout", "-q", "feat/m1-demo")
         self.assertTrue(any("没有基于最新 origin/main" in e for e in self._check()))
+
+    def test_screenshots_required_for_mobile_and_desktop(self) -> None:
+        """jing 2026-12-19: reviews for jing must show the feature at 375px and 1440px."""
+        self.review.write_text(_submit_review(self.rc, screenshots_exempt="__drop__"), encoding="utf-8")
+        errs = self._check()
+        self.assertTrue(any("手机端（375px）" in e and "桌面端（1440px）" in e for e in errs), errs)
+        shots = self.review.parent / "screenshots"
+        shots.mkdir()
+        (shots / "mobile-375.png").write_bytes(b"png")
+        body = _submit_review(self.rc, screenshots_exempt="__drop__") + "#### 功能截图\n![mobile-375](screenshots/mobile-375.png)\n"
+        self.review.write_text(body, encoding="utf-8")
+        errs = self._check()
+        self.assertTrue(any("桌面端（1440px）" in e for e in errs), errs)
+        self.assertFalse(any("手机端（375px）" in e for e in errs), errs)
+        self.review.write_text(body + "![桌面 1440](screenshots/desktop-1440.png)\n", encoding="utf-8")
+        self.assertTrue(any("截图文件找不到" in e for e in self._check()))
+        (shots / "desktop-1440.png").write_bytes(b"png")
+        self.assertEqual(self._check(), [])
 
     def test_scope_gate_warns_out_of_scope_and_honours_exempt(self) -> None:
         (self.repo / "editor").mkdir()

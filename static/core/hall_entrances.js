@@ -11,6 +11,43 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   const visits = new Map();
   let context = null;
   let hallSettingsOpen = false;
+  const gatePanel = document.getElementById("venueGatePanel");
+  const gateToggle = document.getElementById("venueGateToggle");
+  const gateSummary = document.getElementById("venueGateSummary");
+  let gateOpen = false;
+
+  function syncGateShell(summary = "未设置") {
+    if (gateSummary) gateSummary.textContent = summary;
+    if (gateToggle) {
+      gateToggle.setAttribute("aria-expanded", String(gateOpen));
+      gateToggle.querySelector(".venue-gate-chevron")?.replaceChildren(document.createTextNode(gateOpen ? "▴" : "▾"));
+    }
+    if (gatePanel) gatePanel.hidden = !gateOpen;
+  }
+
+  gateToggle?.addEventListener("click", event => {
+    event.stopPropagation();
+    gateOpen = !gateOpen;
+    syncGateShell(gateSummary?.textContent || "未设置");
+  });
+  const phone = window.matchMedia?.("(max-width: 768px)");
+  const bar = gatePanel?.closest?.(".route-bar");
+  function placeHallControls() {
+    if (!bar) return;
+    // Move the original nodes, preserving their listeners and pending choices.
+    if (phone.matches) bar.before(origin, panel);
+    else gatePanel.append(origin, panel);
+    gateOpen = !phone.matches && Boolean(draft || picking);
+    syncGateShell(gateSummary.textContent);
+  }
+
+  // Capture before a click on a door or a list item can rebuild the panel.
+  document.addEventListener("click", event => {
+    if (!gateOpen || phone?.matches || draft || picking ||
+        event.composedPath().includes(gateToggle.parentElement)) return;
+    gateOpen = false;
+    syncGateShell(gateSummary.textContent);
+  }, true);
 
   function mountHallSettings() {
     // While placing a start or reviewing a door, keep confirm/cancel reachable.
@@ -43,6 +80,10 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   let expandedExit = false;
   let picking = false;
   let draft = null;
+  if (phone) {
+    if (phone.matches) placeHallControls();
+    phone.addEventListener?.("change", placeHallControls);
+  }
   let request = 0;
   let refreshId = 0;
   let originalView = null;
@@ -410,6 +451,7 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
       const open = panel.querySelector("details")?.open;
       panel.innerHTML = ticketInfo() + passageInfo();
       if (open) panel.querySelector("details").open = true;
+      syncGateShell("当天起点 · " + (ui.entryByDay[ui.day] || "未设置"));
       return "";
     }
     const { current, steps, doors, departure, exits } = visit();
@@ -471,6 +513,12 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
       ${expandedExit ? `<div class="hall-list">${exits.map(exitDoor => `<button type="button" class="btn" data-exit="${escapeHtml(exitDoor.id)}" aria-pressed="${escapeHtml(exitDoor.id === departure?.exit_id)}">${escapeHtml(exitDoor.label)}<small>${exitDoor.status === "unverified" ? "未核实 · " : ""}${escapeHtml(exitDoor.sign)} · ${escapeHtml(exitDoor.reason || exitDoor.landmark)}</small></button>`).join("")}</div>` : ""}
       ${passageInfo()}`;
     mountHallSettings();
+    const gateText = [summary, departure ? `出馆：${departure.label || departure.reason || "自动"}` : ""].filter(Boolean).join(" → ");
+    syncGateShell(gateText || "未设置");
+    if ((draft || picking) && gatePanel && !gateOpen) {
+      gateOpen = true;
+      syncGateShell(gateText || "选门中");
+    }
     let layer = "";
     const previewPts = isExitDraft ? draft?.step?.exit_pts : draft?.step?.corridor_pts;
     if (ui.showRoute && previewPts?.length > 1) {

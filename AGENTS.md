@@ -103,6 +103,7 @@ reviewer: claude
 implementer: antigravity
 spec_partial: false # 可选：分期未完功能填 true，阻止合入脚本自动归档 specs: 中的目录
 docs_exempt: ""     # 可选：确实无需更新架构/接口/部署文档时填写理由，由 Claude 审核
+screenshots_exempt: "" # 可选：纯后端/流程改动、界面没有变化时填写理由；否则必须附两端截图（见 4.6 第 5 条）
 release_revision: ""
 release_url: ""
 updated_at: 2026-12-18T20:20:00+08:00
@@ -189,13 +190,19 @@ updated_at: 2026-12-18T20:20:00+08:00
    - `reviewed_commit` 在本特性分支上，并且就是分支最新的代码提交（之后只允许改 `docs/reviews/`）；不是 `test/integration` 上的合并提交，历史里也没有带进 `test/integration` 的合并提交；
    - `reviewed_commit` 基于最新 `origin/main`（落后就先 `git rebase origin/main`，重跑测试，再推送并更新 `reviewed_commit`）；
    - 范围门禁通过（与看板合入脚本同一套 `scopes.json` 规则）；
-   - 两种测试环境都有通过记录（`run-tests` 记录），或者 GitHub CI 对该提交已经是绿的。
+   - 两种测试环境都有通过记录（`run-tests` 记录），或者 GitHub CI 对该提交已经是绿的；
+   - 评审单附了手机端和桌面端功能截图（见第 5 条），或写了 `screenshots_exempt`。
 2. **测试由开发方和 CI 负责，审核方不跑全量**。
    - 开发方：本地跑 `run-tests`，并在 `testing.md` 写明提交号和结果。
    - GitHub CI：`feat/**`、`fix/**`、`chore/**` 一推送，就在 `with-pymupdf`、`without-pymupdf` 两套环境跑全量 unittest、JS 语法检查和独立 node 测试。
    - 审核方（Claude）：以 CI 结果为准，只读代码、对照 Spec、做实机抽查；不在本地重复跑全量。CI 没绿的单子直接退回，不进入代码审查。
 3. **计时类断言只在 CI 上强校验**（环境变量 `CI` 或 `COMIKET_PERF_STRICT`）；本机负载高时只验证功能结果，不验证耗时。
 4. **整单做完再提审**（见 4.5 第 2 条），基于最新 `main`；提审时只需在对话里说一句“某某提审了”，审核方自己读评审单。
+5. **评审单必须附手机端和桌面端功能截图**（jing 2026-12-19 定，避免返工）。凡是最终要 jing 合入的单子，开发方提审时在评审单正文写一节「#### 功能截图」，贴出改动功能在**手机端（375px 宽）**和**桌面端（1440px 宽）**各至少一张截图，每张写一句说明（截的是什么、在哪一步）。
+   - 图片放在 `docs/reviews/screenshots/<phase>/`，随评审单同一次推送；文件名或图片说明里写明 `mobile-375` / `desktop-1440`（例：`![mobile-375 编辑弹窗](screenshots/phase-m25/mobile-375-editor.png)`）。
+   - 截图要截改动后的真实页面，覆盖这次改动的主要功能和状态（例如空状态、出错提示、编辑前后）；`FIXED_READY_FOR_REVERIFY` 时更新涉及修改的截图。
+   - 纯后端、门禁或流程改动、界面没有任何变化时，在 frontmatter 写 `screenshots_exempt: <理由>`，审核方确认理由成立。
+   - `check-submit` 会检查两端截图是否存在，缺任意一端就不让提审。审核方发现截图和实际不符，直接退回。
 
 ### 4.7 owner 优先：jing 强制合入与冲突处理（jing 2026-12-19 定，取代原 override 规则）
 1. **jing 是 owner，决定谁合入、什么时候合入**。jing 本人用 git 命令手动合并，或在看板点「⚠ 强制合入（jing）」，都直接有效。冲突和遗留问题是合入之后再修的事，不是拒绝合入的理由。
