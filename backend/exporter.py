@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_event_config
-from .db import get_conn, init_db, list_user_booths
+from .db import get_conn, get_planner_weights, init_db, list_user_booths
 from .router import plan_route
 
 
@@ -21,6 +21,7 @@ def generate_markdown(
     db_path: Path | None = None,
 ) -> str:
     cfg = config or load_event_config()
+    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
     if booths is not None:
         items = booths
     elif user_id is not None:
@@ -58,7 +59,8 @@ def generate_markdown(
 
     for day_info in cfg["days"]:
         d = int(day_info["day"])
-        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type, config=cfg)
+        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type,
+                       config=cfg, planner_weights=weights)
         day_booths = [b for b in items if b["day"] == d]
         day_budget = sum(b["budget"] for b in day_booths if b["priority"] != "NONE")
 
@@ -102,7 +104,8 @@ def generate_markdown(
     lines.append("| :---: | :---: | :---: | :--- | :--- | :--- | :--- | ---: | :--- | :--- |")
     for day_info in cfg["days"]:
         d = int(day_info["day"])
-        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type, config=cfg)
+        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type,
+                       config=cfg, planner_weights=weights)
         ord_map = {s["booth_id"]: s["order"] for s in r["steps"]}
         for b in [x for x in items if x["day"] == d]:
             status = "✅已买" if b["bought"] else ("☑️要去" if b["priority"] != "NONE" else "☐不去")

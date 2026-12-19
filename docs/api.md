@@ -32,12 +32,20 @@
 | `POST` | `/api/booths/import-csv` | 兼容旧版 `csv_text`，或提交确认后的 `rows` 与可选 `color_map`。行模式默认合并，显式 `replace: true` 覆盖。返回 `booths`、`count` |
 | `POST` | `/api/booths/refresh-heat` | 通过 X 公开接口批量补全画师热度数据 |
 | `GET` | `/api/route` | 计算路线（参数：`day`、`entry`、`mode`、`ticket`） |
+| `GET` | `/api/settings/planner` | 获取当前用户的生效参数 `weights` 和系统默认参数 `defaults` |
+| `POST` | `/api/settings/planner` | 保存 `{"weights":{…}}`，返回生效参数及默认值。传入 `preview: true` 与路线参数可只预览，响应另含 `route` |
 | `POST` | `/api/route/order` | 保存自定义路线顺序并返回重算后的路线 |
 | `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与地图坐标 |
 | `POST` | `/api/x/parse` | 抓取 X 链接或从粘贴文本中提取摊位信息（仅传 `url` 时若抓取失败返回 `422` `X_NOT_VISIBLE` 表示锁推/私密/看不到账号，或 `504` `X_NETWORK` 表示上游抓取服务超时/连不上；传 `raw_text` 时走本地正则提取） |
 | `GET` | `/api/export/markdown` | 导出 Obsidian Markdown 清单 |
 | `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`entry` 或 `entry_1`–`entry_3`；`mode` 默认 `smart`；`ticket` 默认 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
 | `GET` | `/api/export/csv` | 下载 CSV |
+
+### 热度计算与手动覆盖
+
+提交空的 `weights` 对象可恢复默认。类型基础分 `tier_base`、连摊加分 `double_bonus` 和风险分 `risk_points` 均为 0–100。四项 `component_weights` 各为 0–1，不能全为零。优先级系数 `priority_urgency` 为 0–5。越界时返回 HTTP 400。缺失策略 `missing_strategy` 默认 `mean`，可选 `median` 或沿用旧版 `ignore`。预览不会保存权重或改写清单。
+
+摊位接受 `heat_override`（0–100，清空恢复自动）和 `popularity_preset`（cold、normal、hot、very_hot）。手动分优先。路线、调序、Markdown 和 PDF 均读取登录用户的设置。
 
 ### CSV 预览与确认
 

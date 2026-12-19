@@ -90,12 +90,12 @@ AI 调研导出时，**至少包含以下 17 个标准列名**（顺序可固定
 day,priority,artist,handle,circle,booth,is_wall,is_r18,menu_ready,venue_only,genre,characters,budget,budget_confirmed,notes,memo,links
 ```
 
-### 5.2 完整兼容表头（全部 33 列，与服务端 `CSV_FIELDS` 100% 一致）
+### 5.2 完整兼容表头（全部 35 列，与服务端 `CSV_FIELDS` 100% 一致）
 
-如需同时写入热度互动量、摊位层级覆写或排队估算，可按以下完整 33 列输出（无需填写的坐标列与系统列留空即可）：
+如需同时写入热度互动量、摊位层级覆写或排队估算，可按以下完整表头输出。无需填写的坐标列与系统列留空，旧版 CSV 仍可省略最后两列。
 
 ```csv
-id,day,priority,bought,route_order,artist,handle,circle,hall,map_id,booth,booth_tier,is_wall,is_r18,menu_ready,genre,characters,budget,budget_confirmed,followers,post_likes,post_retweets,post_bookmarks,venue_only,queue_mins_override,notes,memo,links,x,y,ax,ay,is_custom
+id,day,priority,bought,route_order,artist,handle,circle,hall,map_id,booth,booth_tier,is_wall,is_r18,menu_ready,genre,characters,budget,budget_confirmed,followers,post_likes,post_retweets,post_bookmarks,venue_only,queue_mins_override,notes,memo,links,x,y,ax,ay,is_custom,heat_override,popularity_preset
 ```
 
 ### 5.3 关键字段约束
@@ -111,6 +111,8 @@ id,day,priority,bought,route_order,artist,handle,circle,hall,map_id,booth,booth_
 | `booth_tier` | `""` / `shutter` / `wall` / `corner` / `island` / `corporate` | 可选，留空由服务端按展位号自动识别 |
 | `is_wall`, `is_r18`, `menu_ready`, `venue_only`, `budget_confirmed`, `bought`, `is_custom` | `true` / `false` | 统一小写布尔值 |
 | `budget`, `followers`, `post_likes`, `post_retweets`, `post_bookmarks`, `queue_mins_override`, `route_order` | 非负整数 | 纯数字，不加千分位逗号或货币符号 |
+| `heat_override` | 0–100 的数字或留空 | 仅在用户指定手动热度分时填写。填 `0` 表示零分，留空才使用自动计算值 |
+| `popularity_preset` | `cold` / `normal` / `hot` / `very_hot` 或留空 | 用户指定的冷门、一般、热门或超热门档位。未指定时留空，手动热度分优先 |
 | `notes`, `memo` | 字符串 | 含逗号、双引号或换行时按 RFC 4180 用双引号包裹并双写内部引号 |
 | `links` | `标签\|https://...` | 多条以 ` ; ` 分隔，仅允许 `http://` 或 `https://` |
 | `id`, `hall`, `map_id`, `x`, `y`, `ax`, `ay` | 可省略 / 留空 | 导入时由 Comiket Planner 自动生成 ID 并精确解析官方地图坐标 |

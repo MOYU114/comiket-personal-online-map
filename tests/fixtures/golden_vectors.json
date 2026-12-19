@@ -1149,9 +1149,11 @@
             "effective_tier": "corporate",
             "tier_label": "企业",
             "tier_icon": "🏢",
-            "heat_score": 49,
+            "heat_score": 52,
             "heat_reasons": [
-              "🏢企业"
+              "🏢企业",
+              "互动分 62(估算)",
+              "粉丝分 51(估算)"
             ],
             "cross_hall": true,
             "peak_west_to_east": false,
@@ -1873,9 +1875,11 @@
             "effective_tier": "corporate",
             "tier_label": "企业",
             "tier_icon": "🏢",
-            "heat_score": 49,
+            "heat_score": 52,
             "heat_reasons": [
-              "🏢企业"
+              "🏢企业",
+              "互动分 62(估算)",
+              "粉丝分 51(估算)"
             ],
             "cross_hall": true,
             "peak_west_to_east": false,
@@ -2506,9 +2510,11 @@
             "effective_tier": "corporate",
             "tier_label": "企业",
             "tier_icon": "🏢",
-            "heat_score": 49,
+            "heat_score": 52,
             "heat_reasons": [
-              "🏢企业"
+              "🏢企业",
+              "互动分 62(估算)",
+              "粉丝分 51(估算)"
             ],
             "cross_hall": true,
             "peak_west_to_east": false,
@@ -3188,9 +3194,11 @@
             "effective_tier": "corporate",
             "tier_label": "企业",
             "tier_icon": "🏢",
-            "heat_score": 49,
+            "heat_score": 52,
             "heat_reasons": [
-              "🏢企业"
+              "🏢企业",
+              "互动分 62(估算)",
+              "粉丝分 51(估算)"
             ],
             "cross_hall": true,
             "peak_west_to_east": false,
@@ -3686,9 +3694,11 @@
             "effective_tier": "corporate",
             "tier_label": "企业",
             "tier_icon": "🏢",
-            "heat_score": 49,
+            "heat_score": 52,
             "heat_reasons": [
-              "🏢企业"
+              "🏢企业",
+              "互动分 62(估算)",
+              "粉丝分 51(估算)"
             ],
             "cross_hall": true,
             "peak_west_to_east": false,

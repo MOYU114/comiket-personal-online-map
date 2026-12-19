@@ -65,7 +65,7 @@
     const name = isCatalog ? header[2] || '' : '';
     const mapping = { ...defaultColors, ...overrides };
     const result = { format, event_name: name, event_mismatch: isCatalog && name.replace('ComicMarket', 'C') !== config.event_code,
-      colors: [], rows: [], column_map: Object.create(null) };
+      colors: [], rows: [], column_map: Object.create(null), warnings: [] };
     if (!isCatalog) for (const title of header) {
       const fallback = format === 'planner' ? title : fields.get(title.toLowerCase().replace(/\s/g, '')) || '';
       const key = Object.hasOwn(columnMap, title) ? columnMap[title] : fallback;
@@ -89,6 +89,29 @@
         row.artist ||= row.circle;
         row.day = dayFor(row.day ?? '1', config);
         row.priority = defaultColors[row.priority] || row.priority.toUpperCase();
+        const rowWarnings = [];
+        if (row.heat_override !== undefined && row.heat_override !== null && String(row.heat_override).trim() !== '') {
+          const rawHo = row.heat_override;
+          try {
+            row.heat_override = provider.parseHeatOverride(rawHo, true);
+          } catch (_) {
+            row.heat_override = null;
+            rowWarnings.push(`第 ${row.source_line} 行手动热度分「${rawHo}」无效，已按空值处理`);
+          }
+        }
+        if (row.popularity_preset !== undefined && row.popularity_preset !== null && String(row.popularity_preset).trim() !== '') {
+          const rawPp = row.popularity_preset;
+          try {
+            row.popularity_preset = provider.parsePopularityPreset(rawPp, true);
+          } catch (_) {
+            row.popularity_preset = null;
+            rowWarnings.push(`第 ${row.source_line} 行热度档位「${rawPp}」无效，已按空值处理`);
+          }
+        }
+        if (rowWarnings.length) {
+          row.warnings = rowWarnings;
+          result.warnings.push(...rowWarnings);
+        }
         place(row, config);
         result.rows.push(row);
         continue;

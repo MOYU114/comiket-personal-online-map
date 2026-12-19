@@ -49,17 +49,19 @@ from .db import (
     batch_update_user_booths,
     delete_user_booth,
     export_user_booths_csv,
+    get_planner_weights,
     import_csv_text_for_user,
     init_db,
     list_user_booths,
     patch_user_booth,
+    save_planner_weights,
     save_user_route_order,
     save_user_settings,
     upsert_user_booth,
 )
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
-from .router import load_nav_graph, plan_route
+from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, plan_route, validate_planner_weights
 from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -478,13 +480,19 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"booths": list_user_booths(uid)})
                 return
 
+            if path == "/api/settings/planner":
+                weights = validate_planner_weights(get_planner_weights(uid))
+                self._send_json({"weights": weights, "defaults": DEFAULT_PLANNER_WEIGHTS})
+                return
+
             if path == "/api/route":
                 day = int((qs.get("day") or ["1"])[0])
                 entry_id = (qs.get("entry") or [None])[0]
                 mode = (qs.get("mode") or ["smart"])[0]
                 ticket_type = (qs.get("ticket") or ["early"])[0]
                 booths = list_user_booths(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode=mode, ticket_type=ticket_type)
+                route = plan_route(booths, day=day, entry_id=entry_id, mode=mode, ticket_type=ticket_type,
+                                   planner_weights=get_planner_weights(uid))
                 self._send_json(route)
                 return
 
@@ -497,7 +505,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     if val:
                         entries[d] = val
                 md = generate_markdown(
-                    booths=list_user_booths(uid),
+                    user_id=uid,
                     entries_by_day=entries or None,
                     mode=mode,
                     ticket_type=ticket_type,
@@ -530,7 +538,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     entries[day] = single_entry
                 cfg = load_event_config()
                 pdf_bytes = generate_route_pdf(
-                    booths=list_user_booths(uid),
+                    user_id=uid,
                     day=day,
                     entries_by_day=entries or None,
                     mode=mode,
@@ -658,6 +666,27 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
             uid = user["id"]
 
+            if path == "/api/settings/planner":
+                raw = body["weights"] if "weights" in body else ({} if body.get("preview") is True else body)
+                if not isinstance(raw, dict):
+                    raise ValueError("规划设置必须为对象")
+                weights = validate_planner_weights(raw)
+                result = {"weights": weights, "defaults": DEFAULT_PLANNER_WEIGHTS}
+                if body.get("preview") is True:
+                    day = body.get("day", 1)
+                    if type(day) is not int or day not in (0, 1, 2, 3):
+                        raise ValueError("无效的预览日期")
+                    result["route"] = plan_route(
+                        list_user_booths(uid), day=day, entry_id=str(body.get("entry") or "") or None,
+                        mode=str(body.get("mode") or "smart"), ticket_type=str(body.get("ticket") or "early"),
+                        planner_weights=weights,
+                    )
+                else:
+                    save_planner_weights(uid, weights)
+                    schedule_gcs_backup()
+                self._send_json(result)
+                return
+
             if path == "/api/auth/password":
                 updated_user = set_or_change_password(
                     user_id=uid,
@@ -782,7 +811,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 ticket_type = str(body.get("ticket") or "early")
                 booths = save_user_route_order(uid, day, ordered_ids)
                 _schedule_user_sync(uid)
-                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom", ticket_type=ticket_type)
+                route = plan_route(booths, day=day, entry_id=entry_id, mode="custom", ticket_type=ticket_type,
+                                   planner_weights=get_planner_weights(uid))
                 self._send_json({"booths": booths, "route": route})
                 return
 
