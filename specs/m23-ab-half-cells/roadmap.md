@@ -16,3 +16,7 @@ scope: `venue`。不并入 `feat/venue-followups`（该 worktree 有其它 Agent
 - [x] T11 浏览器截图对比修正前后（Playwright + 本机 Chrome，裁切到截图岛），证据存入 `design/`。
 - [x] T12 更新 `specs/README.md` 索引；`docs/reviews/README.md` 无需改动（协议未变）。
 - [ ] T13 合入 `test/integration` 并在**同一次推送**带上 `docs/reviews/phase-m23-review.md`（`READY_FOR_REVIEW`，`reviewed_commit` = 特性分支提交），不推 main、不改 `supervisor_signoff`。
+
+## R1 离线存量坐标
+
+- [x] 文件 SQLite 旧行复现，核对新建路线和回退，双环境回归。
