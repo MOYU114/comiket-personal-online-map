@@ -68,3 +68,12 @@ node tests/test_js_router_parity.js
 - T10–T15、T17–T18：使用 S、¥5,000、已确认、35 分、手动 82、已买、手排与带标签链接夹具；提交仅含新增链接及 ID/版本，其他字段不变。验证差异选择、撤销、撞位不换 ID、丢包后重读、双击只写一次、写成功后仅重试刷新。`test_m21_storage.py` 以独立进程和 HTTP 验证抢占、版本、删除、跨用户/届次隔离；`test_m21_offline.py` 验证 SQLite 并发、回滚、旧库版本全集、重复历史、断网重连冲突。旧记录不自动归属，核对前暂停自动推送。
 - T19：Chrome 桌面 1280×900 和断网手机 320×568、375×812、390×812，核对五列、44px 触控区、键盘方向、焦点、取消与遮挡。用 `sync_mobile_assets` 生成资源，模拟 Capacitor 插件调用真实 `node:sqlite`，验证断网手填、粘贴、回填、跨日、保存和重开。证据：[320](design/keyboard-320.png) · [375](design/keyboard-375.png) · [390](design/keyboard-390.png) · [桌面](design/keyboard-1280.png) · [地图预览](design/mobile-preview.png) · [重复回填](design/refill.png)。
 - 限制：未运行实体 Android 设备、iPhone Safari、系统软键盘和读屏实听；X 与云端仅用本地桩，未访问真实服务。M20 固定动线与移日的联合回归随 M20 提审。
+
+## 2026-12-19 · R1 旧库升级复验（取代首轮手动核对方案）
+
+实现 `23995876261e6997adc1057d251a00626ca3e352`，复验集成基线 `7c570ac`，暂合后的实测 Git 树 `f5016c5e1eac49b19eb28bc42a6ced483da359cb`。随后仅同步本节和任务勾选，最终 SHA 见原评审单。全部使用虚构用户及社团、临时 SQLite、回环 HTTP 和拦截外网的 Chrome。
+
+- `M21_BROWSER=1 python3 -B -m unittest discover -s tests -q`（Node 22、Playwright 可经 `NODE_PATH` 加载）：功能分支 **208/208**（50.367 秒），集成 **208/208**（45.875 秒），均零失败、零跳过。`node tests/test_js_router_parity.js` 均通过，11 对路径、9 站、2019 米。`check-branch`、`check-privacy`、`check-spec specs/m21-booth-selector`、`git diff --check` 通过。
+- T17 Web：`test_http_pre_event_database_upgrade_preserves_records_and_order` 用无 `event_code`、无 `is_example` 的旧表，核对跨用户隔离、同址重复、原文、版本、手排、HTTP 清单与路线、CSV/Markdown、编辑、删除和重启。`test_failed_event_backfill_rolls_back_column_and_allows_retry` 注入失败，验证新增列和数据一起回滚，重试成功。
+- T17 离线：`test_pre_event_sqlite_upgrade_preserves_routes_exports_and_edits` 使用真实 SQLite，核对失败重试、原始行、同步版本、路线、CSV/Markdown、编辑、删除和重开。已有届次列不重复赋值；两端均验证本届已有数据也能按完整版本核对残余空值，旧版本和跨用户请求仍拒绝。
+- T19 浏览器：Web 与模拟 Capacitor 均未渲染旧面板。离线端将已保存记录还原为无届次列结构后重载，整行保持不变，无需确认即可从列表重新编辑。专项 10/10。未使用 Android 真机或真实云服务。
