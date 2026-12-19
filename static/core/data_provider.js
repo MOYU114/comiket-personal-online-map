@@ -33,9 +33,18 @@
     "budget", "budget_confirmed", "notes", "memo", "links", "x", "y", "ax", "ay", "is_custom",
     "booth_tier", "is_double_space", "followers", "post_likes", "post_retweets",
     "post_bookmarks", "venue_only", "queue_mins_override",
+    "heat_override", "popularity_preset",
   ];
 
+  const VALID_POPULARITY_PRESETS = new Set(["cold", "normal", "hot", "very_hot"]);
+
   const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
+  const socialFields = ['followers', 'post_likes', 'post_retweets', 'post_bookmarks'];
+
+  function boothIdentity(row) {
+    const name = row.circle && row.circle !== '（未填社团）' ? `circle:${row.circle}` : `artist:${row.artist}`;
+    return JSON.stringify([row.day, row.booth, name.toLowerCase(), row.handle]);
+  }
 
   const SQLITE_SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS booths (
@@ -73,6 +82,8 @@
       post_bookmarks INTEGER NOT NULL DEFAULT 0,
       venue_only INTEGER NOT NULL DEFAULT 0,
       queue_mins_override INTEGER NOT NULL DEFAULT 0,
+      heat_override REAL,
+      popularity_preset TEXT,
       updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sync_meta (
@@ -107,6 +118,31 @@
   function parseFloatSafe(v, fallback = 50.0) {
     const n = parseFloat(String(v == null ? "" : v).trim());
     return Number.isFinite(n) ? n : fallback;
+  }
+
+  function parseHeatOverride(v, strict = true) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === "boolean") {
+      if (strict) throw new Error("手动热度分 heat_override 必须在 0 至 100 之间");
+      return null;
+    }
+    if (typeof v === "string" && !v.trim()) return null;
+    const n = typeof v === "number" ? v : Number(String(v).trim());
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      if (strict) throw new Error("手动热度分 heat_override 必须在 0 至 100 之间");
+      return null;
+    }
+    return n;
+  }
+
+  function parsePopularityPreset(v, strict = true) {
+    const s = v === null || v === undefined ? "" : String(v).trim();
+    if (!s) return null;
+    if (!VALID_POPULARITY_PRESETS.has(s)) {
+      if (strict) throw new Error("热度档位 popularity_preset 必须为 cold、normal、hot 或 very_hot");
+      return null;
+    }
+    return s;
   }
 
   function safeHttpUrl(raw) {
@@ -190,7 +226,7 @@
     return s;
   }
 
-  function parseCsvText(csvText) {
+  function csvRecords(csvText) {
     const text = String(csvText || "").replace(/^\uFEFF/, "");
     const rows = [];
     let row = [];
@@ -230,6 +266,11 @@
       if (row.some((c) => c.trim() !== "")) rows.push(row);
     }
 
+    return rows;
+  }
+
+  function parseCsvText(csvText) {
+    const rows = csvRecords(csvText);
     if (rows.length < 2) return [];
     const headers = rows[0].map((h) => h.trim());
     const out = [];
@@ -256,7 +297,7 @@
     return "\uFEFF" + lines.join("\r\n") + "\r\n";
   }
 
-  function normalizeBooth(raw, config) {
+  function normalizeBooth(raw, config, { strictHeat = true } = {}) {
     const boothStr = String(raw.booth || "").trim();
     const resolved = boothStr && config && coordsMod ? coordsMod.resolveBoothCoords(boothStr, config) : null;
     const prioRaw = String(raw.priority || "A").trim().toUpperCase();
@@ -276,10 +317,10 @@
     return {
       id: String(raw.id || "").trim() || genId(),
       day,
-      priority,
+      priority: raw.map_id === 'pending' ? 'NONE' : priority,
       bought: parseBool(raw.bought),
       route_order: Math.max(0, parseIntSafe(raw.route_order, 0)),
-      artist: String(raw.artist || "").trim(),
+      artist: String(raw.artist || raw.circle || "").trim(),
       handle,
       circle: String(raw.circle || "").trim(),
       hall: String(raw.hall || (resolved && resolved.hall) || "東1").trim(),
@@ -307,17 +348,16 @@
       is_custom: parseBool(raw.is_custom),
       booth_tier: String(raw.booth_tier || "").trim().toLowerCase(),
       is_double_space: isDoubleSpace,
-      followers: Math.max(0, parseIntSafe(raw.followers, 0)),
-      post_likes: Math.max(0, parseIntSafe(raw.post_likes, 0)),
-      post_retweets: Math.max(0, parseIntSafe(raw.post_retweets, 0)),
-      post_bookmarks: Math.max(0, parseIntSafe(raw.post_bookmarks, 0)),
+      ...Object.fromEntries(socialFields.map(key => [key, raw[key] === null || raw[key] === "" ? null : Math.max(0, parseIntSafe(raw[key], 0))])),
       venue_only: parseBool(raw.venue_only),
       queue_mins_override: Math.max(0, parseIntSafe(raw.queue_mins_override, 0)),
+      heat_override: parseHeatOverride(raw.heat_override, strictHeat),
+      popularity_preset: parsePopularityPreset(raw.popularity_preset, strictHeat),
       updated_at: String(raw.updated_at || utcNowIso()),
     };
   }
 
-  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {} } = {}) {
+  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null } = {}) {
     const title = (config && config.event_name) || "Comiket Planner";
     const lines = [`# ${title} 参展清单（离线导出）`, ""];
     for (const day of [1, 2, 3]) {
@@ -329,6 +369,7 @@
         mode,
         ticketType,
         config,
+        plannerWeights,
       });
       lines.push(`## Day ${day}（${route.steps.length} 摊 · 预计 ${route.total_meters}m / ${route.total_mins} 分钟）`, "");
       for (const s of route.steps) {
@@ -364,6 +405,10 @@
       isOffline: false,
       async init() { return { mode: "web" }; },
       async loadConfig() { return req("/api/config"); },
+      async loadBoothCells(mapId = "") {
+        const qs = mapId ? `?map_id=${encodeURIComponent(mapId)}` : "";
+        return req(`/api/booth-cells${qs}`);
+      },
       async listBooths() { const d = await req("/api/booths"); return d.booths || []; },
       async upsertBooth(payload, { forceNew = false } = {}) {
         return req("/api/booths", { method: "POST", body: JSON.stringify({ ...payload, force_new: forceNew }) });
@@ -374,8 +419,12 @@
       async deleteBooth(id) {
         return req(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
       },
-      async batchUpdateBooths(action, day) {
-        const d = await req("/api/booths/batch", { method: "POST", body: JSON.stringify({ action, day }) });
+      async batchUpdateBooths(action, day = 0, opts = {}) {
+        const payload = { action, day };
+        if (Array.isArray(opts.booth_ids)) payload.booth_ids = opts.booth_ids;
+        if (opts.priority !== undefined) payload.priority = opts.priority;
+        if (opts.bought !== undefined) payload.bought = Boolean(opts.bought);
+        const d = await req("/api/booths/batch", { method: "POST", body: JSON.stringify(payload) });
         return d.booths || [];
       },
       async saveRouteOrder(day, orderedIds, entry, ticket) {
@@ -387,6 +436,18 @@
       async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
         const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType });
         return req(`/api/route?${qs.toString()}`);
+      },
+      async getPlannerWeights() {
+        return req("/api/settings/planner");
+      },
+      async savePlannerWeights(weights) {
+        return req("/api/settings/planner", { method: "POST", body: JSON.stringify({ weights }) });
+      },
+      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
+        return req("/api/settings/planner", {
+          method: "POST",
+          body: JSON.stringify({ weights, preview: true, day, entry: entryId || "", mode, ticket: ticketType }),
+        });
       },
       async importCsvText(csvText, { replace = false } = {}) {
         return req("/api/booths/import-csv", { method: "POST", body: JSON.stringify({ csv_text: csvText, replace }) });
@@ -411,7 +472,28 @@
   function createAndroidSqliteProvider({ driver, config = null, cloudTransport = null, dbName = "comiket_offline" } = {}) {
     let resolvedConfig = config;
     let boothCellsLoadedFor = null;
+    let navGraphLoadedFor = null;
     let initialized = false;
+
+    async function loadNavGraphForEvent(cfg) {
+      const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
+      if (navGraphLoadedFor === eventCode) return;
+      if (typeof fetch !== "function" || !routerMod || typeof routerMod.setNavGraph !== "function") {
+        return;
+      }
+      try {
+        const res = await fetch(`./data/nav_graph_${eventCode}.json`);
+        if (res && res.ok) {
+          const parsed = await res.json();
+          routerMod.setNavGraph(parsed, eventCode);
+          if (root) root.__COMIKET_NAV_GRAPH__ = parsed;
+          navGraphLoadedFor = eventCode;
+          return;
+        }
+      } catch (_) {}
+      routerMod.setNavGraph(null);
+      navGraphLoadedFor = eventCode;
+    }
 
     async function loadBoothCellsForEvent(cfg) {
       const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
@@ -440,6 +522,18 @@
       }
       await driver.open(dbName);
       await driver.execute(SQLITE_SCHEMA_SQL);
+      try {
+        const cols = await driver.query("PRAGMA table_info(booths)", []);
+        const colNames = new Set((cols || []).map((c) => c.name));
+        if (colNames.size > 0) {
+          if (!colNames.has("heat_override")) {
+            await driver.execute("ALTER TABLE booths ADD COLUMN heat_override REAL;");
+          }
+          if (!colNames.has("popularity_preset")) {
+            await driver.execute("ALTER TABLE booths ADD COLUMN popularity_preset TEXT;");
+          }
+        }
+      } catch (_) {}
       const curVer = await _getMeta("sync_version");
       if (curVer === null) {
         await _setMeta("sync_version", "0");
@@ -447,6 +541,7 @@
       try {
         const cfg = await loadConfig();
         await loadBoothCellsForEvent(cfg);
+        await loadNavGraphForEvent(cfg);
       } catch (_) {
         // Allow SQLite init even when event_config.json is provided later
       }
@@ -515,12 +610,11 @@
         is_custom: Boolean(r.is_custom),
         booth_tier: r.booth_tier || "",
         is_double_space: isDoubleSpace,
-        followers: Number(r.followers || 0),
-        post_likes: Number(r.post_likes || 0),
-        post_retweets: Number(r.post_retweets || 0),
-        post_bookmarks: Number(r.post_bookmarks || 0),
+        ...Object.fromEntries(socialFields.map(key => [key, r[key] === -1 ? null : Number(r[key] || 0)])),
         venue_only: Boolean(r.venue_only),
         queue_mins_override: Number(r.queue_mins_override || 0),
+        heat_override: r.heat_override !== null && r.heat_override !== undefined ? Number(r.heat_override) : null,
+        popularity_preset: r.popularity_preset || null,
         updated_at: r.updated_at || "",
       };
     }
@@ -531,8 +625,9 @@
           id, day, priority, bought, route_order, artist, handle, circle, hall, map_id, booth,
           is_wall, is_r18, menu_ready, genre, characters, budget, budget_confirmed, notes, memo,
           links_json, x, y, ax, ay, is_custom, booth_tier, is_double_space, followers,
-          post_likes, post_retweets, post_bookmarks, venue_only, queue_mins_override, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          post_likes, post_retweets, post_bookmarks, venue_only, queue_mins_override,
+          heat_override, popularity_preset, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
           day=excluded.day, priority=excluded.priority, bought=excluded.bought, route_order=excluded.route_order,
           artist=excluded.artist, handle=excluded.handle, circle=excluded.circle, hall=excluded.hall,
@@ -544,14 +639,17 @@
           is_double_space=excluded.is_double_space, followers=excluded.followers,
           post_likes=excluded.post_likes, post_retweets=excluded.post_retweets,
           post_bookmarks=excluded.post_bookmarks, venue_only=excluded.venue_only,
-          queue_mins_override=excluded.queue_mins_override, updated_at=excluded.updated_at`,
+          queue_mins_override=excluded.queue_mins_override,
+          heat_override=excluded.heat_override, popularity_preset=excluded.popularity_preset,
+          updated_at=excluded.updated_at`,
         [
           b.id, b.day, b.priority, b.bought ? 1 : 0, b.route_order, b.artist, b.handle, b.circle,
           b.hall, b.map_id, b.booth, b.is_wall ? 1 : 0, b.is_r18 ? 1 : 0, b.menu_ready ? 1 : 0,
           b.genre, b.characters, b.budget, b.budget_confirmed ? 1 : 0, b.notes, b.memo,
           JSON.stringify(b.links || []), b.x, b.y, b.ax, b.ay, b.is_custom ? 1 : 0,
-          b.booth_tier, b.is_double_space ? 1 : 0, b.followers, b.post_likes,
-          b.post_retweets, b.post_bookmarks, b.venue_only ? 1 : 0, b.queue_mins_override, b.updated_at,
+          b.booth_tier, b.is_double_space ? 1 : 0, ...socialFields.map(key => b[key] ?? -1),
+          b.venue_only ? 1 : 0, b.queue_mins_override,
+          b.heat_override ?? null, b.popularity_preset ?? null, b.updated_at,
         ]
       );
     }
@@ -592,6 +690,9 @@
           const hl = normalized.handle.toLowerCase();
           existing = all.find((x) => x.handle && x.handle.toLowerCase() === hl && x.day === normalized.day) || null;
         }
+        if (!existing && !normalized.handle && normalized.booth) {
+          existing = all.find(item => !item.handle && boothIdentity(item) === boothIdentity(normalized));
+        }
       }
 
       let updated = false;
@@ -621,7 +722,11 @@
       const all = await listBooths();
       const existing = all.find((x) => x.id === id);
       if (!existing) return null;
-      const merged = normalizeBooth({ ...existing, ...patch, id: existing.id }, cfg);
+      const changed = { ...existing, ...patch, id: existing.id };
+      if (patch.booth && patch.booth !== existing.booth) {
+        for (const field of ['map_id', 'hall', 'x', 'y', 'ax', 'ay', 'is_double_space']) delete changed[field];
+      }
+      const merged = normalizeBooth(changed, cfg);
       merged.updated_at = utcNowIso();
       await _saveBoothRow(merged);
       const syncVersion = await _bumpSyncVersion();
@@ -635,24 +740,113 @@
       return { ok: true, booths: await listBooths(), sync_version: syncVersion };
     }
 
-    async function batchUpdateBooths(action, day = 0) {
+    async function loadBoothCells(mapId = "") {
+      await ensureInit();
+      const cfg = await loadConfig();
+      await loadBoothCellsForEvent(cfg);
+      const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
+      const rawTable = root && root.__COMIKET_BOOTH_CELLS__;
+      const allCells = (rawTable && rawTable.cells) || {};
+      const targetMap = String(mapId || "").trim().toLowerCase();
+      const filtered = {};
+      for (const [k, v] of Object.entries(allCells)) {
+        if (!targetMap || String(v.map_id || "").toLowerCase() === targetMap) {
+          filtered[k] = v;
+        }
+      }
+      return {
+        event: eventCode,
+        map_id: targetMap || "all",
+        count: Object.keys(filtered).length,
+        cells: filtered,
+        islands: null,
+      };
+    }
+
+    async function batchUpdateBooths(action, day = 0, opts = {}) {
       await ensureInit();
       const all = await listBooths();
       const now = utcNowIso();
+      const idSet = Array.isArray(opts && opts.booth_ids) && opts.booth_ids.length
+        ? new Set(opts.booth_ids.map((x) => String(x)))
+        : null;
+      if (!idSet && ["set_priority", "set_bought", "remove_from_route", "add_to_route"].includes(action)) {
+        throw new Error("请先选择要批量操作的摊位");
+      }
       for (const b of all) {
-        if (day !== 0 && b.day !== day) continue;
-        if (action === "walls_s" && b.is_wall) {
+        if (idSet) {
+          if (!idSet.has(b.id)) continue;
+        } else if (day !== 0 && b.day !== day) {
+          continue;
+        }
+        if ((action === "walls_s" || action === "wall_to_s") && b.is_wall) {
           b.priority = "S";
           b.updated_at = now;
           await _saveBoothRow(b);
-        } else if (action === "clear_day") {
+        } else if (action === "clear_day" || action === "remove_from_route") {
           b.priority = "NONE";
+          b.route_order = 0;
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        } else if (action === "reset_order") {
+          b.route_order = 0;
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        } else if (action === "set_priority") {
+          const prio = String((opts && opts.priority) || "").trim().toUpperCase();
+          if (["S", "A", "B", "C", "NONE"].includes(prio)) {
+            b.priority = prio;
+            if (prio === "NONE") b.route_order = 0;
+            b.updated_at = now;
+            await _saveBoothRow(b);
+          }
+        } else if (action === "set_bought") {
+          b.bought = Boolean(opts && opts.bought);
+          b.updated_at = now;
+          await _saveBoothRow(b);
+        } else if (action === "add_to_route" && b.priority === "NONE") {
+          const prio = String((opts && opts.priority) || "A").trim().toUpperCase();
+          b.priority = ["S", "A", "B", "C"].includes(prio) ? prio : "A";
           b.updated_at = now;
           await _saveBoothRow(b);
         }
       }
       await _bumpSyncVersion();
       return listBooths();
+    }
+
+    async function _loadSavedPlannerWeights() {
+      const raw = await _getMeta("planner_weights");
+      if (!raw) return {};
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    async function getPlannerWeights() {
+      await ensureInit();
+      const saved = await _loadSavedPlannerWeights();
+      const weights = routerMod.validatePlannerWeights(saved);
+      return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS };
+    }
+
+    async function savePlannerWeights(rawWeights) {
+      await ensureInit();
+      const weights = routerMod.validatePlannerWeights(rawWeights || {});
+      await _setMeta("planner_weights", JSON.stringify(weights));
+      return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS };
+    }
+
+    async function previewPlannerWeights(rawWeights, { day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
+      await ensureInit();
+      const weights = routerMod.validatePlannerWeights(rawWeights || {});
+      const cfg = await loadConfig();
+      const booths = await listBooths();
+      const route = routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
+      return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS, route };
     }
 
     async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
@@ -673,7 +867,8 @@
       await _bumpSyncVersion();
       const booths = await listBooths();
       const cfg = await loadConfig();
-      const route = routerMod.planRoute(booths, { day, entryId, mode: "custom", ticketType, config: cfg });
+      const weights = await _loadSavedPlannerWeights();
+      const route = routerMod.planRoute(booths, { day, entryId, mode: "custom", ticketType, config: cfg, plannerWeights: weights });
       return { booths, route };
     }
 
@@ -681,13 +876,30 @@
       await ensureInit();
       const cfg = await loadConfig();
       const booths = await listBooths();
-      return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg });
+      const weights = await _loadSavedPlannerWeights();
+      return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
     }
 
-    async function importCsvText(csvText, { replace = false } = {}) {
+    async function previewCsv(csvText, columnMap) {
+      await ensureInit();
+      const catalog = root.ComiketCatalog || require('./catalog_csv.js');
+      const colors = JSON.parse(await _getMeta('catalog_color_map') || '{}');
+      return catalog.preview(csvText, await loadConfig(), columnMap, colors);
+    }
+
+    async function importCsvText(csvText, options = {}) {
+      const preview = await previewCsv(csvText, options.columnMap);
+      if (options.colorMap) {
+        for (const row of preview.rows) if (options.colorMap[row.color]) row.priority = options.colorMap[row.color];
+      }
+      return importRows(preview.rows, options);
+    }
+
+    async function importRows(rows, { replace = false, colorMap } = {}) {
       await ensureInit();
       const cfg = await loadConfig();
-      const rows = parseCsvText(csvText);
+      if (!rows.length || rows.some(row => !row.day || !(row.artist || row.circle || row.booth))) throw new Error('请先检查日期和列映射');
+      if (colorMap) await _setMeta('catalog_color_map', JSON.stringify(colorMap));
       if (replace) {
         await driver.run("DELETE FROM booths", []);
       }
@@ -697,14 +909,15 @@
       const byArtistBoothDay = new Map();
       for (const b of existing) {
         if (b.handle) byHandleDay.set(`${b.handle.toLowerCase()}|${b.day}`, b);
-        byArtistBoothDay.set(`${b.artist.toLowerCase()}|${b.booth.toLowerCase()}|${b.day}`, b);
+        byArtistBoothDay.set(boothIdentity(b), b);
       }
 
       for (const r of rows) {
-        const n = normalizeBooth(r, cfg);
+        const pending = !r.booth || (r.status === 'booth_unresolved' && !coordsMod.resolveBoothCoords(r.booth, cfg)?.exact);
+        const n = normalizeBooth(pending ? { ...r, priority: 'NONE', map_id: 'pending' } : r, cfg, { strictHeat: false });
         let prev = (!replace && r.id && byId.get(r.id)) || null;
         if (!prev && !replace && n.handle) prev = byHandleDay.get(`${n.handle.toLowerCase()}|${n.day}`) || null;
-        if (!prev && !replace) prev = byArtistBoothDay.get(`${n.artist.toLowerCase()}|${n.booth.toLowerCase()}|${n.day}`) || null;
+        if (!prev && !n.handle) prev = byArtistBoothDay.get(boothIdentity(n)) || null;
 
         if (prev) {
           const merged = {
@@ -716,9 +929,11 @@
             updated_at: utcNowIso(),
           };
           await _saveBoothRow(merged);
+          byArtistBoothDay.set(boothIdentity(merged), merged);
         } else {
           n.updated_at = utcNowIso();
           await _saveBoothRow(n);
+          byArtistBoothDay.set(boothIdentity(n), n);
         }
       }
       const syncVersion = await _bumpSyncVersion();
@@ -747,7 +962,8 @@
     async function exportMarkdown(opts = {}) {
       const cfg = await loadConfig();
       const booths = await listBooths();
-      return generateOfflineMarkdown(booths, cfg, opts);
+      const weights = await _loadSavedPlannerWeights();
+      return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: weights });
     }
 
     async function getSyncMeta() {
@@ -804,6 +1020,7 @@
       isOffline: true,
       init: ensureInit,
       loadConfig,
+      loadBoothCells,
       listBooths,
       upsertBooth,
       patchBooth,
@@ -811,6 +1028,11 @@
       batchUpdateBooths,
       saveRouteOrder,
       planRoute,
+      getPlannerWeights,
+      savePlannerWeights,
+      previewPlannerWeights,
+      previewCsv,
+      importRows,
       importCsvText,
       exportCsvText,
       exportJsonSnapshot,
@@ -873,7 +1095,11 @@
   const api = {
     CSV_FIELDS,
     SQLITE_SCHEMA_SQL,
+    csvRecords,
+    unescapeCsvCell,
     parseCsvText,
+    parseHeatOverride,
+    parsePopularityPreset,
     exportBoothsToCsv,
     normalizeBooth,
     generateOfflineMarkdown,

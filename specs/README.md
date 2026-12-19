@@ -8,21 +8,9 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 2** | [m3-android-offline](./m3-android-offline/) | `feat/m3-android-offline` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m4-gps-nav](./m4-gps-nav/) | `feat/m4-gps-nav` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m5-realtime-reroute](./m5-realtime-reroute/) | `feat/m5-realtime-reroute` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m8-official-booth-cells](./m8-official-booth-cells/) | `feat/m8-official-booth-cells` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Phase 2** | [m9-route-style-playback](./m9-route-style-playback/) | `feat/m9-route-style-playback` | ✅ 已合入 `main`（`<service>-00013-k4w`），待归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
-| **Hotfix** | [fix-search-autofill](./fix-search-autofill/) | `fix/search-autofill` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-fix-search-autofill-review.md` |
-| **M10** | [m10-ai-research-skill-import](./m10-ai-research-skill-import/) | `feat/m10-ai-research-skill-import` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m10-review.md` |
-| **M12** | [m12-catalog-cell-highlight](./m12-catalog-cell-highlight/) | `feat/m12-catalog-cell-highlight` | 📋 Spec 定稿，待实现（依赖 M8/M9） | `docs/reviews/phase-m12-review.md` |
-| **M11** | [m11-export-map-pdf](./m11-export-map-pdf/) | `feat/m11-export-map-pdf` | 📋 Spec 定稿，待实现（依赖 M12） | `docs/reviews/phase-m11-review.md` |
-| **M13** | [m13-corridor-nav-mesh](./m13-corridor-nav-mesh/) | `feat/m13-corridor-nav-mesh` | 📋 Spec 定稿，待实现 | `docs/reviews/phase-m13-review.md` |
-| **Hotfix** | [fix-ci-android-sdk](./fix-ci-android-sdk/) | `fix/ci-android-sdk` | 🔧 修复 CI Android SDK 与 Py3.12 浮点一致 | `docs/reviews/phase-fix-ci-android-sdk-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M15** | [m15-map-first-editing](./m15-map-first-editing/) | `feat/m15-map-first-editing` | 📋 Spec 定稿，待实现（第 2 个：地图点选添加 + 地图编辑） | `docs/reviews/phase-m15-review.md` |
 | **M16** | [m16-heat-weight-settings](./m16-heat-weight-settings/) | `feat/m16-heat-weight-settings` | 📋 Spec 定稿，待实现（第 3 个：热度档位 + 缺省值补齐 + 权重设置） | `docs/reviews/phase-m16-review.md` |
-| **M14** | [m14-circle-csv-import](./m14-circle-csv-import/) | `feat/m14-circle-csv-import` | 📋 Spec 定稿，待实现（第 4 个：Web カタログ CSV 批量导入） | `docs/reviews/phase-m14-review.md` |
 | **M19** | [m19-skill-following-batch](./m19-skill-following-batch/) | `feat/m19-skill-following-batch` | 📋 Spec 定稿，待实现（M18 之后：AI 调研 Skill 改版，关注列表低成本批量导入，慢速限量） | `docs/reviews/phase-m19-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
 
@@ -34,6 +22,20 @@
 | **Phase 1** | [archive/m1-mobile-ui](./archive/m1-mobile-ui/) | 已合入 `main`（`<service>-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
 | **Phase 1** | [archive/m2-vector-map](./archive/m2-vector-map/) | 已合入 `main`（`<service>-00008-cbm`） | ✅ 已归档 | [phase-1-review.md](../docs/reviews/phase-1-review.md) |
 | **M6** | [archive/m6-google-auth-cloud-sync](./archive/m6-google-auth-cloud-sync/) | 已合入 `main`（`<service>-00009-m75`） | ✅ 已归档 | [phase-m6-review.md](../docs/reviews/phase-m6-review.md) |
+| **Phase 2** | [archive/m3-android-offline](./archive/m3-android-offline/) | 已合入 `main`（`<service>-00013-k4w`） | ✅ 已归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [archive/m4-gps-nav](./archive/m4-gps-nav/) | 已合入 `main`（`<service>-00013-k4w`） | ✅ 已归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [archive/m5-realtime-reroute](./archive/m5-realtime-reroute/) | 已合入 `main`（`<service>-00013-k4w`） | ✅ 已归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [archive/m8-official-booth-cells](./archive/m8-official-booth-cells/) | 已合入 `main`（`<service>-00013-k4w`） | ✅ 已归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Phase 2** | [archive/m9-route-style-playback](./archive/m9-route-style-playback/) | 已合入 `main`（`<service>-00013-k4w`） | ✅ 已归档 | [phase-2-review.md](../docs/reviews/phase-2-review.md) |
+| **Docs** | [archive/docs-readme-user-guide](./archive/docs-readme-user-guide/) | 已合入 `main`（`cb016e1`） | ✅ 已归档 | [phase-docs-readme-review.md](../docs/reviews/phase-docs-readme-review.md) |
+| **Hotfix** | [archive/fix-search-autofill](./archive/fix-search-autofill/) | 已合入 `main`（`7eba697`） | ✅ 已归档 | [phase-fix-search-autofill-review.md](../docs/reviews/phase-fix-search-autofill-review.md) |
+| **M12** | [archive/m12-catalog-cell-highlight](./archive/m12-catalog-cell-highlight/) | 已合入 `main`（`2a67b81`） | ✅ 已归档 | [phase-m12-review.md](../docs/reviews/phase-m12-review.md) |
+| **M10** | [archive/m10-ai-research-skill-import](./archive/m10-ai-research-skill-import/) | 已合入 `main`（`5a44151`） | ✅ 已归档 | [phase-m10-review.md](../docs/reviews/phase-m10-review.md) |
+| **Hotfix** | [archive/fix-ci-android-sdk](./archive/fix-ci-android-sdk/) | 已合入 `main`（`deb7905`） | ✅ 已归档 | [phase-fix-ci-android-sdk-review.md](../docs/reviews/phase-fix-ci-android-sdk-review.md) |
+| **M11** | [archive/m11-export-map-pdf](./archive/m11-export-map-pdf/) | 已合入 `main`（`d32a368` / `fd11e0b`） | ✅ 已归档 | [phase-m11-review.md](../docs/reviews/phase-m11-review.md) / [phase-fix-m11-route-closepath-review.md](../docs/reviews/phase-fix-m11-route-closepath-review.md) |
+| **Hotfix** | [archive/fix-x-parse-booth](./archive/fix-x-parse-booth/) | 已合入 `main`（`ab0bcee`） | ✅ 已归档 | [phase-fix-x-parse-booth-review.md](../docs/reviews/phase-fix-x-parse-booth-review.md) |
+| **M14** | [archive/m14-circle-csv-import](./archive/m14-circle-csv-import/) | 已合入 `main`（`3176332`） | ✅ 已归档（合入时自动） | [phase-m14-review.md](../docs/reviews/phase-m14-review.md) |
+| **M13** | [archive/m13-corridor-nav-mesh](./archive/m13-corridor-nav-mesh/) | 已合入 `main`（`5f67d4f`） | ✅ 已归档（合入时自动） | [phase-m13-review.md](../docs/reviews/phase-m13-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)

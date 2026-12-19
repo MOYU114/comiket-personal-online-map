@@ -227,13 +227,15 @@ for (let i = 0; i < accepted.steps.length; i++) {{
   const step = accepted.steps[i];
   assert(Array.isArray(step.corridor_pts) && step.corridor_pts.length >= 2, "Step must have fresh corridor_pts");
   const endPt = step.corridor_pts[step.corridor_pts.length - 1];
-  assert(Math.abs(endPt.x - step.booth.x) < 0.05 && Math.abs(endPt.y - step.booth.y) < 0.05,
-    "Step corridor must end at its own booth");
+  // M13 nav-mesh stops cleanly at the booth's front face edge (within 1 cell half-width of center)
+  assert(Math.abs(endPt.x - step.booth.x) <= 0.95 && Math.abs(endPt.y - step.booth.y) <= 0.95,
+    "Step corridor must end at its own booth face/center");
   if (i > 0) {{
-    const prevBooth = accepted.steps[i - 1].booth;
+    const prevPts = accepted.steps[i - 1].corridor_pts;
+    const prevEnd = prevPts[prevPts.length - 1];
     const startPt = step.corridor_pts[0];
-    assert(Math.abs(startPt.x - prevBooth.x) < 0.05 && Math.abs(startPt.y - prevBooth.y) < 0.05,
-      "Adjacent corridor must start at previous step's booth (contiguous)");
+    assert(Math.abs(startPt.x - prevEnd.x) < 0.05 && Math.abs(startPt.y - prevEnd.y) < 0.05,
+      "Adjacent corridor must start where previous step's corridor ended (contiguous)");
   }}
 }}
 

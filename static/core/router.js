@@ -15,6 +15,440 @@
   const pyRound = coordsMod.pyRound;
   const resolveBoothCoords = coordsMod.resolveBoothCoords;
 
+  const NAV_CHECK_RECT_EPS = 0.05;
+  const _navGraphCache = {};
+  const _baseAdjCache = new WeakMap();
+  let _customNavGraph = null;
+  let _customNavGraphEvent = null;
+
+  function setNavGraph(navGraphObj, eventCode) {
+    if (navGraphObj && typeof navGraphObj === "object" && navGraphObj.maps && typeof navGraphObj.maps === "object") {
+      _customNavGraph = navGraphObj;
+      const inferred = eventCode || navGraphObj.event_code || navGraphObj.event || null;
+      _customNavGraphEvent = inferred ? String(inferred).trim().toUpperCase() : null;
+    } else {
+      _customNavGraph = null;
+      _customNavGraphEvent = null;
+    }
+  }
+
+  function loadNavGraph(eventCode) {
+    const code = String(eventCode || "C109").trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{1,32}$/.test(code)) return null;
+    if (_customNavGraph) {
+      if (!_customNavGraphEvent || _customNavGraphEvent === code) return _customNavGraph;
+      return null;
+    }
+    if (root && root.__COMIKET_NAV_GRAPH__) {
+      const g = root.__COMIKET_NAV_GRAPH__;
+      const gEvent = g.event_code || g.event ? String(g.event_code || g.event).trim().toUpperCase() : null;
+      if ((!gEvent || gEvent === code) && g.maps && typeof g.maps === "object") {
+        return g;
+      }
+      return null;
+    }
+    if (Object.prototype.hasOwnProperty.call(_navGraphCache, code)) return _navGraphCache[code];
+
+    // In Node.js environment, load data/nav_graph_<EVENT>.json strictly matching `eventCode`
+    if (typeof require === "function" && typeof __dirname === "string") {
+      try {
+        const fs = require("fs");
+        const path = require("path");
+        const dataDir = path.resolve(__dirname, "..", "..", "data");
+        const filePath = path.join(dataDir, `nav_graph_${code}.json`);
+        if (fs.existsSync(filePath)) {
+          const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+          if (parsed && typeof parsed === "object" && parsed.maps && typeof parsed.maps === "object") {
+            _navGraphCache[code] = parsed;
+            return parsed;
+          }
+        }
+        _navGraphCache[code] = null;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function _getMapNavGraph(mapId, config) {
+    let ng = config && config.nav_graph !== undefined ? config.nav_graph : null;
+    if (ng === null) {
+      ng = loadNavGraph((config && config.event_code) || "C109");
+    }
+    if (!ng || typeof ng !== "object" || !ng.maps || typeof ng.maps !== "object") return null;
+    const m = ng.maps[mapId];
+    if (m && Array.isArray(m.nodes) && Array.isArray(m.edges)) return m;
+    return null;
+  }
+
+  function _segmentIntersectsRect(x1, y1, x2, y2, rect, pad = 0.0) {
+    const rx0 = rect[0] - pad;
+    const ry0 = rect[1] - pad;
+    const rx1 = rect[2] + pad;
+    const ry1 = rect[3] + pad;
+    if (rx0 > rx1 || ry0 > ry1) return false;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    let t0 = 0.0;
+    let t1 = 1.0;
+    const checks = [
+      [-dx, x1 - rx0],
+      [dx, rx1 - x1],
+      [-dy, y1 - ry0],
+      [dy, ry1 - y1],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const p = checks[i][0];
+      const q = checks[i][1];
+      if (Math.abs(p) < 1e-12) {
+        if (q < 0.0) return false;
+      } else {
+        const r = q / p;
+        if (p < 0.0) {
+          if (r > t1) return false;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return false;
+          if (r < t1) t1 = r;
+        }
+      }
+    }
+    return t0 <= t1;
+  }
+
+  function _projectPointToSegment(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-12) return [ax, ay, 0.0];
+    let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    if (t < 0.0) t = 0.0;
+    else if (t > 1.0) t = 1.0;
+    return [ax + t * dx, ay + t * dy, t];
+  }
+
+  function _boothFacePoint(pt, config) {
+    let bbox = pt && pt.cell_bbox;
+    let facing = String((pt && pt.facing_aisle) || "");
+    if ((!Array.isArray(bbox) || bbox.length !== 4 || !facing) && pt && pt.booth) {
+      const resolved = resolveBoothCoords(String(pt.booth), config);
+      if (resolved && resolved.exact && Array.isArray(resolved.cell_bbox) && resolved.cell_bbox.length === 4) {
+        bbox = resolved.cell_bbox;
+        facing = String(resolved.facing_aisle || "");
+      }
+    }
+    if (Array.isArray(bbox) && bbox.length === 4 && facing) {
+      const x0 = Number(bbox[0]);
+      const y0 = Number(bbox[1]);
+      const x1 = Number(bbox[2]);
+      const y1 = Number(bbox[3]);
+      const px = Number(pt.x);
+      const py = Number(pt.y);
+      if (facing === "left") return [x0, py, -1.0, 0.0];
+      if (facing === "right") return [x1, py, 1.0, 0.0];
+      if (facing === "up") return [px, y0, 0.0, -1.0];
+      if (facing === "down") return [px, y1, 0.0, 1.0];
+      if (facing === "up_left" || facing === "diag") {
+        return [x0, y0 + (y1 - y0) * 0.25, -0.9117, -0.4108];
+      }
+    }
+    const ax = pt && pt.ax !== undefined && pt.ax !== null ? Number(pt.ax) : Number(pt.x);
+    const ay = pt && pt.ay !== undefined && pt.ay !== null ? Number(pt.ay) : Number(pt.y);
+    return [ax, ay, 0.0, 0.0];
+  }
+
+  function _segmentHitsAnyObstacle(x1, y1, x2, y2, obstacles) {
+    const sminX = x1 < x2 ? x1 : x2;
+    const smaxX = x1 < x2 ? x2 : x1;
+    const sminY = y1 < y2 ? y1 : y2;
+    const smaxY = y1 < y2 ? y2 : y1;
+    for (let i = 0; i < obstacles.length; i++) {
+      const r = obstacles[i];
+      if (smaxX < r[0] + NAV_CHECK_RECT_EPS || sminX > r[2] - NAV_CHECK_RECT_EPS) continue;
+      if (smaxY < r[1] + NAV_CHECK_RECT_EPS || sminY > r[3] - NAV_CHECK_RECT_EPS) continue;
+      if (_segmentIntersectsRect(x1, y1, x2, y2, r, -NAV_CHECK_RECT_EPS)) return true;
+    }
+    return false;
+  }
+
+  function _attachPointToNavGraph(pt, mapGraph, config) {
+    const [fx, fy, nx, ny] = _boothFacePoint(pt, config);
+    const nodes = mapGraph.nodes;
+    const edges = mapGraph.edges;
+    const obstacles = mapGraph.obstacles || [];
+    const scaleX = Number(mapGraph.scale_x);
+    const scaleY = Number(mapGraph.scale_y);
+    const hasNormal = nx !== 0.0 || ny !== 0.0;
+
+    for (const requireFacing of [true, false]) {
+      if (requireFacing && !hasNormal) continue;
+      const candidates = [];
+      for (let ei = 0; ei < edges.length; ei++) {
+        const edge = edges[ei];
+        const u = edge[0];
+        const v = edge[1];
+        const ax = nodes[u][0];
+        const ay = nodes[u][1];
+        const bx = nodes[v][0];
+        const by = nodes[v][1];
+        const [qx, qy] = _projectPointToSegment(fx, fy, ax, ay, bx, by);
+        const vx = qx - fx;
+        const vy = qy - fy;
+        if (requireFacing && vx * nx + vy * ny < -1e-6) continue;
+        const d = Math.hypot(vx * scaleX, vy * scaleY);
+        candidates.push([pyRound(d, 6), ei, d, qx, qy, u, v]);
+      }
+      candidates.sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]));
+      for (let i = 0; i < candidates.length; i++) {
+        const [, ei, d, qx, qy, u, v] = candidates[i];
+        if (!_segmentHitsAnyObstacle(fx, fy, qx, qy, obstacles)) {
+          const edge = edges[ei];
+          const wm = edge.length > 3 ? Number(edge[3]) : 1.0;
+          const ax = nodes[u][0];
+          const ay = nodes[u][1];
+          const bx = nodes[v][0];
+          const by = nodes[v][1];
+          const du = Math.hypot((qx - ax) * scaleX, (qy - ay) * scaleY) * wm;
+          const dv = Math.hypot((bx - qx) * scaleX, (by - qy) * scaleY) * wm;
+          return {
+            face_x: fx,
+            face_y: fy,
+            proj_x: qx,
+            proj_y: qy,
+            edge_idx: ei,
+            u,
+            v,
+            du,
+            dv,
+            wm,
+            attach_m: d,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  function _buildBaseAdj(mapGraph) {
+    const cached = _baseAdjCache.get(mapGraph);
+    if (cached) return cached;
+    const n = mapGraph.nodes.length;
+    const adj = Array.from({ length: n }, () => []);
+    for (let i = 0; i < mapGraph.edges.length; i++) {
+      const edge = mapGraph.edges[i];
+      const u = edge[0];
+      const v = edge[1];
+      const m = Number(edge[2]);
+      const wm = edge.length > 3 ? Number(edge[3]) : 1.0;
+      const w = m * wm;
+      adj[u].push([v, w]);
+      adj[v].push([u, w]);
+    }
+    _baseAdjCache.set(mapGraph, adj);
+    return adj;
+  }
+
+  function _cleanPolyline(rawPts) {
+    if (!rawPts.length) return [];
+    const dedup = [{ x: pyRound(rawPts[0].x, 2), y: pyRound(rawPts[0].y, 2) }];
+    for (let i = 1; i < rawPts.length; i++) {
+      const rx = pyRound(rawPts[i].x, 2);
+      const ry = pyRound(rawPts[i].y, 2);
+      const last = dedup[dedup.length - 1];
+      if (Math.hypot(rx - last.x, ry - last.y) > 0.08) {
+        dedup.push({ x: rx, y: ry });
+      }
+    }
+    if (dedup.length <= 2) return dedup;
+    const out = [dedup[0]];
+    for (let i = 1; i < dedup.length - 1; i++) {
+      const a = out[out.length - 1];
+      const b = dedup[i];
+      const c = dedup[i + 1];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const acx = c.x - a.x;
+      const acy = c.y - a.y;
+      const acLen = Math.hypot(acx, acy);
+      const cross = Math.abs(abx * acy - aby * acx);
+      const dot = abx * acx + aby * acy;
+      if (acLen > 1e-6 && cross <= 0.015 * acLen && dot >= 0.0 && dot <= acLen * acLen) {
+        continue;
+      }
+      out.push(b);
+    }
+    out.push(dedup[dedup.length - 1]);
+    return out;
+  }
+
+  function _findNavMeshPath(mapGraph, startPt, endPt, config) {
+    const attS = _attachPointToNavGraph(startPt, mapGraph, config);
+    const attE = _attachPointToNavGraph(endPt, mapGraph, config);
+    if (!attS || !attE) return null;
+
+    const nodes = mapGraph.nodes;
+    const baseAdj = _buildBaseAdj(mapGraph);
+    const nBase = nodes.length;
+    const scaleX = Number(mapGraph.scale_x);
+    const scaleY = Number(mapGraph.scale_y);
+
+    const sIdx = nBase;
+    const eIdx = nBase + 1;
+    const nTotal = nBase + 2;
+
+    const extraAdj = new Map();
+    extraAdj.set(sIdx, []);
+    extraAdj.set(eIdx, []);
+
+    function linkDyn(a, b, w) {
+      if (!extraAdj.has(a)) extraAdj.set(a, []);
+      if (!extraAdj.has(b)) extraAdj.set(b, []);
+      extraAdj.get(a).push([b, w]);
+      extraAdj.get(b).push([a, w]);
+    }
+
+    linkDyn(sIdx, attS.u, attS.du);
+    linkDyn(sIdx, attS.v, attS.dv);
+    linkDyn(eIdx, attE.u, attE.du);
+    linkDyn(eIdx, attE.v, attE.dv);
+
+    if (attS.edge_idx === attE.edge_idx) {
+      const directW =
+        Math.hypot((attE.proj_x - attS.proj_x) * scaleX, (attE.proj_y - attS.proj_y) * scaleY) * attS.wm;
+      linkDyn(sIdx, eIdx, directW);
+    }
+
+    const dist = new Array(nTotal).fill(Infinity);
+    const prev = new Array(nTotal).fill(-1);
+    dist[sIdx] = 0.0;
+    const pq = new MinHeap();
+    pq.push([0.0, sIdx]);
+
+    while (pq.length > 0) {
+      const [d, u] = pq.pop();
+      if (d > dist[u]) continue;
+      if (u === eIdx) break;
+      if (u < nBase) {
+        const adjU = baseAdj[u];
+        for (let i = 0; i < adjU.length; i++) {
+          const v = adjU[i][0];
+          const nd = d + adjU[i][1];
+          if (nd < dist[v]) {
+            dist[v] = nd;
+            prev[v] = u;
+            pq.push([nd, v]);
+          }
+        }
+      }
+      const exU = extraAdj.get(u);
+      if (exU) {
+        for (let i = 0; i < exU.length; i++) {
+          const v = exU[i][0];
+          const nd = d + exU[i][1];
+          if (nd < dist[v]) {
+            dist[v] = nd;
+            prev[v] = u;
+            pq.push([nd, v]);
+          }
+        }
+      }
+    }
+
+    if (!Number.isFinite(dist[eIdx])) return null;
+
+    const chain = [];
+    let cur = eIdx;
+    while (cur !== -1) {
+      if (cur === sIdx) chain.push({ x: attS.proj_x, y: attS.proj_y });
+      else if (cur === eIdx) chain.push({ x: attE.proj_x, y: attE.proj_y });
+      else chain.push({ x: nodes[cur][0], y: nodes[cur][1] });
+      cur = prev[cur];
+    }
+    chain.reverse();
+
+    const rawPts = [
+      { x: attS.face_x, y: attS.face_y },
+      ...chain,
+      { x: attE.face_x, y: attE.face_y },
+    ];
+    const cleaned = _cleanPolyline(rawPts);
+    const meters = pyRound(dist[eIdx] + attS.attach_m + attE.attach_m + 2.0);
+    return { pts: cleaned, meters };
+  }
+
+  function _pointCacheKey(pt) {
+    if (pt && pt.id) return `id:${pt.id}:${pt.map_id || ""}`;
+    return `xy:${(pt && pt.map_id) || ""}:${pyRound(Number((pt && pt.x) || 0.0), 2)}:${pyRound(Number((pt && pt.y) || 0.0), 2)}:${(pt && pt.booth) || ""}`;
+  }
+
+  function _buildDistanceCache(points, config) {
+    const cache = new Map();
+    const byMap = new Map();
+    const seenKeys = new Set();
+    for (const pt of points) {
+      const mid = String((pt && pt.map_id) || "");
+      if (!mid) continue;
+      const k = _pointCacheKey(pt);
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
+      if (!byMap.has(mid)) byMap.set(mid, []);
+      byMap.get(mid).push([k, pt]);
+    }
+
+    for (const [mid, items] of byMap.entries()) {
+      if (items.length < 2) continue;
+      const mapGraph = _getMapNavGraph(mid, config);
+      if (!mapGraph) continue;
+      const baseAdj = _buildBaseAdj(mapGraph);
+      const nBase = mapGraph.nodes.length;
+      const scaleX = Number(mapGraph.scale_x);
+      const scaleY = Number(mapGraph.scale_y);
+
+      const attached = items.map(([k, pt]) => [k, _attachPointToNavGraph(pt, mapGraph, config)]);
+
+      for (let i = 0; i < attached.length; i++) {
+        const [ki, attI] = attached[i];
+        if (!attI) continue;
+        const dist = new Array(nBase).fill(Infinity);
+        const pq = new MinHeap();
+        for (const [nb, w] of [[attI.u, attI.du], [attI.v, attI.dv]]) {
+          if (w < dist[nb]) {
+            dist[nb] = w;
+            pq.push([w, nb]);
+          }
+        }
+        while (pq.length > 0) {
+          const [d, u] = pq.pop();
+          if (d > dist[u]) continue;
+          const adjU = baseAdj[u];
+          for (let ei = 0; ei < adjU.length; ei++) {
+            const v = adjU[ei][0];
+            const nd = d + adjU[ei][1];
+            if (nd < dist[v]) {
+              dist[v] = nd;
+              pq.push([nd, v]);
+            }
+          }
+        }
+
+        for (let j = 0; j < attached.length; j++) {
+          if (i === j) continue;
+          const [kj, attJ] = attached[j];
+          if (!attJ) continue;
+          let best = Math.min(dist[attJ.u] + attJ.du, dist[attJ.v] + attJ.dv);
+          if (attI.edge_idx === attJ.edge_idx) {
+            const directW =
+              Math.hypot((attJ.proj_x - attI.proj_x) * scaleX, (attJ.proj_y - attI.proj_y) * scaleY) * attI.wm;
+            if (directW < best) best = directW;
+          }
+          if (Number.isFinite(best)) {
+            cache.set(`${ki}|${kj}`, pyRound(best + attI.attach_m + attJ.attach_m + 2.0));
+          }
+        }
+      }
+    }
+    return cache;
+  }
+
   const PRIO_META = {
     S: { label: "S 必去", rank: 0 },
     A: { label: "A 优先", rank: 1 },
@@ -37,7 +471,87 @@
     island: { id: "island", label: "岛摊", icon: "🏝️", base_score: 20.0, rank: 3 },
   };
 
-  const PRIO_URGENCY = { S: 1.45, A: 1.15, B: 0.72, C: 0.45, NONE: 0.0 };
+  const DEFAULT_PLANNER_WEIGHTS = {
+    tier_base: {
+      shutter: TIER_META.shutter.base_score,
+      wall: TIER_META.wall.base_score,
+      corner: TIER_META.corner.base_score,
+      corporate: TIER_META.corporate.base_score,
+      island: TIER_META.island.base_score,
+    },
+    double_bonus: 8,
+    component_weights: { tier: 0.45, risk: 0.15, engagement: 0.25, followers: 0.15 },
+    risk_points: { venue_only: 50, menu_ready: 15, is_r18: 10, is_double: 15 },
+    priority_urgency: { S: 1.45, A: 1.15, B: 0.72, C: 0.45 },
+    missing_strategy: "mean",
+  };
+
+  const POPULARITY_PRESETS = {
+    cold: [20, "冷门"],
+    normal: [45, "一般"],
+    hot: [70, "热门"],
+    very_hot: [90, "超热门"],
+  };
+
+  function _isPlainObject(v) {
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function _checkNumber(value, field, upper) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > upper) {
+      throw new Error(`${field} 必须是 0 到 ${upper} 之间的数字`);
+    }
+  }
+
+  function validatePlannerWeights(raw) {
+    if (!_isPlainObject(raw)) {
+      throw new Error("规划设置必须是对象且只能包含已知字段");
+    }
+    for (const k of Object.keys(raw)) {
+      if (!Object.prototype.hasOwnProperty.call(DEFAULT_PLANNER_WEIGHTS, k)) {
+        throw new Error("规划设置必须是对象且只能包含已知字段");
+      }
+    }
+    const settings = {
+      tier_base: { ...DEFAULT_PLANNER_WEIGHTS.tier_base },
+      double_bonus: DEFAULT_PLANNER_WEIGHTS.double_bonus,
+      component_weights: { ...DEFAULT_PLANNER_WEIGHTS.component_weights },
+      risk_points: { ...DEFAULT_PLANNER_WEIGHTS.risk_points },
+      priority_urgency: { ...DEFAULT_PLANNER_WEIGHTS.priority_urgency },
+      missing_strategy: DEFAULT_PLANNER_WEIGHTS.missing_strategy,
+    };
+
+    const uppers = { component_weights: 1, priority_urgency: 5 };
+    for (const key of ["tier_base", "component_weights", "risk_points", "priority_urgency"]) {
+      const defaults = DEFAULT_PLANNER_WEIGHTS[key];
+      const partial = raw[key] === undefined ? {} : raw[key];
+      if (!_isPlainObject(partial)) {
+        throw new Error(`${key} 必须是对象且只能包含已知字段`);
+      }
+      const upper = uppers[key] !== undefined ? uppers[key] : 100;
+      for (const name of Object.keys(partial)) {
+        if (!Object.prototype.hasOwnProperty.call(defaults, name)) {
+          throw new Error(`${key} 必须是对象且只能包含已知字段`);
+        }
+        _checkNumber(partial[name], `${key}.${name}`, upper);
+      }
+      settings[key] = { ...defaults, ...partial };
+    }
+
+    if (!Object.values(settings.component_weights).some((v) => v > 0)) {
+      throw new Error("热度各项权重不能全为 0");
+    }
+    const bonus = raw.double_bonus !== undefined ? raw.double_bonus : settings.double_bonus;
+    _checkNumber(bonus, "double_bonus", 100);
+    settings.double_bonus = bonus;
+
+    const strategy = raw.missing_strategy !== undefined ? raw.missing_strategy : settings.missing_strategy;
+    if (strategy !== "mean" && strategy !== "median" && strategy !== "ignore") {
+      throw new Error("missing_strategy 必须是 mean、median 或 ignore");
+    }
+    settings.missing_strategy = strategy;
+    return settings;
+  }
 
   function pad2(n) {
     return n < 10 ? `0${n}` : `${n}`;
@@ -77,10 +591,15 @@
     return ["island", isDouble];
   }
 
-  function computeBoothHeat(booth, ticketType = "early", config = null) {
-    const [tier, isDouble] = inferEffectiveTier(booth, config);
-    const tMeta = TIER_META[tier] || TIER_META.island;
-    const tierScore = Math.min(100.0, tMeta.base_score + (isDouble && tier !== "corporate" ? 8.0 : 0.0));
+  function _socialScores(booth) {
+    const preset = booth.popularity_preset;
+    if (preset !== null && preset !== undefined && preset !== "") {
+      if (typeof preset !== "string" || !Object.prototype.hasOwnProperty.call(POPULARITY_PRESETS, preset)) {
+        throw new Error("无效的热度档位");
+      }
+      const score = POPULARITY_PRESETS[preset][0];
+      return { engagement: score, followers: score };
+    }
 
     const followers = Math.max(0, parseInt(booth.followers || 0, 10) || 0);
     const likes = Math.max(0, parseInt(booth.post_likes || 0, 10) || 0);
@@ -88,39 +607,121 @@
     const bookmarks = Math.max(0, parseInt(booth.post_bookmarks || 0, 10) || 0);
     const engRaw = likes + 3 * retweets + 2 * bookmarks;
 
+    const scores = {};
+    if (engRaw > 0) {
+      scores.engagement = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(engRaw) - 2.0)) / 2.7));
+    }
+    if (followers > 0) {
+      scores.followers = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(followers) - 3.0)) / 3.0));
+    }
+    return scores;
+  }
+
+  function _median(values) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    const n = sorted.length;
+    const mid = n >> 1;
+    if (n % 2 === 1) return sorted[mid];
+    return (sorted[mid - 1] + sorted[mid]) / 2.0;
+  }
+
+  function _socialEstimates(booths, scoresById, day, strategy) {
+    if (strategy === "ignore") return {};
+    const estimates = {};
+    const allScores = Object.values(scoresById);
+    for (const key of ["engagement", "followers"]) {
+      const today = [];
+      for (const b of booths) {
+        if (b.day === day && Object.prototype.hasOwnProperty.call(scoresById[b.id], key)) {
+          today.push(scoresById[b.id][key]);
+        }
+      }
+      let values;
+      if (today.length >= 3) {
+        values = today;
+      } else {
+        values = [];
+        for (const s of allScores) {
+          if (Object.prototype.hasOwnProperty.call(s, key)) values.push(s[key]);
+        }
+      }
+      if (!values.length) {
+        estimates[key] = 50.0;
+      } else if (strategy === "median") {
+        estimates[key] = _median(values);
+      } else {
+        let total = 0.0;
+        for (const v of values) total += v;
+        estimates[key] = total / values.length;
+      }
+    }
+    return estimates;
+  }
+
+  function computeBoothHeat(booth, ticketType = "early", config = null, plannerWeights = null) {
+    const weights = validatePlannerWeights(plannerWeights == null ? { missing_strategy: "ignore" } : plannerWeights);
+    const estimates = weights.missing_strategy === "ignore" ? {} : { engagement: 50, followers: 50 };
+    return _computeBoothHeat(booth, ticketType, config, weights, _socialScores(booth), estimates);
+  }
+
+  function _computeBoothHeat(booth, ticketType, config, weights, social, estimates) {
+    const [tier, isDouble] = inferEffectiveTier(booth, config);
+    const tMeta = TIER_META[tier] || TIER_META.island;
+    const bonus = isDouble && tier !== "corporate" ? weights.double_bonus : 0;
+    const tierScore = Math.min(100.0, weights.tier_base[tMeta.id] + bonus);
+
     const venueOnly = Boolean(booth.venue_only);
     const menuReady = Boolean(booth.menu_ready);
     const isR18 = Boolean(booth.is_r18);
 
+    const pts = weights.risk_points;
     const riskScore = Math.min(
       100.0,
-      (venueOnly ? 50.0 : 0.0) +
-        (menuReady ? 15.0 : 0.0) +
-        (isR18 ? 10.0 : 0.0) +
-        (isDouble ? 15.0 : 0.0)
+      (venueOnly ? pts.venue_only : 0.0) +
+        (menuReady ? pts.menu_ready : 0.0) +
+        (isR18 ? pts.is_r18 : 0.0) +
+        (isDouble ? pts.is_double : 0.0)
     );
 
-    let weightedSum = 0.45 * tierScore + 0.15 * riskScore;
-    let activeWeight = 0.6;
+    const w = weights.component_weights;
+    let weightedSum = w.tier * tierScore + w.risk * riskScore;
+    let activeWeight = w.tier + w.risk;
     const reasons = [`${tMeta.icon}${tMeta.label}${isDouble ? "(连摊)" : ""}`];
 
-    if (engRaw > 0) {
-      const engScore = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(Math.max(1, engRaw)) - 2.0)) / 2.7));
-      weightedSum += 0.25 * engScore;
-      activeWeight += 0.25;
-      reasons.push(`推文 ${_formatCount(likes)}赞${retweets ? `/${_formatCount(retweets)}转` : ""}`);
+    const preset = booth.popularity_preset;
+    if (preset) {
+      reasons.push(`热度档位：${POPULARITY_PRESETS[preset][1]}`);
     }
-    if (followers > 0) {
-      const folScore = Math.max(0.0, Math.min(100.0, (100.0 * (Math.log10(Math.max(1, followers)) - 3.0)) / 3.0));
-      weightedSum += 0.15 * folScore;
-      activeWeight += 0.15;
-      reasons.push(`粉丝 ${_formatCount(followers)}`);
+    for (const [key, label] of [["engagement", "互动分"], ["followers", "粉丝分"]]) {
+      const hasOwn = Object.prototype.hasOwnProperty.call(social, key);
+      const score = hasOwn ? social[key] : estimates[key];
+      if (score === undefined || score === null) continue;
+      weightedSum += w[key] * score;
+      activeWeight += w[key];
+      if (!hasOwn) {
+        reasons.push(`${label} ${pyRound(score)}(估算)`);
+      } else if (!preset && key === "engagement") {
+        const likes = Math.max(0, parseInt(booth.post_likes || 0, 10) || 0);
+        const retweets = Math.max(0, parseInt(booth.post_retweets || 0, 10) || 0);
+        reasons.push(`推文 ${_formatCount(likes)}赞${retweets ? `/${_formatCount(retweets)}转` : ""}`);
+      } else if (!preset) {
+        reasons.push(`粉丝 ${_formatCount(parseInt(booth.followers || 0, 10) || 0)}`);
+      }
     }
     if (venueOnly) {
       reasons.push("会场限定/无通贩");
     }
 
-    const heatScore = pyRound(Math.max(0.0, Math.min(100.0, weightedSum / activeWeight)));
+    const autoHeatScore = activeWeight ? pyRound(Math.max(0.0, Math.min(100.0, weightedSum / activeWeight))) : 50;
+    const override = booth.heat_override;
+    let heatScore = autoHeatScore;
+    const hasOverride = override !== null && override !== undefined && override !== "";
+    if (hasOverride) {
+      _checkNumber(override, "heat_override", 100);
+      heatScore = override;
+      reasons.push("手动热度");
+    }
+
     const overrideQ = Math.max(0, parseInt(booth.queue_mins_override || 0, 10) || 0);
     let autoQ, deadline;
 
@@ -147,9 +748,10 @@
 
     const baseQueue = overrideQ > 0 ? overrideQ : pyRound(autoQ, 1);
     const prio = String(booth.priority || "A").toUpperCase();
-    const urgency = (PRIO_URGENCY[prio] !== undefined ? PRIO_URGENCY[prio] : 1.0) * (0.35 + 0.95 * (heatScore / 100.0));
+    const factor = prio === "NONE" ? 0.0 : (weights.priority_urgency[prio] !== undefined ? weights.priority_urgency[prio] : 1.0);
+    const urgency = factor * (0.35 + 0.95 * (heatScore / 100.0));
 
-    return {
+    const res = {
       effective_tier: tier,
       tier_label: tMeta.label,
       tier_icon: tMeta.icon,
@@ -160,6 +762,10 @@
       urgency: pyRound(urgency, 4),
       heat_reasons: reasons,
     };
+    if (hasOverride) {
+      res.auto_heat_score = autoHeatScore;
+    }
+    return res;
   }
 
   function _queueMinsAt(heatInfo, arrivalMin) {
@@ -225,6 +831,12 @@
   }
 
   function findCorridorPath(mapId, startPt, endPt, config) {
+    const mapGraph = _getMapNavGraph(mapId, config);
+    if (mapGraph) {
+      const navRes = _findNavMeshPath(mapGraph, startPt, endPt, config);
+      if (navRes) return navRes;
+    }
+
     const grids = config.corridor_grids || {};
     const grid = grids[mapId];
     if (!grid) {
@@ -401,15 +1013,27 @@
     return 42.0;
   }
 
-  function travelCost(a, b, config, tMin = 0.0) {
+  function travelCost(a, b, config, tMin = 0.0, distCache = null) {
     if (a.map_id === b.map_id) {
-      const grid = (config.corridor_grids || {})[a.map_id];
-      if (!grid) {
-        return { meters: 20, mins: 1.0, cross_hall: false, via: "", peak_west_to_east: false };
+      const mid = a.map_id;
+      let meters = null;
+      if (distCache) {
+        const key = `${_pointCacheKey(a)}|${_pointCacheKey(b)}`;
+        if (distCache.has(key)) meters = distCache.get(key);
       }
-      const dx = Math.abs(Number(a.ax) - Number(b.ax)) * grid.scale_x;
-      const dy = Math.abs(Number(a.ay) - Number(b.ay)) * grid.scale_y;
-      const meters = pyRound(dx + dy + 4.0);
+      if (meters === null) {
+        if (_getMapNavGraph(mid, config)) {
+          meters = findCorridorPath(mid, a, b, config).meters;
+        } else {
+          const grid = (config.corridor_grids || {})[mid];
+          if (!grid) {
+            return { meters: 20, mins: 1.0, cross_hall: false, via: "", peak_west_to_east: false };
+          }
+          const dx = Math.abs(Number(a.ax) - Number(b.ax)) * grid.scale_x;
+          const dy = Math.abs(Number(a.ay) - Number(b.ay)) * grid.scale_y;
+          meters = pyRound(dx + dy + 4.0);
+        }
+      }
       const speed = _walkSpeedAt(tMin);
       return {
         meters,
@@ -452,7 +1076,7 @@
     };
   }
 
-  function _evaluateRouteCost(startNode, route, heatMap, startMin, config) {
+  function _evaluateRouteCost(startNode, route, heatMap, startMin, config, distCache = null) {
     if (!route.length) return 0.0;
     let cur = startNode;
     let t = startMin;
@@ -461,7 +1085,7 @@
     let prevZone = String(startNode.map_id || "");
 
     for (const b of route) {
-      const tc = travelCost(cur, b, config, t);
+      const tc = travelCost(cur, b, config, t, distCache);
       const legMins = tc.mins;
       t += legMins;
       const h = heatMap[b.id];
@@ -487,7 +1111,7 @@
     return totalCost;
   }
 
-  function _optimizeGroupGeometric(startNode, group, config) {
+  function _optimizeGroupGeometric(startNode, group, config, distCache = null) {
     if (group.length <= 1) return group.slice();
     const remaining = group.slice();
     let route = [];
@@ -495,9 +1119,9 @@
 
     while (remaining.length > 0) {
       let bestIdx = 0;
-      let bestMeters = travelCost(cur, remaining[0], config, 0.0).meters;
+      let bestMeters = travelCost(cur, remaining[0], config, 0.0, distCache).meters;
       for (let i = 1; i < remaining.length; i++) {
-        const m = travelCost(cur, remaining[i], config, 0.0).meters;
+        const m = travelCost(cur, remaining[i], config, 0.0, distCache).meters;
         if (m < bestMeters) {
           bestMeters = m;
           bestIdx = i;
@@ -510,9 +1134,9 @@
 
     if (route.length >= 3) {
       function totalLen(arr) {
-        let s = travelCost(startNode, arr[0], config, 0.0).meters;
+        let s = travelCost(startNode, arr[0], config, 0.0, distCache).meters;
         for (let i = 0; i < arr.length - 1; i++) {
-          s += travelCost(arr[i], arr[i + 1], config, 0.0).meters;
+          s += travelCost(arr[i], arr[i + 1], config, 0.0, distCache).meters;
         }
         return s;
       }
@@ -542,9 +1166,9 @@
     return route;
   }
 
-  function _localSearchTimeAware(startNode, initRoute, heatMap, startMin, config) {
+  function _localSearchTimeAware(startNode, initRoute, heatMap, startMin, config, distCache = null) {
     let route = initRoute.slice();
-    let bestCost = _evaluateRouteCost(startNode, route, heatMap, startMin, config);
+    let bestCost = _evaluateRouteCost(startNode, route, heatMap, startMin, config, distCache);
     const n = route.length;
     if (n <= 1) return [route, bestCost];
 
@@ -563,7 +1187,7 @@
         for (let j = 0; j < n; j++) {
           if (j === i) continue;
           const cand = [...base.slice(0, j), item, ...base.slice(j)];
-          const c = _evaluateRouteCost(startNode, cand, heatMap, startMin, config);
+          const c = _evaluateRouteCost(startNode, cand, heatMap, startMin, config, distCache);
           if (c + 0.05 < bestC) {
             bestC = c;
             bestPos = j;
@@ -586,7 +1210,7 @@
             ...route.slice(i, k + 1).reverse(),
             ...route.slice(k + 1),
           ];
-          const c = _evaluateRouteCost(startNode, cand, heatMap, startMin, config);
+          const c = _evaluateRouteCost(startNode, cand, heatMap, startMin, config, distCache);
           if (c + 0.05 < bestCost) {
             route = cand;
             bestCost = c;
@@ -608,14 +1232,14 @@
     return 0;
   }
 
-  function _optimizeTimeAware(startNode, group, heatMap, startMin, config) {
+  function _optimizeTimeAware(startNode, group, heatMap, startMin, config, distCache = null) {
     if (group.length <= 1) return group.slice();
 
     // Start 1: Pure urgency + deadline order
     const s1 = group.slice().sort((a, b) =>
       _cmpTuples(
-        [-heatMap[a.id].urgency, heatMap[a.id].soft_deadline_min, travelCost(startNode, a, config, startMin).mins],
-        [-heatMap[b.id].urgency, heatMap[b.id].soft_deadline_min, travelCost(startNode, b, config, startMin).mins]
+        [-heatMap[a.id].urgency, heatMap[a.id].soft_deadline_min, travelCost(startNode, a, config, startMin, distCache).mins],
+        [-heatMap[b.id].urgency, heatMap[b.id].soft_deadline_min, travelCost(startNode, b, config, startMin, distCache).mins]
       )
     );
 
@@ -667,7 +1291,7 @@
       let bestScore = Infinity;
       for (let i = 0; i < rem.length; i++) {
         const b = rem[i];
-        const tc = travelCost(cur, b, config, tCur);
+        const tc = travelCost(cur, b, config, tCur, distCache);
         const h = heatMap[b.id];
         const arr = tCur + tc.mins;
         const sc = tc.mins - 22.0 * h.urgency + 1.5 * h.urgency * Math.max(0.0, arr - h.soft_deadline_min);
@@ -677,7 +1301,7 @@
         }
       }
       const nxt = rem.splice(bestI, 1)[0];
-      const tc = travelCost(cur, nxt, config, tCur);
+      const tc = travelCost(cur, nxt, config, tCur, distCache);
       tCur += tc.mins + _queueMinsAt(heatMap[nxt.id], tCur + tc.mins);
       s3.push(nxt);
       cur = nxt;
@@ -690,7 +1314,7 @@
       const key = candInit.map((b) => b.id).join("\x00");
       if (seenOrders.has(key)) continue;
       seenOrders.add(key);
-      const [optRoute, optCost] = _localSearchTimeAware(startNode, candInit, heatMap, startMin, config);
+      const [optRoute, optCost] = _localSearchTimeAware(startNode, candInit, heatMap, startMin, config, distCache);
       if (optCost < bestCost) {
         bestCost = optCost;
         bestRoute = optRoute;
@@ -760,7 +1384,8 @@
     return warnings;
   }
 
-  function planRoute(booths, { day = 1, entryId = null, mode = "smart", ticketType = "early", config = null } = {}) {
+  function planRoute(booths, { day = 1, entryId = null, mode = "smart", ticketType = "early", config = null, plannerWeights = null } = {}) {
+    const weights = validatePlannerWeights(plannerWeights == null ? {} : plannerWeights);
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
     if (!cfg || !cfg.entrances) {
       throw new Error("planRoute requires event config with entrances and corridor_grids");
@@ -794,10 +1419,18 @@
       };
     }
 
+    const strategy = weights.missing_strategy;
+    const sample = strategy === "ignore" ? selected : (booths || []);
+    const socialById = {};
+    for (const b of sample) {
+      socialById[b.id] = _socialScores(b);
+    }
+    const estimates = _socialEstimates(sample, socialById, effectiveDay, strategy);
     const heatMap = {};
     for (const b of selected) {
-      heatMap[b.id] = computeBoothHeat(b, tType, cfg);
+      heatMap[b.id] = _computeBoothHeat(b, tType, cfg, weights, socialById[b.id], estimates);
     }
+    const distCache = _buildDistanceCache([entry, ...selected], cfg);
 
     let ordered = [];
     if (mode === "custom") {
@@ -822,27 +1455,27 @@
           )
         );
       } else {
-        ordered = _optimizeTimeAware(entry, selected, heatMap, startMin, cfg);
+        ordered = _optimizeTimeAware(entry, selected, heatMap, startMin, cfg, distCache);
       }
     } else if (mode === "shortest") {
-      ordered = _optimizeGroupGeometric(entry, selected, cfg);
+      ordered = _optimizeGroupGeometric(entry, selected, cfg, distCache);
     } else if (mode === "strict") {
       let cur = entry;
       let tCur = startMin;
       for (const pr of ["S", "A", "B", "C"]) {
         const grp = selected.filter((b) => b.priority === pr);
         if (grp.length > 0) {
-          const sub = _optimizeTimeAware(cur, grp, heatMap, tCur, cfg);
+          const sub = _optimizeTimeAware(cur, grp, heatMap, tCur, cfg, distCache);
           ordered.push(...sub);
           for (const b of sub) {
-            const tc = travelCost(cur, b, cfg, tCur);
+            const tc = travelCost(cur, b, cfg, tCur, distCache);
             tCur += tc.mins + _queueMinsAt(heatMap[b.id], tCur + tc.mins);
             cur = b;
           }
         }
       }
     } else {
-      ordered = _optimizeTimeAware(entry, selected, heatMap, startMin, cfg);
+      ordered = _optimizeTimeAware(entry, selected, heatMap, startMin, cfg, distCache);
     }
 
     const steps = [];
@@ -889,7 +1522,7 @@
       totalQueueMins += queueMins;
       curMin = leaveMin;
 
-      steps.push({
+      const step = {
         order: idx,
         booth_id: b.id,
         booth: b,
@@ -910,7 +1543,11 @@
         peak_west_to_east: peakW2e,
         via,
         corridor_pts: corridorPts,
-      });
+      };
+      if (Object.prototype.hasOwnProperty.call(h, "auto_heat_score")) {
+        step.auto_heat_score = h.auto_heat_score;
+      }
+      steps.push(step);
       prev = b;
     }
 
@@ -939,6 +1576,11 @@
     TICKET_META,
     TIER_META,
     PRIO_META,
+    DEFAULT_PLANNER_WEIGHTS,
+    POPULARITY_PRESETS,
+    validatePlannerWeights,
+    setNavGraph,
+    loadNavGraph,
     formatClock,
     inferEffectiveTier,
     computeBoothHeat,

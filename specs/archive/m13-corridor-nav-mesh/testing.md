@@ -33,3 +33,10 @@ python3 scripts/agent_guard.py check-spec specs/m13-corridor-nav-mesh
 
 ## 3. 实测记录
 - **2026-12-18（Planner 阶段）**：纯 Spec 四件套定稿（无业务代码改动）；待 `feat/m13-corridor-nav-mesh` 实现后由 Coder Agent 补充实测日志与回归数据。
+- **2026-12-19（`feat/m13-corridor-nav-mesh` 实现与全量验证）**：
+  - `python3 scripts/build_nav_graph.py --event C109 --verify`：成功生成 `data/nav_graph_C109.json`（41.9 KB；`e123` 338 节点/525 边、`e7` 167 节点/216 边、`w12` 184 节点/258 边，三馆均单连通分量且 0 边碰撞、4,701 摊位与全部入口 100% 无碰撞挂载）。
+  - `python3 scripts/verify_nav_graph.py --event C109`：生成三馆叠图并逐图肉眼核查：东 1/2/3 与西 1/2 隔墙仅经大通道门洞穿行、`e7` 右下斜壁 `A-01..A-18` 沿斜向通道贴行、`w12` 下半区经西 1/2 纵横过道及西アトリウム联络通道绕行，无穿墙/穿岛/越界。
+  - `python3 -m unittest discover -s tests -v`：全量单测（含 `tests/test_nav_mesh_routing.py` 9 项用例：TC-M13-01..09 与 `tests/test_m3_android_offline.py` 黄金向量同构校验）全部通过；225 组跨岛/跨厅/壁摊/斜壁路径碰撞计数严格为 **0**；单次 `find_corridor_path` 耗时 ~1ms（< 15ms），40 摊位同馆距离矩阵预计算 ~26ms。
+  - `node tests/test_js_router_parity.js`：`M13_JS_PARITY_OK`（11 组对抗性双点路径 + 9 摊位跨三馆 `planRoute` 与 Python 输出完全一致）。
+  - `node --check static/core/router.js static/core/data_provider.js static/app.js tests/test_js_router_parity.js`：全部通过。
+  - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m13-corridor-nav-mesh`：全部门禁通过。

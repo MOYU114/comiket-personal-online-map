@@ -104,7 +104,14 @@
           <option value="custom">✋ 自定义顺序 (拖拽 / ↑↓ 调整)</option>
         </select>
       </div>
+      <button type="button" class="btn" id="btnPlannerSettings" aria-haspopup="dialog" aria-controls="plannerDialog">⚙️ 规划设置</button>
       <div class="ctrl-group" style="margin-left:auto;">
+        <div class="map-mode-group" role="group" aria-label="地图交互模式">
+          <button type="button" class="btn btn-sm map-mode-btn active" id="btnModePan" data-map-mode="pan" aria-pressed="true" title="拖动平移与缩放 (Esc)">✋ 拖动</button>
+          <button type="button" class="btn btn-sm map-mode-btn" id="btnModeAdd" data-map-mode="add" aria-pressed="false" title="点击地图格子直接添加摊位">➕ 点地图添加</button>
+          <button type="button" class="btn btn-sm map-mode-btn" id="btnModeSelect" data-map-mode="select" aria-pressed="false" title="框选多个摊位批量修改（PC 也可按住 Shift 拖动）">⬚ 框选</button>
+        </div>
+        <label class="inline-chk"><input type="checkbox" id="chkShowCellGrid" /> ▦ 显示摊位格</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowRoute" checked /> 显示动线</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowUnselected" checked /> 显示未选</label>
         <label class="inline-chk"><input type="checkbox" id="chkShowLabels" /> 显示文字标签</label>
@@ -138,6 +145,35 @@
         <button class="icon-btn" id="btnZoomIn" title="放大">+</button>
         <button class="icon-btn" id="btnZoomOut" title="缩小">−</button>
         <button class="icon-btn" id="btnZoomFit" title="复位视图" style="font-size:12px;">1:1</button>
+      </div>
+
+      <div class="map-mode-banner" id="mapModeBanner" hidden role="status" aria-live="polite">
+        <span id="mapModeBannerText"></span>
+        <button type="button" class="btn btn-sm" id="btnExitMapMode">退出 (Esc)</button>
+      </div>
+
+      <div class="map-select-box" id="mapSelectBox" hidden aria-hidden="true"></div>
+      <div class="map-hover-tooltip" id="mapHoverTooltip" hidden aria-hidden="true"></div>
+
+      <div class="map-batch-bar" id="mapBatchBar" hidden role="region" aria-label="框选批量操作">
+        <span class="map-batch-count" id="mapBatchCount">已框选 0 摊</span>
+        <div class="map-batch-actions">
+          <button type="button" class="btn btn-sm" data-batch-prio="S">设为 S</button>
+          <button type="button" class="btn btn-sm" data-batch-prio="A">设为 A</button>
+          <button type="button" class="btn btn-sm" data-batch-prio="B">设为 B</button>
+          <button type="button" class="btn btn-sm" data-batch-prio="C">设为 C</button>
+          <button type="button" class="btn btn-sm btn-success" id="btnBatchBoughtOn">✅ 标已买</button>
+          <button type="button" class="btn btn-sm" id="btnBatchBoughtOff">⬜ 取消已买</button>
+          <button type="button" class="btn btn-sm btn-danger" id="btnBatchRemoveRoute">✖ 移出路线</button>
+          <button type="button" class="btn btn-sm" id="btnBatchClearSelection">取消</button>
+        </div>
+      </div>
+
+      <div class="map-mobile-mode-fab" id="mapMobileModeFab" role="group" aria-label="手机地图快捷模式">
+        <button type="button" class="fab-mode-btn active" data-map-mode="pan" aria-label="拖动模式" title="拖动">✋</button>
+        <button type="button" class="fab-mode-btn" data-map-mode="add" aria-label="点地图添加" title="点地图添加">➕</button>
+        <button type="button" class="fab-mode-btn" data-map-mode="select" aria-label="框选批量" title="框选">⬚</button>
+        <button type="button" class="fab-mode-btn" id="btnMobileGridToggle" aria-label="显示摊位格" aria-pressed="false" title="显示摊位格">▦</button>
       </div>
 
       <button type="button" class="sim-recenter-btn" id="btnSimRecenter" hidden>🎯 回到当前位置</button>
@@ -243,6 +279,59 @@
   </section>
 </main>
 
+<dialog class="modal planner-dialog" id="plannerDialog" aria-labelledby="plannerTitle">
+  <div class="modal-head">
+    <span id="plannerTitle">⚙️ 规划设置</span>
+    <button type="button" class="pop-close" id="plannerClose" aria-label="关闭规划设置">×</button>
+  </div>
+  <div class="modal-body planner-layout">
+    <fieldset id="plannerControls" disabled>
+      <label class="planner-strategy" for="plannerStrategy">缺失的互动量与粉丝数
+        <select id="plannerStrategy">
+          <option value="mean">平均值（默认）</option>
+          <option value="median">中位数</option>
+          <option value="ignore">忽略（旧算法）</option>
+        </select>
+      </label>
+      <p id="plannerStrategyHint"></p>
+      <div id="plannerGroups" role="group" aria-label="参数分组"></div>
+      <div id="plannerFields"></div>
+    </fieldset>
+    <section class="planner-preview" aria-labelledby="plannerPreviewTitle">
+      <h3 id="plannerPreviewTitle">路线前 10 名</h3>
+      <p id="plannerContext"></p>
+      <div id="plannerComparison"></div>
+    </section>
+  </div>
+  <div class="modal-foot">
+    <span id="plannerStatus" role="status"></span>
+    <button type="button" class="btn" id="plannerReset" disabled>恢复默认</button>
+    <button type="button" class="btn" id="plannerCancel">取消</button>
+    <button type="button" class="btn btn-primary" id="plannerSave" disabled>保存并应用</button>
+  </div>
+</dialog>
+
+<!-- Shared by the add/edit modal and the map popover. -->
+<template id="boothHeatTemplate">
+  <div class="booth-heat-inputs">
+    <label>人气档位
+      <select name="popularity_preset">
+        <option value="">自动</option>
+        <option value="cold">冷门</option>
+        <option value="normal">一般</option>
+        <option value="hot">热门</option>
+        <option value="very_hot">超热门</option>
+      </select>
+    </label>
+    <label>手动热度分
+      <input name="heat_override" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="0–100" />
+    </label>
+  </div>
+  <div class="booth-heat-summary" role="status"></div>
+  <div class="booth-heat-hint">档位代替互动量和粉丝数。手动分优先，清空后使用自动分。</div>
+</template>
+
+<!-- Modal: Add / Edit Booth from X URL -->
 <div class="modal-backdrop" id="xModalBackdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="xModalTitle" style="width:min(780px, 100%);">
     <div class="modal-head">
@@ -331,6 +420,7 @@
             <input type="number" id="xfBudget" aria-label="预估预算（日元）" step="500" min="0" value="2000" style="width:96px;" />
           </div>
         </div>
+        <div class="form-field full booth-heat" id="xfHeatFields"></div>
       </div>
       <details id="xfMore">
         <summary>更多信息与排队设置</summary>
@@ -517,11 +607,13 @@
 
       <div class="csv-picker-section">
         <div class="csv-picker-title">📤 选择 CSV 文件或 AI 输出文件夹</div>
+        <p>本网站格式（自填表或 AI 生成）和 Comiket Web カタログ 收藏导出（チェックリスト CSV）共用此入口，按内容自动识别。</p>
         <div class="csv-picker-actions">
           <button type="button" class="btn btn-sm btn-primary" id="btnPickCsvFile">📄 选择 CSV 文件</button>
           <button type="button" class="btn btn-sm" id="btnPickCsvDir">📁 选择 AI 输出文件夹</button>
         </div>
         <div class="csv-summary-box" id="csvImportSummary">尚未选择 CSV 文件（请选择单个/多个 .csv 文件或 AI 输出文件夹）</div>
+        <div id="csvPreview" aria-live="polite"></div>
       </div>
 
       <p style="margin:10px 0 0;font-size:12.5px;color:var(--muted);line-height:1.55;">
@@ -698,8 +790,10 @@
 <script src="/core/booth_text_parser.js"></script>
 <script src="/core/x_parser.js"></script>
 <script src="/core/cell_geometry.js"></script>
+<script src="/core/map_editor.js"></script>
 <script src="/core/router.js"></script>
 <script src="/core/data_provider.js"></script>
+<script src="/core/catalog_csv.js"></script>
 <script src="/core/geo_calibration.js"></script>
 <script src="/core/realtime_reroute.js"></script>
 <script src="/app.js"></script>

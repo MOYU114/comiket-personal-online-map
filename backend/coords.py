@@ -73,6 +73,75 @@ def load_booth_cells(event_code: str = "C109") -> dict[str, dict[str, Any]]:
         return {}
 
 
+@lru_cache(maxsize=24)
+def get_booth_cells_for_map(event_code: str = "C109", map_id: str | None = None) -> dict[str, Any]:
+    """Return official booth cells (optionally filtered by `map_id`) plus precomputed island bounding boxes.
+
+    Used by M15 map-first editing for lazy per-map loading and low-zoom (<2.5x) island LOD rendering.
+    """
+    code = (event_code or "C109").strip().upper()
+    all_cells = load_booth_cells(code)
+    target_map = (map_id or "").strip().lower()
+    if target_map:
+        filtered = {k: v for k, v in all_cells.items() if str(v.get("map_id", "")).lower() == target_map}
+    else:
+        filtered = dict(all_cells)
+
+    # Precompute merged island bounding boxes per (map_id, hall, block), splitting across hallway gaps > 1.8%
+    by_group: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for cell in filtered.values():
+        gkey = (str(cell.get("map_id", "")), str(cell.get("hall", "")), str(cell.get("block", "")))
+        by_group.setdefault(gkey, []).append(cell)
+
+    islands: list[dict[str, Any]] = []
+    gap_tol = 1.8
+    for (mid, hall, blk), group_cells in sorted(by_group.items()):
+        # Connected-components clustering by bbox adjacency within gap_tol
+        n = len(group_cells)
+        visited = [False] * n
+        for i in range(n):
+            if visited[i]:
+                continue
+            visited[i] = True
+            stack = [i]
+            comp = []
+            while stack:
+                cur = stack.pop()
+                c = group_cells[cur]
+                comp.append(c)
+                cx0, cy0, cx1, cy1 = float(c["x0"]), float(c["y0"]), float(c["x1"]), float(c["y1"])
+                for j in range(n):
+                    if visited[j]:
+                        continue
+                    o = group_cells[j]
+                    if (
+                        float(o["x0"]) <= cx1 + gap_tol
+                        and float(o["x1"]) >= cx0 - gap_tol
+                        and float(o["y0"]) <= cy1 + gap_tol
+                        and float(o["y1"]) >= cy0 - gap_tol
+                    ):
+                        visited[j] = True
+                        stack.append(j)
+            islands.append({
+                "map_id": mid,
+                "hall": hall,
+                "block": blk,
+                "x0": round(min(float(c["x0"]) for c in comp), 3),
+                "y0": round(min(float(c["y0"]) for c in comp), 3),
+                "x1": round(max(float(c["x1"]) for c in comp), 3),
+                "y1": round(max(float(c["y1"]) for c in comp), 3),
+                "count": len(comp),
+            })
+
+    return {
+        "event": code,
+        "map_id": target_map or "all",
+        "count": len(filtered),
+        "cells": filtered,
+        "islands": islands,
+    }
+
+
 def _resolve_from_cell(cell: dict[str, Any], ab: str) -> dict[str, Any]:
     """Build resolver response dict from an exact official booth cell record."""
     if ab == "a":

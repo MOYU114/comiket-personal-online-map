@@ -27,6 +27,9 @@ const ui = {
   showUnselected: true,
   showRoute: true,
   showLabels: false,
+  showCellGrid: false,
+  mapMode: "pan",
+  batchSelectedIds: [],
   selectedBoothId: null,
 };
 window.__COMIKET_UI__ = ui;
@@ -149,30 +152,332 @@ if (window.MapViewport) {
   window.MapViewport.init(mapSvgEl, mapStageWrap, mapViewport);
 }
 
-const dragState = { dragging: false, pointerId: null, lastX: 0, lastY: 0, activePointers: new Set() };
+const dragState = {
+  dragging: false,
+  selecting: false,
+  pointerId: null,
+  startX: 0,
+  startY: 0,
+  lastX: 0,
+  lastY: 0,
+  lastTs: 0,
+  vx: 0,
+  vy: 0,
+  movedDist: 0,
+  activePointers: new Set(),
+};
+
+const inertiaState = { rafId: null, vx: 0, vy: 0, lastTs: 0 };
+
+function cancelPanInertia() {
+  if (inertiaState.rafId) {
+    cancelAnimationFrame(inertiaState.rafId);
+    inertiaState.rafId = null;
+  }
+  inertiaState.vx = 0;
+  inertiaState.vy = 0;
+}
+
+function startPanInertia(vx, vy) {
+  cancelPanInertia();
+  const me = window.ComiketMapEditor;
+  if (!me || typeof me.stepInertia !== "function") return;
+  const speed = Math.hypot(vx, vy);
+  if (speed < 0.12) return;
+  const maxSpeed = 2.8;
+  const scale = speed > maxSpeed ? maxSpeed / speed : 1;
+  inertiaState.vx = vx * scale;
+  inertiaState.vy = vy * scale;
+  inertiaState.lastTs = performance.now();
+  function tick(now) {
+    const dt = now - inertiaState.lastTs;
+    inertiaState.lastTs = now;
+    const step = me.stepInertia(inertiaState.vx, inertiaState.vy, dt);
+    if (step.done) {
+      inertiaState.rafId = null;
+      return;
+    }
+    inertiaState.vx = step.vx;
+    inertiaState.vy = step.vy;
+    window.panByPx(step.dx, step.dy);
+    inertiaState.rafId = requestAnimationFrame(tick);
+  }
+  inertiaState.rafId = requestAnimationFrame(tick);
+}
+
+// ========== M15: LAZY BOOTH CELL GRID, MODE CONTROLLER & HOVER/SELECT ==========
+const cellGridCache = new Map();
+let lastRenderedCellGridKey = "";
+
+const mapModeCtrl = window.ComiketMapEditor
+  ? window.ComiketMapEditor.createModeController((mode, hasExternal) => {
+      ui.mapMode = mode;
+      syncMapModeUI(mode, hasExternal);
+    })
+  : {
+      getMode: () => ui.mapMode,
+      setMode: (m) => { ui.mapMode = m; syncMapModeUI(m, false); return m; },
+      toggleMode: (m) => { ui.mapMode = ui.mapMode === m && m !== "pan" ? "pan" : m; syncMapModeUI(ui.mapMode, false); return ui.mapMode; },
+      exitToPan: () => { ui.mapMode = "pan"; syncMapModeUI("pan", false); return "pan"; },
+      startExternalPick: () => "add",
+      consumeExternalPick: () => false,
+      hasExternalPick: () => false,
+    };
+
+function syncMapModeUI(mode, hasExternal) {
+  mapStageWrap.classList.toggle("mode-pan", mode === "pan");
+  mapStageWrap.classList.toggle("mode-add", mode === "add");
+  mapStageWrap.classList.toggle("mode-select", mode === "select");
+  document.querySelectorAll("[data-map-mode]").forEach((btn) => {
+    const active = btn.dataset.mapMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  const banner = document.getElementById("mapModeBanner");
+  const bannerText = document.getElementById("mapModeBannerText");
+  if (banner && bannerText) {
+    if (mode === "add") {
+      bannerText.textContent = hasExternal
+        ? "➕ 请在地图上点击摊位格，选定后将自动回填展位号与坐标"
+        : "➕ 点地图添加模式：点击空格子自动预填展位号，点击已有摊位打开卡片";
+      banner.hidden = false;
+    } else if (mode === "select") {
+      bannerText.textContent = "⬚ 框选模式：拖动画框选中多个摊位进行批量操作";
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  }
+  if (mode === "add" && ui.mapId !== "overview") {
+    ensureBoothCellsLoaded(ui.mapId);
+  } else {
+    updateCellGridLod(true);
+  }
+  if (mode !== "add" && !ui.showCellGrid) {
+    clearCellHoverHighlight();
+  }
+}
+
+async function ensureBoothCellsLoaded(mapId) {
+  if (!mapId || mapId === "overview") return null;
+  const cached = cellGridCache.get(mapId);
+  if (cached && cached.index) {
+    updateCellGridLod(true);
+    return cached;
+  }
+  if (cached && cached.promise) {
+    return cached.promise;
+  }
+  const entry = { cells: null, islands: null, index: null, promise: null };
+  entry.promise = (async () => {
+    try {
+      const qs = `?map_id=${encodeURIComponent(mapId)}`;
+      const data = await api(`/api/booth-cells${qs}`, { skipAuthRedirect: true });
+      const cells = (data && data.cells) || {};
+      const islands = Array.isArray(data && data.islands) ? data.islands : null;
+      const me = window.ComiketMapEditor;
+      entry.cells = cells;
+      entry.islands = islands || (me ? me.computeIslandRects(cells) : []);
+      entry.index = me ? me.createCellSpatialIndex(cells, mapId) : null;
+      cellGridCache.set(mapId, entry);
+      updateCellGridLod(true);
+      return entry;
+    } catch (err) {
+      cellGridCache.delete(mapId);
+      showToast("加载摊位格数据失败：" + (err && err.message ? err.message : "网络错误"));
+      return null;
+    }
+  })();
+  cellGridCache.set(mapId, entry);
+  return entry.promise;
+}
+
+function updateCellGridLod(force = false) {
+  const g = document.getElementById("cellGrid");
+  if (!g) return;
+  const visible = (ui.showCellGrid || ui.mapMode === "add") && ui.mapId !== "overview";
+  if (!visible) {
+    if (lastRenderedCellGridKey !== "") {
+      g.innerHTML = "";
+      lastRenderedCellGridKey = "";
+    }
+    return;
+  }
+  const cached = cellGridCache.get(ui.mapId);
+  if (!cached || !cached.cells || !window.ComiketMapEditor) return;
+  const scale = window.MapViewport ? window.MapViewport.getScale() : 1.0;
+  const lod = scale < window.ComiketMapEditor.DETAIL_ZOOM_THRESHOLD ? "islands" : "cells";
+  const key = `${ui.mapId}:${lod}`;
+  if (!force && lastRenderedCellGridKey === key && g.childNodes.length > 0) return;
+  const built = window.ComiketMapEditor.buildCellGridSvgPaths(cached.cells, cached.islands, scale);
+  g.innerHTML = built.markup;
+  lastRenderedCellGridKey = key;
+}
+
+function clearCellHoverHighlight() {
+  const g = document.getElementById("layerCellHover");
+  if (g) g.innerHTML = "";
+}
+
+function renderCellHoverHighlight(hit) {
+  const g = document.getElementById("layerCellHover");
+  const cg = window.ComiketCellGeometry;
+  if (!g || !cg || !hit || !hit.cell_bbox) {
+    clearCellHoverHighlight();
+    return;
+  }
+  const polyPct = cg.computeHalfCellPolygon(hit.cell_bbox, hit.dir, hit.spaceHalf, {
+    aPt: hit.cell && hit.cell.a,
+    bPt: hit.cell && hit.cell.b,
+  });
+  if (!polyPct) {
+    clearCellHoverHighlight();
+    return;
+  }
+  const wp = cg.polygonToWorld(polyPct, 1800, 1270);
+  const ptsAttr = cg.polygonPointsAttr(wp);
+  g.innerHTML = `<polygon class="cell-hover-poly" points="${ptsAttr}" vector-effect="non-scaling-stroke" />`;
+}
+
+function hideMapHoverTooltip() {
+  const tip = document.getElementById("mapHoverTooltip");
+  if (tip) tip.hidden = true;
+}
+
+function showMapHoverTooltip(clientX, clientY, htmlContent) {
+  const tip = document.getElementById("mapHoverTooltip");
+  if (!tip || !htmlContent) return;
+  const rect = mapStageWrap.getBoundingClientRect();
+  tip.innerHTML = htmlContent;
+  tip.hidden = false;
+  const relX = clientX - rect.left + 14;
+  const relY = clientY - rect.top - 12;
+  const maxX = Math.max(8, rect.width - tip.offsetWidth - 10);
+  const maxY = Math.max(8, rect.height - tip.offsetHeight - 10);
+  tip.style.left = `${Math.max(8, Math.min(relX, maxX))}px`;
+  tip.style.top = `${Math.max(8, Math.min(relY, maxY))}px`;
+}
+
+function clientPointToMapPct(clientX, clientY) {
+  if (!window.MapViewport) return null;
+  const rect = mapStageWrap.getBoundingClientRect();
+  const world = window.MapViewport.screenToWorld(clientX - rect.left, clientY - rect.top);
+  return {
+    xPct: (world.x / 1800) * 100,
+    yPct: (world.y / 1270) * 100,
+  };
+}
+
+function syncBatchBar() {
+  const bar = document.getElementById("mapBatchBar");
+  const cnt = document.getElementById("mapBatchCount");
+  if (!bar || !cnt) return;
+  const validIds = ui.batchSelectedIds.filter((id) => ui.booths.some((b) => b.id === id));
+  ui.batchSelectedIds = validIds;
+  if (!validIds.length) {
+    bar.hidden = true;
+    return;
+  }
+  cnt.textContent = `已框选 ${validIds.length} 摊`;
+  bar.hidden = false;
+}
+
+function clearBatchSelection(rerender = true) {
+  if (!ui.batchSelectedIds.length) return;
+  ui.batchSelectedIds = [];
+  syncBatchBar();
+  if (rerender) renderMap();
+}
+
+function finishMarqueeSelect(x0Px, y0Px, x1Px, y1Px) {
+  const box = document.getElementById("mapSelectBox");
+  if (box) box.hidden = true;
+  if (!window.MapViewport || !window.ComiketMapEditor || ui.mapId === "overview") return;
+  if (Math.hypot(x1Px - x0Px, y1Px - y0Px) < 8) return;
+  const rect = mapStageWrap.getBoundingClientRect();
+  const p0 = window.MapViewport.screenToWorld(Math.min(x0Px, x1Px) - rect.left, Math.min(y0Px, y1Px) - rect.top);
+  const p1 = window.MapViewport.screenToWorld(Math.max(x0Px, x1Px) - rect.left, Math.max(y0Px, y1Px) - rect.top);
+  const rectPct = {
+    x0: (p0.x / 1800) * 100,
+    y0: (p0.y / 1270) * 100,
+    x1: (p1.x / 1800) * 100,
+    y1: (p1.y / 1270) * 100,
+  };
+  const visible = visibleDayBooths().filter((b) => b.priority !== "NONE" || ui.showUnselected);
+  const hits = window.ComiketMapEditor.findBoothsInRect(visible, rectPct, ui.mapId);
+  ui.batchSelectedIds = hits.map((b) => b.id);
+  syncBatchBar();
+  renderMap();
+  if (!hits.length) {
+    showToast("框选区域内没有摊位");
+  }
+}
+
+async function handleMapTapAtClient(clientX, clientY) {
+  if (ui.mapId === "overview") return false;
+  if (ui.mapMode !== "add" && !ui.showCellGrid) return false;
+  const cached = await ensureBoothCellsLoaded(ui.mapId);
+  if (!cached || !cached.index || !window.ComiketMapEditor) return false;
+  const pt = clientPointToMapPct(clientX, clientY);
+  if (!pt) return false;
+  const hit = cached.index.hitTest(pt.xPct, pt.yPct);
+  if (!hit) return false;
+
+  const existing = window.ComiketMapEditor.findOccupyingBooth(ui.booths, hit, ui.day);
+  if (existing) {
+    openBoothPopover(existing.id);
+    return true;
+  }
+  if (mapModeCtrl.hasExternalPick()) {
+    mapModeCtrl.consumeExternalPick(hit);
+    return true;
+  }
+  openXModalWithCell(hit);
+  return true;
+}
+
+window.handleMapTapAtClient = handleMapTapAtClient;
+window.finishMarqueeSelect = finishMarqueeSelect;
+window.startPanInertia = startPanInertia;
+window.cancelPanInertia = cancelPanInertia;
+window.ComiketMapPickBooth = function (callback) {
+  if (ui.mapId === "overview") {
+    ui.mapId = "e123";
+    renderAll();
+  }
+  mapModeCtrl.startExternalPick(callback);
+  ensureBoothCellsLoaded(ui.mapId);
+};
 
 function applyTransform() {
   if (window.MapViewport) {
     window.MapViewport.apply();
   }
+  updateCellGridLod(false);
 }
 
 function resetZoom() {
+  cancelPanInertia();
   if (window.MapViewport) {
     window.MapViewport.resetZoom();
   }
+  updateCellGridLod(false);
 }
 
 function zoomAround(factor, cx, cy) {
+  cancelPanInertia();
   if (window.MapViewport) {
     window.MapViewport.zoomAround(factor, cx, cy);
   }
+  updateCellGridLod(false);
 }
 
 function focusPointOnMap(xPct, yPct, targetScale = 2.4) {
+  cancelPanInertia();
   if (window.MapViewport) {
     window.MapViewport.focusPoint(xPct, yPct, targetScale);
   }
+  updateCellGridLod(false);
 }
 
 window.zoomAround = zoomAround;
@@ -181,6 +486,7 @@ window.resetZoom = resetZoom;
 
 mapStageWrap.addEventListener("wheel", (e) => {
   e.preventDefault();
+  cancelPanInertia();
   notifyMapUserInteraction();
   const rect = mapStageWrap.getBoundingClientRect();
   zoomAround(e.deltaY < 0 ? 1.18 : 0.85, e.clientX - rect.left, e.clientY - rect.top);
@@ -188,48 +494,168 @@ mapStageWrap.addEventListener("wheel", (e) => {
 
 mapStageWrap.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "touch") return;
+  cancelPanInertia();
   dragState.activePointers.add(e.pointerId);
   if (dragState.activePointers.size > 1) {
-    // Yield cleanly to multi-touch pinch gestures (e.g. M1 mobile touch handler)
     dragState.dragging = false;
+    dragState.selecting = false;
     dragState.pointerId = null;
     mapStageWrap.classList.remove("dragging");
     return;
   }
-  if (!e.isPrimary) return;
+  if (!e.isPrimary || e.button !== 0) return;
   if (
-    e.target.closest(".map-pin") ||
     e.target.closest(".map-popover") ||
     e.target.closest(".icon-btn") ||
     e.target.closest(".sim-control-bar") ||
-    e.target.closest(".sim-recenter-btn")
+    e.target.closest(".sim-recenter-btn") ||
+    e.target.closest(".map-mode-banner") ||
+    e.target.closest(".map-batch-bar") ||
+    e.target.closest(".map-mobile-mode-fab")
   ) return;
-  dragState.dragging = true;
+
+  const isBoxSelect = ui.mapMode === "select" || (e.shiftKey && ui.mapId !== "overview");
+  if (!isBoxSelect && e.target.closest(".map-pin")) return;
+
   dragState.pointerId = e.pointerId;
+  dragState.startX = e.clientX;
+  dragState.startY = e.clientY;
   dragState.lastX = e.clientX;
   dragState.lastY = e.clientY;
-  mapStageWrap.classList.add("dragging");
+  dragState.lastTs = performance.now();
+  dragState.vx = 0;
+  dragState.vy = 0;
+  dragState.movedDist = 0;
+
+  if (isBoxSelect) {
+    dragState.selecting = true;
+    dragState.dragging = false;
+    const box = document.getElementById("mapSelectBox");
+    if (box) {
+      const rect = mapStageWrap.getBoundingClientRect();
+      box.style.left = `${e.clientX - rect.left}px`;
+      box.style.top = `${e.clientY - rect.top}px`;
+      box.style.width = "0px";
+      box.style.height = "0px";
+      box.hidden = false;
+    }
+  } else {
+    dragState.dragging = true;
+    dragState.selecting = false;
+    mapStageWrap.classList.add("dragging");
+  }
   try {
     mapStageWrap.setPointerCapture(e.pointerId);
   } catch {}
 });
 mapStageWrap.addEventListener("pointermove", (e) => {
   if (e.pointerType === "touch") return;
-  if (!dragState.dragging || e.pointerId !== dragState.pointerId || dragState.activePointers.size > 1) return;
-  const dx = e.clientX - dragState.lastX;
-  const dy = e.clientY - dragState.lastY;
-  dragState.lastX = e.clientX;
-  dragState.lastY = e.clientY;
-  if (Math.hypot(dx, dy) > 0.5) notifyMapUserInteraction();
-  window.panByPx(dx, dy);
+  if (dragState.selecting && e.pointerId === dragState.pointerId) {
+    const box = document.getElementById("mapSelectBox");
+    if (box) {
+      const rect = mapStageWrap.getBoundingClientRect();
+      const x0 = Math.min(dragState.startX, e.clientX) - rect.left;
+      const y0 = Math.min(dragState.startY, e.clientY) - rect.top;
+      const w = Math.abs(e.clientX - dragState.startX);
+      const h = Math.abs(e.clientY - dragState.startY);
+      box.style.left = `${x0}px`;
+      box.style.top = `${y0}px`;
+      box.style.width = `${w}px`;
+      box.style.height = `${h}px`;
+    }
+    return;
+  }
+  if (dragState.dragging && e.pointerId === dragState.pointerId && dragState.activePointers.size <= 1) {
+    const now = performance.now();
+    const dt = Math.max(1, now - dragState.lastTs);
+    const dx = e.clientX - dragState.lastX;
+    const dy = e.clientY - dragState.lastY;
+    dragState.lastX = e.clientX;
+    dragState.lastY = e.clientY;
+    dragState.lastTs = now;
+    dragState.movedDist += Math.hypot(dx, dy);
+    dragState.vx = dragState.vx * 0.45 + (dx / dt) * 0.55;
+    dragState.vy = dragState.vy * 0.45 + (dy / dt) * 0.55;
+    if (Math.hypot(dx, dy) > 0.5) notifyMapUserInteraction();
+    window.panByPx(dx, dy);
+    return;
+  }
+
+  // Desktop hover tooltip on booths & empty cells
+  const pinEl = e.target && e.target.closest ? e.target.closest(".map-pin[data-id]") : null;
+  if (pinEl) {
+    clearCellHoverHighlight();
+    const bid = pinEl.dataset.id;
+    const b = ui.booths.find((x) => x.id === bid);
+    if (b) {
+      const step = (ui.route && ui.route.steps || []).find((s) => s.booth_id === bid);
+      const prioLabel = b.priority === "NONE" ? "不去" : b.priority;
+      const etaText = step && step.eta_str ? ` · #${step.order} ETA ${escapeHtml(step.eta_str)}` : "";
+      const boughtText = b.bought ? " · ✓已买" : "";
+      showMapHoverTooltip(
+        e.clientX,
+        e.clientY,
+        `<div class="mht-title">${escapeHtml(b.artist)}</div>` +
+        `<div class="mht-meta">${escapeHtml(b.booth)} · [${escapeHtml(prioLabel)}]${etaText}${boughtText}</div>`
+      );
+      return;
+    }
+  }
+
+  if ((ui.showCellGrid || ui.mapMode === "add") && ui.mapId !== "overview") {
+    const cached = cellGridCache.get(ui.mapId);
+    if (cached && cached.index) {
+      const pt = clientPointToMapPct(e.clientX, e.clientY);
+      const hit = pt ? cached.index.hitTest(pt.xPct, pt.yPct) : null;
+      if (hit) {
+        renderCellHoverHighlight(hit);
+        showMapHoverTooltip(
+          e.clientX,
+          e.clientY,
+          `<div class="mht-title">${escapeHtml(hit.boothCode)}</div><div class="mht-meta">点击添加摊位</div>`
+        );
+        return;
+      }
+    }
+  }
+  clearCellHoverHighlight();
+  hideMapHoverTooltip();
+});
+mapStageWrap.addEventListener("pointerleave", () => {
+  clearCellHoverHighlight();
+  hideMapHoverTooltip();
 });
 function endPointerDrag(e) {
   if (e.pointerType === "touch") return;
   dragState.activePointers.delete(e.pointerId);
   if (e.pointerId === dragState.pointerId || dragState.activePointers.size === 0) {
+    const wasSelecting = dragState.selecting;
+    const wasDragging = dragState.dragging;
+    const movedDist = dragState.movedDist;
+    const startX = dragState.startX;
+    const startY = dragState.startY;
+    const vx = dragState.vx;
+    const vy = dragState.vy;
+    const sinceLastMove = performance.now() - dragState.lastTs;
+
     dragState.dragging = false;
+    dragState.selecting = false;
     dragState.pointerId = null;
     mapStageWrap.classList.remove("dragging");
+
+    if (wasSelecting) {
+      finishMarqueeSelect(startX, startY, e.clientX, e.clientY);
+      return;
+    }
+    if (wasDragging && e.type === "pointerup") {
+      if (movedDist < 6) {
+        if (ui.mapMode === "add" || ui.showCellGrid) {
+          handleMapTapAtClient(e.clientX, e.clientY);
+        }
+      } else if (sinceLastMove < 80) {
+        startPanInertia(vx, vy);
+      }
+    }
   }
 }
 mapStageWrap.addEventListener("pointerup", endPointerDrag);
@@ -252,7 +678,7 @@ document.getElementById("btnZoomFit").onclick = () => {
 
 // ========== DATA SYNC WITH PYTHON BACKEND ==========
 let _boothCellsLoadedFor = null;
-async function ensureBoothCellsLoaded(cfg) {
+async function ensureParserBoothCellsLoaded(cfg) {
   if (!cfg || !window.ComiketCoords || typeof window.ComiketCoords.setBoothCells !== "function") return;
   const eventCode = String(cfg.event_code || "C109").trim().toUpperCase();
   if (_boothCellsLoadedFor === eventCode) return;
@@ -302,7 +728,7 @@ function applyConfig(cfg) {
     if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
   }
   populateModalDaySelect(cfg);
-  ensureBoothCellsLoaded(cfg);
+  ensureParserBoothCellsLoaded(cfg);
   document.getElementById("eventBadge").textContent = cfg.event_code || "C109";
   document.getElementById("eventTitle").textContent = `${cfg.event_name || "Comiket"} 参展助手 & 路径规划`;
   document.getElementById("eventSub").textContent = `${cfg.venue ? cfg.venue + " · " : ""}SQLite 独立用户数据 · 走廊寻路引擎`;
@@ -542,6 +968,8 @@ function renderMap() {
     <g id="layerMapBase">
       <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
     </g>
+    <g id="cellGrid" style="pointer-events:none;"></g>
+    <g id="layerCellHover" style="pointer-events:none;"></g>
   `;
 
   // Pre-filter visible booths & detect same-cell dual-artist (a + b) pairs
@@ -567,6 +995,7 @@ function renderMap() {
     }
   }
 
+  const batchSelectedSet = new Set(ui.batchSelectedIds || []);
   // Layer 2: Comiket Web Catalog exact half-cell/full-cell fills (underneath routes so corridors stay crisp)
   let cellLayerHtml = "";
   const exactRenderMeta = new Map();
@@ -576,6 +1005,7 @@ function renderMap() {
 
     const isSelected = b.priority !== "NONE";
     const isFocused = ui.selectedBoothId === b.id;
+    const isBatchSel = batchSelectedSet.has(b.id);
     const ord = orderMap.get(b.id);
     const spaceHalf = b.space_half || cg.parseSpaceHalf(b.booth, b.is_double_space);
     const cellDir = b.cell_dir || b.dir || "up";
@@ -597,7 +1027,7 @@ function renderMap() {
     const titleSuffix = isSelected ? (ord ? ` · #${ord}` : "") : " — 点击选中";
 
     cellLayerHtml += `
-      <g class="map-pin map-cell-hit${isSelected ? " is-selected" : " is-unselected"}${isFocused ? " is-focused" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" data-cell-key="${escapeHtml(cellKey)}" style="cursor:pointer;">
+      <g class="map-pin map-cell-hit${isSelected ? " is-selected" : " is-unselected"}${isFocused ? " is-focused" : ""}${isBatchSel ? " is-batch-selected" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" data-cell-key="${escapeHtml(cellKey)}" style="cursor:pointer;">
         ${isFocused ? `<polygon class="booth-cell-focus" points="${ptsAttr}" />` : ""}
         <polygon class="booth-cell-poly booth-cell-poly--${escapeHtml(style.key.toLowerCase())}${isFocused ? " is-focused" : ""}" points="${ptsAttr}" fill="${escapeHtml(style.fill)}" fill-opacity="${style.fill_opacity}" stroke="${escapeHtml(strokeColor)}" vector-effect="non-scaling-stroke" />
         ${isSelected && b.bought ? `<polygon points="${ptsAttr}" fill="url(#boughtCellHatch)" style="pointer-events:none;" />` : ""}
@@ -739,7 +1169,7 @@ function renderMap() {
       const badgeH = 16;
 
       badgeLayerHtml += `
-        <g class="map-pin map-order-badge${isFocused ? " is-focused" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" style="cursor:pointer;" transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
+        <g class="map-pin map-order-badge${isFocused ? " is-focused" : ""}${batchSelectedSet.has(b.id) ? " is-batch-selected" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" style="cursor:pointer;" transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
           <g class="pin-anchor-scale" filter="url(#pinShadow)">
             <circle r="13" fill="transparent" />
             ${isFocused ? `<rect x="${(-badgeW / 2 - 2.5).toFixed(1)}" y="${(-badgeH / 2 - 2.5).toFixed(1)}" width="${(badgeW + 5).toFixed(1)}" height="${(badgeH + 5).toFixed(1)}" rx="10" fill="none" stroke="#0f172a" stroke-width="2.2" opacity="0.85" />` : ""}
@@ -814,7 +1244,11 @@ function renderMap() {
   `;
   svg.innerHTML = html;
   svg._animPts = animPathPts;
+  lastRenderedCellGridKey = "";
   applyTransform();
+  if (ui.showCellGrid || ui.mapMode === "add") {
+    ensureBoothCellsLoaded(ui.mapId);
+  }
 
   svg.querySelectorAll(".map-pin").forEach(el => {
     el.addEventListener("click", (e) => {
@@ -978,7 +1412,11 @@ function renderItinerary() {
             <span class="booth-code">${escapeHtml(b.booth)}</span>
             <span class="mini-pill" style="background:${escapeHtml(m.bg)};color:${escapeHtml(m.color)};">${escapeHtml(b.priority)}</span>
             ${tierPill}
-            <span class="tag tag-heat" title="热度拆解：${reasonTip}">🔥${Number(s.heat_score ?? 0)}</span>
+            ${
+              s.auto_heat_score !== undefined && s.auto_heat_score !== null
+                ? `<span class="tag tag-heat tag-heat-manual" title="手动热度 ${Number(s.heat_score)}（自动计算 ${Number(s.auto_heat_score)}）· ${reasonTip}">🔥${Number(s.heat_score)} 手动(自动${Number(s.auto_heat_score)})</span>`
+                : `<span class="tag tag-heat" title="热度拆解：${reasonTip}">🔥${Number(s.heat_score ?? 0)}</span>`
+            }
             ${s.late_risk ? `<span class="tag tag-late" title="预计到达时间偏晚，有完售/爆排风险">偏晚</span>` : ""}
           </div>
           <div style="font-size:11px;color:var(--muted);margin-top:2px;">
@@ -1275,13 +1713,21 @@ function openBoothPopover(id) {
   if (!b) return;
   ui.selectedBoothId = id;
   const pop = document.getElementById("mapPopover");
+  const steps = (ui.route && ui.route.steps) || [];
+  const stepIdx = steps.findIndex(s => s.booth_id === id);
+  const step = stepIdx >= 0 ? steps[stepIdx] : null;
+  const isInRoute = b.priority !== "NONE";
+  const canMoveUp = stepIdx > 0;
+  const canMoveDown = stepIdx >= 0 && stepIdx < steps.length - 1;
+
   pop.innerHTML = `
     <div class="pop-head">
       <div>
         <div style="font-weight:800;font-size:14px;">${escapeHtml(b.artist)} <span class="circle-sub">${escapeHtml(b.handle)}</span></div>
-        <div style="margin-top:2px;">
+        <div style="margin-top:2px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
           <span class="booth-code">${escapeHtml(b.booth)}</span>
           <span class="tag tag-day">${Number(b.day)}日目</span>
+          ${step ? `<span class="pop-eta-badge">#${Number(step.order)}${step.eta_str ? ` · ETA ${escapeHtml(step.eta_str)}` : ""}</span>` : ""}
           ${renderTierTag(b, false)}
           ${b.exact === false ? '<span class="tag tag-est" title="未在官方摊位格表中精确命中，使用估算位置">估算位置</span>' : ""}
           ${b.followers > 0 ? `<span class="tag tag-heat">👥${fmtShortNum(b.followers)}</span>` : ""}
@@ -1289,23 +1735,29 @@ function openBoothPopover(id) {
           ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
         </div>
       </div>
-      <button class="pop-close" id="popCloseBtn">×</button>
+      <button type="button" class="pop-close" id="popCloseBtn">×</button>
     </div>
     <div style="margin-top:8px;font-size:12px;line-height:1.45;color:#334155;">
       <div><strong>社团：</strong>${escapeHtml(b.circle)}</div>
       <div><strong>领域+角色：</strong>${escapeHtml(b.genre)}（${escapeHtml(b.characters)}）</div>
       <div style="margin-top:3px;">${escapeHtml(b.notes)}</div>
     </div>
+    <div class="booth-heat pop-heat" id="popHeatFields"></div>
     <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
       <div class="prio-seg">
         ${["S", "A", "B", "C", "NONE"].map(p =>
-          `<button class="prio-btn ${b.priority === p ? "active-" + p : ""}" data-prio="${p}">${p === "NONE" ? "不去" : p}</button>`
+          `<button type="button" class="prio-btn ${b.priority === p ? "active-" + p : ""}" data-prio="${p}">${p === "NONE" ? "不去" : p}</button>`
         ).join("")}
       </div>
-      <div style="display:flex;gap:8px;font-size:11.5px;align-items:center;">
-        ${renderSafeLinks(b.links, "", " ↗", false)}
-        <button class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
-      </div>
+    </div>
+    <div class="pop-action-row">
+      <button type="button" class="btn btn-sm pop-bought-btn${b.bought ? " is-bought" : ""}" id="popBoughtBtn">${b.bought ? "✅ 已买（取消）" : "⬜ 标为已买"}</button>
+      <button type="button" class="btn btn-sm" id="popRouteToggleBtn">${isInRoute ? "✖ 移出路线" : "➕ 加入路线"}</button>
+      ${step ? `<button type="button" class="btn btn-sm" id="popMoveUpBtn"${canMoveUp ? "" : " disabled"} title="提前一位（自动切换自定义顺序）">↑ 提前</button>` : ""}
+      ${step ? `<button type="button" class="btn btn-sm" id="popMoveDownBtn"${canMoveDown ? "" : " disabled"} title="推后一位（自动切换自定义顺序）">↓ 推后</button>` : ""}
+      <button type="button" class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
+      <button type="button" class="btn btn-sm btn-danger" id="popDeleteBtn">🗑 删除</button>
+      <span style="margin-left:auto;display:inline-flex;gap:6px;font-size:11.5px;">${renderSafeLinks(b.links, "", " ↗", false)}</span>
     </div>
   `;
   pop.classList.add("open");
@@ -1315,11 +1767,62 @@ function openBoothPopover(id) {
     renderAll();
   };
   document.getElementById("popEditBtn").onclick = () => openXModalForEdit(id);
+  document.getElementById("popBoughtBtn").onclick = async () => {
+    await patchBooth(id, { bought: !b.bought });
+    openBoothPopover(id);
+  };
+  document.getElementById("popRouteToggleBtn").onclick = async () => {
+    if (isInRoute) {
+      await patchBooth(id, { priority: "NONE" });
+    } else {
+      const restore = ui.lastPrioById[id] || "A";
+      await patchBooth(id, { priority: restore });
+    }
+    openBoothPopover(id);
+  };
+  const moveUpBtn = document.getElementById("popMoveUpBtn");
+  if (moveUpBtn && window.ComiketMapEditor) {
+    moveUpBtn.onclick = async () => {
+      const nextIds = window.ComiketMapEditor.computeReorderedIds(steps, id, -1);
+      if (!nextIds) return;
+      await applyCustomOrder(nextIds);
+      openBoothPopover(id);
+    };
+  }
+  const moveDownBtn = document.getElementById("popMoveDownBtn");
+  if (moveDownBtn && window.ComiketMapEditor) {
+    moveDownBtn.onclick = async () => {
+      const nextIds = window.ComiketMapEditor.computeReorderedIds(steps, id, 1);
+      if (!nextIds) return;
+      await applyCustomOrder(nextIds);
+      openBoothPopover(id);
+    };
+  }
+  document.getElementById("popDeleteBtn").onclick = async () => {
+    if (!confirm(`确定删除摊位「${b.artist} (${b.booth})」吗？`)) return;
+    const res = await api(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
+    ui.booths = res.booths;
+    ui.selectedBoothId = null;
+    pop.classList.remove("open");
+    await refreshRouteAndRender();
+    showToast("已删除该摊位");
+    scheduleFrontendAutoSync();
+  };
   pop.querySelectorAll(".prio-btn").forEach(btn => {
     btn.addEventListener("click", async () => {
       await patchBooth(id, { priority: btn.dataset.prio });
       openBoothPopover(id);
     });
+  });
+  mountBoothHeatControls(document.getElementById("popHeatFields"), b, {
+    onCommit: async (patch) => {
+      try {
+        await patchBooth(id, patch);
+        openBoothPopover(id);
+      } catch (err) {
+        showToast("更新热度失败：" + err.message);
+      }
+    },
   });
   renderAll();
 }
@@ -1327,6 +1830,7 @@ function openBoothPopover(id) {
 function focusBooth(id) {
   const b = ui.booths.find(x => x.id === id);
   if (!b) return;
+  if (b.map_id === 'pending') return openXModalForEdit(id);
   ui.selectedBoothId = id;
   if (b.map_id === "w3") {
     ui.mapId = "overview";
@@ -1932,6 +2436,23 @@ function resetXForm(defaultDay) {
   document.getElementById("xfQueueOverride").value = "0";
   document.getElementById("xfFollowers").value = "0";
   document.getElementById("xfPostLikes").value = "0";
+  mountBoothHeatControls(document.getElementById("xfHeatFields"), {
+    id: "",
+    day: defaultDay || ui.day || 1,
+    priority: "A",
+    booth: "",
+    booth_tier: "",
+    followers: 0,
+    post_likes: 0,
+    post_retweets: 0,
+    post_bookmarks: 0,
+    venue_only: false,
+    menu_ready: false,
+    is_r18: false,
+    is_wall: false,
+    heat_override: null,
+    popularity_preset: null,
+  }, { liveForm: true });
   document.getElementById("btnDeleteBooth").style.display = "none";
   const importModes = document.getElementById("importModes");
   if (importModes) importModes.hidden = false;
@@ -1951,6 +2472,18 @@ function openXModal(prefillPasteText) {
     }
   }
   setTimeout(() => document.getElementById("pasteInput")?.focus(), 60);
+}
+
+function openXModalWithCell(hit) {
+  const defaultDay = ui.day === 0 ? 1 : ui.day;
+  resetXForm(defaultDay);
+  document.getElementById("xModalTitle").textContent = `➕ 地图点选添加：${hit.boothCode}`;
+  document.getElementById("xfBooth").value = hit.boothCode;
+  document.getElementById("xfWall").checked = Boolean(hit.is_wall);
+  document.getElementById("xfTier").value = hit.tier || "";
+  document.getElementById("xModalBackdrop").classList.add("open");
+  updateCoordAndDupPreview();
+  setTimeout(() => document.getElementById("xfArtist").focus(), 60);
 }
 
 function openXModalForEdit(id) {
@@ -1987,6 +2520,7 @@ function openXModalForEdit(id) {
   document.getElementById("xfQueueOverride").value = String(b.queue_mins_override || 0);
   document.getElementById("xfFollowers").value = String(b.followers || 0);
   document.getElementById("xfPostLikes").value = String(b.post_likes || 0);
+  mountBoothHeatControls(document.getElementById("xfHeatFields"), b, { liveForm: true });
   document.getElementById("btnDeleteBooth").style.display = "inline-flex";
   document.getElementById("xModalBackdrop").classList.add("open");
   updateCoordAndDupPreview();
@@ -2055,15 +2589,36 @@ async function fetchXViaPython() {
 }
 
 function captureShareTargetParams() {
-  if (typeof window === "undefined" || !window.location || !window.location.search) return;
-  const params = new URLSearchParams(window.location.search);
-  const parts = ["share_title", "share_text", "share_url"]
-    .map((k) => (params.get(k) || "").trim())
-    .filter(Boolean);
-  if (!parts.length) return;
-  pendingShareText = parts.join("\n");
+  if (typeof window === "undefined" || !window.location) return;
+  const shareKeys = ["share_title", "share_text", "share_url"];
+  const rawHash = (window.location.hash || "").replace(/^#/, "");
+  const hashParams = new URLSearchParams(rawHash);
+  const searchParams = new URLSearchParams(window.location.search || "");
+  const hasHashShare = shareKeys.some((k) => hashParams.has(k));
+  const hasSearchShare = shareKeys.some((k) => searchParams.has(k));
+  if (!hasHashShare && !hasSearchShare) return;
+  const parts = [];
+  for (const k of shareKeys) {
+    const v = (hashParams.get(k) || searchParams.get(k) || "").trim();
+    if (v && !parts.includes(v)) parts.push(v);
+  }
+  if (parts.length) {
+    pendingShareText = parts.join("\n");
+  }
   try {
-    const cleanUrl = window.location.pathname + (window.location.hash || "");
+    let cleanSearch = window.location.search || "";
+    if (hasSearchShare) {
+      for (const k of shareKeys) searchParams.delete(k);
+      const rest = searchParams.toString();
+      cleanSearch = rest ? `?${rest}` : "";
+    }
+    let cleanHash = window.location.hash || "";
+    if (hasHashShare) {
+      for (const k of shareKeys) hashParams.delete(k);
+      const restHash = hashParams.toString();
+      cleanHash = restHash ? `#${restHash}` : "";
+    }
+    const cleanUrl = (window.location.pathname || "/") + cleanSearch + cleanHash;
     window.history.replaceState(null, "", cleanUrl);
   } catch (_) {}
 }
@@ -2183,6 +2738,7 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
     post_likes: Math.max(0, Number(document.getElementById("xfPostLikes").value) || 0),
     post_retweets: xLastRetweets,
     post_bookmarks: xLastBookmarks,
+    ...readBoothHeatInputs(document.getElementById("xfHeatFields")),
     links,
   };
 
@@ -2256,6 +2812,93 @@ const chkShowLabelsEl = document.getElementById("chkShowLabels");
 if (chkShowLabelsEl) {
   chkShowLabelsEl.addEventListener("change", (e) => { ui.showLabels = e.target.checked; renderMap(); });
 }
+
+function setShowCellGrid(enabled) {
+  ui.showCellGrid = Boolean(enabled);
+  const chk = document.getElementById("chkShowCellGrid");
+  if (chk) chk.checked = ui.showCellGrid;
+  const fabGrid = document.getElementById("btnMobileGridToggle");
+  if (fabGrid) {
+    fabGrid.classList.toggle("active", ui.showCellGrid);
+    fabGrid.setAttribute("aria-pressed", ui.showCellGrid ? "true" : "false");
+  }
+  if (ui.showCellGrid && ui.mapId !== "overview") {
+    ensureBoothCellsLoaded(ui.mapId);
+  } else {
+    updateCellGridLod(true);
+    clearCellHoverHighlight();
+  }
+}
+
+const chkShowCellGridEl = document.getElementById("chkShowCellGrid");
+if (chkShowCellGridEl) {
+  chkShowCellGridEl.addEventListener("change", (e) => setShowCellGrid(e.target.checked));
+}
+const btnMobileGridToggleEl = document.getElementById("btnMobileGridToggle");
+if (btnMobileGridToggleEl) {
+  btnMobileGridToggleEl.addEventListener("click", () => setShowCellGrid(!ui.showCellGrid));
+}
+document.querySelectorAll("[data-map-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.mapMode;
+    if (mode === "add" && ui.mapId === "overview") {
+      showToast("请先切换到具体展馆分图（東1・2・3 / 東7 / 西1・2）再点选摊位格");
+      return;
+    }
+    mapModeCtrl.toggleMode(mode);
+  });
+});
+const btnExitMapModeEl = document.getElementById("btnExitMapMode");
+if (btnExitMapModeEl) {
+  btnExitMapModeEl.addEventListener("click", () => {
+    mapModeCtrl.exitToPan();
+    clearBatchSelection();
+  });
+}
+
+async function runMapBatchAction(action, extra = {}) {
+  if (!ui.batchSelectedIds.length) return;
+  try {
+    const res = await api("/api/booths/batch", {
+      method: "POST",
+      body: JSON.stringify({
+        action,
+        day: ui.day,
+        booth_ids: ui.batchSelectedIds,
+        ...extra,
+      }),
+    });
+    ui.booths = res.booths;
+    const count = ui.batchSelectedIds.length;
+    clearBatchSelection(false);
+    await refreshRouteAndRender();
+    scheduleFrontendAutoSync();
+    showToast(`已批量更新 ${count} 个摊位`);
+  } catch (err) {
+    showToast("批量更新失败：" + (err && err.message ? err.message : "网络错误"));
+  }
+}
+
+document.querySelectorAll("[data-batch-prio]").forEach((btn) => {
+  btn.addEventListener("click", () => runMapBatchAction("set_priority", { priority: btn.dataset.batchPrio }));
+});
+const btnBatchBoughtOnEl = document.getElementById("btnBatchBoughtOn");
+if (btnBatchBoughtOnEl) btnBatchBoughtOnEl.addEventListener("click", () => runMapBatchAction("set_bought", { bought: true }));
+const btnBatchBoughtOffEl = document.getElementById("btnBatchBoughtOff");
+if (btnBatchBoughtOffEl) btnBatchBoughtOffEl.addEventListener("click", () => runMapBatchAction("set_bought", { bought: false }));
+const btnBatchRemoveRouteEl = document.getElementById("btnBatchRemoveRoute");
+if (btnBatchRemoveRouteEl) btnBatchRemoveRouteEl.addEventListener("click", () => runMapBatchAction("remove_from_route"));
+const btnBatchClearSelEl = document.getElementById("btnBatchClearSelection");
+if (btnBatchClearSelEl) btnBatchClearSelEl.addEventListener("click", () => clearBatchSelection(true));
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (ui.mapMode !== "pan" || ui.batchSelectedIds.length > 0) {
+      mapModeCtrl.exitToPan();
+      clearBatchSelection(true);
+    }
+  }
+});
 document.getElementById("btnAnimate").addEventListener("click", animateRoute);
 document.getElementById("btnSimPlayPause").addEventListener("click", toggleSimPause);
 document.getElementById("btnSimStop").addEventListener("click", () => stopRouteSimulation(false));
@@ -2351,6 +2994,7 @@ function updateCsvImportButtons() {
 
 function resetCsvImportSelection() {
   pendingCsvImport = null;
+  document.getElementById('csvPreview').replaceChildren();
   const summaryEl = document.getElementById("csvImportSummary");
   if (summaryEl) summaryEl.textContent = CSV_DEFAULT_SUMMARY;
   setCsvStatus("");
@@ -2443,11 +3087,13 @@ async function loadSelectedCsvFiles(fileList, fromDirectory) {
     let totalRows = 0;
     let totalSize = 0;
     for (const file of csvFiles) {
-      const csvText = await file.text();
+      const csvText = ComiketCatalog.decode(await file.arrayBuffer());
       if (!csvText.trim()) continue;
-      const nonEmptyLines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
-      const estRows = Math.max(0, nonEmptyLines.length - 1);
+      const preview = await previewCsv(csvText);
+      const estRows = preview.rows.length;
+      if (!estRows) throw new Error('未找到可导入的 CSV 数据行');
       parsedFiles.push({
+        preview,
         name: file.webkitRelativePath || file.name,
         shortName: file.name,
         csvText,
@@ -2470,6 +3116,7 @@ async function loadSelectedCsvFiles(fileList, fromDirectory) {
       totalRows,
       totalSize,
     };
+    renderCsvPreview();
 
     const summaryEl = document.getElementById("csvImportSummary");
     if (parsedFiles.length === 1) {
@@ -2543,6 +3190,106 @@ if (csvDirInputEl) {
   });
 }
 
+function previewCsv(text, columns) {
+  return api('/api/booths/import-preview', { method: 'POST', body: JSON.stringify({ csv_text: text, column_map: columns }) });
+}
+
+function renderCsvPreview() {
+  const container = document.getElementById('csvPreview');
+  container.replaceChildren();
+  const labels = { artist: '画师', circle: '社团', day: '日期', booth: '展位', priority: '优先级', notes: '备注', memo: '备忘', links: '链接' };
+  function select(options, value, change) {
+    const input = document.createElement('select');
+    for (const [key, title] of Object.entries(options)) input.add(new Option(title, key, false, key === String(value)));
+    input.onchange = () => change(input.value);
+    return input;
+  }
+  const priorities = { S: 'S', A: 'A', B: 'B', C: 'C' };
+  for (const file of pendingCsvImport.files) {
+    const preview = file.preview;
+    const title = document.createElement('strong');
+    const types = { planner: '本网站格式', generic: '通用表格', comiket_checklist: 'Comiket Web カタログ 收藏导出' };
+    title.textContent = [file.shortName, `已识别为：${types[preview.format]}`, preview.event_name, preview.event_mismatch ? `⚠ 届次不一致，当前 ${ui.config.event_code}` : ''].filter(Boolean).join(' · ');
+    if (preview.event_mismatch) title.className = 'csv-warning';
+    container.append(title);
+    if (preview.format === 'generic') {
+      const columns = { ...preview.column_map };
+      for (const [name, field] of Object.entries(columns)) {
+        const label = document.createElement('label');
+        label.textContent = name;
+        label.append(select({ '': '忽略', ...labels, ...(field ? { [field]: labels[field] || field } : {}) }, field, value => { columns[name] = value; }));
+        container.append(label);
+      }
+      const apply = document.createElement('button');
+      apply.textContent = '应用列映射并重读此文件';
+      apply.className = 'btn btn-sm';
+      apply.onclick = async () => {
+        try {
+          file.preview = await previewCsv(file.csvText, columns);
+          if (pendingCsvImport) renderCsvPreview();
+        } catch (error) { setCsvStatus(error.message, 'err'); }
+      };
+      container.append(apply);
+    }
+    for (const color of preview.colors) {
+      const label = document.createElement('label');
+      label.textContent = `${color.number} ${color.description}`;
+      label.append(select(priorities, preview.color_map[color.number], value => {
+        for (const item of pendingCsvImport.files) {
+          item.preview.color_map[color.number] = value;
+          for (const row of item.preview.rows) if (row.color === color.number) row.priority = value;
+        }
+        renderCsvPreview();
+      }));
+      container.append(label);
+    }
+    const scroll = document.createElement('div');
+    const table = document.createElement('table');
+    const header = table.insertRow();
+    for (const text of ['行 / 状态', ...Object.values(labels)]) header.insertCell().textContent = text;
+    for (const row of preview.rows) {
+      const entry = table.insertRow();
+      const status = entry.insertCell();
+      function updateStatus() {
+        const base = !row.day ? '日期对不上' : row.map_id ? '成功' : '展位没找到';
+        const warnText = Array.isArray(row.warnings) && row.warnings.length ? `（${row.warnings.join('；')}）` : '';
+        status.textContent = `${row.source_line} · ${base}${warnText}`;
+        status.className = !row.day || !row.map_id || warnText ? 'csv-warning' : '';
+      }
+      updateStatus();
+      for (const key of Object.keys(labels)) {
+        const cell = entry.insertCell();
+        if (key === 'priority') {
+          cell.append(select({ ...priorities, NONE: '不去' }, row.priority, value => { row.priority = value; }));
+        } else if (key === 'day') {
+          const days = Object.fromEntries(ui.config.days.map(day => [day.day, day.label]));
+          cell.append(select({ ...days, '': '请选择' }, row.day || '', value => { row.day = Number(value); updateStatus(); }));
+        } else {
+          const input = document.createElement(key === 'notes' || key === 'memo' ? 'textarea' : 'input');
+          input.value = key === 'links' && Array.isArray(row.links) ? row.links.map(link => `${link.label}|${link.url}`).join(';') : row[key] || '';
+          input.oninput = () => {
+            row[key] = input.value;
+            if (key === 'booth') {
+              for (const field of ['x', 'y', 'ax', 'ay', 'hall', 'map_id']) delete row[field];
+              updateStatus();
+            }
+          };
+          if (key === 'booth') input.onchange = async () => {
+            const booth = row.booth;
+            try {
+              const { resolved } = await api('/api/coords/resolve', { method: 'POST', body: JSON.stringify({ booth }) });
+              if (booth === row.booth && resolved?.exact) { row.map_id = resolved.map_id; updateStatus(); }
+            } catch (error) { setCsvStatus(error.message, 'err'); }
+          };
+          cell.append(input);
+        }
+      }
+    }
+    scroll.append(table);
+    container.append(scroll);
+  }
+}
+
 async function executeCsvImport(replace) {
   if (!pendingCsvImport || !pendingCsvImport.files || pendingCsvImport.files.length === 0) return;
   if (replace && !confirm("覆盖导入将清空当前账号已有的全部摊位并替换为所选 CSV 内容，确定继续吗？")) return;
@@ -2553,6 +3300,9 @@ async function executeCsvImport(replace) {
   const files = pendingCsvImport.files;
   let lastRes = null;
   try {
+    if (files.some(file => file.preview.rows.some(row => !row.day || !(row.artist || row.circle || row.booth)))) {
+      throw new Error('请先修正日期或应用列映射');
+    }
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const stepReplace = i === 0 ? replace : false;
@@ -2563,7 +3313,7 @@ async function executeCsvImport(replace) {
       );
       lastRes = await api("/api/booths/import-csv", {
         method: "POST",
-        body: JSON.stringify({ csv_text: f.csvText, replace: stepReplace }),
+        body: JSON.stringify({ rows: f.preview.rows, color_map: f.preview.colors.length ? f.preview.color_map : undefined, replace: stepReplace }),
       });
     }
     ui.booths = (lastRes && lastRes.booths) || [];
@@ -3670,6 +4420,464 @@ document.getElementById("pwdForm").addEventListener("submit", async (e) => {
   await submitPasswordForm();
 });
 
+// ========== M16: HEAT OVERRIDE, POPULARITY PRESET & PLANNER WEIGHT SETTINGS ==========
+const PLANNER_STRATEGY_HINTS = {
+  mean: "平均值（默认）：用同一天有数据摊位的子分数平均值补齐缺失项；同天不足 3 个时扩大到全部天数，仍无数据时用中性值 50，并在热度说明中标注「估算」。",
+  median: "中位数：用同一天有数据摊位的子分数中位数补齐缺失项，抗极端值干扰；同天不足 3 个时扩大到全部天数，仍无数据时用 50。",
+  ignore: "忽略（旧算法）：跳过缺失的互动/粉丝项并按剩余权重重新归一，与旧版完全一致。",
+};
+
+const PLANNER_PARAM_GROUPS = [
+  {
+    id: "component_weights",
+    label: "热度权重",
+    items: [
+      { section: "component_weights", key: "tier", label: "摊位类型", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "risk", label: "风险加分", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "engagement", label: "推文互动", min: 0, max: 1, step: 0.05 },
+      { section: "component_weights", key: "followers", label: "粉丝数", min: 0, max: 1, step: 0.05 },
+    ],
+  },
+  {
+    id: "tier_base",
+    label: "摊位基础分",
+    items: [
+      { section: "tier_base", key: "shutter", label: "门摊 (shutter)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "wall", label: "壁摊 (wall)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "corporate", label: "企业 (corporate)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "corner", label: "岛角 (corner)", min: 0, max: 100, step: 1 },
+      { section: "tier_base", key: "island", label: "岛摊 (island)", min: 0, max: 100, step: 1 },
+      { section: "root", key: "double_bonus", label: "连摊加分 (ab)", min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
+    id: "risk_points",
+    label: "风险加分",
+    items: [
+      { section: "risk_points", key: "venue_only", label: "会场限定", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "menu_ready", label: "已出菜单", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "is_r18", label: "R18", min: 0, max: 100, step: 1 },
+      { section: "risk_points", key: "is_double", label: "连摊", min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
+    id: "priority_urgency",
+    label: "优先级系数",
+    items: [
+      { section: "priority_urgency", key: "S", label: "S 必去", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "A", label: "A 优先", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "B", label: "B 顺路", min: 0, max: 5, step: 0.05 },
+      { section: "priority_urgency", key: "C", label: "C 备选", min: 0, max: 5, step: 0.05 },
+    ],
+  },
+];
+
+const plannerState = {
+  weights: null,
+  defaults: null,
+  draft: null,
+  activeGroup: "component_weights",
+  baselineSteps: [],
+  previewTimer: null,
+  previewSeq: 0,
+};
+
+function _cloneJson(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function _parseHeatOverrideInput(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 100) {
+    throw new Error("手动热度分必须在 0 至 100 之间");
+  }
+  return n;
+}
+
+function readBoothHeatInputs(container) {
+  if (!container) return { popularity_preset: null, heat_override: null };
+  const presetEl = container.querySelector('select[name="popularity_preset"]');
+  const overrideEl = container.querySelector('input[name="heat_override"]');
+  const preset = presetEl ? (presetEl.value.trim() || null) : null;
+  const heat_override = overrideEl ? _parseHeatOverrideInput(overrideEl.value) : null;
+  return { popularity_preset: preset, heat_override };
+}
+
+function _computeBoothHeatPreview(booth, preset, override) {
+  const step = booth && booth.id && ui.route && Array.isArray(ui.route.steps)
+    ? ui.route.steps.find(s => s.booth_id === booth.id)
+    : null;
+  const presetChanged = (preset || null) !== (booth?.popularity_preset || null);
+  let autoScore = null;
+  if (step && !presetChanged) {
+    autoScore = step.auto_heat_score !== undefined && step.auto_heat_score !== null
+      ? Number(step.auto_heat_score)
+      : Number(step.heat_score);
+  } else if (window.ComiketRouter && typeof window.ComiketRouter.computeBoothHeat === "function") {
+    try {
+      const sampleBooth = {
+        ...booth,
+        popularity_preset: preset || null,
+        heat_override: null,
+      };
+      const h = window.ComiketRouter.computeBoothHeat(
+        sampleBooth,
+        ui.ticketType || "early",
+        ui.config || null,
+        plannerState.weights || undefined
+      );
+      autoScore = Number(h.heat_score);
+    } catch (_) {}
+  }
+  return { autoScore, override };
+}
+
+function _renderBoothHeatSummary(summaryEl, booth, preset, overrideVal) {
+  if (!summaryEl) return;
+  let parsedOverride = null;
+  let invalidMsg = "";
+  const raw = String(overrideVal ?? "").trim();
+  if (raw !== "") {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      invalidMsg = "手动热度分需在 0–100 之间";
+    } else {
+      parsedOverride = n;
+    }
+  }
+  if (invalidMsg) {
+    summaryEl.innerHTML = `<span class="heat-summary-err">${escapeHtml(invalidMsg)}</span>`;
+    return;
+  }
+  const { autoScore } = _computeBoothHeatPreview(booth, preset, parsedOverride);
+  const autoText = autoScore !== null && Number.isFinite(autoScore) ? String(autoScore) : "保存后计算";
+  if (parsedOverride !== null) {
+    summaryEl.innerHTML = `<span class="heat-badge-active">当前使用：手动 ${escapeHtml(parsedOverride)}</span> <span class="heat-badge-muted">自动计算：${escapeHtml(autoText)}</span>`;
+  } else {
+    summaryEl.innerHTML = `<span class="heat-badge-active">当前使用：自动 ${escapeHtml(autoText)}</span> <span class="heat-badge-muted">手动值：未设置</span>`;
+  }
+}
+
+function mountBoothHeatControls(container, booth, { onCommit = null, liveForm = false } = {}) {
+  if (!container) return;
+  const tpl = document.getElementById("boothHeatTemplate");
+  if (!tpl) return;
+  container.innerHTML = "";
+  container.appendChild(tpl.content.cloneNode(true));
+
+  const presetEl = container.querySelector('select[name="popularity_preset"]');
+  const overrideEl = container.querySelector('input[name="heat_override"]');
+  const summaryEl = container.querySelector(".booth-heat-summary");
+  if (!presetEl || !overrideEl) return;
+
+  presetEl.value = booth?.popularity_preset || "";
+  overrideEl.value = booth?.heat_override !== null && booth?.heat_override !== undefined ? String(booth.heat_override) : "";
+
+  const currentBoothSnapshot = () => {
+    if (!liveForm) return booth;
+    return {
+      ...booth,
+      booth: document.getElementById("xfBooth")?.value.trim() || booth?.booth || "",
+      booth_tier: document.getElementById("xfTier")?.value || "",
+      is_wall: Boolean(document.getElementById("xfWall")?.checked),
+      is_r18: Boolean(document.getElementById("xfR18")?.checked),
+      menu_ready: Boolean(document.getElementById("xfMenu")?.checked),
+      venue_only: Boolean(document.getElementById("xfVenueOnly")?.checked),
+      followers: Math.max(0, Number(document.getElementById("xfFollowers")?.value) || 0),
+      post_likes: Math.max(0, Number(document.getElementById("xfPostLikes")?.value) || 0),
+    };
+  };
+
+  const refreshSummary = () => {
+    _renderBoothHeatSummary(summaryEl, currentBoothSnapshot(), presetEl.value, overrideEl.value);
+  };
+  refreshSummary();
+
+  presetEl.addEventListener("change", () => {
+    refreshSummary();
+    if (onCommit) {
+      onCommit({ popularity_preset: presetEl.value.trim() || null });
+    }
+  });
+  overrideEl.addEventListener("input", refreshSummary);
+  overrideEl.addEventListener("change", () => {
+    refreshSummary();
+    if (onCommit) {
+      try {
+        const val = _parseHeatOverrideInput(overrideEl.value);
+        onCommit({ heat_override: val });
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+}
+
+function _getDraftValue(draft, item) {
+  if (item.section === "root") return Number(draft[item.key]);
+  return Number(draft[item.section][item.key]);
+}
+
+function _setDraftValue(draft, item, val) {
+  if (item.section === "root") draft[item.key] = val;
+  else draft[item.section][item.key] = val;
+}
+
+function _renderPlannerGroups() {
+  const wrap = document.getElementById("plannerGroups");
+  if (!wrap) return;
+  wrap.innerHTML = PLANNER_PARAM_GROUPS.map(g =>
+    `<button type="button" class="planner-group-btn ${plannerState.activeGroup === g.id ? "active" : ""}" data-group="${escapeHtml(g.id)}">${escapeHtml(g.label)}</button>`
+  ).join("");
+  wrap.querySelectorAll(".planner-group-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      plannerState.activeGroup = btn.dataset.group;
+      _renderPlannerGroups();
+      _renderPlannerFields();
+    });
+  });
+}
+
+function _renderPlannerFields() {
+  const wrap = document.getElementById("plannerFields");
+  if (!wrap || !plannerState.draft || !plannerState.defaults) return;
+  const group = PLANNER_PARAM_GROUPS.find(g => g.id === plannerState.activeGroup) || PLANNER_PARAM_GROUPS[0];
+  wrap.innerHTML = group.items.map(item => {
+    const val = _getDraftValue(plannerState.draft, item);
+    const defVal = _getDraftValue(plannerState.defaults, item);
+    const keyId = `${item.section}.${item.key}`;
+    return `
+      <div class="planner-field-row" data-key="${escapeHtml(keyId)}">
+        <div class="planner-field-head">
+          <span class="planner-field-label">${escapeHtml(item.label)}</span>
+          <span class="planner-field-default">默认 ${escapeHtml(defVal)}</span>
+        </div>
+        <div class="planner-field-inputs">
+          <input type="range" class="planner-range" min="${item.min}" max="${item.max}" step="${item.step}" value="${escapeHtml(val)}" data-section="${escapeHtml(item.section)}" data-key="${escapeHtml(item.key)}" />
+          <input type="number" class="planner-num" min="${item.min}" max="${item.max}" step="${item.step}" value="${escapeHtml(val)}" data-section="${escapeHtml(item.section)}" data-key="${escapeHtml(item.key)}" />
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  wrap.querySelectorAll(".planner-field-row").forEach(row => {
+    const rangeEl = row.querySelector(".planner-range");
+    const numEl = row.querySelector(".planner-num");
+    const item = group.items.find(it => `${it.section}.${it.key}` === row.dataset.key);
+    if (!rangeEl || !numEl || !item) return;
+
+    const applyVal = (rawVal) => {
+      const n = Number(rawVal);
+      if (!Number.isFinite(n) || n < item.min || n > item.max) {
+        _setPlannerStatus(`${item.label} 需在 ${item.min}–${item.max} 之间`, "err");
+        return;
+      }
+      rangeEl.value = String(n);
+      numEl.value = String(n);
+      _setDraftValue(plannerState.draft, item, n);
+      const cw = plannerState.draft.component_weights;
+      if (!Object.values(cw).some(v => Number(v) > 0)) {
+        _setPlannerStatus("热度各项权重不能全为 0", "err");
+        document.getElementById("plannerSave").disabled = true;
+        return;
+      }
+      document.getElementById("plannerSave").disabled = false;
+      _setPlannerStatus("正在重算预览...");
+      _schedulePlannerPreview();
+    };
+
+    rangeEl.addEventListener("input", () => applyVal(rangeEl.value));
+    numEl.addEventListener("input", () => applyVal(numEl.value));
+  });
+}
+
+function _setPlannerStatus(msg, cls = "") {
+  const el = document.getElementById("plannerStatus");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.className = cls ? `planner-status-${cls}` : "";
+}
+
+function _renderPlannerComparison(previewSteps) {
+  const box = document.getElementById("plannerComparison");
+  if (!box) return;
+  const before = (plannerState.baselineSteps || []).slice(0, 10);
+  const after = (previewSteps || []).slice(0, 10);
+  if (!after.length && !before.length) {
+    box.innerHTML = `<div class="planner-preview-empty">当前日期暂无待逛摊位，无法预览排序变化。</div>`;
+    return;
+  }
+  const beforeMap = new Map();
+  before.forEach((s, i) => beforeMap.set(s.booth_id, { rank: i + 1, heat: Number(s.heat_score ?? 0) }));
+
+  box.innerHTML = after.map((s, i) => {
+    const newRank = i + 1;
+    const prev = beforeMap.get(s.booth_id);
+    let deltaHtml = `<span class="rank-delta rank-new">NEW</span>`;
+    let heatDiff = `🔥${Number(s.heat_score ?? 0)}`;
+    if (prev) {
+      const diff = prev.rank - newRank;
+      if (diff > 0) deltaHtml = `<span class="rank-delta rank-up">↑${diff}</span>`;
+      else if (diff < 0) deltaHtml = `<span class="rank-delta rank-down">↓${Math.abs(diff)}</span>`;
+      else deltaHtml = `<span class="rank-delta rank-same">—</span>`;
+      if (prev.heat !== Number(s.heat_score ?? 0)) {
+        heatDiff = `🔥${prev.heat}→${Number(s.heat_score ?? 0)}`;
+      }
+    }
+    return `
+      <div class="planner-preview-row">
+        <span class="planner-rank">#${newRank}</span>
+        ${deltaHtml}
+        <span class="planner-preview-name">${escapeHtml(s.booth?.artist || "")}</span>
+        <span class="booth-code">${escapeHtml(s.booth?.booth || "")}</span>
+        <span class="planner-preview-heat">${escapeHtml(heatDiff)}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+function _schedulePlannerPreview() {
+  clearTimeout(plannerState.previewTimer);
+  plannerState.previewTimer = setTimeout(_runPlannerPreview, 180);
+}
+
+async function _runPlannerPreview() {
+  if (!plannerState.draft) return;
+  const seq = ++plannerState.previewSeq;
+  try {
+    const res = await api("/api/settings/planner", {
+      method: "POST",
+      body: JSON.stringify({
+        weights: plannerState.draft,
+        preview: true,
+        day: ui.day || 1,
+        entry: ui.entryByDay[ui.day] || "",
+        mode: ui.routeMode || "smart",
+        ticket: ui.ticketType || "early",
+      }),
+    });
+    if (seq !== plannerState.previewSeq) return;
+    _renderPlannerComparison(res.route?.steps || []);
+    _setPlannerStatus("预览已更新（尚未保存）");
+  } catch (err) {
+    if (seq !== plannerState.previewSeq) return;
+    _setPlannerStatus(err.message || "预览失败", "err");
+  }
+}
+
+async function openPlannerDialog() {
+  const dlg = document.getElementById("plannerDialog");
+  if (!dlg) return;
+  const controls = document.getElementById("plannerControls");
+  const resetBtn = document.getElementById("plannerReset");
+  const saveBtn = document.getElementById("plannerSave");
+  const stratSel = document.getElementById("plannerStrategy");
+  const stratHint = document.getElementById("plannerStrategyHint");
+  const ctxEl = document.getElementById("plannerContext");
+
+  controls.disabled = true;
+  resetBtn.disabled = true;
+  saveBtn.disabled = true;
+  _setPlannerStatus("正在加载规划设置...");
+  if (typeof dlg.showModal === "function") dlg.showModal();
+  else dlg.setAttribute("open", "open");
+
+  try {
+    const res = await api("/api/settings/planner");
+    plannerState.weights = res.weights;
+    plannerState.defaults = res.defaults;
+    plannerState.draft = _cloneJson(res.weights);
+    plannerState.baselineSteps = (ui.route?.steps || []).slice(0, 10);
+
+    stratSel.value = plannerState.draft.missing_strategy || "mean";
+    if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+    if (ctxEl) ctxEl.textContent = `对比基准：Day ${ui.day || 1} · ${ui.routeMode === "smart" ? "实战热度优先" : ui.routeMode}`;
+
+    _renderPlannerGroups();
+    _renderPlannerFields();
+    _renderPlannerComparison(plannerState.baselineSteps);
+
+    controls.disabled = false;
+    resetBtn.disabled = false;
+    saveBtn.disabled = false;
+    _setPlannerStatus("拖动滑块或修改数值可实时预览前 10 名变化");
+  } catch (err) {
+    _setPlannerStatus("加载失败：" + err.message, "err");
+  }
+}
+
+function closePlannerDialog() {
+  const dlg = document.getElementById("plannerDialog");
+  if (!dlg) return;
+  clearTimeout(plannerState.previewTimer);
+  if (typeof dlg.close === "function" && dlg.open) dlg.close();
+  else dlg.removeAttribute("open");
+}
+
+(function bindPlannerDialogEvents() {
+  const btnOpen = document.getElementById("btnPlannerSettings");
+  const dlg = document.getElementById("plannerDialog");
+  const btnClose = document.getElementById("plannerClose");
+  const btnCancel = document.getElementById("plannerCancel");
+  const btnReset = document.getElementById("plannerReset");
+  const btnSave = document.getElementById("plannerSave");
+  const stratSel = document.getElementById("plannerStrategy");
+  const stratHint = document.getElementById("plannerStrategyHint");
+
+  if (btnOpen) btnOpen.addEventListener("click", openPlannerDialog);
+  if (btnClose) btnClose.addEventListener("click", closePlannerDialog);
+  if (btnCancel) btnCancel.addEventListener("click", closePlannerDialog);
+  if (dlg) {
+    dlg.addEventListener("click", (e) => {
+      if (e.target === dlg) closePlannerDialog();
+    });
+  }
+  if (stratSel) {
+    stratSel.addEventListener("change", () => {
+      if (!plannerState.draft) return;
+      plannerState.draft.missing_strategy = stratSel.value;
+      if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+      _setPlannerStatus("正在重算预览...");
+      _schedulePlannerPreview();
+    });
+  }
+  if (btnReset) {
+    btnReset.addEventListener("click", () => {
+      if (!plannerState.defaults) return;
+      plannerState.draft = _cloneJson(plannerState.defaults);
+      if (stratSel) stratSel.value = plannerState.draft.missing_strategy || "mean";
+      if (stratHint) stratHint.textContent = PLANNER_STRATEGY_HINTS[stratSel.value] || "";
+      document.getElementById("plannerSave").disabled = false;
+      _renderPlannerFields();
+      _setPlannerStatus("已恢复默认参数，正在预览...");
+      _schedulePlannerPreview();
+    });
+  }
+  if (btnSave) {
+    btnSave.addEventListener("click", async () => {
+      if (!plannerState.draft) return;
+      btnSave.disabled = true;
+      _setPlannerStatus("正在保存设置...");
+      try {
+        const res = await api("/api/settings/planner", {
+          method: "POST",
+          body: JSON.stringify({ weights: plannerState.draft }),
+        });
+        plannerState.weights = res.weights;
+        closePlannerDialog();
+        await refreshRouteAndRender();
+        if (ui.selectedBoothId) openBoothPopover(ui.selectedBoothId);
+        showToast("✅ 规划设置已保存并重新计算路线");
+      } catch (err) {
+        _setPlannerStatus("保存失败：" + err.message, "err");
+        btnSave.disabled = false;
+      }
+    });
+  }
+})();
+
 // ========== BOOT ==========
 async function boot() {
   captureShareTargetParams();
@@ -3678,6 +4886,17 @@ async function boot() {
     api("/api/auth/me", { skipAuthRedirect: true }),
   ]);
   applyConfig(cfg);
+  // Best-effort preload of M13 corridor nav-mesh for client-side realtime reroute parity
+  if (window.ComiketRouter && typeof window.ComiketRouter.setNavGraph === "function") {
+    api("/api/nav-graph", { skipAuthRedirect: true })
+      .then((ng) => {
+        if (ng && ng.maps) {
+          window.ComiketRouter.setNavGraph(ng, cfg && cfg.event_code);
+          window.__COMIKET_NAV_GRAPH__ = ng;
+        }
+      })
+      .catch(() => {});
+  }
   ui.authConfig = {
     google_client_id: (me && me.google_client_id !== undefined) ? me.google_client_id : (cfg.google_client_id || ""),
     allow_registration: (me && me.allow_registration !== undefined) ? me.allow_registration : (cfg.allow_registration !== false),
