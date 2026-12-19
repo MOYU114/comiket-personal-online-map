@@ -116,12 +116,20 @@ function renderTierTag(b, compact = false) {
 async function api(url, opts = {}) {
   if (ui.offlineRequest) return ui.offlineRequest(url, opts);
   const { skipAuthRedirect, headers, ...fetchOpts } = opts;
-  const res = await fetch(url, {
-    credentials: "same-origin",
-    ...fetchOpts,
-    headers: { "Content-Type": "application/json", ...(headers || {}) },
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      credentials: "same-origin",
+      ...fetchOpts,
+      headers: { "Content-Type": "application/json", ...(headers || {}) },
+    });
+  } catch (err) {
+    const fallback = await globalThis.ComiketOffline?.fallbackApi?.(url, opts, err);
+    if (fallback !== undefined) return fallback;
+    throw err;
+  }
   const data = await res.json().catch(() => ({}));
+  if (res.ok) await globalThis.ComiketOffline?.rememberResponse?.(url, data);
   if (res.status === 401 && data.code === "DRIVE_AUTH_REQUIRED") {
     ui.googleDriveToken = null;
     ui.googleDriveTokenExp = 0;
@@ -739,7 +747,9 @@ async function ensureParserBoothCellsLoaded(cfg) {
     return;
   }
   try {
-    const res = await fetch(`/api/booth-cells?event=${encodeURIComponent(eventCode)}`, { credentials: "same-origin" });
+    const res = window.ComiketOffline?.fetchBoothCells
+      ? await window.ComiketOffline.fetchBoothCells(eventCode)
+      : await fetch(`/api/booth-cells?event=${encodeURIComponent(eventCode)}`, { credentials: "same-origin" });
     if (res && res.ok) {
       const data = await res.json();
       if (eventCode !== String(ui.config?.event_code || "C109").trim().toUpperCase()) return;
@@ -913,6 +923,7 @@ async function patchBooth(id, patch) {
     return showToast(error.message);
   }
   ui.booths = res.booths;
+  if (res.offline) showToast("📴 已离线保存，联网后自动同步");
   if (patch.priority && patch.priority !== "NONE") ui.lastPrioById[id] = patch.priority;
   scheduleFrontendAutoSync();
   await refreshRouteAndRender();
@@ -4661,6 +4672,9 @@ document.getElementById("authForm").addEventListener("submit", async (e) => {
 document.getElementById("btnLogout").onclick = async () => {
   try {
     await api("/api/auth/logout", { method: "POST", skipAuthRedirect: true });
+  } catch {}
+  try {
+    await window.ComiketOffline?.clearAfterLogout?.();
   } catch {}
   try {
     if (window.google && window.google.accounts && window.google.accounts.id && typeof window.google.accounts.id.disableAutoSelect === "function") {

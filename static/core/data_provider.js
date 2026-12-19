@@ -411,7 +411,11 @@
   // =========================================================================
   // 1. WebApiProvider (default on Web browsers — 100% compatible with /api/*)
   // =========================================================================
-  function createWebApiProvider({ apiFetch } = {}) {
+  function createWebApiProvider({ apiFetch, offlineStore } = {}) {
+    const offlineMod = root.ComiketIDBStore || null;
+    const store = offlineStore || (offlineMod && typeof offlineMod.getStore === "function" ? offlineMod.getStore() : null);
+    let replayPromise = null;
+
     const req =
       apiFetch ||
       (async (url, opts = {}) => {
@@ -426,17 +430,375 @@
         return data;
       });
 
-    return {
+    function userId() {
+      const ui = root && root.__COMIKET_UI__;
+      const user = ui && ui.user;
+      return user && user.id ? String(user.id) : null;
+    }
+
+    function isBrowserOffline() {
+      return typeof root.navigator !== "undefined" && root.navigator && root.navigator.onLine === false;
+    }
+
+    function isNetworkError(err) {
+      if (!err) return false;
+      if (isBrowserOffline()) return true;
+      const name = String(err.name || "");
+      if (name === "TypeError" || name === "NetworkError") return true;
+      return /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|network error/i.test(String(err.message || ""));
+    }
+
+    function emitStatus(detail) {
+      try {
+        if (root && typeof root.dispatchEvent === "function" && typeof root.CustomEvent === "function") {
+          root.dispatchEvent(new root.CustomEvent("comiket:offline-status", { detail: detail || {} }));
+        }
+      } catch (_) {}
+    }
+
+    function applyPendingLocal(booths, ops) {
+      if (offlineMod && typeof offlineMod.applyPendingOps === "function") {
+        return offlineMod.applyPendingOps(booths, ops);
+      }
+      const ordered = (ops || []).slice().sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
+      let out = Array.isArray(booths) ? booths.slice() : [];
+      for (const op of ordered) {
+        if (!op || !op.boothId) continue;
+        out = out.map((booth) => (booth && booth.id === op.boothId ? { ...booth, ...(op.patch || {}) } : booth));
+      }
+      return out;
+    }
+
+    function applyPatchLocal(booths, boothId, patch) {
+      if (offlineMod && typeof offlineMod.applyPatchToBooths === "function") {
+        return offlineMod.applyPatchToBooths(booths, boothId, patch);
+      }
+      const safe = { ...(patch || {}) };
+      delete safe.id;
+      delete safe.user_id;
+      let updated = null;
+      const next = (booths || []).map((booth) => {
+        if (!booth || booth.id !== boothId) return booth;
+        updated = { ...booth, ...safe };
+        return updated;
+      });
+      return { booths: next, booth: updated };
+    }
+
+    async function verifyCachedUser(uid) {
+      if (!store) return false;
+      try {
+        const me = await store.getMeta("auth_me");
+        if (me && me.authenticated && me.user && String(me.user.id) !== String(uid)) return false;
+        const cachedUser = await store.getMeta("auth_user");
+        if (cachedUser && cachedUser.id && String(cachedUser.id) !== String(uid)) return false;
+      } catch (_) {}
+      return true;
+    }
+
+    async function offlineSnapshotData(uid) {
+      if (!store || !uid) return null;
+      if (!(await verifyCachedUser(uid))) return null;
+      const snap = await store.getSnapshot(uid);
+      if (!snap) return null;
+      const pending = await store.listPending(uid);
+      return {
+        booths: applyPendingLocal(snap.booths || [], pending),
+        savedAt: snap.savedAt || null,
+        pending,
+      };
+    }
+
+    async function cacheBoothList(uid, booths) {
+      if (!store || !uid) return null;
+      const savedAt = new Date().toISOString();
+      try {
+        await store.saveSnapshot(uid, { booths: Array.isArray(booths) ? booths : [], savedAt });
+        await emitStatus({ lastSyncedAt: savedAt, offline: false });
+      } catch (_) {}
+      return savedAt;
+    }
+
+    async function offlinePayload(err) {
+      if (!store || !isNetworkError(err)) return null;
+      const uid = userId();
+      if (!uid) return null;
+      let data = null;
+      try { data = await offlineSnapshotData(uid); } catch (_) { data = null; }
+      if (!data) return null;
+      await emitStatus({ lastSyncedAt: data.savedAt, pendingCount: data.pending.length, offline: true });
+      return {
+        booths: data.booths,
+        unassigned_count: 0,
+        offline: true,
+        pendingCount: data.pending.length,
+        savedAt: data.savedAt,
+      };
+    }
+
+    async function queueOfflinePatch(uid, id, patch, data) {
+      const applied = applyPatchLocal(data.booths || [], id, patch);
+      if (!applied.booth) throw new Error("离线快照中未找到该摊位，请联网后重试");
+      const op = await store.appendPending(uid, { boothId: id, patch, createdAt: new Date().toISOString() });
+      const pendingCount = data.pending.length + 1;
+      await emitStatus({ lastSyncedAt: data.savedAt || null, pendingCount, offline: true, queued: true });
+      return {
+        booth: applied.booth,
+        booths: applied.booths,
+        offline: true,
+        queued: true,
+        pendingCount,
+      };
+    }
+
+    async function ensureConfigOffline() {
+      if (root.__COMIKET_CONFIG__) return root.__COMIKET_CONFIG__;
+      if (store) {
+        try {
+          const cfg = await store.getMeta("config");
+          if (cfg && cfg.event_code) {
+            root.__COMIKET_CONFIG__ = cfg;
+            return cfg;
+          }
+        } catch (_) {}
+      }
+      return null;
+    }
+
+    function localRouter() {
+      return root.ComiketRouter || (typeof require === "function" ? require("./router.js") : null);
+    }
+
+    async function ensureNavGraphOffline(config) {
+      const router = localRouter();
+      if (!router) return null;
+      const code = String((config && config.event_code) || "C109").trim().toUpperCase();
+      let graph = root.__COMIKET_NAV_GRAPH__ || null;
+      if (!graph && typeof router.loadNavGraph === "function") graph = router.loadNavGraph(code);
+      if (!graph && typeof root.fetch === "function") {
+        try {
+          const res = await root.fetch(`/data/nav_graph_${encodeURIComponent(code)}.json`, { credentials: "same-origin" });
+          if (res && res.ok) graph = await res.json();
+        } catch (_) {}
+      }
+      if (graph && graph.maps && typeof router.setNavGraph === "function") {
+        router.setNavGraph(graph, code);
+        root.__COMIKET_NAV_GRAPH__ = graph;
+      }
+      return graph;
+    }
+
+    async function offlinePlanRoute(options = {}) {
+      const router = localRouter();
+      const config = await ensureConfigOffline();
+      const uid = userId();
+      if (!router || !config) throw new Error("离线缺少路线规划配置，请先联网预热离线包");
+      const snap = uid ? await offlineSnapshotData(uid) : null;
+      if (!snap) throw new Error("离线尚无可用清单快照，请先联网同步一次");
+      await ensureNavGraphOffline(config);
+      const day = options.day || 1;
+      const mode = options.mode || "smart";
+      const entryId = options.entryId || null;
+      const ticketType = options.ticketType || "early";
+      const route = router.planRoute(snap.booths, {
+        day,
+        entryId,
+        mode,
+        ticketType,
+        config,
+        keepCompleted: true,
+      });
+      route.offline = true;
+      route.warnings = Array.isArray(route.warnings) ? route.warnings : [];
+      route.preferred_side = route.preferred_side || "left";
+      route.edit = route.edit || {
+        fixed: mode === "custom",
+        legacy: false,
+        revision: 0,
+        version: "offline",
+        side_version: "offline",
+        mesh: String(config.event_code || "C109"),
+        context_changed: false,
+        locks: [],
+        invalid_locks: [],
+      };
+      await emitStatus({ lastSyncedAt: snap.savedAt, pendingCount: snap.pending.length, offline: true });
+      return route;
+    }
+
+    async function replayPending() {
+      if (!store) return { ok: true, replayed: 0, remaining: 0 };
+      const uid = userId();
+      if (!uid) return { ok: true, replayed: 0, remaining: 0 };
+      if (replayPromise) return replayPromise;
+      if (isBrowserOffline()) {
+        let remaining = 0;
+        try { remaining = (await store.listPending(uid)).length; } catch (_) {}
+        await emitStatus({ pendingCount: remaining, offline: true });
+        return { ok: false, replayed: 0, remaining, offline: true, error: "当前离线，保留待同步队列" };
+      }
+      replayPromise = (async () => {
+        let ops = [];
+        try {
+          ops = await store.listPending(uid);
+        } catch (_) {
+          return { ok: false, replayed: 0, remaining: 0, error: "读取离线队列失败" };
+        }
+        if (!ops.length) {
+          await emitStatus({ pendingCount: 0, offline: isBrowserOffline() });
+          return { ok: true, replayed: 0, remaining: 0 };
+        }
+        let replayed = 0;
+        let lastSyncedAt = null;
+        for (const op of ops) {
+          try {
+            const res = await req(`/api/booths/${encodeURIComponent(op.boothId)}`, {
+              method: "PATCH",
+              body: JSON.stringify(op.patch || {}),
+            });
+            await store.removePending(uid, op.seq);
+            replayed += 1;
+            if (res && Array.isArray(res.booths)) {
+              lastSyncedAt = new Date().toISOString();
+              try {
+                await store.saveSnapshot(uid, { booths: res.booths, savedAt: lastSyncedAt });
+              } catch (_) {}
+            }
+          } catch (err) {
+            let remaining = ops.length - replayed;
+            try {
+              remaining = (await store.listPending(uid)).length;
+            } catch (_) {}
+            const message = (err && err.message) || "同步失败";
+            await emitStatus({ pendingCount: remaining, syncError: message, offline: isBrowserOffline() });
+            return { ok: false, replayed, remaining, error: message };
+          }
+        }
+        if (!lastSyncedAt) {
+          try {
+            const latest = await req("/api/booths");
+            lastSyncedAt = new Date().toISOString();
+            await store.saveSnapshot(uid, { booths: latest.booths || [], savedAt: lastSyncedAt });
+          } catch (_) {}
+        }
+        await emitStatus({ pendingCount: 0, lastSyncedAt, offline: false, synced: true });
+        return { ok: true, replayed, remaining: 0, lastSyncedAt };
+      })();
+      try {
+        return await replayPromise;
+      } finally {
+        replayPromise = null;
+      }
+    }
+
+    async function clearLocalCache() {
+      const uid = userId();
+      if (store) {
+        try {
+          if (uid) await store.clearUser(uid);
+          else {
+            await store.deleteMeta("auth_user");
+            await store.deleteMeta("auth_me");
+          }
+        } catch (_) {}
+      }
+      await emitStatus({ pendingCount: 0, lastSyncedAt: null, loggedOut: true });
+    }
+
+    async function prewarm() {
+      if (!store) return { ok: false, error: "当前浏览器不支持 IndexedDB 离线缓存" };
+      const uid = userId();
+      if (!uid) return { ok: false, error: "请先登录后再预热离线包" };
+      if (isBrowserOffline()) {
+        const data = await offlineSnapshotData(uid);
+        await emitStatus({
+          lastSyncedAt: data ? data.savedAt : null,
+          pendingCount: data ? data.pending.length : 0,
+          offline: true,
+        });
+        return { ok: false, offline: true, error: "当前离线，已保留上次离线包" };
+      }
+      try {
+        await replayPending();
+        const cfg = await req("/api/config", { skipAuthRedirect: true });
+        await store.setMeta("config", cfg);
+        try {
+          const me = await req("/api/auth/me", { skipAuthRedirect: true });
+          if (me && me.authenticated && me.user) {
+            await store.setMeta("auth_me", me);
+            await store.setMeta("auth_user", me.user);
+          }
+        } catch (_) {}
+        const d = await req("/api/booths");
+        const savedAt = new Date().toISOString();
+        await store.saveSnapshot(uid, { booths: d.booths || [], savedAt });
+        await emitStatus({ lastSyncedAt: savedAt, pendingCount: 0, offline: false });
+        return { ok: true, lastSyncedAt: savedAt };
+      } catch (err) {
+        const message = (err && err.message) || "预热离线包失败";
+        await emitStatus({ syncError: message, offline: isBrowserOffline() });
+        return { ok: false, error: message };
+      }
+    }
+
+    const provider = {
       mode: "web",
       isOffline: false,
-      async init() { return { mode: "web" }; },
-      async loadConfig() { return req("/api/config"); },
+      async init() { return { mode: "web", offline: !!store }; },
+      async loadConfig() {
+        try {
+          return await req("/api/config");
+        } catch (err) {
+          if (store && isNetworkError(err)) {
+            try {
+              const cfg = await store.getMeta("config");
+              if (cfg) return cfg;
+            } catch (_) {}
+          }
+          throw err;
+        }
+      },
       async loadBoothCells(mapId = "") {
         const qs = mapId ? `?map_id=${encodeURIComponent(mapId)}` : "";
-        return req(`/api/booth-cells${qs}`);
+        try {
+          return await req(`/api/booth-cells${qs}`);
+        } catch (err) {
+          if (store && isNetworkError(err) && typeof root.fetch === "function") {
+            try {
+              const cfg = await ensureConfigOffline();
+              const code = (cfg && cfg.event_code) || "C109";
+              const res = await root.fetch(`/data/booth_cells_${encodeURIComponent(code)}.json`, { credentials: "same-origin" });
+              if (res && res.ok) return await res.json();
+            } catch (_) {}
+          }
+          throw err;
+        }
       },
-      async listBooths() { const d = await req("/api/booths"); return d.booths || []; },
-      async listBoothsWithStatus() { return req("/api/booths"); },
+      async listBooths() {
+        try {
+          const d = await req("/api/booths");
+          const booths = d.booths || [];
+          const uid = userId();
+          if (store && uid) await cacheBoothList(uid, booths);
+          return booths;
+        } catch (err) {
+          const offline = await offlinePayload(err);
+          if (offline) return offline.booths;
+          throw err;
+        }
+      },
+      async listBoothsWithStatus() {
+        try {
+          const d = await req("/api/booths");
+          const uid = userId();
+          if (store && uid && Array.isArray(d.booths)) await cacheBoothList(uid, d.booths);
+          return d;
+        } catch (err) {
+          const offline = await offlinePayload(err);
+          if (offline) return offline;
+          throw err;
+        }
+      },
       async listUnassignedBooths() { return (await req("/api/booths?scope=unassigned")).booths || []; },
       async confirmBoothEvent(payload) {
         return req("/api/booths/confirm-event", { method: "POST", body: JSON.stringify(payload) });
@@ -445,7 +807,27 @@
         return req("/api/booths", { method: "POST", body: JSON.stringify({ ...payload, force_new: forceNew }) });
       },
       async patchBooth(id, patch) {
-        return req(`/api/booths/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+        const uid = userId();
+        if (store && uid && isBrowserOffline() && (await verifyCachedUser(uid))) {
+          let current = null;
+          try { current = await offlineSnapshotData(uid); } catch (_) { current = null; }
+          if (current) return queueOfflinePatch(uid, id, patch, current);
+        }
+        try {
+          const res = await req(`/api/booths/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify(patch),
+          });
+          if (store && uid && res && Array.isArray(res.booths)) await cacheBoothList(uid, res.booths);
+          return res;
+        } catch (err) {
+          if (store && uid && isNetworkError(err)) {
+            let current = null;
+            try { current = await offlineSnapshotData(uid); } catch (_) { current = null; }
+            if (current) return queueOfflinePatch(uid, id, patch, current);
+          }
+          throw err;
+        }
       },
       async deleteBooth(id) {
         return req(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -456,6 +838,8 @@
         if (opts.priority !== undefined) payload.priority = opts.priority;
         if (opts.bought !== undefined) payload.bought = Boolean(opts.bought);
         const d = await req("/api/booths/batch", { method: "POST", body: JSON.stringify(payload) });
+        const uid = userId();
+        if (store && uid && Array.isArray(d.booths)) await cacheBoothList(uid, d.booths);
         return d.booths || [];
       },
       async saveRouteOrder(day, orderedIds, entry, ticket) {
@@ -471,8 +855,19 @@
         return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
       },
       async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "" } = {}) {
-        const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType || "" });
-        return req(`/api/route?${qs.toString()}`);
+        try {
+          const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType || "" });
+          return await req(`/api/route?${qs.toString()}`);
+        } catch (err) {
+          if (store && isNetworkError(err)) {
+            try {
+              return await offlinePlanRoute({ day, entryId, mode, ticketType });
+            } catch (offlineErr) {
+              if (offlineErr && offlineErr.message) throw offlineErr;
+            }
+          }
+          throw err;
+        }
       },
       async getPlannerWeights() {
         return req("/api/settings/planner");
@@ -500,7 +895,40 @@
         const res = await req(`/api/export/markdown?${qs.toString()}`);
         return res.markdown || "";
       },
+      async replayPending() { return replayPending(); },
+      async getOfflineStatus() {
+        const uid = userId();
+        const out = {
+          online: !isBrowserOffline(),
+          hasStore: !!store,
+          uid,
+          pendingCount: 0,
+          lastSyncedAt: null,
+          hasSnapshot: false,
+        };
+        if (!store || !uid) return out;
+        try {
+          const snap = await store.getSnapshot(uid);
+          const pending = await store.listPending(uid);
+          out.lastSyncedAt = snap ? snap.savedAt : null;
+          out.hasSnapshot = !!snap;
+          out.pendingCount = pending.length;
+        } catch (_) {}
+        return out;
+      },
+      clearLocalCache,
+      prewarm,
     };
+
+    if (store && root && typeof root === "object") {
+      root.__COMIKET_WEB_PROVIDER__ = provider;
+      if (typeof root.addEventListener === "function") {
+        root.addEventListener("online", () => {
+          replayPending().catch(() => {});
+        });
+      }
+    }
+    return provider;
   }
 
   // =========================================================================

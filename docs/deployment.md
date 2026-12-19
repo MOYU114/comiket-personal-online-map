@@ -91,3 +91,15 @@ App 基于 Capacitor，把 `static/` 下的网页、矢量地图和前端寻路�
   脚本依次执行：同步网页资源到 `mobile/www`（`scripts/sync_mobile_assets.py`，会剔除个人数据）→ 安装 Capacitor 依赖 → 生成/同步 Android 工程 → `./gradlew assembleDebug`。
 
 详细设计见 [specs/archive/m3-android-offline](../specs/archive/m3-android-offline/)。
+
+
+## 7. iOS PWA 离线使用（M17 Phase 1）
+
+iPhone 端不需要上架 App Store，直接用 Safari 把本服务「添加到主屏幕」即可离线使用（Phase 2 的 Capacitor TestFlight 打包不在本期范围）。
+
+- **首次在线预热**：在 iPhone Safari 打开站点并登录后，页面顶部状态条会显示 `离线包已就绪（上次同步：MM-DD HH:mm）`。点击「📦 预热离线包」会通过 Service Worker 刷新应用壳、3 张官方矢量底图（`static/maps/*.svg`）、`/data/booth_cells_<EVENT>.json`、`/data/nav_graph_<EVENT>.json` 缓存，并更新 IndexedDB 里的个人清单快照。
+- **添加到主屏幕**：仅 iOS Safari 且尚未处于独立全屏模式时，页面会显示可关闭的「Safari 分享 → 添加到主屏幕即可离线使用」提示；关闭后不再重复弹出。手机桌面的 `180×180` 图标来自 `static/icon-180.png`，Manifest 同时声明 `192×192` 与 `512×512` PNG（由 `static/icon.svg` 离线栅格化，均为不透明 RGB PNG）。
+- **断网使用**：开启飞行模式后从主屏幕重开，应用壳、矢量地图与摊位格库/路网由 Service Worker 缓存提供；清单、已买状态和离线修改中的「已买」「备注」从按当前登录用户 ID 隔离的 IndexedDB 快照读取并写入待同步队列，路线由浏览器端同构 `router.js` 重算。页面会显示上次同步时间与待同步条数。
+- **恢复联网**：`online` 事件或点击「立即同步」会按入队顺序逐条重放 `PATCH /api/booths/<id>`（只提交改动的字段），全部成功后刷新快照并清空队列；失败则保留剩余队列并提示。点击「退出登录」会立即清空当前用户的 IndexedDB 快照、待同步队列与缓存登录资料，避免同设备换账号串数据。
+- **缓存与安全边界**：`static/sw.js` 的缓存名带版本前缀 `cmk-static-v<version>`，升级静态资源时请递增 `CACHE_VERSION`，新 Service Worker 激活时会删除旧版缓存。`/api/*` 响应永不进入 Cache Storage（`/api/auth/*`、`/api/cloud/*` 严格 Network-Only；`/api/booths` 仅由应用校验用户 ID 后存入 IndexedDB）。`/data/` 只读路由仅放行 `event_config.json`、`booth_cells_*.json`、`nav_graph_*.json`、`nav_obstacles_*.json` 与 `booths.example.csv` 等公开文件，对 `booths.csv`、`comiket.db` 或任意其他路径一律返回 404。
+- **HTTPS 要求**：Service Worker 仅在 HTTPS 或 `localhost`/`127.0.0.1` 下注册；部署到 Cloud Run 后默认满足。CSP 保持原有严格策略，未放宽。

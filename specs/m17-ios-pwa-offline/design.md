@@ -38,3 +38,11 @@ iPhone Safari (Standalone PWA)
 - **iOS Safari 7 天缓存回收**：在设置/同步角标处展示 `离线包已就绪（上次同步：MM-DD HH:mm）` 与「一键预热离线包」按钮，方便参展前一天主动刷新。
 - **离线写冲突**：回放 `pendingOps` 时以最后修改时间戳/单字段 PATCH（如 `bought` 布尔值）为主，避免整条覆盖线上新备注；同步失败保留队列并提示用户。
 - **登出清理**：调用 `/api/auth/logout` 时强制清空当前用户的 `IndexedDB` 清单快照与 `pendingOps`。
+
+
+## 4. 实现落地记录（2026-12-19，Phase 1）
+- **图标与 Manifest**：新增不透明 RGB PNG `static/icon-180.png` / `icon-192.png` / `icon-512.png`（纯 Python 离线栅格化，无第三方依赖）；`index.html` 的 `apple-touch-icon` 指向 `/icon-180.png`，`manifest.json` 保留 SVG 并声明 `192x192`、`512x512` PNG。
+- **Service Worker 与公开静态数据**：`static/sw.js` 预缓存应用壳、3 张 SVG 底图、`booth_cells_C109.json`、`nav_graph_C109.json`、全部前端 JS/CSS 与图标；缓存前缀 `cmk-static-v` + 版本号，激活删除旧版本缓存；所有 `/api/*`（尤其 `/api/auth/*`、`/api/cloud/*`、`/api/booths`）不写入 Cache Storage。`backend/server.py` 新增只读白名单 `/data/<file>` 路由供缓存公开数据，并为 `/sw.js` 返回 `application/javascript`、`Service-Worker-Allowed: /`、`Cache-Control: no-cache`。
+- **IndexedDB 与离线队列**：独立模块 `static/core/idb_store.js`（IndexedDB 封装 + 纯函数补丁/重放工具 + 测试用内存实现）；`data_provider.js` 的 Web Provider 扩展快照缓存、按当前登录用户 ID 校验、离线局部 PATCH 入队、`online` 后按序重放、离线用 `router.js` 重算路线、`clearLocalCache()` 清库。`static/core/idb_offline_ui.js` 负责 SW 注册、离线状态条/抽屉控制、`/api/config` 与 `/api/auth/me` 的 IndexedDB 离线回退、`/api/booth-cells`/`/api/nav-graph` 的静态数据回退及 iOS 引导；样式统一在 `static/offline.css`。
+- **安全区与引导**：现有 `mobile.css` 顶栏/底部导航安全区适配复核通过；新增状态条、引导条与抽屉面板均在 `offline.css` 使用 `env(safe-area-inset-*)`。iOS Safari 非独立模式提示只在检测条件成立时显示并可关闭（`localStorage` 记录）。
+- **测试**：`tests/test_pwa_offline.py` 覆盖静态资产/头/白名单、隐私缓存策略、iOS 提示判定与 Node 离线入队/重开/重放/登出清理；`tests/m17_pwa_browser.js` + `tests/m17_offline_fixture.py` 用 Chrome CDP 模拟断网完成重开看图、离线打卡/备注、路线重算、恢复联网同步与登出清库实测。

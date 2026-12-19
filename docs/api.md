@@ -18,6 +18,12 @@
 | `POST` | `/api/auth/google-token` | 使用 Google Access Token 登录或自动注册 |
 | `POST` | `/api/auth/logout` | 注销当前 Session |
 
+### 公开静态数据文件（Service Worker 离线缓存）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/data/<file>` | 只读白名单公开文件：`event_config.json`、`booth_cells_<EVENT>.json`、`nav_graph_<EVENT>.json`、`nav_obstacles_<EVENT>.json`、`booths.example.csv`；其余路径（含 `booths.csv`、`comiket.db`、`.env` 等）一律 `404`。供 Service Worker 预缓存与离线回退使用，响应带原有安全头且可公开缓存。 |
+
 ## 个人数据接口（需登录，按 `user_id` 严格隔离）
 
 | 方法 | 路径 | 说明 |

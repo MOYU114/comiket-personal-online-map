@@ -26,10 +26,12 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
     replacements = [
         ('href="/manifest.json"', 'href="./manifest.json"'),
         ('href="/icon.svg"', 'href="./icon.svg"'),
+        ('href="/icon-180.png"', 'href="./icon-180.png"'),
         ('href="/styles.css"', 'href="./styles.css"'),
         ('href="/mobile.css"', 'href="./mobile.css"'),
         ('href="/gps_nav.css"', 'href="./gps_nav.css"'),
         ('href="/realtime_reroute.css"', 'href="./realtime_reroute.css"'),
+        ('href="/offline.css"', 'href="./offline.css"'),
         ('src="/core/map_viewport.js"', 'src="./core/map_viewport.js"'),
         ('src="/core/route_playback.js"', 'src="./core/route_playback.js"'),
         ('src="/core/coords.js"', 'src="./core/coords.js"'),
