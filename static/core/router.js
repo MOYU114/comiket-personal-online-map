@@ -131,6 +131,12 @@
   }
 
   function _boothFacePoint(pt, config) {
+    if (pt?.booth) {
+      const official = resolveBoothCoords(String(pt.booth), config);
+      if (official?.exact && ["island", "corner"].includes(official.booth_tier) && official.map_id === pt.map_id) {
+        return [official.ax, official.ay, 0, 0];
+      }
+    }
     let bbox = pt && pt.cell_bbox;
     let facing = String((pt && pt.facing_aisle) || "");
     if ((!Array.isArray(bbox) || bbox.length !== 4 || !facing) && pt && pt.booth) {

@@ -51,7 +51,7 @@
       if (!a || !b) continue;
       const dx = Number(b[0]) - Number(a[0]);
       const dy = Number(b[1]) - Number(a[1]);
-      if (Math.hypot(dx, dy) < 0.2) continue;
+      if ((dx && dy) || (!dx && !dy)) continue;
       if (Math.abs(dx) >= Math.abs(dy)) {
         raw.horizontal.push({ pos: (Number(a[1]) + Number(b[1])) / 2, start: Math.min(Number(a[0]), Number(b[0])), end: Math.max(Number(a[0]), Number(b[0])) });
       } else {
@@ -64,7 +64,7 @@
       const clusters = [];
       for (const item of items) {
         const last = clusters[clusters.length - 1];
-        if (last && Math.abs(item.pos - last[0]) <= 1.0) last[1].push(item);
+        if (last && item.pos === last[0]) last[1].push(item);
         else clusters.push([item.pos, [item]]);
       }
       for (const [, group] of clusters) {
@@ -72,7 +72,7 @@
         const merged = [];
         let current = null;
         for (const [start, end] of intervals) {
-          if (current && start <= current[1] + 0.8) current = [current[0], Math.max(current[1], end)];
+          if (current && start <= current[1]) current = [current[0], Math.max(current[1], end)];
           else {
             if (current) merged.push(current);
             current = [start, end];
@@ -81,7 +81,7 @@
         if (current) merged.push(current);
         const pos = round4(group.reduce((sum, item) => sum + item.pos, 0) / group.length);
         for (const [start, end] of merged) {
-          if (end - start < 0.8) continue;
+          if (end <= start) continue;
           lanes.push({
             id: `${axis === "vertical" ? "v" : "h"}:${pos}:${round4(start)}-${round4(end)}`,
             map_id: mapId, axis, pos, start: round4(start), end: round4(end),
@@ -94,8 +94,9 @@
 
   function resolveLanes(config, mapId, opts = {}) {
     if (Array.isArray(opts.lanes) && opts.lanes.length) return opts.lanes;
-    if (config?.nav_graph) {
-      const fromGraph = lanesFromNavGraph(config.nav_graph, mapId);
+    const mesh = navGraphOf(config, opts);
+    if (mesh?.maps?.[mapId]) {
+      const fromGraph = lanesFromNavGraph(mesh, mapId);
       if (fromGraph.length) return fromGraph;
     }
     return lanesFromConfig(config, mapId);
@@ -125,11 +126,10 @@
       if (opts.cells && pointInCells(projected, opts.cells)) continue;
       candidates.push({ ...projected, dist });
     }
-    if (!candidates.length) {
-      // No merged lane nearby: fall back to the real M13 nav-mesh edge, so a dragged waypoint
-      // always lands on a walkable corridor instead of becoming an unsafe free point.
+    {
+      // Diagonals and short edges compete with axis-aligned lanes.
       const graph = navGraphOf(config, opts)?.maps?.[mapId];
-      const meshTolerance = Math.max(tolerance, 6);
+      const meshTolerance = tolerance;
       if (graph && Array.isArray(graph.nodes) && Array.isArray(graph.edges)) {
         for (let index = 0; index < graph.edges.length; index++) {
           const edge = graph.edges[index];
@@ -155,7 +155,7 @@
     candidates.sort((a, b) => a.dist - b.dist);
     let best = candidates[0];
     if (opts.previousAxis) {
-      const sameAxis = candidates.filter(item => item.axis === opts.previousAxis && item.dist <= best.dist + 1.2)[0];
+      const sameAxis = candidates.filter(item => item.axis === opts.previousAxis && item.dist <= best.dist + 0.001)[0];
       if (sameAxis) best = sameAxis;
     }
     return {
@@ -524,45 +524,11 @@
     return result;
   }
 
-  function blockSeparators(blocks, maxGap = 1.25) {
-    const cells = [];
-    const list = (blocks || []).slice().sort((a, b) => a.map_id.localeCompare(b.map_id) || a.hall.localeCompare(b.hall) || a.x0 - b.x0 || a.y0 - b.y0);
-    const seen = new Set();
-    for (const first of list) {
-      for (const second of list) {
-        if (first === second) continue;
-        if (first.map_id !== second.map_id || first.hall !== second.hall) continue;
-        if (second.x0 < first.x1 - 0.15) continue;
-        const gap = second.x0 - first.x1;
-        if (gap < 0.05 || gap > maxGap) continue;
-        const overlap = Math.min(first.y1, second.y1) - Math.max(first.y0, second.y0);
-        if (overlap < 10) continue;
-        const key = `${first.hall}:${[first.block, second.block].sort().join("|")}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const yStart = Math.max(first.y0, second.y0);
-        const yEnd = Math.min(first.y1, second.y1);
-        const cellH = 1.15;
-        for (let y = yStart; y < yEnd - 0.15; y += cellH) {
-          const top = round4(y);
-          const bottom = round4(Math.min(yEnd, y + cellH - 0.12));
-          if (bottom - top < 0.15) continue;
-          cells.push({
-            map_id: first.map_id, hall: first.hall,
-            x0: round4(first.x1 + gap * 0.12), x1: round4(second.x0 - gap * 0.12),
-            y0: top, y1: bottom, between: [first.block, second.block],
-          });
-        }
-      }
-    }
-    return cells;
-  }
-
   const api = {
     snapPoint, lanesFromConfig, lanesFromNavGraph, resolveLanes, projectToLane, project,
     buildPath, addWaypoint, moveWaypoint, removeWaypoint, insertWaypoint, moveWaypointLegacy,
     midpoint, distance, simplifyPath, polylineLength, nearestPointOnPolyline,
-    computeBlocks, blockLabelsForLanes, blockSeparators, pointInCells, navLeg, sideHits, laneCuts,
+    computeBlocks, blockLabelsForLanes, pointInCells, navLeg, sideHits, laneCuts,
   };
   if (typeof module !== "undefined") module.exports = api;
   root.ComiketManualRouteEditor = api;

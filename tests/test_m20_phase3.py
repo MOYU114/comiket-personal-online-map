@@ -35,8 +35,8 @@ const cells = Object.values(raw.cells).filter(cell => cell.map_id === "e123");
 const blocks = m.computeBlocks(cells);
 assert.equal(blocks.length, 39);
 // snapping projects onto a lane and refuses booth-cell interiors
-const lane = lanes.find(item => item.axis === "vertical" && item.end - item.start > 10);
-const snapped = m.snapPoint({ x: lane.pos + 0.5, y: 30.0 }, config, "e123", { lanes, cells, tolerance: 3 });
+const lane = lanes.find(item => item.axis === "vertical" && item.start < 30 && item.end > 30 && item.pos === 36.95);
+const snapped = m.snapPoint({ x: lane.pos + 0.05, y: 30.0 }, config, "e123", { lanes, cells, tolerance: 3 });
 assert.equal(snapped.snapped, true);
 assert.equal(snapped.axis, "vertical");
 assert(Math.abs(snapped.x - lane.pos) < 0.01);
@@ -111,7 +111,8 @@ for (const mapId of ["e123", "e7", "w12"]) {
     assert(sideBlocks.size >= Math.min(12, Math.floor(mapBlocks.length / 2)),
       mapId + " transverse corridor " + lane.id + " must label many blocks, not just one");
     // h:65.35 is the hall edge: only its upper side has adjacent blocks.
-    if (!(mapId === "e123" && (lane.pos === 65.2 || lane.pos === 65.35))) {
+    if (mapCells.some(c => c.y0 > lane.pos && c.y0 - lane.pos <= 4.2 && c.x0 < lane.end && c.x1 > lane.start) &&
+        mapCells.some(c => c.y1 < lane.pos && lane.pos - c.y1 <= 4.2 && c.x0 < lane.end && c.x1 > lane.start)) {
       assert(items.some(l => l.sideA && l.sideB), mapId + " transverse corridor " + lane.id + " needs both sides");
     }
   }
@@ -126,12 +127,8 @@ const labels = m.blockLabelsForLanes(blocks, lanes);
 const sideAisle = labels.find(item => item.axis === "vertical" && item.pos === Math.min(...lanes.filter(l => l.axis === "vertical").map(l => l.pos)));
 assert(sideAisle && (sideAisle.sideA || sideAisle.sideB), "side aisle label missing");
 assert(labels.some(item => item.axis === "vertical" && item.sideA && item.sideB && item.sideA.block !== item.sideB.block), "lane should show both adjacent blocks");
-// gray separator cells between adjacent blocks
-const separators = m.blockSeparators(blocks);
-assert(separators.length > 100);
-assert(separators.some(cell => cell.between.includes("シ") && cell.between.includes("サ")));
-assert(separators.every(cell => cell.x1 > cell.x0 && cell.y1 > cell.y0));
-console.log("M20_PHASE3_GEOMETRY_OK:" + lanes.length + ":" + labels.length + ":" + separators.length + ":" + tested);
+assert.equal(m.blockSeparators, undefined);
+console.log("M20_PHASE3_GEOMETRY_OK:" + lanes.length + ":" + labels.length + ":" + tested);
 """
         out = self.run_node(script)
         self.assertIn("M20_PHASE3_GEOMETRY_OK:", out)

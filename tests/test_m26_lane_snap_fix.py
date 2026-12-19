@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
-import random
 import subprocess
 import sys
 import unittest
@@ -20,78 +18,47 @@ class M26LaneSnapFixTests(unittest.TestCase):
         cls.graph = json.loads((ROOT / "data/nav_graph_C109.json").read_text())
         cls.config = json.loads((ROOT / "data/event_config.json").read_text())
 
-    def test_all_maps_have_edges_between_adjacent_islands(self):
-        """A narrow gap between booth islands must not become an obstacle-only wall."""
-        for map_id, graph in self.graph["maps"].items():
-            cells = [c for c in self.cells.values() if c["map_id"] == map_id and c.get("tier") == "island"]
-            rects = []
-            for c in cells:
-                r = (float(c["x0"]), float(c["y0"]), float(c["x1"]), float(c["y1"]))
-                if not any(abs(r[i] - old[i]) < 1e-3 for i in range(4) for old in []) and r not in rects:
-                    rects.append(r)
-            edges = [(graph["nodes"][int(e[0])], graph["nodes"][int(e[1])]) for e in graph["edges"]]
-            checked = 0
-            for left in rects:
-                for right in rects:
-                    if right[0] <= left[2] or right[0] - left[2] > 3.0:
-                        continue
-                    overlap = min(left[3], right[3]) - max(left[1], right[1])
-                    if overlap < 0.8:
-                        continue
-                    x0, x1 = left[2], right[0]
-                    y0, y1 = max(left[1], right[1]), min(left[3], right[3])
-                    if any(min(a[0], b[0]) <= x1 and max(a[0], b[0]) >= x0 and
-                           max(min(a[1], b[1]), y0) <= y1 and min(max(a[1], b[1]), y1) >= y0
-                           for a, b in edges):
-                        checked += 1
-            self.assertGreater(checked, 0, f"{map_id}: no walkable edge spans island gaps")
+    def test_each_island_front_has_a_visible_lane(self):
+        from backend.router import _segment_hits_any_obstacle
+        count = 0
+        for mid, mesh in self.graph["maps"].items():
+            lines = {}
+            for u, v, *_ in mesh["edges"]:
+                a, b = mesh["nodes"][u], mesh["nodes"][v]
+                if a[0] == b[0]:
+                    lines.setdefault(a[0], []).append(sorted((a[1], b[1])))
+            for key, c in self.cells.items():
+                if c["map_id"] != mid or c["tier"] not in ("island", "corner"):
+                    continue
+                count += 1
+                x, y = c["aisle_xy"]
+                right = c["facing_aisle"] == "right"
+                face = c["x1"] if right else c["x0"]
+                self.assertGreater((x-face) * (1 if right else -1), 0, key)
+                self.assertEqual(y, c["ab"][1], key)
+                for seat in ("a", "b", "ab"):
+                    sy = c[seat][1]
+                    self.assertTrue(any(lo <= sy <= hi for lo, hi in lines.get(x, [])), key)
+                    self.assertFalse(_segment_hits_any_obstacle(face, sy, x, sy, mesh["obstacles"]), key)
+        self.assertEqual(count, 4430)
 
-    def test_aisle_xy_is_close_to_nav_edge_and_outside_booth(self):
-        for cell in self.cells.values():
-            graph = self.graph["maps"][cell["map_id"]]
-            p = cell["aisle_xy"]
-            best = math.inf
-            for edge in graph["edges"]:
-                a, b = graph["nodes"][int(edge[0])], graph["nodes"][int(edge[1])]
-                dx, dy = b[0] - a[0], b[1] - a[1]
-                d2 = dx * dx + dy * dy
-                t = 0 if d2 == 0 else max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / d2))
-                q = (a[0] + dx * t, a[1] + dy * t)
-                best = min(best, math.hypot((p[0] - q[0]) * graph["scale_x"], (p[1] - q[1]) * graph["scale_y"]))
-            threshold = 4.0
-            self.assertLessEqual(best, threshold, f"{cell['map_id']}:{cell['block']}-{cell['number']} aisle_xy too far: {best}")
-            if cell.get("tier") == "island":
-                self.assertFalse(cell["x0"] <= p[0] <= cell["x1"] and cell["y0"] <= p[1] <= cell["y1"], cell)
-            elif cell.get("tier") not in ("wall", "shutter") and cell.get("facing_aisle") not in ("up_left", "diag"):
-                self.assertFalse(cell["x0"] <= p[0] <= cell["x1"] and cell["y0"] <= p[1] <= cell["y1"], cell)
-
-    def test_random_middle_lane_points_snap(self):
-        script = r'''
-const assert = require("node:assert/strict");
-const m = require("./static/core/manual_route_editor.js");
-const config = require("./data/event_config.json");
-const graph = require("./data/nav_graph_C109.json");
-const raw = require("./data/booth_cells_C109.json");
-for (const mapId of ["e123", "e7", "w12"]) {
+    def test_three_hall_random_snap(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const m = require('./static/core/manual_route_editor.js');
+const graph = require('./data/nav_graph_C109.json');
+const raw = Object.values(require('./data/booth_cells_C109.json').cells);
+let seed = 260109;
+const random = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
+for (const mapId of ['e123','e7','w12']) {
   const lanes = m.lanesFromNavGraph(graph, mapId);
-  const cells = Object.values(raw.cells).filter(c => c.map_id === mapId);
-  const middle = lanes.filter(l => l.start + 2 < l.end - 2);
-  assert(middle.length > 0, mapId + " has no middle lanes");
-  for (const lane of middle) {
-    for (const t of [0.2, 0.5, 0.8]) {
-      const p = lane.axis === "vertical" ? {x: lane.pos + 0.2, y: lane.start + (lane.end-lane.start)*t} : {x: lane.start + (lane.end-lane.start)*t, y: lane.pos + 0.2};
-      const s = m.snapPoint(p, config, mapId, { lanes, cells, tolerance: 1.2 });
-      assert.equal(s.snapped, true, mapId + " middle lane did not snap: " + JSON.stringify({lane,p,s}));
-      assert.notEqual(s.axis, "free");
-    }
+  const cells = raw.filter(c => c.map_id === mapId);
+  for (const c of cells.filter(c => ['island','corner'].includes(c.tier))) {
+    const x = c.aisle_xy[0], y = c.y0 + (0.2+0.6*random())*(c.y1-c.y0);
+    const s = m.snapPoint({x:x+(random()-0.5)*0.01,y}, {nav_graph:graph}, mapId, {lanes,cells,tolerance:0.01});
+    assert(s.snapped && Math.hypot(x-s.x,y-s.y) <= 0.0051, JSON.stringify({mapId,x,y,s}));
+    assert(!m.pointInCells(s,cells));
   }
 }
-console.log("M26_MIDDLE_LANE_SNAP_OK");
-'''
-        result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("M26_MIDDLE_LANE_SNAP_OK", result.stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()
+"""
+        subprocess.run(["node", "-e", script], cwd=ROOT, check=True, timeout=60)

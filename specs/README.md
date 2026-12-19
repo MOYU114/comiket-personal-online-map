@@ -54,3 +54,5 @@
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
 - 评审协作协议与记录索引：[docs/reviews/README.md](../docs/reviews/README.md)
+
+- [M26 岛间过道与吸附修复](m26-lane-snap-fix/requirements.md) · editor
