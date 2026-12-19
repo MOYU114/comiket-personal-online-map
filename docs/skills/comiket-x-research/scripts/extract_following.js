@@ -85,6 +85,22 @@
     return "@" + cleaned;
   }
 
+  /**
+   * Page text used for rate-limit / challenge detection, EXCLUDING followed accounts' cells.
+   * Bios often contain words such as "年齢制限" or "Try again", which must not stop the scan.
+   */
+  function readChromeText(doc) {
+    if (!doc || !doc.body) return "";
+    const clone = doc.body.cloneNode(true);
+    const cells = clone.querySelectorAll
+      ? clone.querySelectorAll('[data-testid="UserCell"], [data-testid="cellInnerDiv"], [role="listitem"], article')
+      : [];
+    for (const cell of Array.from(cells)) {
+      if (cell.parentNode) cell.parentNode.removeChild(cell);
+    }
+    return clone.innerText || clone.textContent || "";
+  }
+
   function detectStopPattern(pageText, stopPatterns) {
     const text = String(pageText || "");
     if (!text) return null;
@@ -310,7 +326,7 @@
 
     const readPageText = typeof opts.readPageText === "function"
       ? opts.readPageText
-      : () => (typeof document !== "undefined" && document.body ? (document.body.innerText || document.body.textContent || "") : "");
+      : () => readChromeText(typeof document !== "undefined" ? document : null);
     const readAccounts = typeof opts.readAccounts === "function"
       ? opts.readAccounts
       : () => (typeof document !== "undefined" ? extractAccountsFromDocument(document) : []);
@@ -424,6 +440,7 @@
     randomInt,
     normalizeHandle,
     detectStopPattern,
+    readChromeText,
     parseCardLines,
     deduplicateAccounts,
     extractAccountsFromDocument,

@@ -360,3 +360,33 @@ class TestM19SkillZipBundleEndpoint(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStopDetectionIgnoresBios(unittest.TestCase):
+    def test_bio_words_do_not_trigger_stop(self) -> None:
+        """Followed accounts' bios (e.g. 年齢制限 / Try again) must not stop the scan; page chrome still does."""
+        script = """
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const mod = require('./docs/skills/comiket-x-research/scripts/extract_following.js');
+function makeDoc(chrome, bios) {
+  const cells = bios.map((t) => ({ text: t, parentNode: null }));
+  const clone = {
+    cells,
+    querySelectorAll: () => cells.filter((c) => c.parentNode),
+    removeChild(c) { c.parentNode = null; },
+    get innerText() { return [chrome, ...cells.filter((c) => c.parentNode).map((c) => c.text)].join('\\n'); },
+  };
+  cells.forEach((c) => { c.parentNode = clone; });
+  return { body: { cloneNode: () => clone } };
+}
+const bioDoc = makeDoc('Following', ['サンプル R18 年齢制限あり Try again later']);
+const limitDoc = makeDoc('Something went wrong. Rate limit exceeded.', ['サンプル']);
+console.log(JSON.stringify({
+  bio: mod.detectStopPattern(mod.readChromeText(bioDoc)),
+  limit: mod.detectStopPattern(mod.readChromeText(limitDoc)),
+}));
+"""
+        out = _run_node_json(script)
+        self.assertIsNone(out["bio"])
+        self.assertIsNotNone(out["limit"])
