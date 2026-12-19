@@ -7,15 +7,16 @@ reviewed_commit: ecd0f5fa48daa27c15d7a947645d3deeb47e1f0a
 scope: editor
 scope_exempt: "backend/router.py, static/core/router.js, backend/exporter.py, backend/pdf_exporter.py, static/core/data_provider.js"
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: workbuddy-review
 implementer: workbuddy
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T02:14:33+08:00
+updated_at: 2026-12-20T02:16:24+08:00
+review_override: "jing 2026-12-20T02:16:24+08:00 (owner override, no Claude approval; status was FIXED_READY_FOR_REVERIFY)"
 ---
 
 # M29 动线自由编辑与自定义途经点
@@ -79,3 +80,9 @@ updated_at: 2026-12-20T02:14:33+08:00
 | 添加途经点：选择插入站对并填写备注 | ![手机添加](screenshots/phase-m29/mobile-375-form.png) | ![桌面添加](screenshots/phase-m29/desktop-1440-form.png) |
 | 两个途经点的备注、停留与顺序 | ![手机清单](screenshots/phase-m29/mobile-375-list.png) | ![桌面清单](screenshots/phase-m29/desktop-1440-list.png) |
 | 确认生效后重新加载、打开编辑器 | ![手机重开](screenshots/phase-m29/mobile-375-reopen.png) | ![桌面重开](screenshots/phase-m29/desktop-1440-reopen.png) |
+
+### 主管 override 合入 · 2026-12-20 02:16（看板按钮）
+jing 于 2026-12-20 02:16 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `FIXED_READY_FOR_REVERIFY`（第 2 轮），由 jing 本人审核后合入 `reviewed_commit` ecd0f5f。上面的状态与终止标记由合并脚本按 jing 的 override 写入，隐私检查照常执行；其他检查的结果只作提醒，见合入输出。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
