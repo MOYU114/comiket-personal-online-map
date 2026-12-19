@@ -7,16 +7,17 @@ integration_branch: test/integration
 scope: venue
 reviewed_commit: b589ee5c54a23c199d51cca15ca768dd5513b8ac
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: 仅场馆面板显示变化，不涉及架构或接口。
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T21:00:00+08:00
+updated_at: 2026-12-19T21:03:43+08:00
+review_override: "jing 2026-12-19T21:03:43+08:00 (owner override, no Claude approval; status was FIXED_READY_FOR_REVERIFY)"
 ---
 
 # M24 手机场馆设置折叠
@@ -65,3 +66,9 @@ Claude：jing 希望本单独立审核通过后和本批其他通过项一起呈
 - **风险**：低。用到 CSS `:has()`（iOS 15.4+ / 现代浏览器），旧浏览器上只少一点内边距调整，功能不受影响。
 - **测试**：开发方 53c5293 双环境 run-tests 通过、GitHub CI 绿；同步 main 后场馆与手机定向测试 30 项通过。浏览器 320/390/768 宽度未实测。
 - **合入后要做**：手机上打开场馆标签抽查一次：默认收起、点门出现确认/取消、桌面不受影响。
+
+### 主管 override 合入 · 2026-12-19 21:03（看板按钮）
+jing 于 2026-12-19 21:03 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `FIXED_READY_FOR_REVERIFY`（第 2 轮），由 jing 本人审核后合入 `reviewed_commit` b589ee5。上面的状态与终止标记由合并脚本按 jing 的 override 写入，其余门禁（只合审过版本、防夹带、范围/文档门禁、隐私与全量测试）照常执行。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
