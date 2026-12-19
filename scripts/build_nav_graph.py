@@ -262,6 +262,19 @@ def _extract_candidate_lines(
         if bx1 - merged_x[-1][1] >= 0.45:
             cand_xs.append((merged_x[-1][1] + bx1) * 0.5)
 
+    # Preserve every real inter-island vertical gap. The previous merged-column
+    # pass could swallow narrow middle aisles when adjacent booth columns were
+    # separated by only a few tenths of a map unit. These gaps are walkable
+    # corridors, not gray booth/separator obstacles.
+    for left in island_rects:
+        for right in island_rects:
+            gap = right[0] - left[2]
+            if gap < 0.25 or gap > 3.0:
+                continue
+            overlap = min(left[3], right[3]) - max(left[1], right[1])
+            if overlap >= 0.8:
+                cand_xs.append((left[2] + right[0]) * 0.5)
+
     # Also check vertical gaps specifically between islands and vertical walls
     for w in wall_rects:
         if (w[3] - w[1]) > (w[2] - w[0]) * 2.0:
