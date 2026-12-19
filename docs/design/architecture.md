@@ -34,6 +34,9 @@ flowchart TB
 ## 2. 模块边界与依赖关系
 
 - **M14（清单导入）**：`backend/catalog_csv.py` 与 `static/core/catalog_csv.js` 解析チェックリスト和通用表，按活动日期、M8 格库和用户配色生成预览。Web 确认后经 `backend/db.py` 合并或覆盖，离线 `static/core/data_provider.js` 写入 SQLite。原始文件不落盘，额外列只取 HTTP(S) 链接。空展位标记为 `pending` 并排除出路线。两端共用 `tests/fixtures/catalog_golden.csv`。
+- **M12（半格精确涂色）与摊位格几何**：`backend/cell_geometry.py` 与 `static/core/cell_geometry.js` 为 Python 与前端共享的同构半格几何计算模块，基于 M8 官方摊位格模型计算 `a` / `b` / `ab` 精确多边形与标注位置，同时服务 Web 地图叠加层与 PDF 导出。
+- **M11（高清矢量路线图 PDF 导出）**：`backend/pdf_exporter.py` 基于 PyMuPDF（`fitz`）与 `backend/cell_geometry.py`、`backend/router.py` 直接在官方底图 PDF 上叠加半格色块、编号徽标与路线折线，无需无头浏览器即可导出可打印的 Web Catalog 风格矢量 PDF。
+- **X 链接与文本解析**：`static/core/x_parser.js`（与后端 `backend/x_fetcher.py` 规则对齐）在前端支持从 X 链接与手动粘贴文本中即时提取日程、展馆与展位号，用于离线与锁推兜底解析。
 
 - **M0（治理与门禁）**：所有后续模块的前置底座，定义 `AGENTS.md`、Spec 目录规范、`agent_guard.py` 与 CI 流水线。
 - **M1（移动端适配）与 M2（真矢量缩放）**：可并行开发；M1 专注布局/手势/底部抽屉/PWA，M2 专注 SVG 底图管线与 `viewBox` 渲染，两者在 `mapStageWrap` 交互层解耦对接。
