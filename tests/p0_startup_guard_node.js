@@ -84,18 +84,18 @@ function makeEnv({ online = true, session = {} } = {}) {
 const tick = () => new Promise((r) => setImmediate(r));
 
 (async () => {
-  // 1. Online boot failure → one automatic repair: SW unregistered, only app caches dropped, reload.
+  // 1. Online boot failure → preserve SW and caches; require manual reconnect.
   {
     const env = makeEnv();
     const guard = env.win.ComiketStartupGuard;
     assert.equal(guard.build, "abc123");
     guard.fail(new Error("Cannot convert undefined or null to object"));
     await tick(); await tick(); await tick();
-    assert.equal(env.calls.unregister, 1);
-    assert.deepEqual(env.calls.deleted.sort(), ["cmk-static-v2026-12-19-2", "cmk-static-vold"]);
-    assert.equal(env.calls.reload, 1);
+    assert.equal(env.calls.unregister, 0);
+    assert.deepEqual(env.calls.deleted, []);
+    assert.equal(env.calls.reload, 0);
     assert.equal(env.calls.idbTouched, false, "IndexedDB (offline edits, cached list) must not be touched");
-    assert.equal(env.session["cmk-startup-repair"], "abc123");
+    assert.ok(env.doc.getElementById("startupRecovery"));
   }
 
   // 2. Fails again after the repair (same build, same tab) → panel instead of a reload loop.

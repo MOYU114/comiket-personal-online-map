@@ -714,6 +714,7 @@
         let lastSyncedAt = null;
         const sessionFailures = [];
         for (const op of ops) {
+          if (uid !== userId()) break;
           try {
             const res = await req(`/api/booths/${encodeURIComponent(op.boothId)}`, {
               method: "PATCH",
@@ -909,9 +910,10 @@
       },
       async listBooths() {
         try {
-          const d = await req("/api/booths");
-          const booths = d.booths || [];
           const uid = userId();
+          const d = await req("/api/booths");
+          if (uid !== userId() || !Array.isArray(d.booths)) throw new Error("清单无效");
+          const booths = d.booths;
           if (store && uid) await cacheBoothList(uid, booths);
           return booths;
         } catch (err) {

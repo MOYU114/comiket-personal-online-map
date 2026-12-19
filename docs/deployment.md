@@ -104,3 +104,7 @@ iPhone 端不需要上架 App Store，直接用 Safari 把本服务「添加到�
 - **恢复联网**：`online` 事件或点击「立即同步」会按入队顺序逐条重放 `PATCH /api/booths/<id>`（只提交改动的字段），全部成功后刷新快照并清空队列；网络错误、5xx、会话过期（401）或限流（408/429）会保留队列稍后重试；404（展位已删除）、400（校验失败）等永久性 4xx 会移出该条并记入 IndexedDB `sync_failures`，状态条提示「有 N 条修改未能同步：展位已删除/校验失败」且继续处理后续条目。点击「退出登录」前若仍有未同步队列，会先尝试同步；同步不了会弹确认「还有 N 条离线修改未同步，退出会丢失，确定退出？」，确认后才清空当前用户的 IndexedDB 快照、待同步队列、失败记录与缓存登录资料，避免同设备换账号串数据。
 - **缓存与安全边界**：`static/sw.js` 的缓存名带版本前缀 `cmk-static-v<version>`，升级静态资源时请递增 `CACHE_VERSION`，新 Service Worker 激活时会删除旧版缓存。`/api/*` 响应永不进入 Cache Storage（`/api/auth/*`、`/api/cloud/*` 严格 Network-Only；`/api/booths` 仅由应用校验用户 ID 后存入 IndexedDB）。`/data/` 只读路由仅放行 `event_config.json`、`booth_cells_*.json`、`nav_graph_*.json`、`nav_obstacles_*.json` 与 `booths.example.csv` 等公开文件，对 `booths.csv`、`comiket.db` 或任意其他路径一律返回 404。
 - **HTTPS 要求**：Service Worker 仅在 HTTPS 或 `localhost`/`127.0.0.1` 下注册；部署到 Cloud Run 后默认满足。CSP 保持原有严格策略，未放宽。
+
+## M28 发布与观测
+
+发布时保留查询参数和 X-Cmk-Build，勿复用 CMK_BUILD_ID，前后版本 API 需兼容。先灰度检查安装失败率与离线重开；回滚切回上个完整镜像并核对 SW 更新，不清站点数据。客户端订阅 comiket:pwa-startup 或读取 ComiketStartup.snapshot()，仅聚合 stage/status/durationMs/build，分版本统计超时率、重试率与 interactive P95，禁止采集请求内容、地址或身份。HTML 前无 JS 事件，须结合入口请求与浏览器追踪。
