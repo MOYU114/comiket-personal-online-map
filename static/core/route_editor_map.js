@@ -85,6 +85,7 @@
       return {
         lanes: lanesFor(mapId),
         cells: info ? info.list : null,
+        navGraph: navGraph(),
         tolerance,
       };
     }
@@ -142,6 +143,7 @@
       if (current.mode === "add-pending") {
         if (Math.hypot(event.clientX - current.startClient.x, event.clientY - current.startClient.y) < 5) return;
         const result = manual.addWaypoint(current.start, current.waypoints, current.end, point, currentConfig(), current.mapId, opts);
+        if (!result?.pts) return;
         current.mode = "add";
         current.index = result.index;
         current.waypoints = result.waypoints;
@@ -150,7 +152,7 @@
         current.snapped = result.snapped;
       } else if (current.mode === "add" || current.mode === "move") {
         const result = manual.moveWaypoint(current.start, current.waypoints, current.end, current.index, point, currentConfig(), current.mapId, opts);
-        if (result) {
+        if (result?.pts) {
           current.waypoints = result.waypoints;
           current.pts = result.pts;
           current.snapped = result.snapped;

@@ -18,12 +18,6 @@
 | `POST` | `/api/auth/google-token` | 使用 Google Access Token 登录或自动注册 |
 | `POST` | `/api/auth/logout` | 注销当前 Session |
 
-### 公开静态数据文件（Service Worker 离线缓存）
-
-| 方法 | 路径 | 说明 |
-| :--- | :--- | :--- |
-| `GET` | `/data/<file>` | 只读白名单公开文件：`event_config.json`、`booth_cells_<EVENT>.json`、`nav_graph_<EVENT>.json`、`nav_obstacles_<EVENT>.json`、`booths.example.csv`；其余路径（含 `booths.csv`、`comiket.db`、`.env` 等）一律 `404`。供 Service Worker 预缓存与离线回退使用，响应带原有安全头且可公开缓存。 |
-
 ## 个人数据接口（需登录，按 `user_id` 严格隔离）
 
 | 方法 | 路径 | 说明 |
@@ -119,8 +113,9 @@
 {"pair":["demo1","demo2"],"pts":[{"x":69.5,"y":30},{"x":68.48,"y":30},{"x":68.48,"y":42},{"x":71,"y":42},{"x":71,"y":50}],"waypoints":[{"x":68.48,"y":42,"axis":"vertical"}]}
 ```
 
-- `pair` 必须是当前顺序中的有向相邻站点，两端同图且非跨馆；`pts` 为 2～64 个底图百分比坐标，相邻点须轴对齐（直角转折），超出 `0–100` 或非有限数返回 400。`waypoints` 为 0～32 个用户途经点，须落在 `pts` 折线上；`axis` 仅记录吸附泳道方向（`vertical` / `horizontal`）。
-- 服务端把每段 `pts` 写回对应 `steps[].corridor_pts` 并标 `manual_path=true`，在顶层 `manual_paths` 与 `edit.manual_paths` 返回归一化结果；离线 Provider 同构校验并随 `route_plans` 保存。切换策略或调整站序时，仍相邻的手绘段保留，不再相邻的段自动丢弃；锁定段仍拒绝拆分、反转或覆盖走法。
+- `pair` 必须是当前顺序中的有向相邻站点，两端同图且非跨馆；`pts` 为 2～64 个底图百分比坐标，超出 `0–100` 或非有限数返回 400。`waypoints` 为 0～32 个用户途经点，须落在可走泳道（M13 路网边）上且落在重新生成的折线上；`axis` 仅记录吸附泳道方向（`vertical` / `horizontal`）。
+- **客户端提交的 `pts` 不作为最终几何**：服务端按 `waypoints` 依次用 M13 路网最短路拼接重新生成规范 `pts`（起点 → 各途经点 → 终点），逐段校验不进入摊位格内部（店舗区块障碍矩形），斜穿摊位或任意直角硬连返回 400。规范点坐标取整到 2 位小数。入口 → 第 1 站不可手绘，因为 `pair` 只接受两个已选目标构成的有向相邻对。
+- 服务端把规范 `pts` 写回对应 `steps[].corridor_pts` 并标 `manual_path=true`，在顶层 `manual_paths` 与 `edit.manual_paths` 返回归一化结果；离线 Provider 同构校验并随 `route_plans` 保存。按 `pts` 加权长度重算该段 `leg_meters` / `leg_mins`，顺序推移后续 `eta_min` / `leave_min` 及全天里程、时间与结束时刻；清除手绘后恢复自动最短的原值。切换策略或调整站序时，仍相邻的手绘段保留，不再相邻的段自动丢弃；锁定段仍拒绝拆分、反转或覆盖走法。
 - 本接口不接受客户端构造的图边或通行规则；单行、封路、隔离带、出口与馆间连接由 `fix/hall-entrances`（venue）提供，编辑模块不写入 `data/event_config.json`。
 - 站点范围限本人、本届和指定日期。移日或变更锁定端点的位置前须先解锁；未锁站移日后保留两日其余站点相对顺序，在目标日已确认的动线末尾追加。确认站序后应使用响应中的最新清单版本再编辑展位。
 

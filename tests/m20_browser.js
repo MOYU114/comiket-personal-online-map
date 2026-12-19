@@ -6,6 +6,31 @@ const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { chromium } = require("playwright");
 
+// R1: a drawn path must never enter the interior of an official booth cell.
+function segmentHitsCell(a, b, cell) {
+  const rx0 = cell.x0 + 0.03, ry0 = cell.y0 + 0.03, rx1 = cell.x1 - 0.03, ry1 = cell.y1 - 0.03;
+  if (rx0 >= rx1 || ry0 >= ry1) return false;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, a.x - rx0], [dx, rx1 - a.x], [-dy, a.y - ry0], [dy, ry1 - a.y]]) {
+    if (Math.abs(p) < 1e-12) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+const pathHitsCells = (pts, cells) => pts.slice(1).some((end, index) =>
+  cells.some(cell => segmentHitsCell(pts[index], end, cell)));
+
 const fixture = `
 import json, sys
 from test_m20_route_editor import RouteEditorTests, auth, db, server, ThreadingHTTPServer, threading, patch
@@ -381,6 +406,9 @@ async function exercisePhase3(browser, data, mobile) {
     assert(counts.laneLines >= 2 && counts.laneArrows > 0, "bidirectional lanes missing");
     assert.equal(counts.strategies, 3);
     assert.equal(counts.explore, 0);
+    assert(counts.labels >= 100, "labels should cover every corridor segment and block");
+    assert(counts.laneSides.some(item => item.axis === "horizontal" && item.a && item.b), "transverse corridor should label both sides");
+    assert(new Set(counts.laneSides.flatMap(item => [item.a, item.b].filter(Boolean))).size >= 30, "most blocks should be labeled");
     assert(counts.laneSides.some(item => item.axis === "vertical" && item.a && item.b), "vertical lane should label both sides");
     assert(counts.laneSides.some(item => item.axis === "vertical" && (item.a || item.b)), "side lane should label block");
     const sideLabels = await page.evaluate(() => [...document.querySelectorAll(".lane-block-label")].map(el => el.dataset.sideA + "|" + el.dataset.sideB));
@@ -420,9 +448,16 @@ async function exercisePhase3(browser, data, mobile) {
     assert(manual[0].waypoints.length >= 1, "manual path should keep waypoint");
     assert(manual[0].pts.length >= 3, "manual path should include auto corner points");
     const pts = manual[0].pts;
-    for (let i = 1; i < pts.length; i++) {
-      assert(Math.abs(pts[i].x - pts[i - 1].x) < 0.09 || Math.abs(pts[i].y - pts[i - 1].y) < 0.09, "path must be orthogonal");
-    }
+    const cells = await page.evaluate(() => Object.values(window.__COMIKET_BOOTH_CELLS__?.cells || {})
+      .filter(cell => cell.map_id === window.__COMIKET_UI__.mapId)
+      .map(cell => ({ x0: Number(cell.x0), y0: Number(cell.y0), x1: Number(cell.x1), y1: Number(cell.y1) })));
+    assert(cells.length > 100, "official booth cells should be loaded in the browser");
+    assert.equal(pathHitsCells(pts, cells), false, "dragged path must not cut through a booth cell");
+    assert(pts.some(point => Math.hypot(point.x - manual[0].waypoints[0].x, point.y - manual[0].waypoints[0].y) < 0.05),
+      "dragged path must visit its snapped waypoint");
+    // R3: the detour shows up as extra meters and a later finish time; reset returns to +0 m.
+    const detourDiff = await page.locator("#routeDraftDiff").textContent();
+    assert(/\+[1-9]\d* m/.test(detourDiff), "detour should add walking distance: " + detourDiff);
     assert(await page.locator(".route-waypoint").count() >= 1);
     assert(await page.locator(".route-waypoint-row").count() >= 1);
     const beforeMove = manual[0].waypoints[0];
@@ -444,6 +479,7 @@ async function exercisePhase3(browser, data, mobile) {
     await page.locator('[data-path-action="reset"]').click();
     await wait();
     assert.equal(await page.evaluate(() => window.__COMIKET_UI__.routeDraft.manual_paths.length), 0, "reset restores shortest");
+    assert.match(await page.locator("#routeDraftDiff").textContent(), /\+0 m/, "reset restores original distance");
     await page.locator('[data-edit-action="cancel"]').click();
     await page.waitForSelector("#routeEditorModal", { state: "hidden" });
     assert.equal(await page.evaluate(() => document.getElementById("mapStageHome").nextElementSibling?.id === "mapStageWrap"), true);
@@ -463,7 +499,15 @@ async function exercisePhase3(browser, data, mobile) {
     await page.locator("#plannerMapOpacity").evaluate(el => { el.value = "35"; el.dispatchEvent(new Event("input", { bubbles: true })); });
     await page.waitForFunction(() => Math.abs(window.__COMIKET_UI__.mapOpacity - 0.35) < 0.001);
     assert.equal(await page.locator("#layerMapBase image").getAttribute("opacity"), "0.35");
+    // 关闭（×）提交；重新打开后改动、点「取消」还原到打开前的值
     await page.click("#plannerClose");
+    await page.click("#btnPlannerSettings");
+    await page.waitForSelector("#plannerDialog[open]");
+    await page.locator("#plannerMapOpacity").evaluate(el => { el.value = "80"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+    await page.click("#plannerCancel");
+    await page.waitForFunction(() => Math.abs(window.__COMIKET_UI__.mapOpacity - 0.35) < 0.001);
+    assert.equal(await page.locator("#layerMapBase image").getAttribute("opacity"), "0.35", "cancel restores opacity");
+    assert.equal(await page.evaluate(() => localStorage.getItem("cmk_map_opacity")), "0.35");
     await page.reload();
     if (mobile) await page.click('[data-mobile-tab-target="route"]');
     await page.waitForSelector(".route-step");

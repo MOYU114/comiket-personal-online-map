@@ -47,7 +47,108 @@
     return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
   }
 
-  function manualPaths(value, ids, targets) {
+  const round4 = value => Math.round(value * 10000) / 10000;
+  const walkSpeedAt = t => t < 25 ? 55 : t < 90 ? 28 : 42;
+
+  function mapGraph(mapId, config) {
+    const nav = (config && config.nav_graph) || router.loadNavGraph((config && config.event_code) || "C109");
+    return nav && nav.maps ? nav.maps[mapId] || null : null;
+  }
+
+  function segmentIntersectsRect(x1, y1, x2, y2, rect) {
+    const pad = 0.05;
+    const rx0 = rect[0] + pad, ry0 = rect[1] + pad, rx1 = rect[2] - pad, ry1 = rect[3] - pad;
+    if (rx0 > rx1 || ry0 > ry1) return false;
+    const dx = x2 - x1, dy = y2 - y1;
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[-dx, x1 - rx0], [dx, rx1 - x1], [-dy, y1 - ry0], [dy, ry1 - y1]]) {
+      if (Math.abs(p) < 1e-12) {
+        if (q < 0) return false;
+      } else {
+        const r = q / p;
+        if (p < 0) {
+          if (r > t1) return false;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return false;
+          if (r < t1) t1 = r;
+        }
+      }
+    }
+    return t0 <= t1;
+  }
+
+  function segmentsClear(pts, obstacles) {
+    for (let index = 1; index < pts.length; index++) {
+      const a = pts[index - 1], b = pts[index];
+      for (const rect of obstacles) {
+        if (Math.max(a.x, b.x) < rect[0] || Math.min(a.x, b.x) > rect[2]) continue;
+        if (Math.max(a.y, b.y) < rect[1] || Math.min(a.y, b.y) > rect[3]) continue;
+        if (segmentIntersectsRect(a.x, a.y, b.x, b.y, rect)) throw new Error("手动路径穿过摊位格内部");
+      }
+    }
+  }
+
+  function cleanCoords(points, label) {
+    if (!Array.isArray(points) || points.length < 2 || points.length > 64) throw new Error(`${label}需要 2 到 64 个点`);
+    return points.map(point => {
+      if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y"].includes(name))) {
+        throw new Error(`${label}点格式无效`);
+      }
+      const x = Number(point.x), y = Number(point.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error(`${label}点超出底图`);
+      return { x: round4(x), y: round4(y) };
+    });
+  }
+
+  function waypointOnLanes(point, graph, tolerance = 1) {
+    const obstacles = graph.obstacles || [];
+    for (const rect of obstacles) {
+      if (point.x > rect[0] + 0.05 && point.x < rect[2] - 0.05 && point.y > rect[1] + 0.05 && point.y < rect[3] - 0.05) return false;
+    }
+    const nodes = graph.nodes || [], edges = graph.edges || [];
+    for (const edge of edges) {
+      const a = nodes[Number(edge[0])], b = nodes[Number(edge[1])];
+      if (!a || !b) continue;
+      const dx = Number(b[0]) - Number(a[0]), dy = Number(b[1]) - Number(a[1]);
+      const lenSq = dx * dx + dy * dy;
+      const t = lenSq ? Math.max(0, Math.min(1, ((point.x - Number(a[0])) * dx + (point.y - Number(a[1])) * dy) / lenSq)) : 0;
+      const qx = Number(a[0]) + dx * t, qy = Number(a[1]) + dy * t;
+      if (Math.hypot(qx - point.x, qy - point.y) <= tolerance) return true;
+    }
+    return false;
+  }
+
+  /** Canonical pts = shortest M13 nav-mesh leg between every stop, never a guessed right angle. */
+  function regeneratePath(first, waypoints, second, config) {
+    const stops = [first, ...waypoints.map(point => ({ x: point.x, y: point.y, map_id: first.map_id })), second];
+    const raw = [];
+    for (let index = 0; index < stops.length - 1; index++) {
+      const part = router.traceLeg(stops[index], stops[index + 1], config || {});
+      if (!part || !Array.isArray(part.pts) || part.pts.length < 2) throw new Error("手动路径无法沿馆内通道生成");
+      raw.push(...(raw.length ? part.pts.slice(1) : part.pts));
+    }
+    const pts = [];
+    for (const point of raw) {
+      const item = { x: Math.round(Number(point.x) * 100) / 100, y: Math.round(Number(point.y) * 100) / 100 };
+      if (!pts.length || Math.hypot(item.x - pts[pts.length - 1].x, item.y - pts[pts.length - 1].y) > 0.08) pts.push(item);
+    }
+    if (pts.length < 2 || pts.length > 64) throw new Error("手动路径需要 2 到 64 个点");
+    segmentsClear(pts, (mapGraph(first.map_id, config) || {}).obstacles || []);
+    return pts;
+  }
+
+  function pathMeters(pts, graph) {
+    if (!graph) return 0;
+    const sx = Number(graph.scale_x), sy = Number(graph.scale_y);
+    let total = 2;
+    for (let index = 1; index < pts.length; index++) {
+      total += Math.hypot((pts[index].x - pts[index - 1].x) * sx, (pts[index].y - pts[index - 1].y) * sy);
+    }
+    return Math.round(total);
+  }
+
+  function manualPaths(value, ids, targets, config) {
     if (value === undefined || value === null) return [];
     if (!Array.isArray(value) || value.length > 200) throw new Error("手动画线必须是有限的路径列表");
     const neighborKeys = new Set(adjacent(ids).map(pair => encode(pair)));
@@ -63,48 +164,92 @@
       const first = targets.get(pair[0]);
       const second = targets.get(pair[1]);
       if (!first || !second || first.map_id !== second.map_id) throw new Error("手动路径不能跨地图或使用未知站点");
-      if (!Array.isArray(item.pts) || item.pts.length < 2 || item.pts.length > 64) throw new Error("手动路径需要 2 到 64 个点");
-      const pts = item.pts.map(point => {
-        if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y"].includes(name))) throw new Error("手动路径点格式无效");
-        const x = Number(point.x), y = Number(point.y);
-        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error("手动路径点超出底图");
-        return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
-      });
-      for (let index = 1; index < pts.length; index++) {
-        if (Math.abs(pts[index].x - pts[index - 1].x) > 0.08 && Math.abs(pts[index].y - pts[index - 1].y) > 0.08) {
-          throw new Error("手动路径需沿泳道直角转折");
-        }
-      }
+      if (!mapGraph(first.map_id, config)) throw new Error("手动路径缺少可达馆内路网");
+      const submitted = cleanCoords(item.pts, "手动路径");
+      segmentsClear(submitted, (mapGraph(first.map_id, config) || {}).obstacles || []);
       const rawWaypoints = item.waypoints === undefined ? [] : item.waypoints;
       if (!Array.isArray(rawWaypoints) || rawWaypoints.length > 32) throw new Error("途经点必须是有限的列表");
       const waypoints = rawWaypoints.map(point => {
         if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y", "axis"].includes(name))) throw new Error("途经点格式无效");
         const x = Number(point.x), y = Number(point.y);
         if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error("途经点超出底图");
+        const axis = ["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {};
+        return { x: round4(x), y: round4(y), ...axis };
+      });
+      const graph = mapGraph(first.map_id, config);
+      if (waypoints.some(point => !waypointOnLanes(point, graph))) {
+        throw new Error("途经点必须落在可走泳道上，不能进入摊位格");
+      }
+      const pts = regeneratePath(first, waypoints, second, config);
+      for (const point of waypoints) {
         let min = Infinity;
         for (let index = 1; index < pts.length; index++) {
-          min = Math.min(min, pointSegmentDistance(x, y, pts[index - 1].x, pts[index - 1].y, pts[index].x, pts[index].y));
+          min = Math.min(min, pointSegmentDistance(point.x, point.y, pts[index - 1].x, pts[index - 1].y, pts[index].x, pts[index].y));
         }
         if (min > 0.3) throw new Error("途经点必须落在手绘路径上");
-        const axis = ["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {};
-        return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000, ...axis };
-      });
+      }
       seen.add(key);
       return { pair: pair.slice(), map_id: first.map_id, pts, waypoints };
     });
   }
 
-  function applyManualPaths(route, paths) {
+  function queueFactor(arrival, tier) {
+    if (arrival < 25) return 1;
+    if (arrival < 90) return tier === "shutter" || tier === "wall" ? 1.35 : tier === "corner" || tier === "corporate" ? 1.2 : 1.1;
+    return 0.85;
+  }
+
+  function clockMinutes(value) {
+    const [hours, minutes] = String(value).split(":").map(part => Number(part));
+    return hours * 60 + minutes - 630;
+  }
+
+  /** Replace drawn legs and re-simulate meters, walking time and every later arrival (Python parity). */
+  function applyManualPaths(route, paths, config) {
     const byPair = new Map(paths.map(path => [encode(path.pair), path]));
     route.manual_paths = paths;
-    route.steps.forEach((step, index) => {
-      const previous = index === 0 ? route.entry : route.steps[index - 1].booth;
+    const steps = route.steps;
+    let shift = 0, deltaMeters = 0, deltaWalk = 0, deltaQueue = 0;
+    steps.forEach((step, index) => {
+      const previous = index === 0 ? route.entry : steps[index - 1].booth;
       const path = byPair.get(encode([previous.id, step.booth_id]));
-      if (path) {
+      if (path && step.eta_min !== null && step.eta_min !== undefined) {
+        const meters = pathMeters(path.pts, mapGraph(path.map_id, config));
+        const depart = step.eta_min - step.leg_mins + shift;
+        const mins = Math.max(0.5, Math.round(meters / walkSpeedAt(depart) * 10) / 10);
+        deltaMeters += meters - step.leg_meters;
+        deltaWalk += mins - step.leg_mins;
+        shift += mins - step.leg_mins;
+        step.leg_meters = meters;
+        step.leg_mins = mins;
         step.corridor_pts = path.pts;
         step.manual_path = true;
       }
+      if (step.eta_min === null || step.eta_min === undefined) return;
+      const oldEta = step.eta_min;
+      const newEta = Math.round((oldEta + shift) * 10) / 10;
+      let oldQ = 0, newQ = 0;
+      if (!step.booth.bought) {
+        const tier = step.effective_tier || "island";
+        const heat = { base_queue_mins: step.queue_mins / queueFactor(oldEta, tier), effective_tier: tier };
+        oldQ = router.queueMinsAt(heat, oldEta);
+        newQ = router.queueMinsAt(heat, newEta);
+        shift += newQ - oldQ;
+        deltaQueue += newQ - oldQ;
+      }
+      step.eta_min = newEta;
+      step.eta_str = router.formatClock(newEta);
+      step.queue_mins = Math.round(newQ);
+      step.leave_min = Math.round((newEta + newQ) * 10) / 10;
+      step.leave_str = router.formatClock(step.leave_min);
     });
+    route.total_meters = Math.round(route.total_meters + deltaMeters);
+    route.total_walk_mins = Math.round(route.total_walk_mins + deltaWalk);
+    route.total_queue_mins = Math.round(route.total_queue_mins + deltaQueue);
+    route.total_mins = Math.round(route.total_mins + deltaWalk + deltaQueue);
+    if (route.finish_clock && route.finish_clock !== "待定") {
+      route.finish_clock = router.formatClock(clockMinutes(route.finish_clock) + shift);
+    }
     route.edit.manual_paths = paths;
     return route;
   }
@@ -141,16 +286,16 @@
       }
       reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
     }
-    const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets);
+    const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets, options.config);
     const route = router.planRoute(ordered(booths, ids), { ...options, mode: "custom", strictMesh: true, reorder });
     const result = route.steps.map(step => step.booth_id);
     const adjacentKeys = new Set(adjacent(result).map(pair => encode(pair)));
-    const paths = manualPaths(requestedPaths.filter(path => adjacentKeys.has(encode(path.pair))), result, targets);
+    const paths = manualPaths(requestedPaths.filter(path => adjacentKeys.has(encode(path.pair))), result, targets, options.config);
     const legs = adjacent(result).filter(pair => links.has(encode(pair))).map(pair => trace(pair, targets, options.config));
     if (legs.length !== links.size || !legs.every(Boolean)) throw new Error("只能锁定有可达路网的同图相邻站");
     route.edit = { ...edit, locks: legs.map(leg => leg.pair), invalid_locks: [] };
     route.preferred_side = current.preferred_side;
-    applyManualPaths(route, paths);
+    applyManualPaths(route, paths, options.config);
     const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, entry: options.entryId, ticket: options.ticketType,
       revision: edit.revision + 1, mesh: edit.mesh };
     return { route, groups: reports, plan };
@@ -209,7 +354,7 @@
       const heat = route.steps.map(step => [step.booth_id, step.heat_score])
         .sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0);
       route.preferred_side = pref.preferred_side === "right" ? "right" : "left";
-      const paths = manualPaths(saved.manual_paths || [], route.steps.map(step => step.booth_id), targets);
+      const paths = manualPaths(saved.manual_paths || [], route.steps.map(step => step.booth_id), targets, config);
       route.edit = {
         fixed, legacy, revision: saved.revision || 0, mesh,
         context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
@@ -218,7 +363,7 @@
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
         manual_paths: paths,
       };
-      applyManualPaths(route, paths);
+      applyManualPaths(route, paths, config);
       return { booths, targets, options, route, key, pref };
     }
 

@@ -1,4 +1,4 @@
-"""M20 phase 3: full-screen editor modal, lane snapping/waypoints, catalog cells, labels and opacity."""
+"""M20 phase 3 R1-R3: nav-mesh waypoint paths, per-corridor block labels, detour distance/time."""
 from __future__ import annotations
 
 import json
@@ -18,7 +18,7 @@ import test_m20_route_editor as m20  # noqa: E402
 
 class ManualRouteEditorGeometryTests(unittest.TestCase):
     def run_node(self, source: str, stdin: str | None = None) -> str:
-        result = subprocess.run(["node", "-e", source], cwd=ROOT, input=stdin, capture_output=True, text=True, timeout=20)
+        result = subprocess.run(["node", "-e", source], cwd=ROOT, input=stdin, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
@@ -46,42 +46,92 @@ const inside = m.snapPoint(cellCenter, config, "e123", { lanes, cells, tolerance
 assert.equal(m.pointInCells(inside, cells), false, "snap must not land inside a booth cell");
 const free = m.snapPoint({ x: 1, y: 1 }, config, "e123", { lanes, cells, tolerance: 0.5 });
 assert.equal(free.snapped, false);
-// waypoint insertion auto-completes orthogonal corners
-const start = { x: 69.5, y: 30.0 };
-const end = { x: 71.0, y: 50.0 };
-const opts = { lanes, cells, tolerance: 3 };
-const added = m.addWaypoint(start, [], end, { x: 70.2, y: 40.0 }, config, "e123", opts);
-assert.equal(added.waypoints.length, 1);
-assert(added.pts.length >= 4, "expected auto corner points");
-for (let i = 1; i < added.pts.length; i++) {
-  assert(Math.abs(added.pts[i].x - added.pts[i - 1].x) < 0.06 || Math.abs(added.pts[i].y - added.pts[i - 1].y) < 0.06, "path must be orthogonal");
+// Liang-Barsky segment vs cell interior (shrunk by 0.03 so boundary-touching is allowed)
+function segmentHitsCell(a, b, c) {
+  const rx0 = c.x0 + 0.03, ry0 = c.y0 + 0.03, rx1 = c.x1 - 0.03, ry1 = c.y1 - 0.03;
+  if (rx0 >= rx1 || ry0 >= ry1) return false;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, a.x - rx0], [dx, rx1 - a.x], [-dy, a.y - ry0], [dy, ry1 - a.y]]) {
+    if (Math.abs(p) < 1e-12) { if (q < 0) return false; }
+    else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+           else { if (r < t0) return false; if (r < t1) t1 = r; } }
+  }
+  return t0 <= t1;
 }
-const moved = m.moveWaypoint(start, added.waypoints, end, 0, { x: 68.4, y: 42 }, config, "e123", opts);
-assert.notDeepEqual(moved.waypoints[0], added.waypoints[0]);
-for (let i = 1; i < moved.pts.length; i++) {
-  assert(Math.abs(moved.pts[i].x - moved.pts[i - 1].x) < 0.06 || Math.abs(moved.pts[i].y - moved.pts[i - 1].y) < 0.06, "moved path must be orthogonal");
+function pathHitsCells(pts) {
+  for (let i = 1; i < pts.length; i++) {
+    for (const c of cells) if (segmentHitsCell(pts[i - 1], pts[i], c)) return true;
+  }
+  return false;
 }
+// R1: waypoint paths are shortest M13 nav-mesh legs, never a right-angle shortcut through a block
+const start = { x: 95.4, y: 65.63 }, end = { x: 95.4, y: 64.32 };
+const opts = { lanes, cells, tolerance: 3.2 };
+const added = m.addWaypoint(start, [], end, { x: 70.4, y: 45.5 }, config, "e123", opts);
+assert(added && added.pts.length >= 4, "nav-mesh path should have corridor corners");
+assert.equal(pathHitsCells(added.pts), false, "path must not enter a booth cell interior");
+assert(added.pts.some(p => Math.abs(p.x - added.waypoints[0].x) < 0.05 && Math.abs(p.y - added.waypoints[0].y) < 0.05),
+  "path must actually visit the snapped waypoint");
+assert(m.polylineLength(added.pts) > m.polylineLength(m.buildPath(start, [], end, config, "e123", opts)), "detour must be longer");
+const moved = m.moveWaypoint(start, added.waypoints, end, 0, { x: 78.03, y: 34.63 }, config, "e123", opts);
+assert(moved && moved.pts, "move must produce a nav-mesh path");
+assert.equal(pathHitsCells(moved.pts), false, "moved path must not enter a booth cell interior");
 const removed = m.removeWaypoint(start, added.waypoints, end, 0, config, "e123", opts);
 assert.deepEqual(removed.waypoints, []);
 assert.equal(removed.pts, null);
-// block kana labels: one per lane side, including side aisles, no duplicate same-block sides
-const labels = m.blockLabelsForLanes(blocks, lanes);
-assert(labels.length >= 15);
-const laneIds = labels.map(item => item.laneId);
-assert.equal(new Set(laneIds).size, laneIds.length, "each lane labeled once");
-const sideLane = labels.find(item => item.axis === "vertical" && item.pos === Math.min(...lanes.filter(l => l.axis === "vertical").map(l => l.pos)));
-assert(sideLane && (sideLane.sideA || sideLane.sideB), "side aisle label missing");
-assert(labels.some(item => item.axis === "vertical" && item.sideA && item.sideB && item.sideA.block !== item.sideB.block), "lane should show both adjacent blocks");
-for (const item of labels) {
-  assert(!(item.sideA && item.sideB && item.sideA.block === item.sideB.block && item.sideA.hall === item.sideB.hall), "duplicate block on same lane");
+// R1 regression: 300 random snapped waypoints, no generated path may intersect a cell interior
+let tested = 0;
+for (let i = 0; i < 300; i++) {
+  const candidate = { x: 60 + Math.random() * 35, y: 25 + Math.random() * 40 };
+  const s = m.snapPoint(candidate, config, "e123", opts);
+  if (!s.snapped) continue;
+  const result = m.addWaypoint(start, [], end, { x: s.x, y: s.y }, config, "e123", opts);
+  assert(result && result.pts, "snapped waypoint must yield a walkable path");
+  assert.equal(pathHitsCells(result.pts), false, "random waypoint path cuts through a booth cell");
+  tested++;
 }
-assert(labels.some(item => item.sideA?.block === "ユ" || item.sideB?.block === "ユ"), "side aisle should label ユ");
+assert(tested >= 200, "expected enough snapped samples");
+// R2: every block in e123/e7/w12 appears in at least one corridor label; transverse lanes have both sides
+for (const mapId of ["e123", "e7", "w12"]) {
+  const mapLanes = m.lanesFromNavGraph(graph, mapId);
+  const mapCells = Object.values(raw.cells).filter(c => c.map_id === mapId);
+  const mapBlocks = m.computeBlocks(mapCells);
+  const labels = m.blockLabelsForLanes(mapBlocks, mapLanes);
+  const seen = new Set();
+  for (const item of labels) for (const side of [item.sideA, item.sideB]) if (side) seen.add(side.hall + ":" + side.block);
+  const missing = mapBlocks.map(b => b.hall + ":" + b.block).filter(key => !seen.has(key));
+  assert.equal(missing.length, 0, mapId + " blocks never labeled: " + missing.join(","));
+  const transverse = mapLanes.filter(l => l.axis === "horizontal" && l.end - l.start > 40);
+  for (const lane of transverse) {
+    const items = labels.filter(l => l.laneId === lane.id);
+    assert(items.length >= 10, mapId + " transverse corridor " + lane.id + " has almost no labels");
+    assert(items.every(l => l.start >= lane.start - 0.01 && l.end <= lane.end + 0.01), "label segment must stay on its lane");
+    const sideBlocks = new Set(items.flatMap(l => [l.sideA?.block, l.sideB?.block].filter(Boolean)));
+    assert(sideBlocks.size >= Math.min(12, Math.floor(mapBlocks.length / 2)),
+      mapId + " transverse corridor " + lane.id + " must label many blocks, not just one");
+    // h:65.35 is the hall edge: only its upper side has adjacent blocks.
+    if (!(mapId === "e123" && lane.pos === 65.35)) {
+      assert(items.some(l => l.sideA && l.sideB), mapId + " transverse corridor " + lane.id + " needs both sides");
+    }
+  }
+  // no duplicated block pair within a lane
+  for (const lane of mapLanes) {
+    const keys = labels.filter(l => l.laneId === lane.id)
+      .map(l => (l.sideA ? l.sideA.block : "") + "|" + (l.sideB ? l.sideB.block : ""));
+    assert.equal(new Set(keys).size, keys.length, "each corridor segment labeled once");
+  }
+}
+const labels = m.blockLabelsForLanes(blocks, lanes);
+const sideAisle = labels.find(item => item.axis === "vertical" && item.pos === Math.min(...lanes.filter(l => l.axis === "vertical").map(l => l.pos)));
+assert(sideAisle && (sideAisle.sideA || sideAisle.sideB), "side aisle label missing");
+assert(labels.some(item => item.axis === "vertical" && item.sideA && item.sideB && item.sideA.block !== item.sideB.block), "lane should show both adjacent blocks");
 // gray separator cells between adjacent blocks
 const separators = m.blockSeparators(blocks);
 assert(separators.length > 100);
 assert(separators.some(cell => cell.between.includes("シ") && cell.between.includes("サ")));
 assert(separators.every(cell => cell.x1 > cell.x0 && cell.y1 > cell.y0));
-console.log("M20_PHASE3_GEOMETRY_OK:" + lanes.length + ":" + labels.length + ":" + separators.length);
+console.log("M20_PHASE3_GEOMETRY_OK:" + lanes.length + ":" + labels.length + ":" + separators.length + ":" + tested);
 """
         out = self.run_node(script)
         self.assertIn("M20_PHASE3_GEOMETRY_OK:", out)
@@ -95,53 +145,82 @@ class ManualPathBackendAndOfflineTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.case.doCleanups()
 
-    def _manual_body(self, route, pts=None, waypoints=None, pair=None):
+    def _manual_body(self, route, waypoints=None, pair=None, pts=None):
         path = route["steps"][1]["corridor_pts"]
-        start, end = path[0], path[-1]
         pair = pair or [route["steps"][0]["booth_id"], route["steps"][1]["booth_id"]]
-        lane_x = round((start["x"] + end["x"]) / 2, 2)
-        waypoint = {"x": lane_x, "y": round((start["y"] + end["y"]) / 2, 2), "axis": "vertical"}
-        clean = []
-        for point in pts or [
-            {"x": start["x"], "y": start["y"]}, {"x": lane_x, "y": start["y"]}, waypoint,
-            {"x": lane_x, "y": end["y"]}, {"x": end["x"], "y": end["y"]},
-        ]:
-            if not clean or abs(clean[-1]["x"] - point["x"]) > 0.001 or abs(clean[-1]["y"] - point["y"]) > 0.001:
-                clean.append({"x": point["x"], "y": point["y"]})
-        return m20.payload(route, manual_paths=[{"pair": pair, "pts": clean, "waypoints": waypoints if waypoints is not None else [waypoint]}]), pair, clean, waypoint
+        wps = waypoints if waypoints is not None else [{"x": 70.4, "y": 45.5, "axis": "horizontal"}]
+        return (m20.payload(route, manual_paths=[{"pair": pair, "pts": pts if pts is not None else path,
+                                                  "waypoints": wps}]), pair, path, wps)
 
     def test_backend_preview_confirm_validation_and_reset(self) -> None:
         base = route_plan.read_route(self.case.uid)
         self.assertEqual(base["manual_paths"], [])
-        body, pair, clean, waypoint = self._manual_body(base)
+        body, pair, clean, waypoints = self._manual_body(base)
         preview = route_plan.edit_route(self.case.uid, body, confirm=False)
         saved_path = preview["route"]["manual_paths"][0]
         self.assertEqual(saved_path["pair"], pair)
-        self.assertEqual(saved_path["waypoints"][0]["axis"], "vertical")
+        self.assertEqual(saved_path["waypoints"][0]["axis"], "horizontal")
         self.assertEqual(preview["route"]["steps"][1]["corridor_pts"], saved_path["pts"])
         self.assertTrue(preview["route"]["steps"][1]["manual_path"])
+        self.assertNotEqual(saved_path["pts"], clean, "server must regenerate pts on the nav mesh")
         confirmed = route_plan.edit_route(self.case.uid, body, confirm=True)
         self.assertEqual(confirmed["route"]["manual_paths"][0]["pts"], saved_path["pts"])
         reopened = route_plan.read_route(self.case.uid)
         self.assertEqual(reopened["manual_paths"][0]["pts"], saved_path["pts"])
-        self.assertEqual(reopened["edit"]["manual_paths"][0]["waypoints"][0]["x"], waypoint["x"])
-        with self.assertRaisesRegex(ValueError, "直角"):
+        self.assertEqual(reopened["edit"]["manual_paths"][0]["waypoints"][0]["x"], waypoints[0]["x"])
+        # R1: arbitrary diagonal / block-crossing pts are rejected, waypoints must lie on the regenerated path
+        with self.assertRaisesRegex(ValueError, "摊位格内部"):
             route_plan.edit_route(self.case.uid, m20.payload(reopened, manual_paths=[
-                {"pair": pair, "pts": [clean[0], {"x": clean[0]["x"] + 3, "y": clean[0]["y"] + 3}, clean[-1]]}]), confirm=False)
+                {"pair": pair, "pts": [clean[0], {"x": 70.4, "y": 45.5}, clean[-1]], "waypoints": waypoints}]), confirm=False)
         with self.assertRaisesRegex(ValueError, "途经点"):
             route_plan.edit_route(self.case.uid, m20.payload(reopened, manual_paths=[
                 {"pair": pair, "pts": clean, "waypoints": [{"x": 1, "y": 1}]}]), confirm=False)
         with self.assertRaisesRegex(ValueError, "相邻"):
             route_plan.edit_route(self.case.uid, m20.payload(reopened, manual_paths=[
                 {"pair": [pair[1], pair[0]], "pts": clean}]), confirm=False)
+        # explore is no longer accepted as a strategy alias
+        with self.assertRaisesRegex(ValueError, "策略"):
+            route_plan.edit_route(self.case.uid, m20.payload(reopened, strategy="explore"), confirm=False)
         cleared = route_plan.edit_route(self.case.uid, m20.payload(reopened, manual_paths=[]), confirm=True)
         self.assertEqual(cleared["route"]["manual_paths"], [])
         self.assertFalse(cleared["route"]["steps"][1].get("manual_path", False))
 
+    def test_backend_detour_recomputes_distance_and_time(self) -> None:
+        base = route_plan.read_route(self.case.uid)
+        original = base["steps"][1]
+        body, _pair, _clean, _waypoints = self._manual_body(base)
+        detour = route_plan.edit_route(self.case.uid, body, confirm=False)["route"]["steps"][1]
+        self.assertGreater(detour["leg_meters"], original["leg_meters"] + 50)
+        self.assertGreater(detour["leg_mins"], original["leg_mins"])
+        self.assertGreater(detour["eta_min"], original["eta_min"])
+        route = route_plan.edit_route(self.case.uid, body, confirm=False)["route"]
+        self.assertGreater(route["total_meters"], base["total_meters"])
+        self.assertGreater(route["total_mins"], base["total_mins"])
+        self.assertNotEqual(route["finish_clock"], base["finish_clock"])
+        restored = route_plan.edit_route(self.case.uid, m20.payload(route, manual_paths=[]), confirm=True)["route"]
+        self.assertEqual(restored["steps"][1]["leg_meters"], original["leg_meters"])
+        self.assertEqual(restored["steps"][1]["leg_mins"], original["leg_mins"])
+        self.assertEqual(restored["steps"][1]["eta_min"], original["eta_min"])
+        self.assertEqual(restored["total_meters"], base["total_meters"])
+        self.assertEqual(restored["total_mins"], base["total_mins"])
+        self.assertEqual(restored["finish_clock"], base["finish_clock"])
+
+    def test_backend_regenerated_path_never_enters_booth_cells(self) -> None:
+        from backend import router
+        base = route_plan.read_route(self.case.uid)
+        graph = router.load_nav_graph("C109")["maps"]["e123"]
+        self.assertTrue(graph)
+        obstacles = graph.get("obstacles") or []
+        body, _pair, _clean, _waypoints = self._manual_body(base)
+        path = route_plan.edit_route(self.case.uid, body, confirm=False)["route"]["manual_paths"][0]["pts"]
+        for start, end in zip(path, path[1:]):
+            self.assertFalse(router._segment_hits_any_obstacle(start["x"], start["y"], end["x"], end["y"], obstacles),
+                             "regenerated segment enters a booth block")
+
     def test_offline_provider_manual_paths_roundtrip(self) -> None:
         rows = m20.sample()
         result = subprocess.run(["node", "tests/test_m20_phase3.js"], cwd=ROOT, input=json.dumps(rows),
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("M20_PHASE3_OFFLINE_OK", result.stdout)
 
