@@ -8,7 +8,7 @@
 | :--- | :--- | :--- |
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
 | `GET` | `/api/config` | 届次配置、入口列表、优先级定义与登录能力配置 |
-| `GET` | `/api/booth-cells` | 当前届公开摊位格库，支持 gzip。返回 `event` 和按 `map_id:block:number` 索引的 `cells`，未校准时为空对象。无请求参数，不接收粘贴原文。 |
+| `GET` | `/api/booth-cells` | 官方摊位格库与预计算岛块外框（支持 `?map_id=e123\|e7\|w12&event=C109` 与 gzip 缓存） |
 | `GET` | `/api/skills/comiket-x-research` | 获取标准 AI 参展调研 Skill（默认返回 JSON `{ok, name, filename, content}`；`?download=1` 下载 `comiket-x-research-SKILL.md`；`?format=text\|md\|markdown\|raw` 返回纯 Markdown；文件缺失时返回 `404`） |
 | `GET` | `/api/nav-graph` | 当前届次（或 `?event=C109`）的官方通道导航图 JSON（供前端同构寻路与离线缓存使用） |
 | `GET` | `/api/auth/me` | 当前登录态与用户信息 |
@@ -27,7 +27,7 @@
 | `POST` | `/api/booths` | 新增，或按 `@handle + day` 合并更新摊位 |
 | `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
 | `DELETE` | `/api/booths/<id>` | 删除指定摊位 |
-| `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`） |
+| `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`；以及按 `booth_ids` 定向的 `set_priority`、`set_bought`、`remove_from_route`、`add_to_route`） |
 | `POST` | `/api/booths/import-preview` | `csv_text` 与可选 `column_map` → `format`、`event_name`、`event_mismatch`、`colors`、`color_map`、`column_map`、`rows`，不写入摊位 |
 | `POST` | `/api/booths/import-csv` | 兼容旧版 `csv_text`，或提交确认后的 `rows` 与可选 `color_map`。行模式默认合并，显式 `replace: true` 覆盖。返回 `booths`、`count` |
 | `POST` | `/api/booths/refresh-heat` | 通过 X 公开接口批量补全画师热度数据 |

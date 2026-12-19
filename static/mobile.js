@@ -501,7 +501,7 @@
         ? appUi.booths.find((x) => x.id === boothId)
         : null;
 
-    if (booth && !pop.querySelector(".mobile-sheet-bought-wrap")) {
+    if (booth && !pop.querySelector("#popBoughtBtn") && !pop.querySelector(".mobile-sheet-bought-wrap")) {
       const wrap = document.createElement("div");
       wrap.className = "mobile-sheet-bought-wrap";
 
@@ -622,9 +622,16 @@
           target.closest(".icon-btn") ||
           target.closest(".map-legend") ||
           target.closest(".sim-control-bar") ||
-          target.closest(".sim-recenter-btn"))
+          target.closest(".sim-recenter-btn") ||
+          target.closest(".map-mobile-mode-fab") ||
+          target.closest(".map-batch-bar") ||
+          target.closest(".map-mode-banner"))
       );
     }
+
+    let touchSelectState = null;
+    let touchTapTrack = null;
+    let touchVel = { vx: 0, vy: 0, lastX: 0, lastY: 0, lastTs: 0 };
 
     function isInteractiveMapTarget(target) {
       return !!(
@@ -640,8 +647,44 @@
       (e) => {
         if (e.pointerType !== "touch") return;
         if (isOverlayControl(e.target)) return;
+        if (typeof window.cancelPanInertia === "function") {
+          window.cancelPanInertia();
+        }
+
+        const appUi = getAppUi();
+        const isSelectMode = Boolean(appUi && appUi.mapMode === "select" && appUi.mapId !== "overview");
+        if (isSelectMode && engine.getActiveCount() === 0) {
+          touchSelectState = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY };
+          const box = document.getElementById("mapSelectBox");
+          if (box) {
+            const rect = stage.getBoundingClientRect();
+            box.style.left = `${e.clientX - rect.left}px`;
+            box.style.top = `${e.clientY - rect.top}px`;
+            box.style.width = "0px";
+            box.style.height = "0px";
+            box.hidden = false;
+          }
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          try {
+            stage.setPointerCapture(e.pointerId);
+          } catch (_) {}
+          return;
+        }
+        if (touchSelectState) {
+          // Second finger arrived: cancel marquee select and switch to pinch zoom
+          touchSelectState = null;
+          const box = document.getElementById("mapSelectBox");
+          if (box) box.hidden = true;
+        }
 
         const interactive = isInteractiveMapTarget(e.target);
+        if (!interactive && engine.getActiveCount() === 0) {
+          touchTapTrack = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false };
+          touchVel = { vx: 0, vy: 0, lastX: e.clientX, lastY: e.clientY, lastTs: performance.now() };
+        } else {
+          touchTapTrack = null;
+        }
         engine.onPointerDown(e.pointerId, e.clientX, e.clientY, Date.now(), interactive);
 
         if (!interactive || engine.getActiveCount() >= 2) {
@@ -659,7 +702,38 @@
       "pointermove",
       (e) => {
         if (e.pointerType !== "touch") return;
+        if (touchSelectState && e.pointerId === touchSelectState.pointerId) {
+          const box = document.getElementById("mapSelectBox");
+          if (box) {
+            const rect = stage.getBoundingClientRect();
+            const x0 = Math.min(touchSelectState.startX, e.clientX) - rect.left;
+            const y0 = Math.min(touchSelectState.startY, e.clientY) - rect.top;
+            box.style.left = `${x0}px`;
+            box.style.top = `${y0}px`;
+            box.style.width = `${Math.abs(e.clientX - touchSelectState.startX)}px`;
+            box.style.height = `${Math.abs(e.clientY - touchSelectState.startY)}px`;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return;
+        }
         if (engine.getActiveCount() === 0) return;
+
+        if (touchTapTrack && e.pointerId === touchTapTrack.pointerId) {
+          if (Math.hypot(e.clientX - touchTapTrack.startX, e.clientY - touchTapTrack.startY) > 8) {
+            touchTapTrack.moved = true;
+          }
+          const now = performance.now();
+          const dt = Math.max(1, now - touchVel.lastTs);
+          const dx = e.clientX - touchVel.lastX;
+          const dy = e.clientY - touchVel.lastY;
+          touchVel.vx = touchVel.vx * 0.45 + (dx / dt) * 0.55;
+          touchVel.vy = touchVel.vy * 0.45 + (dy / dt) * 0.55;
+          touchVel.lastX = e.clientX;
+          touchVel.lastY = e.clientY;
+          touchVel.lastTs = now;
+        }
 
         const rect = stage.getBoundingClientRect();
         const handled = engine.onPointerMove(e.pointerId, e.clientX, e.clientY, rect);
@@ -677,7 +751,26 @@
 
     function finishTouch(e, cancelled) {
       if (e.pointerType !== "touch") return;
+      if (touchSelectState && e.pointerId === touchSelectState.pointerId) {
+        const st = touchSelectState;
+        touchSelectState = null;
+        if (!cancelled && typeof window.finishMarqueeSelect === "function") {
+          window.finishMarqueeSelect(st.startX, st.startY, e.clientX, e.clientY);
+        } else {
+          const box = document.getElementById("mapSelectBox");
+          if (box) box.hidden = true;
+        }
+        try {
+          if (stage.hasPointerCapture(e.pointerId)) {
+            stage.releasePointerCapture(e.pointerId);
+          }
+        } catch (_) {}
+        return;
+      }
       if (engine.getActiveCount() === 0) return;
+
+      const tapInfo = touchTapTrack && touchTapTrack.pointerId === e.pointerId ? touchTapTrack : null;
+      if (tapInfo) touchTapTrack = null;
 
       const rect = stage.getBoundingClientRect();
       const res = engine.onPointerUp(e.pointerId, e.clientX, e.clientY, Date.now(), rect, cancelled);
@@ -685,6 +778,15 @@
         suppressNextClickUntil = Date.now() + 320;
         e.stopPropagation();
         e.stopImmediatePropagation();
+      }
+      if (!cancelled && tapInfo) {
+        if (!tapInfo.moved && !res.suppressClick && typeof window.handleMapTapAtClient === "function") {
+          window.handleMapTapAtClient(e.clientX, e.clientY);
+        } else if (tapInfo.moved && engine.getActiveCount() === 0 && performance.now() - touchVel.lastTs < 90) {
+          if (typeof window.startPanInertia === "function") {
+            window.startPanInertia(touchVel.vx, touchVel.vy);
+          }
+        }
       }
       try {
         if (stage.hasPointerCapture(e.pointerId)) {
