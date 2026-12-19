@@ -1280,3 +1280,33 @@ dialog.planner-dialog::backdrop {
 .map-mobile-mode-fab {
   display: none;
 }
+
+/* Map-first disclosures. Keep the original controls and their event bindings. */
+#hallSettings { flex: none; background: var(--surface); }
+#hallSettings:has(#dayOrigin[hidden]):has(#hallPanel[hidden]) { display: none; }
+#hallSettings > summary {
+  display: flex; align-items: center; justify-content: space-between;
+  cursor: pointer; min-height: 36px; padding: 0 14px; font-size: 13px;
+  font-weight: 600; color: var(--text); border-bottom: 1px solid var(--border);
+}
+#hallSettings > summary::-webkit-details-marker { display: none; }
+#hallSettings > summary::after {
+  content: ''; width: 7px; height: 7px; border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin-bottom: 4px;
+}
+#hallSettings[open] > summary::after { transform: rotate(225deg); margin-bottom: -4px; }
+#mapToolsToggle, #mapToolsTray {
+  position: absolute; top: 10px; right: 10px; z-index: 27;
+  background: var(--surface); border-radius: 14px; box-shadow: 0 2px 10px #17274426;
+}
+#mapToolsToggle { display: grid; place-items: center; width: 44px; height: 44px; }
+#mapToolsToggle[aria-expanded="true"] { background: var(--primary); color: white; }
+#mapToolsTray[hidden] { display: none; }
+#mapToolsTray:not([hidden]) {
+  top: 62px; padding: 6px; max-height: calc(100% - 72px); overflow: auto;
+  display: flex; flex-direction: column; gap: 6px; cursor: default; touch-action: pan-y;
+}
+#mapToolsTray :is(.map-floating-tools, .map-mobile-mode-fab) {
+  position: static; flex-direction: row; justify-content: center; gap: 6px;
+}
+#mapToolsTray .icon-btn { width: 44px; height: 44px; }

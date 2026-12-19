@@ -739,6 +739,30 @@ function endPointerDrag(e) {
 mapStageWrap.addEventListener("pointerup", endPointerDrag);
 mapStageWrap.addEventListener("pointercancel", endPointerDrag);
 
+// Keep map controls separate from map dragging and tap-to-add.
+(() => {
+  const toggle = document.getElementById("mapToolsToggle");
+  const tray = document.getElementById("mapToolsTray");
+  if (!toggle || !tray) return;
+  function setOpen(open) {
+    tray.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+  }
+  toggle.addEventListener("click", () => setOpen(tray.hidden));
+  document.addEventListener("pointerdown", event => {
+    if (!tray.hidden && !tray.contains(event.target) && !toggle.contains(event.target)) setOpen(false);
+  }, true);
+  tray.addEventListener("click", event => {
+    if (event.target.closest("[data-map-mode]")) setOpen(false);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || tray.hidden) return;
+    event.stopPropagation();
+    setOpen(false);
+    toggle.focus({ preventScroll: true });
+  }, true);
+})();
+
 document.getElementById("btnZoomIn").onclick = () => {
   notifyMapUserInteraction();
   const r = mapStageWrap.getBoundingClientRect();

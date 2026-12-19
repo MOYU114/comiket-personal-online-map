@@ -85,11 +85,14 @@
       </div>
     </div>
 
+    <details id="hallSettings">
+      <summary>起点与进出馆设置</summary>
     <div class="ctrl-group" id="dayOrigin">
       <label for="entrySelect">当天起点</label>
       <select id="entrySelect"></select>
     </div>
     <section id="hallPanel" aria-label="入馆、出馆与验票" hidden></section>
+    </details>
     <div class="route-bar">
       <div class="ctrl-group">
         <label for="ticketSelect">🎟️ 票种</label>
@@ -146,12 +149,25 @@
         <svg class="map-svg" id="mapSvg" viewBox="0 0 1800 1270" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
 
+      <button class="icon-btn" type="button" id="mapToolsToggle" aria-label="地图工具" aria-expanded="false" aria-controls="mapToolsTray" title="地图工具">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/>
+        </svg>
+      </button>
+      <div id="mapToolsTray" role="group" aria-label="地图操作" hidden>
       <div class="map-floating-tools">
         <button class="icon-btn" id="btnZoomIn" title="放大">+</button>
         <button class="icon-btn" id="btnZoomOut" title="缩小">−</button>
         <button class="icon-btn" id="btnZoomFit" title="复位视图" style="font-size:12px;">1:1</button>
       </div>
 
+      <div class="map-mobile-mode-fab" id="mapMobileModeFab" role="group" aria-label="手机地图快捷模式">
+        <button type="button" class="fab-mode-btn active" data-map-mode="pan" aria-label="拖动模式" title="拖动">✋</button>
+        <button type="button" class="fab-mode-btn" data-map-mode="add" aria-label="点地图添加" title="点地图添加">➕</button>
+        <button type="button" class="fab-mode-btn" data-map-mode="select" aria-label="框选批量" title="框选">⬚</button>
+        <button type="button" class="fab-mode-btn" id="btnMobileGridToggle" aria-label="显示摊位格" aria-pressed="false" title="显示摊位格">▦</button>
+      </div>
+      </div>
       <div class="map-mode-banner" id="mapModeBanner" hidden role="status" aria-live="polite">
         <span id="mapModeBannerText"></span>
         <button type="button" class="btn btn-sm" id="btnExitMapMode">退出 (Esc)</button>
@@ -174,12 +190,7 @@
         </div>
       </div>
 
-      <div class="map-mobile-mode-fab" id="mapMobileModeFab" role="group" aria-label="手机地图快捷模式">
-        <button type="button" class="fab-mode-btn active" data-map-mode="pan" aria-label="拖动模式" title="拖动">✋</button>
-        <button type="button" class="fab-mode-btn" data-map-mode="add" aria-label="点地图添加" title="点地图添加">➕</button>
-        <button type="button" class="fab-mode-btn" data-map-mode="select" aria-label="框选批量" title="框选">⬚</button>
-        <button type="button" class="fab-mode-btn" id="btnMobileGridToggle" aria-label="显示摊位格" aria-pressed="false" title="显示摊位格">▦</button>
-      </div>
+
 
       <button type="button" class="sim-recenter-btn" id="btnSimRecenter" hidden>🎯 回到当前位置</button>
 
