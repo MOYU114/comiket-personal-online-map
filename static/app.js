@@ -678,7 +678,7 @@ document.getElementById("btnZoomFit").onclick = () => {
 
 // ========== DATA SYNC WITH PYTHON BACKEND ==========
 let _boothCellsLoadedFor = null;
-async function ensureBoothCellsLoaded(cfg) {
+async function ensureParserBoothCellsLoaded(cfg) {
   if (!cfg || !window.ComiketCoords || typeof window.ComiketCoords.setBoothCells !== "function") return;
   const eventCode = String(cfg.event_code || "C109").trim().toUpperCase();
   if (_boothCellsLoadedFor === eventCode) return;
@@ -728,7 +728,7 @@ function applyConfig(cfg) {
     if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
   }
   populateModalDaySelect(cfg);
-  ensureBoothCellsLoaded(cfg);
+  ensureParserBoothCellsLoaded(cfg);
   document.getElementById("eventBadge").textContent = cfg.event_code || "C109";
   document.getElementById("eventTitle").textContent = `${cfg.event_name || "Comiket"} 参展助手 & 路径规划`;
   document.getElementById("eventSub").textContent = `${cfg.venue ? cfg.venue + " · " : ""}SQLite 独立用户数据 · 走廊寻路引擎`;
