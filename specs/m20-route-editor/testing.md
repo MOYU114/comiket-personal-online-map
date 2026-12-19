@@ -2,6 +2,18 @@
 
 [方案单](requirements.md) · [设计](design.md) · [分期](roadmap.md)
 
+## 纯需求评审 · 2026-12-19
+
+本轮新增 18 个验收场景，覆盖 AC1～AC7。已检查测试编号、验收条件映射、四份文档之间的链接和总索引。T17、T18 专门约束全局左右行选择与局部改线的关系。**这 18 个场景均待实现后执行**，下表为现有应用的回归结果。
+
+| 测试对象 | `python3 -B -m unittest discover -s tests -v` | `node tests/test_js_router_parity.js` |
+| --- | --- | --- |
+| 需求分支 `4eddf96` | 162 项通过，0 失败 | 通过，11 对路径、9 站、2019 米 |
+| 集成基线 `b1e10b5` | 165 项通过，0 失败 | 同上 |
+| 集成 M20 文档后 `fba21f2` | 165 项通过，0 失败 | 同上 |
+
+`check-branch`、`check-spec specs/m20-route-editor`、`check-privacy` 和 `git diff --cached --check` 均通过。此后只同步测试留痕和分期中的验证安排。提审分支最新提交由 `docs/reviews/phase-plan-m20-review.md` 的 `reviewed_commit` 标识。
+
 ## 已执行的基线核对
 
 2026-12-19，需求分支 `chore/plan-m20-route-editor`，实现基线 `7fe7655`。本轮没有修改应用。以下结果只反映现有程序和示例数据，M20 功能用例均待实现后验证。
