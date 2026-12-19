@@ -30,6 +30,24 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
     gateOpen = !gateOpen;
     syncGateShell(gateSummary?.textContent || "未设置");
   });
+  const phone = window.matchMedia?.("(max-width: 768px)");
+  const bar = gatePanel?.closest?.(".route-bar");
+  function placeHallControls() {
+    if (!bar) return;
+    // Move the original nodes, preserving their listeners and pending choices.
+    if (phone.matches) bar.before(origin, panel);
+    else gatePanel.append(origin, panel);
+    gateOpen = !phone.matches && Boolean(draft || picking);
+    syncGateShell(gateSummary.textContent);
+  }
+
+  // Capture before a click on a door or a list item can rebuild the panel.
+  document.addEventListener("click", event => {
+    if (!gateOpen || phone?.matches || draft || picking ||
+        event.composedPath().includes(gateToggle.parentElement)) return;
+    gateOpen = false;
+    syncGateShell(gateSummary.textContent);
+  }, true);
 
   function mountHallSettings() {
     // While placing a start or reviewing a door, keep confirm/cancel reachable.
@@ -62,6 +80,10 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   let expandedExit = false;
   let picking = false;
   let draft = null;
+  if (phone) {
+    if (phone.matches) placeHallControls();
+    phone.addEventListener?.("change", placeHallControls);
+  }
   let request = 0;
   let refreshId = 0;
   let originalView = null;

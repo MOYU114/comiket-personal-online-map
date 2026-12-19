@@ -262,6 +262,19 @@ def _extract_candidate_lines(
         if bx1 - merged_x[-1][1] >= 0.45:
             cand_xs.append((merged_x[-1][1] + bx1) * 0.5)
 
+    # Preserve every real inter-island vertical gap. The previous merged-column
+    # pass could swallow narrow middle aisles when adjacent booth columns were
+    # separated by only a few tenths of a map unit. These gaps are walkable
+    # corridors, not gray booth/separator obstacles.
+    for left in island_rects:
+        for right in island_rects:
+            gap = right[0] - left[2]
+            if gap < 0.25 or gap > 3.0:
+                continue
+            overlap = min(left[3], right[3]) - max(left[1], right[1])
+            if overlap >= 0.8:
+                cand_xs.append((left[2] + right[0]) * 0.5)
+
     # Also check vertical gaps specifically between islands and vertical walls
     for w in wall_rects:
         if (w[3] - w[1]) > (w[2] - w[0]) * 2.0:
@@ -777,11 +790,34 @@ def build_nav_graph(event: str = "C109", verify: bool = True) -> dict[str, Any]:
     return nav_graph
 
 
+def sync_island_aisles(path, graph):
+    """Keep M23 seat centers; align island access to the nearest visible front lane."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    columns = {}
+    for mid, mesh in graph["maps"].items():
+        columns[mid] = [(a[0], min(a[1], b[1]), max(a[1], b[1]))
+                        for u, v, *_ in mesh["edges"]
+                        for a, b in [(mesh["nodes"][u], mesh["nodes"][v])] if a[0] == b[0]]
+    for key, cell in data["cells"].items():
+        if cell["tier"] not in ("island", "corner"):
+            continue
+        mid = cell["map_id"]
+        x, y, (nx, _) = _booth_face_point(cell)
+        lane = min((q for q, lo, hi in columns[mid] if (q-x)*nx > 0 and lo <= y <= hi),
+                   key=lambda q: abs(q-x))
+        if any(segment_intersects_rect(x, y, lane, y, r, -CHECK_RECT_EPS)
+               for r in graph["maps"][mid]["obstacles"]):
+            raise ValueError(f"Blocked aisle: {key}")
+        cell["aisle_xy"] = [lane, y]
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Corridor Nav-Mesh JSON for Comiket Planner")
     parser.add_argument("--event", default="C109", help="Event code (default: C109)")
     parser.add_argument("--verify", action="store_true", help="Run strict connectivity and 4,701-booth attach checks")
     parser.add_argument("--out", default="", help="Optional output path (default: data/nav_graph_<EVENT>.json)")
+    parser.add_argument("--sync-aisles", action="store_true")
     args = parser.parse_args()
 
     event = args.event.strip().upper()
@@ -790,6 +826,8 @@ def main() -> int:
     out_path = Path(args.out) if args.out else (DATA_DIR / f"nav_graph_{event}.json")
     out_path.write_text(json.dumps(nav_graph, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
 
+    if args.sync_aisles:
+        sync_island_aisles(DATA_DIR / f"booth_cells_{event}.json", nav_graph)
     size_kb = out_path.stat().st_size / 1024.0
     print(f"[build_nav_graph] Wrote {out_path} ({size_kb:.1f} KB)")
     for mid, mdata in nav_graph["maps"].items():

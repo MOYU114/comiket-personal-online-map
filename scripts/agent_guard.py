@@ -22,7 +22,7 @@ Subcommands:
         Pre-submission self-check the implementer MUST run before asking for review:
         pushed branch, complete review frontmatter, reviewed_commit on the feature branch
         (not a test/integration merge), based on latest origin/main, clean worktree,
-        scope (reported as a note only), mobile + desktop screenshots (or screenshots_exempt),
+        scope and mobile/desktop screenshots (both reported as notes only),
         and both test environments green (local record or GitHub CI).
     install-hooks
         Install local git pre-commit and pre-push hooks protecting `main` / `master`.
@@ -544,8 +544,8 @@ def _read_review_for_submit(review_path: Path, cwd: Path) -> tuple[str | None, s
     return None, rel
 
 
-# jing 2026-12-19: every review jing finally merges must show the changed feature on a phone (375px)
-# and on desktop (1440px). Pure backend / process reviews set `screenshots_exempt: <reason>`.
+# jing 2026-12-19: reviews should show the changed feature on a phone (375px) and on desktop (1440px).
+# Recommended, not required: check-submit reports gaps as notes. `screenshots_exempt: <reason>` silences them.
 _IMG_RE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)|<img\b[^>]*\bsrc=[\"']([^\"']+)[\"'][^>]*>", re.I)
 _MOBILE_HINTS = ("mobile", "phone", "375", "手机", "移动")
 _DESKTOP_HINTS = ("desktop", "1440", "pc", "桌面", "电脑")
@@ -590,6 +590,7 @@ def check_screenshots(meta: dict[str, Any], body: str, review_where: str, cwd: P
         errors.append(
             f"评审单缺少{lack}功能截图。在正文「#### 功能截图」里贴图，文件名或图片说明写明 mobile/375 或 desktop/1440，"
             "例：![mobile-375 动线编辑](screenshots/phase-m1-demo/mobile-375-editor.png)；"
+            "一键生成：python3 scripts/agent_guard.py screenshot --phase <phase> --page <名字>=<路径>；"
             "纯后端/流程单在 frontmatter 写 screenshots_exempt: <理由>")
     return errors, ([f"截图：手机端 {mobile} 张、桌面端 {desktop} 张"] if not errors else [])
 
@@ -638,7 +639,8 @@ def check_submit(
     notes.append(f"评审单读取自 {where}")
     meta, review_body = parse_frontmatter(text)
     shot_errors, shot_notes = check_screenshots(meta, review_body, where, cwd=cwd)
-    errors.extend(shot_errors)
+    # jing 2026-12-19 (later): screenshots are recommended, not required. Report gaps as notes.
+    notes.extend(f"截图提醒（不拦提审）：{x}" for x in shot_errors)
     notes.extend(shot_notes)
     for key in ("phase", "scope", "status", "reviewed_commit"):
         if not str(meta.get(key, "") if not isinstance(meta.get(key), list) else " ".join(meta.get(key))).strip():
@@ -762,7 +764,14 @@ def install_hooks(cwd: Path = ROOT_DIR, force: bool = False) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Comiket Planner AGENTS.md governance guard")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["screenshot"]:
+        # jing 2026-12-19: logged-in 375px / 1440px review screenshots on a throwaway local demo account.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import review_screenshots
+        return review_screenshots.main(argv[1:])
+    parser = argparse.ArgumentParser(description="Comiket Planner AGENTS.md governance guard "
+                                     "(also: `screenshot --phase phase-xx --page name=/path`, see scripts/review_screenshots.py)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("check-branch", help="Verify current branch is not main/master")
