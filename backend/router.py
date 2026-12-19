@@ -1532,6 +1532,7 @@ def plan_route(
     visit_starts: dict[str, dict[str, Any]] | None = None,
     visit_ends: dict[str, dict[str, Any]] | None = None,
     ordered_ids: list[str] | None = None,
+    editor_legs=None,
 ) -> dict[str, Any]:
     """Plan an ordered Comiket route with HeatScore, timeline simulation, and risk warnings.
 
@@ -1659,6 +1660,15 @@ def plan_route(
     if reorder:
         ordered = reorder(ordered, entry, start_min, heat_map, cfg, dist_cache)
 
+    # Resolve editor constraints only after the final order is known. Arrival,
+    # queues, hall transitions and warnings then use one unrounded timeline.
+    legs = editor_legs([b["id"] for b in ordered]) if editor_legs else {}
+    total_stay = 0
+
+    def display_time(minutes):
+        days = int(round(630 + minutes)) // 1440 if legs else 0
+        return (f"第{days + 1}天 " if days > 0 else "") + format_clock(minutes)
+
     # Simulate exact timeline & build corridor SVG polylines
     steps: list[dict[str, Any]] = []
     total_meters = 0.0
@@ -1674,7 +1684,17 @@ def plan_route(
         h = heat_map[b["id"]]
         completed = keep_completed and b.get("bought")
         visit: dict[str, Any] = {}
-        if completed:
+        leg = legs.get((prev["id"], b["id"])) if idx > 1 and not completed else None
+        stay = 0
+        if leg:
+            path, leg_meters = leg
+            corridor_pts = path["pts"]
+            leg_mins = max(0.5, round(leg_meters / _walk_speed_at(cur_min), 1))
+            stay = sum(v["stay_mins"] for v in path["visits"])
+            total_stay += stay
+            visit.update(manual_path=True, visits=path["visits"], stay_mins=stay)
+            cross_hall, via, peak_w2e = False, "", False
+        elif completed:
             corridor_pts, leg_meters, leg_mins = None, 0, 0
             cross_hall, via, peak_w2e = False, "", False
         elif halls and (idx == 1 or prev["map_id"] != b["map_id"]):
@@ -1732,7 +1752,7 @@ def plan_route(
             if cross_hall:
                 transfers += 1
 
-        eta_min = _clock(cur_min + leg_mins, editor_clock)
+        eta_min = _clock(cur_min + leg_mins + stay, editor_clock)
         queue_mins = 0 if completed else _queue_mins_at(h, eta_min)
         leave_min = _clock(eta_min + queue_mins, editor_clock)
         late_risk = known and not completed and eta_min > h["soft_deadline_min"]
@@ -1772,9 +1792,9 @@ def plan_route(
             "leg_mins": leg_mins,
             "queue_mins": round(queue_mins),
             "eta_min": round(eta_min, 1) if known else None,
-            "eta_str": format_clock(eta_min) if known else "待定",
+            "eta_str": display_time(eta_min) if known else "待定",
             "leave_min": round(leave_min, 1) if known else None,
-            "leave_str": format_clock(leave_min) if known else "待定",
+            "leave_str": display_time(leave_min) if known else "待定",
             "late_risk": late_risk,
             "effective_tier": h["effective_tier"],
             "tier_label": h["tier_label"],
@@ -1796,7 +1816,7 @@ def plan_route(
     if starts or ends:
         raise ValueError("到访已失效，请按当前行程重新选择")
     warnings = _build_warnings([step for step in steps if not keep_completed or not step["booth"].get("bought")], t_type)
-    duration = total_walk_mins + total_queue_mins
+    duration = total_walk_mins + total_queue_mins + total_stay
     total_mins = round(round(duration, 8) if halls else _clock(duration, editor_clock))
 
     return {
@@ -1805,10 +1825,11 @@ def plan_route(
         "ticket_type": t_type,
         "ticket_label": ticket_info["label"],
         "start_clock": format_clock(start_min),
-        "finish_clock": format_clock(cur_min) if known else "待定",
+        "finish_clock": display_time(cur_min) if known else "待定",
         "entry": entry,
         "steps": steps,
         "warnings": warnings,
+        **({"total_stay_mins": total_stay} if editor_legs else {}),
         "total_meters": round(total_meters),
         "total_mins": total_mins,
         "total_walk_mins": round(total_walk_mins if halls else _clock(total_walk_mins, editor_clock)),
