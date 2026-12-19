@@ -68,6 +68,20 @@ OK (skipped=9)
 
 > 说明：`test_nav_mesh_routing.test_tc_m13_08_performance_benchmark` 为机器负载敏感的计时断言，曾在一次全量运行中报 519.71ms / 801.88ms（阈值 500ms / 15ms）；单独复跑通过（8.96s 用例组）且上述两次完整全量运行均通过，未放宽阈值。跳过的 9 项均为 PyMuPDF 依赖用例。
 
+### 4.3b 合入 `test/integration` 后的集成回归
+
+特性分支合入 `test/integration`（基线 `b392146`，仅 `specs/README.md` 与 M22 行自动合并、无冲突）后，在合并树运行全量：
+
+```
+$ python3 -B -m unittest discover -s tests -q
+Ran 325 tests in 118.093s
+OK (skipped=1)
+
+$ PYTHONPATH=/tmp/no_fitz python3 -B -m unittest discover -s tests -q
+Ran 325 tests in 97.122s
+OK (skipped=9)
+```
+
 ### 4.4 浏览器截图对比
 
 Playwright + `/Applications/Google Chrome.app` 无头模式，本地 `app.py` 分别以**改动前**与**改动后**格表启动（隔离 `DB_PATH`），注册虚构账号并写入截图岛 10 个 a/b 摊位，`window.MapViewport.focusPoint(90.8, 60.6, 12)` 放大后裁切到岛区域：
