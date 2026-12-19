@@ -1,6 +1,8 @@
 """Constrained, one-shot planning over runs of selected route stops."""
 from __future__ import annotations
 
+import math
+
 from . import router
 
 
@@ -44,18 +46,18 @@ def _optimize(blocks, strategy, entry, exit_stop, minute, heat, config, cache):
         blocks = sorted(blocks, key=lambda block: (_rank(block[0]), _rank(block[-1])))
         ranks = list(map(_rank, _flatten(blocks)))
         if ranks != sorted(ranks):
-            return None
+            return None, "锁链与严格等级冲突，保留原序"
 
     def cost(candidate):
         stops = _flatten(candidate)
         if strict and list(map(_rank, stops)) != ranks:
-            return float("inf")
+            return math.inf
         if exit_stop:
             stops.append(exit_stop)
         if strategy == "shortest":
             return sum(router.travel_cost(first, second, config, dist_cache=cache)["meters"]
                        for first, second in zip([entry, *stops], stops))
-        return router._evaluate_route_cost(entry, stops, heat, minute, config, cache)
+        return router._evaluate_route_cost(entry, stops, heat, minute, config, cache, editor_clock=True)
 
     best = blocks
     score = cost(best)
@@ -63,7 +65,7 @@ def _optimize(blocks, strategy, entry, exit_stop, minute, heat, config, cache):
         if strategy == "shortest":
             seed = router._optimize_group_geometric(entry, _flatten(blocks), config, cache)
         else:
-            seed = router._optimize_time_aware(entry, _flatten(blocks), heat, minute, config, cache)
+            seed = router._optimize_time_aware(entry, _flatten(blocks), heat, minute, config, cache, editor_clock=True)
         candidate = [[booth] for booth in seed]
         value = cost(candidate)
         if value < score:
@@ -84,12 +86,14 @@ def _optimize(blocks, strategy, entry, exit_stop, minute, heat, config, cache):
                     best, score = candidate, value
         if previous == score:
             break
-    return _flatten(best)
+    if not math.isfinite(score):
+        return None, "没有可达的重排方案，保留原序"
+    return best, ""
 
 
 def generator(strategy, pairs, selected, reports):
     def reorder(ordered, entry, minute, heat, config, cache):
-        cursor = 0
+        active = []
         for group in split_groups(ordered, pairs, selected):
             start, end = group["start"], group["end"]
             blocks = group["blocks"]
@@ -102,25 +106,48 @@ def generator(strategy, pairs, selected, reports):
                 if strategy == "strict" and list(map(_rank, blocks[0])) != sorted(map(_rank, blocks[0])):
                     report["reason"] = "锁链与严格等级冲突，保留原序"
                 continue
+            group["exit"] = next((pos for pos in range(end, len(ordered)) if not ordered[pos]["bought"]), None)
+            group["report"] = report
+            active.append(group)
+
+        original = ordered[:]
+        revisited = set()
+        cursor = index = 0
+        while index < len(active):
+            group = active[index]
+            start, end = group["start"], group["end"]
             for booth in ordered[cursor:start]:
                 if booth["bought"]:
                     continue
-                minute += router.travel_cost(entry, booth, config, minute, cache)["mins"]
-                minute += router._queue_mins_at(heat[booth["id"]], minute)
+                walk = router.travel_cost(entry, booth, config, minute, cache)["mins"]
+                minute = router._after_stop(minute, walk, heat[booth["id"]], editor_clock=True)
                 entry = booth
             cursor = start
-            exit_stop = next((booth for booth in ordered[end:] if not booth["bought"]), None)
-            result = _optimize(blocks, strategy, entry, exit_stop, minute, heat, config, cache)
-            if result is None:
-                report["reason"] = "锁链与严格等级冲突，保留原序"
-                continue
-            if result[0] != ordered[start]:
+            group["incoming"] = entry, minute
+            exit_stop = ordered[group["exit"]] if group["exit"] is not None else None
+            result, reason = _optimize(group["blocks"], strategy, entry, exit_stop, minute, heat, config, cache)
+            group["report"]["reason"] = reason
+            if result:
+                group["blocks"] = result
+                head = result[0][0]
+                moved = head != ordered[start]
+                ordered[start:end] = _flatten(result)
+                if moved and index and active[index - 1]["exit"] == start and head["id"] not in revisited:
+                    revisited.add(head["id"])
+                    index -= 1
+                    cursor = active[index]["start"]
+                    entry, minute = active[index]["incoming"]
+                    continue
+            index += 1
+
+        for group in active:
+            start, end, report = group["start"], group["end"], group["report"]
+            if ordered[start] != original[start]:
                 report["boundaries"].append("入口衔接")
-            if result[-1] != ordered[end - 1] and exit_stop:
+            if ordered[end - 1] != original[end - 1] and group["exit"] is not None:
                 report["boundaries"].append("出口衔接")
-            if result == ordered[start:end]:
+            if not report["reason"] and ordered[start:end] == original[start:end]:
                 report["reason"] = "保留原序"
-            ordered[start:end] = result
         return ordered
 
     return reorder

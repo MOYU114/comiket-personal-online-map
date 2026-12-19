@@ -47,7 +47,7 @@
       blocks.sort((first, second) => rank(first[0]) - rank(second[0]) || rank(first[first.length - 1]) - rank(second[second.length - 1]));
     }
     const conflicts = stops => strict && stops.some((stop, index) => index && rank(stop) < rank(stops[index - 1]));
-    if (conflicts(blocks.flat())) return null;
+    if (conflicts(blocks.flat())) return [null, "锁链与严格等级冲突，保留原序"];
     function cost(candidate) {
       const stops = candidate.flat();
       if (conflicts(stops)) return Infinity;
@@ -55,13 +55,13 @@
       if (strategy === "shortest") {
         return stops.reduce((total, stop, index) => total + router.travelCost(stops[index - 1] || entry, stop, config, 0, cache).meters, 0);
       }
-      return router.evaluateRouteCost(entry, stops, heat, minute, config, cache);
+      return router.evaluateRouteCost(entry, stops, heat, minute, config, cache, true);
     }
     let best = blocks;
     let score = cost(best);
     if (!strict && blocks.every(block => block.length === 1)) {
       const seed = strategy === "shortest" ? router.optimizeGeometric(entry, blocks.flat(), config, cache)
-        : router.optimizeTimeAware(entry, blocks.flat(), heat, minute, config, cache);
+        : router.optimizeTimeAware(entry, blocks.flat(), heat, minute, config, cache, true);
       const candidate = seed.map(booth => [booth]);
       const value = cost(candidate);
       if (value < score) { best = candidate; score = value; }
@@ -83,12 +83,13 @@
       }
       if (previous === score) break;
     }
-    return best.flat();
+    if (!Number.isFinite(score)) return [null, "没有可达的重排方案，保留原序"];
+    return [best, ""];
   }
 
   function generator(strategy, pairs, selected, reports) {
     return (ordered, entry, minute, heat, config, cache) => {
-      let cursor = 0;
+      const active = [];
       for (const { start, end, blocks, reason } of splitGroups(ordered, pairs, selected)) {
         const report = { first: start + 1, last: end, reason, boundaries: [] };
         reports.push(report);
@@ -100,23 +101,50 @@
           }
           continue;
         }
+        let exit = end;
+        while (exit < ordered.length && ordered[exit].bought) exit++;
+        active.push({ start, end, blocks, report, exit });
+      }
+
+      const original = ordered.slice();
+      const revisited = new Set();
+      let cursor = 0;
+      let index = 0;
+      while (index < active.length) {
+        const group = active[index];
+        const { start, end, blocks, report, exit } = group;
         for (const booth of ordered.slice(cursor, start)) {
           if (booth.bought) continue;
-          minute += router.travelCost(entry, booth, config, minute, cache).mins;
-          minute += router.queueMinsAt(heat[booth.id], minute);
+          const walk = router.travelCost(entry, booth, config, minute, cache).mins;
+          minute = router.afterStop(minute, walk, heat[booth.id], true);
           entry = booth;
         }
         cursor = start;
-        const exit = ordered.slice(end).find(booth => !booth.bought);
-        const result = optimize(blocks, strategy, entry, exit, minute, heat, config, cache);
-        if (!result) {
-          report.reason = "锁链与严格等级冲突，保留原序";
-          continue;
+        group.incoming = { entry, minute };
+        const [result, reason] = optimize(blocks, strategy, entry, ordered[exit], minute, heat, config, cache);
+        report.reason = reason;
+        if (result) {
+          group.blocks = result;
+          const head = result[0][0];
+          const moved = head !== ordered[start];
+          ordered.splice(start, end - start, ...result.flat());
+          if (moved && index && active[index - 1].exit === start && !revisited.has(head.id)) {
+            revisited.add(head.id);
+            index--;
+            cursor = active[index].start;
+            ({ entry, minute } = active[index].incoming);
+            continue;
+          }
         }
-        if (result[0] !== ordered[start]) report.boundaries.push("入口衔接");
-        if (result[result.length - 1] !== ordered[end - 1] && exit) report.boundaries.push("出口衔接");
-        if (result.every((stop, index) => stop === ordered[start + index])) report.reason = "保留原序";
-        ordered.splice(start, end - start, ...result);
+        index++;
+      }
+
+      for (const { start, end, report, exit } of active) {
+        if (ordered[start] !== original[start]) report.boundaries.push("入口衔接");
+        if (ordered[end - 1] !== original[end - 1] && exit < ordered.length) report.boundaries.push("出口衔接");
+        if (!report.reason && ordered.slice(start, end).every((stop, offset) => stop === original[start + offset])) {
+          report.reason = "保留原序";
+        }
       }
       return ordered;
     };
