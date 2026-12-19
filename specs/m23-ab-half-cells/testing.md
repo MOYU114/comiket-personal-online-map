@@ -80,5 +80,5 @@ Playwright + `/Applications/Google Chrome.app` 无头模式，本地 `app.py` �
 ### 4.5 门禁与评审同步
 
 - 提审分支：`feat/m23-ab-half-cells`（从 `origin/main` `942e994` 切出）。
-- 评审单：`docs/reviews/phase-m23-review.md`，`status: READY_FOR_REVIEW`，`reviewed_commit` = 特性分支提交（`T13` 填写实际 SHA），`tests_synced: true`。
+- 评审单：`docs/reviews/phase-m23-review.md`，`status: READY_FOR_REVIEW`，`reviewed_commit` = 特性分支最新提交（见评审单 frontmatter），`tests_synced: true`。
 - 与合入 `test/integration` 的改动在同一次 `git push origin test/integration` 中携带评审单；不推 `main`、不改 `supervisor_signoff`。
