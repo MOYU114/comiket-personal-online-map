@@ -10,11 +10,12 @@
   <title>Comiket Planner · 参展清单 & 官方地图路径规划</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/mobile.css" />
   <link rel="stylesheet" href="/gps_nav.css" />
   <link rel="stylesheet" href="/realtime_reroute.css" />
+  <link rel="stylesheet" href="/offline.css" />
   <link rel="stylesheet" href="./hall_entrances.css" />
 </head>
 <body>
@@ -880,10 +881,12 @@
 <script src="/core/route_editor.js"></script>
 <script src="/core/route_editor_ui.js"></script>
 <script src="/core/route_native.js"></script>
+<script src="/core/idb_store.js"></script>
 <script src="/core/data_provider.js"></script>
 <script src="/core/catalog_csv.js"></script>
 <script src="/core/geo_calibration.js"></script>
 <script src="/core/realtime_reroute.js"></script>
+<script src="/core/idb_offline_ui.js"></script>
 <script src="/app.js"></script>
 <script src="/core/hall_entrances.js"></script>
 <script src="/mobile.js"></script>
