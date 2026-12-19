@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="/realtime_reroute.css" />
   <link rel="stylesheet" href="/offline.css" />
   <link rel="stylesheet" href="./hall_entrances.css" />
+  <link rel="stylesheet" href="./route_editor.css" />
 </head>
 <body>
 
@@ -259,8 +260,8 @@
     <div class="panel-header">
       <div class="panel-title">✅ 参展清单 & 优先级同步表</div>
       <div style="display:flex;gap:5px;align-items:center;">
-        <button class="btn btn-sm" id="btnViewCard">卡片视图</button>
-        <button class="btn btn-sm" id="btnViewTable">表格视图</button>
+        <button class="btn btn-sm" id="btnViewCard" title="只显示主要列">紧凑</button>
+        <button class="btn btn-sm" id="btnViewTable" title="显示预算、链接、动线等次要列">完整</button>
       </div>
     </div>
 
@@ -880,6 +881,7 @@
 <script src="/core/route_plan.js"></script>
 <script src="/core/route_editor.js"></script>
 <script src="/core/route_editor_ui.js"></script>
+<script src="/core/route_editor_list.js"></script>
 <script src="/core/route_native.js"></script>
 <script src="/core/idb_store.js"></script>
 <script src="/core/data_provider.js"></script>
