@@ -172,6 +172,59 @@ def _segment_hits_any_obstacle(
     return False
 
 
+def _lane_number(v):
+    return type(v) in (float, int) and abs(v) <= 1.7976931348623157e308
+
+
+def graph_status(nav, map_id, expected_version=None):
+    version = nav.get('graph_version') if isinstance(nav, dict) else None
+    valid_version = isinstance(version, str) and bool(version.strip())
+
+    def result(state, reason=None):
+        return dict(state=state, map_id=map_id, graph_version=version if valid_version else None, reason=reason)
+
+    if nav is None:
+        return result('loading')
+    maps = nav.get('maps') if isinstance(nav, dict) else None
+    if not isinstance(maps, dict) or not isinstance(map_id, str) or not isinstance(maps.get(map_id), dict):
+        return result('error', 'missing_map')
+    if (version is not None and not valid_version) or nav.get('schema_version', 1) not in (1, 2):
+        return result('error', 'invalid_version')
+    g = maps[map_id]
+    nodes, edges = g.get('nodes'), g.get('edges')
+    if (g.get('directed', False) is not False or not isinstance(nodes, list) or not nodes
+            or not isinstance(edges, list) or not edges
+            or any(not _lane_number(g.get(k)) or g[k] <= 0 for k in ('scale_x', 'scale_y'))):
+        return result('error', 'invalid_graph')
+    for p in nodes:
+        if not isinstance(p, list) or len(p) != 2 or not all(_lane_number(v) and 0 <= v <= 100 for v in p):
+            return result('error', 'invalid_node')
+    for e in edges:
+        if (not isinstance(e, list) or len(e) != 4
+                or any(type(i) is not int or not 0 <= i < len(nodes) for i in e[:2])
+                or nodes[e[0]] == nodes[e[1]] or any(not _lane_number(v) or v <= 0 for v in e[2:])):
+            return result('error', 'invalid_edge')
+    for key in ('obstacles', 'wall_obstacles', 'blocked_zones'):
+        rects = g.get(key, [])
+        if not isinstance(rects, list) or any(not isinstance(r, list) or len(r) != 4
+                or not all(map(_lane_number, r)) or r[0] >= r[2] or r[1] >= r[3] for r in rects):
+            return result('error', 'invalid_obstacle')
+    if expected_version is not None and expected_version != version:
+        return result('stale', 'version_mismatch')
+    return result('ready')
+
+
+def snap_lane_point(nav, map_id, x, y):
+    if not all(_lane_number(v) and 0 <= v <= 100 for v in (x, y)) or graph_status(nav, map_id)['state'] != 'ready':
+        return None
+    g = nav['maps'][map_id]
+    obstacles = [r for key in ('obstacles', 'wall_obstacles', 'blocked_zones') for r in g.get(key, [])]
+    if _segment_hits_any_obstacle(x, y, x, y, obstacles):
+        return None
+    att = _attach_point_to_nav_graph(dict(x=x, y=y, map_id=map_id), dict(g, obstacles=obstacles), {})
+    return dict(map_id=map_id, x=att['proj_x'], y=att['proj_y']) if att else None
+
+
 def _attach_point_to_nav_graph(
     pt: dict[str, Any],
     map_graph: dict[str, Any],

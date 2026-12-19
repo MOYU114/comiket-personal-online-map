@@ -180,6 +180,43 @@
     return false;
   }
 
+  const laneRects = ['obstacles', 'wall_obstacles', 'blocked_zones'];
+  const laneCoordinate = v => Number.isFinite(v) && v >= 0 && v <= 100;
+
+  function graphStatus(nav, mapId, expectedVersion = null) {
+    const version = nav?.graph_version;
+    const validVersion = typeof version === 'string' && version.trim().length > 0;
+    const result = (state, reason = null) => ({state, map_id: mapId, graph_version: validVersion ? version : null, reason});
+    if (nav == null) return result('loading');
+    if (typeof mapId !== 'string' || !_isPlainObject(nav.maps) || !_own(nav.maps, mapId) || !_isPlainObject(nav.maps[mapId])) return result('error', 'missing_map');
+    if ((version != null && !validVersion) || (nav.schema_version !== undefined && ![1, 2].includes(nav.schema_version))) return result('error', 'invalid_version');
+    const g = nav.maps[mapId];
+    const {nodes, edges} = g;
+    const positive = v => Number.isFinite(v) && v > 0;
+    if ((g.directed !== undefined && g.directed !== false) || !Array.isArray(nodes) || !nodes.length || !Array.isArray(edges) || !edges.length || !positive(g.scale_x) || !positive(g.scale_y)) return result('error', 'invalid_graph');
+    for (const p of nodes) {
+      if (!Array.isArray(p) || p.length !== 2 || !p.every(laneCoordinate)) return result('error', 'invalid_node');
+    }
+    for (const e of edges) {
+      if (!Array.isArray(e) || e.length !== 4 || !e.slice(0, 2).every(i => Number.isInteger(i) && i >= 0 && i < nodes.length)
+          || nodes[e[0]].every((v, i) => v === nodes[e[1]][i]) || !positive(e[2]) || !positive(e[3])) return result('error', 'invalid_edge');
+    }
+    for (const key of laneRects) {
+      if (g[key] === undefined) continue;
+      if (!Array.isArray(g[key]) || g[key].some(r => !Array.isArray(r) || r.length !== 4 || !r.every(Number.isFinite) || r[0] >= r[2] || r[1] >= r[3])) return result('error', 'invalid_obstacle');
+    }
+    return expectedVersion !== null && expectedVersion !== version ? result('stale', 'version_mismatch') : result('ready');
+  }
+
+  function snapLanePoint(nav, mapId, x, y) {
+    if (!laneCoordinate(x) || !laneCoordinate(y) || graphStatus(nav, mapId).state !== 'ready') return null;
+    const g = nav.maps[mapId];
+    const obstacles = laneRects.flatMap(key => g[key] || []);
+    if (_segmentHitsAnyObstacle(x, y, x, y, obstacles)) return null;
+    const att = _attachPointToNavGraph({map_id: mapId, x, y}, {...g, obstacles}, {});
+    return att ? {map_id: mapId, x: att.proj_x, y: att.proj_y} : null;
+  }
+
   function _attachPointToNavGraph(pt, mapGraph, config) {
     const [fx, fy, nx, ny] = _boothFacePoint(pt, config);
     const nodes = mapGraph.nodes;
@@ -2366,6 +2403,8 @@
     DEFAULT_PLANNER_WEIGHTS,
     POPULARITY_PRESETS,
     validatePlannerWeights,
+    graphStatus,
+    snapLanePoint,
     setNavGraph,
     loadNavGraph,
     formatClock,
