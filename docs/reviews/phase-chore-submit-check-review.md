@@ -6,7 +6,7 @@ integration_branch: test/integration
 scope: governance
 reviewed_commit: 44bf78851cd4b3dbfd8db5c106b081c606356c7d
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 spec_partial: false
 docs_exempt: 流程治理改动，规则已写入 AGENTS.md 4.6，无新模块、无接口、无依赖变化
 tests_synced: true
@@ -49,3 +49,16 @@ updated_at: 2026-12-19T17:05:00+08:00
 ## 3. 审核记录
 - 第 1 轮（27ad559）审核会话：无阻塞问题；建议补 4.5 分工表 governance 一行、放宽 PDF 测试等待时间。
 - 44bf788 已按两条建议修改，等待复核（只需看 27ad559..44bf788 两个文件的差异）。
+
+
+### Claude 审核（2026-12-19，基线 44bf788）
+结论：通过。
+
+- GitHub CI：27ad559 与 44bf788 的 push 运行均为 success，with-pymupdf / without-pymupdf 两套矩阵都跑完全量测试并通过。
+- 本地抽查：tests.test_agent_guard 23 个用例通过；对本单运行 check-submit 通过。
+- check-submit 能挡住：分支未推送、reviewed_commit 填 test/integration 合并提交（含历史带入）、未基于最新 origin/main、工作区不干净。
+- CI 对 feat/**、fix/**、chore/** 推送触发；旧分支需 rebase 到本单合入后的 main 才会触发。
+- AGENTS.md 4.6 与 4.5 不冲突；44bf788 补了 4.5 的 governance 行；PDF 测试仅放宽连接超时 15s→60s，不削弱功能校验。
+- 非阻塞建议：run_node_checks 用 vm.Script 检查语法，将来引入 ES module 前端文件会误报；check-submit 优先读磁盘上的评审单，特性分支里留有旧副本时可能读错版本。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
