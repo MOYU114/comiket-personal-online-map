@@ -7,14 +7,14 @@ reviewed_commit: 46e294c45cd5f4795143d1c9d7c17132223cb233
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 spec_partial: false
 docs_exempt: ""
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T09:25:00+08:00
+updated_at: 2026-12-19T09:06:28+08:00
 ---
 
 # Phase M19 评审单（AI 调研 Skill 改版：关注列表慢速限量批量导入）
@@ -57,5 +57,8 @@ Antigravity 在 `2686c41` 实现 M19（未单独提交评审单）。jing 要求
 - **合入后要做的**：下载 Skill 完整包，让本地 AI 先跑一小段（比如 200 个关注）看看结果。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 09:06（看板按钮）
+jing 于 2026-12-19 09:06 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
