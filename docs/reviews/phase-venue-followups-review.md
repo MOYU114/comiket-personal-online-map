@@ -6,9 +6,9 @@ branch: test/integration
 integration_branch: test/integration
 scope: venue
 scope_exempt: backend/route_plan.py, static/core/data_provider.js, static/core/route_plan.js  # 跨范围接线说明：backend/route_plan.py（editor）只在 _read 中用 normalize_entry_id / resolve_day_entry 迁移已保存的旧起点并 UPDATE route_plans，不改锁、版本与站序语义；static/core/data_provider.js（offline）只新增 loadVenueChoices / saveVenueChoices 两个 Provider 方法与 venue_choices:<event> 元数据键，不改离线同步/缓存/用户隔离；static/core/route_plan.js（editor）只在 read 中用 router.resolveDayEntry 校验入口并回写 saved.entry，不改锁对、草稿或版本冲突规则。
-reviewed_commit: 3d9571c67934ad06f926772359a2c837fa1d35a6
-round: 2
-status: CHANGES_REQUESTED
+reviewed_commit: d9143fcb41d17f896cce7c805b7dd82444e115df
+round: 3
+status: FIXED_READY_FOR_REVERIFY
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
@@ -17,7 +17,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T18:45:00+08:00
+updated_at: 2026-12-19T18:55:19+08:00
 ---
 
 # 评审单：Venue 后续三项（当天起点门位、账号级选择持久化、M20 第 4 期通行规则）
@@ -47,7 +47,7 @@ R1、R2 关闭。Web 断网及 Android SQLite 新测试通过。更正首轮：�
 
 - `backend/route_plan.py`（editor）：`_read` 读取 `saved.entry` 时调用 `normalize_entry_id` 迁移旧 ID，命中则 `UPDATE route_plans SET plan=?`，再用 `resolve_day_entry(...).id`。仅涉及起点校验与迁移，不触碰 `locked_legs`、`version`、`context_changed` 或确认/草稿流程。
 - `static/core/data_provider.js`（offline）：Web Provider 增加 `GET` / `POST /api/venue/choices`；本地/离线 Provider 增加同名方法，键 `venue_choices:<event>`，走既有 `_getMeta` / `_setMeta` 与 `serialized(...)`。不改离线同步、Service Worker、缓存或用户隔离逻辑。
-- `static/core/route_plan.js`（editor）：`read` 用 `router.resolveDayEntry` 取代 `config.default_entries[day]` / `config.entrances[entryId].days` 查表，若 `saved.entry` 变化则 `setMeta` 回写。锁对、版本冲突与站序校验规则未改动。
+- `static/core/route_plan.js`（editor）：`read` 用 `router.resolveDayEntry` 取代 `config.default_entries[day]` / `config.entrances[entryId].days` 查表，仅读取成功且确认版自身是旧 ID 时回写。锁对、版本冲突与站序校验规则未改动。
 
 ## 2. 变更清单
 
@@ -56,11 +56,11 @@ R1、R2 关闭。Web 断网及 Android SQLite 新测试通过。更正首轮：�
 3. **M20 第 4 期通行规则**（`data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/coords.js`、`static/core/hall_entrances.js`、`static/hall_entrances.css`）：`passage_rules` 支持 `one_way` / `closed`，带 `days` / `windows` / `status` / `evidence` / `map_id`；`active_passage_rules` 与 `_filtered_base_adj` 生成有向邻接表，`day` / `elapsed` / `map_id` 沿 `find_corridor_path` → `travel_cost` → `plan_route`（含 strict mesh）透传；启用时禁用同边直连与无向距离缓存。C109 当前 `rules: []`，不新增无官方依据的规则。分馆面板以只读 `<details class="hall-rules">` 展示，编辑入口归 editor，无写入接口。`pyRound(ndigits=0)` 改为精确二进制平局判断，修复 Python/JS 总步行分钟数差 1。
 4. **测试与文档**：新增 `tests/test_venue_followups.py`（12 项）与 `tests/fixtures/event_config_legacy.json`（旧配置基线）；适配 `test_hall_api.py`、`test_hall_routing.py`、`test_nav_mesh_routing.py`、`test_m3_android_offline.py`、`test_m20_route_editor.py`、`test_m20_route_editor.js` 的历史用例；`specs/venue-followups` 四件套与 `docs/api.md`、`docs/design/architecture.md`、`specs/README.md` 同步。
 
-## 3. 测试记录（总数含跳过）
+## 3. 测试记录（第三轮，总数含跳过）
 
-特性提交 `3d9571c67934ad06f926772359a2c837fa1d35a6`（基线 `2c0cebc`）：已装 PyMuPDF 共 329，通过 328，跳过 1；模拟缺失共 329，通过 320，跳过 9。均零失败。Venue 14/14，JS parity 11 对、9 站、2159 m。
+特性提交 `d9143fcb41d17f896cce7c805b7dd82444e115df`（基线 `2c0cebc2a9`）：安装 PyMuPDF：共 335，通过 334，跳过 1，失败 0；模拟缺失：共 335，通过 326，跳过 9，失败 0。Venue 20/20；JS parity 11 对、9 站、2159 m。
 
-单列集成回归（`57cfe60131` 合入上述提交，包含同期工作，不计入 Venue）：已装 PyMuPDF 总数 343，通过 342，跳过 1，失败 0；模拟缺失 总数 343，通过 334，跳过 9，失败 0。
+仅集成回归（`a7001ebd03` 合入该特性提交，单独计数）：安装 PyMuPDF：共 349，通过 348，跳过 1，失败 0；模拟缺失：共 349，通过 340，跳过 9，失败 0。
 
 ## 4. 请 Claude 审核的重点
 
@@ -95,3 +95,10 @@ R1、R2 关闭。Web 断网及 Android SQLite 新测试通过。更正首轮：�
 
 - R1：移除 planRoute 旧守卫与文案、下拉旧回退；旧名单仅兼容历史与合成配置。当前 data_provider.js 无直接 cfg.entrances 守卫。新增 Web 断网和 Android SQLite 规划测试，验证默认、旧 ID、手选、非法值及旧字段零读取。
 - R2：按提交分列结果，通过数扣除跳过项；首轮审核原文保留。
+
+## 第 3 轮实现方回复
+
+- R3：仅在读取全部通过后回写已存 ID 的合法映射，临时入口仅参与计算和 context_changed 比较。
+- R4：同会话本地修改令旧响应失效；写入使用独立快照，执行前复核账号、届次和会话。
+
+R3：确认版 E1a、revision 5 临时换 W2a，检查 context_changed、重读和失败不落盘；旧 ID 同时存在时只迁移原值。R4：本地变更版本保护、队列快照与会话复核，覆盖迟到回读、连续写入、切换账号、切回原账号、空远端首次上推。
