@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/mobile.css" />
   <link rel="stylesheet" href="/gps_nav.css" />
   <link rel="stylesheet" href="/realtime_reroute.css" />
+  <link rel="stylesheet" href="./hall_entrances.css" />
 </head>
 <body>
 
@@ -82,11 +83,12 @@
       </div>
     </div>
 
+    <div class="ctrl-group" id="dayOrigin">
+      <label for="entrySelect">当天起点</label>
+      <select id="entrySelect"></select>
+    </div>
+    <section id="hallPanel" aria-label="入馆、出馆与验票" hidden></section>
     <div class="route-bar">
-      <div class="ctrl-group">
-        <label for="entrySelect">🚪 入口</label>
-        <select id="entrySelect"></select>
-      </div>
       <div class="ctrl-group">
         <label for="ticketSelect">🎟️ 票种</label>
         <select id="ticketSelect">
@@ -883,6 +885,7 @@
 <script src="/core/geo_calibration.js"></script>
 <script src="/core/realtime_reroute.js"></script>
 <script src="/app.js"></script>
+<script src="/core/hall_entrances.js"></script>
 <script src="/mobile.js"></script>
 <script src="/gps_nav.js"></script>
 <script src="/realtime_reroute_ui.js"></script>

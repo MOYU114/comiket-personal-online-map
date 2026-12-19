@@ -64,7 +64,7 @@ from .db import (
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
 from .route_plan import RouteConflict, edit_route, read_route, save_legacy_order
-from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, validate_planner_weights
+from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, plan_route, validate_planner_weights
 from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -426,6 +426,69 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             extra_headers.append(("Vary", "Accept-Encoding"))
         self._send_bytes(raw, ctype, cache=cache, extra_headers=extra_headers)
 
+    def _user_route(self, uid: str, params: dict[str, Any], weights=None) -> dict[str, Any]:
+        day = params.get("day", 1)
+        if type(day) is not int or day not in (0, 1, 2, 3):
+            raise ValueError("无效的规划日期")
+        if day == 0 and (params.get("visit_starts") or params.get("visit_ends") or params.get("ordered_ids")):
+            raise ValueError("请先选择具体日期")
+        mode = str(params.get("mode") or "smart")
+        ticket = str(params.get("ticket") or "early")
+        if mode not in ("smart", "shortest", "strict", "custom") or ticket not in ("early", "am", "pm"):
+            raise ValueError("无效的规划模式或票种")
+        transient = (params.get("visit_starts") is not None or params.get("visit_ends") is not None
+                     or params.get("ordered_ids") is not None)
+        if not transient and day in (1, 2, 3):
+            return read_route(
+                uid, day, params.get("entry"), params.get("ticket"), mode=mode, weights=weights,
+            )
+        route = plan_route(
+            list_user_booths(uid), day=day, entry_id=str(params.get("entry") or "") or None,
+            mode=mode, ticket_type=ticket,
+            planner_weights=weights if weights is not None else get_planner_weights(uid),
+            visit_starts=params.get("visit_starts"), visit_ends=params.get("visit_ends"),
+            ordered_ids=params.get("ordered_ids"),
+        )
+        if transient and day in (1, 2, 3):
+            current = read_route(uid, day, params.get("entry"), params.get("ticket"), mode=mode, weights=weights)
+            route["edit"] = current.get("edit")
+            route["preferred_side"] = current.get("preferred_side", "left")
+        return route
+
+    def _export_route(self, uid: str, path: str, params: dict[str, Any]) -> None:
+        raw_day = params.get("day", 1)
+        if str(raw_day) not in ("0", "1", "2", "3"):
+            raise ValueError(f"无效的日程参数：day={raw_day}")
+        day = int(raw_day)
+        entries = {key: str(params[f"entry_{key}"]) for key in (1, 2, 3) if params.get(f"entry_{key}")}
+        if day and params.get("entry"):
+            entries.setdefault(day, str(params["entry"]))
+        options: dict[str, Any] = {
+            "user_id": uid, "entries_by_day": entries or None,
+            "mode": str(params.get("mode") or "smart"), "ticket_type": params.get("ticket"),
+        }
+        for name, expected in (("visit_starts_by_day", dict), ("visit_ends_by_day", dict), ("ordered_ids_by_day", list)):
+            values = params.get(name, {})
+            if not isinstance(values, dict) or any(
+                str(key) not in ("1", "2", "3") or not isinstance(value, expected)
+                for key, value in values.items()
+            ):
+                raise ValueError("无效的分日入馆或顺序参数")
+            options[name] = {int(key): value for key, value in values.items()}
+        if path == "/api/export/markdown":
+            markdown = generate_markdown(**options)
+            if str(params.get("download")) == "1":
+                self._send_bytes(markdown.encode("utf-8"), "text/markdown; charset=utf-8",
+                                 filename="comiket_checklist.md", cache="no-store")
+            else:
+                self._send_json({"markdown": markdown})
+            return
+        config = load_event_config()
+        pdf_bytes = generate_route_pdf(day=day, config=config, **options)
+        event_code = re.sub(r"[^A-Za-z0-9_-]+", "", str(config.get("event_code") or "C109")) or "C109"
+        day_tag = "AllDays" if day == 0 else f"Day{day}"
+        self._send_bytes(pdf_bytes, "application/pdf", filename=f"Comiket_{event_code}_{day_tag}_Route.pdf", cache="no-store")
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
@@ -728,6 +791,14 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
             uid = user["id"]
 
+            if path == "/api/route":
+                self._send_json(self._user_route(uid, body))
+                return
+
+            if path in ("/api/export/markdown", "/api/export/pdf"):
+                self._export_route(uid, path, body)
+                return
+
             if path == "/api/settings/planner":
                 raw = body["weights"] if "weights" in body else ({} if body.get("preview") is True else body)
                 if not isinstance(raw, dict):
@@ -738,10 +809,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     day = body.get("day", 1)
                     if type(day) is not int or day not in (0, 1, 2, 3):
                         raise ValueError("无效的预览日期")
-                    result["route"] = read_route(
-                        uid, day or 1, body.get("entry"), body.get("ticket"),
-                        mode=str(body.get("mode") or "smart"), weights=weights,
-                    )
+                    result["route"] = self._user_route(uid, body, weights)
                 else:
                     save_planner_weights(uid, weights)
                     schedule_gcs_backup()
@@ -898,7 +966,14 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/route/order":
+                route = self._user_route(uid, body) if (body.get("visit_starts") is not None or body.get("visit_ends") is not None) else None
                 result = save_legacy_order(uid, body)
+                if route is not None:
+                    result["route"] = route
+                    order = {str(identifier): index for index, identifier in enumerate(body.get("ordered_ids") or [])}
+                    result["booths"] = sorted(
+                        result.get("booths") or [], key=lambda booth: (order.get(booth.get("id"), len(order)), booth.get("id", ""))
+                    )
                 _schedule_user_sync(uid)
                 self._send_json(result)
                 return

@@ -8,9 +8,15 @@ const { DatabaseSync } = require("node:sqlite");
 const config = require("../data/event_config.json");
 const data = require("../static/core/data_provider.js");
 const core = require("../static/core/route_editor.js");
+const routePlans = require("../static/core/route_plan.js");
 const groups = require("../static/core/route_groups.js");
 const reroute = require("../static/core/realtime_reroute.js");
-const rows = JSON.parse(fs.readFileSync(0, "utf8"));
+const input = process.stdin.isTTY ? "" : fs.readFileSync(0, "utf8").trim();
+const rows = input ? JSON.parse(input) : Array.from({ length: 19 }, (_, index) => {
+  const number = String(index + 1).padStart(2, "0");
+  return { id: `stop1${number}`, artist: index ? `示例 ${index + 1}` : "样例 <甲> & 乙",
+    booth: `東1 ア-${number}a`, day: 1, priority: "BCSA"[index % 4], route_order: index + 1 };
+});
 const database = new DatabaseSync(":memory:");
 const sqlite = connection => ({
   async open() {},
@@ -98,14 +104,14 @@ async function checkWeights(provider, saved) {
     component_weights: { tier: 1, engagement: 0, risk: 0, followers: 0 } };
   const preview = await api("/api/settings/planner", post({ preview: true, weights, day: 1, mode: "strict" }));
   assert.equal(preview.route.start_clock, "12:30");
-  assert.equal(preview.route.entry.id, "e1_wall");
+  assert.equal(preview.route.entry.id, saved.entry.id);
   assert.equal(preview.route.edit.context_changed, false);
   assert.deepEqual(preview.route.edit.locks, saved.edit.locks);
   assert.deepEqual(ids(preview.route), ids(saved));
   assert(preview.route.steps.every(step => step.heat_score === 99));
   assert.equal((await provider.previewPlannerWeights(weights, { ticketType: "early" })).route.start_clock, "10:30");
   const web = data.createWebApiProvider({ apiFetch: api });
-  assert.deepEqual((await web.previewPlannerWeights(weights)).route, preview.route);
+  assert.deepEqual((await web.previewPlannerWeights(weights, { ticketType: saved.ticket_type })).route, preview.route);
   assert.deepEqual(await provider.planRoute(), saved);
   await provider.savePlannerWeights(weights);
   await assert.rejects(provider.confirmRoute(body(saved)), { code: "ROUTE_CONFLICT" });
@@ -117,12 +123,84 @@ async function checkWeights(provider, saved) {
   return current;
 }
 
+async function checkVisitSelection() {
+  const connection = new DatabaseSync(":memory:");
+  try {
+    const event = structuredClone(config);
+    const door = { ...event.entrances.e2_galleria, id: "test-door", group_id: "test", direction: "in",
+      sign: "案内", landmark: "模拟地标", evidence: "仅测试", status: "verified", windows: [[0, 330]] };
+    event.hall_entrances.doors = [door, { ...door, id: "e1_wall" }];
+    const dbName = "m20-visit";
+    const provider = data.createAndroidSqliteProvider({ driver: sqlite(connection), config: event, dbName });
+    await provider.importRows(rows.slice(0, 4));
+    const base = await provider.planRoute();
+    const locks = [ids(base).slice(1, 3)];
+    const { route: saved } = await provider.confirmRoute(body(base, { locks }));
+    const getMeta = key => connection.prepare("SELECT value FROM sync_meta WHERE key=?").get(key)?.value;
+    const plans = routePlans.create({ dbName, loadConfig: provider.loadConfig, listBooths: provider.listBooths,
+      getMeta, weights: async () => ({}) });
+    const key = saved.steps[0].visit_key;
+    const read = choice => plans.read({ day: 1, ordered_ids: ids(saved), visit_starts: { [key]: choice } });
+    const before = await provider.getSyncMeta();
+    const { route: manual } = await read({ entrance_id: door.id });
+    assert.equal(manual.steps[0].arrival.mode, "manual");
+    assert.equal(manual.steps[0].arrival.entrance_id, door.id);
+    const { route: inside } = await read({ inside_point: { map_id: "e123", x: door.ax, y: door.ay }, start_min: 60 });
+    assert.equal(inside.start_clock, "11:30");
+    assert.equal(inside.steps[0].arrival.mode, "inside");
+    for (const view of [manual, inside]) {
+      assert.deepEqual(view.edit, saved.edit);
+      assert.deepEqual(ids(view), ids(saved));
+      assert.deepEqual(view.steps[2].corridor_pts, saved.steps[2].corridor_pts);
+    }
+    await assert.rejects(read({ entrance_id: "e1_wall" }), /入口/);
+    await assert.rejects(plans.read({ day: 1, ordered_ids: ids(saved).reverse() }), /已确认动线/);
+    assert.deepEqual(await provider.getSyncMeta(), before);
+    let displayed;
+    const editor = core.create({ provider, render() {}, getIdentity: () => dbName, onError: assert.fail,
+      onSaved(result, order) { assert.equal(order, false); displayed = result.route; } });
+    editor.begin(manual);
+    await editor.toggleLock(1);
+    assert.deepEqual(editor.state.route.edit.locks, []);
+    assert.deepEqual(ids(editor.state.route), ids(saved));
+    editor.cancel();
+    assert.deepEqual(await provider.planRoute(), saved);
+    editor.begin(manual);
+    editor.prefer("right");
+    await editor.save();
+    const current = await provider.planRoute();
+    assert.equal(displayed.preferred_side, "right");
+    assert.deepEqual(displayed.steps, current.steps);
+    assert.deepEqual(displayed.edit, current.edit);
+    assert.deepEqual(current.steps.map(step => step.arrival?.mode), saved.steps.map(step => step.arrival?.mode));
+    assert.deepEqual(current.steps.map(step => step.booth_id), ids(saved));
+    assert.equal((await provider.getSyncMeta()).sync_version, before.sync_version + 1);
+    door.status = "unverified";
+    await assert.rejects(provider.previewRoute(body(manual)), { code: "ROUTE_CONFLICT" });
+    await assert.rejects(provider.confirmRoute(body(manual)), { code: "ROUTE_CONFLICT" });
+    const unverified = await read({ entrance_id: door.id });
+    assert.equal(unverified.route.steps[0].arrival.mode, "manual");
+    assert.equal(unverified.route.steps[0].arrival.status, "unverified");
+    assert.match(unverified.route.steps[0].arrival.reason, /未核实/);
+    const first = current.steps[0].booth;
+    await provider.patchBooth(first.id, update(first, { day: 2 }));
+    const moved = await provider.planRoute();
+    assert.notEqual(moved.steps[0].visit_key, key);
+    assert.deepEqual(moved.edit.locks, locks);
+    await assert.rejects(plans.read({ day: 1, visit_starts: { [key]: { entrance_id: door.id } } }), /失效/);
+  } finally {
+    connection.close();
+  }
+}
+
 async function checkDayMoves(provider, other, connection) {
   const context = { entryId: "e1_wall", ticketType: "pm" };
   const manual = await provider.planRoute(context);
+  assert.equal(manual.entry.id, context.entryId);
   assert.equal(manual.edit.legacy, true);
   const locks = [ids(manual).slice(0, 2), ids(manual).slice(1, 3)];
   const saved = await provider.confirmRoute(body(manual, { entry: context.entryId, ticket: context.ticketType, locks }));
+  assert.equal(saved.route.entry.id, context.entryId);
   assert.equal(saved.route.edit.legacy, false);
   const first = await checkWeights(provider, saved.route);
   const second = await other.planRoute({ day: 2 });
@@ -267,6 +345,7 @@ async function checkEditor(provider, base) {
 async function main() {
   checkArrows();
   await checkStandalone();
+  await checkVisitSelection();
   await checkBridge();
   const provider = create();
   await provider.importRows(rows);

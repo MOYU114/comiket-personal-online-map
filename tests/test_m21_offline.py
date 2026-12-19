@@ -316,7 +316,7 @@ const csv = await store.exportCsvText();
 assert.deepEqual(providers.parseCsvText(csv).map(row => [row.id, row.circle, row.route_order]),
   [['second', '虚构社团乙', '1'], ['first', '虚构社团甲', '2'], ['third', '虚构社团丙', '3']]);
 const markdown = await store.exportMarkdown({mode: 'custom'});
-assert.match(markdown, /#1 .*架空画师乙.*\n.*#2 .*架空画师甲.*\n.*#3 .*架空画师丙/);
+assert.match(markdown, /#1 .*架空画师乙.*\n.*#2 .*架空画师甲.*\n(?:> 本次出馆：[^\n]*\n)?.*#3 .*架空画师丙/);
 const second = new DatabaseSync(process.argv[1]);
 const reopened = connect(second);
 assert.deepEqual(await reopened.listBooths(), listed);
