@@ -6,7 +6,9 @@
 
 基线 `7fe7655`。本次只修改规划文档。已有测试结果不代表以下 M21 功能已通过。
 
-- `python3 -m unittest discover -s tests -v` 在规划工作区的主线基线通过 162 项。
+- `python3 -m unittest discover -s tests -v` 在主线基线 `7fe7655` 和规划正文提交 `ca3c5e0` 各通过 162 项。将规划正文合入 `test/integration` 基线 `9d9f58f` 后，在集成提交 `5283b2e` 通过 165 项。两套基线已有测试数量不同，本次没有新增可执行测试。
+- 规划与集成工作区的分支、Spec、隐私检查通过。另核对了 5 份模块文档、17 个相对链接、索引唯一性、表格结构及编号。六个入口和六项任务已列出，AC1–AC8 均有对应场景。T01–T19 全部待实现后执行。
+- 规划分支后续提交仅同步本节验证记录，最终提交号见 `phase-plan-m21-review.md` 的 `reviewed_commit`。
 - 使用 Node 读取 `data/event_config.json`、`data/booth_cells_C109.json`，调用 `static/core/coords.js` 的 `resolveBoothCoords`。当届共 4,701 格，東1 有 12 个可选区块。`東1 カ-04a`、`東1 カ-05b`、`東2 ア-46a`、`東7 A-10b`、`西1 ひ-04ab` 均命中精确格。全角 `東１ カ４Ａ` 返回 `東1 カ-04a`。
 - 观察到 `東1 ア-46a` 直接解析成東2，`西4 No.1234` 的显示串保留西4 而返回馆号为西3。T03、T04 应分别检查显式馆号与结构化字段，不能仅断言显示串。
 
