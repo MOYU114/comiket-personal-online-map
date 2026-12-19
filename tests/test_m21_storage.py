@@ -288,6 +288,100 @@ class TestBoothStorage(unittest.TestCase):
         finally:
             connection.close()
 
+    def stored_booths(self):
+        with db.get_conn() as conn:
+            return {row["id"]: dict(row) for row in conn.execute("SELECT * FROM booths")}
+
+    def test_http_unassigned_upgrade_and_atomic_confirmation(self):
+        raw = "  東１　ｶ―００４Ａ  "
+        links = [{"label": "旧标签", "url": "https://example.test/old"}]
+        with db.get_conn() as conn:
+            conn.execute("ALTER TABLE booths DROP COLUMN event_code")
+            conn.executemany(
+                "INSERT INTO booths(id,user_id,booth,updated_at,route_order,memo,heat_override,followers,links_json) "
+                "VALUES (?,?,?,?,7,'  原备忘  ',83,-1,?)",
+                [(booth_id, user_id, address, version, json.dumps(links)) for booth_id, user_id, address, version in (
+                    ("first", OWNER, raw, "2025-01-01T00:00:00+00:00"),
+                    ("second", OWNER, raw, "legacy"),
+                    ("third", OWNER, "  未能拆分的原串  ", "legacy"),
+                    ("private", OTHER, raw, "legacy"),
+                )],
+            )
+        db.init_db()
+        with db.get_conn() as conn:
+            conn.execute("INSERT INTO booths(id,user_id,event_code,updated_at) VALUES ('past',?,'C108','old')", (OWNER,))
+        self.create(user_id=OTHER)
+        before = self.stored_booths()
+        self.start_http()
+        scope = "?scope=unassigned"
+        self.assertEqual(self.request("GET", suffix=scope, user_id=None)[0], 401)
+        self.assertEqual(self.request("GET"), (200, {"booths": [], "unassigned_count": 3}))
+        status, result = self.request("GET", suffix=scope)
+        self.assertEqual((status, set(result)), (200, {"booths"}))
+        records = result["booths"]
+        self.assertEqual([record["id"] for record in records], ["first", "second", "third"])
+        for record in records:
+            stored = before[record["id"]]
+            self.assertEqual((record["event_code"], record["booth"], record["updated_at"], record["links"]),
+                             ("", stored["booth"], stored["updated_at"], links))
+        private, = self.request("GET", suffix=scope, user_id=OTHER)[1]["booths"]
+        self.assertEqual(private["id"], "private")
+        versions = [[record["id"], record["updated_at"]] for record in reversed(records)]
+        payload = {"event_code": EVENT, "versions": versions}
+        self.assertEqual(self.request("POST", payload, "/confirm-event", user_id=None)[0], 401)
+        self.assertEqual(self.stored_booths(), before)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda body: self.request("POST", body, "/confirm-event"), [payload, payload]))
+        self.assertCountEqual([status for status, result in responses], [200, 409])
+        success = next(result for status, result in responses if status == 200)
+        stale = next(result for status, result in responses if status == 409)
+        self.assertEqual((stale["code"], stale["candidates"]), ("BOOTH_STALE", []))
+        self.assertEqual(success["unassigned_count"], 0)
+        self.assertEqual(self.request("GET"), (200, success))
+        self.assertEqual(self.request("GET", suffix=scope), (200, {"booths": []}))
+        self.assertEqual([record["id"] for record in success["booths"]], ["first", "second", "third"])
+        for record in success["booths"]:
+            stored = before[record["id"]]
+            self.assertNotEqual(record["updated_at"], stored["updated_at"])
+            stored.update(event_code=EVENT, updated_at=record["updated_at"])
+        self.assertEqual(self.stored_booths(), before)
+        self.backup.assert_called_once_with()
+
+    def test_http_confirm_event_rejects_invalid_or_stale_snapshot(self):
+        self.start_http()
+        versions = [["first", "old"], ["second", "old"]]
+        payload = {"event_code": EVENT, "versions": versions}
+
+        def reject(body, user_id=OWNER):
+            before = self.stored_booths()
+            status, result = self.request("POST", body, "/confirm-event", user_id=user_id)
+            self.assertEqual((status, result["code"], result["candidates"]), (409, "BOOTH_STALE", []))
+            self.assertEqual(self.stored_booths(), before)
+            self.backup.assert_not_called()
+
+        reject(payload)
+        with db.get_conn() as conn:
+            conn.executemany("INSERT INTO booths(id,user_id,updated_at) VALUES (?,?,'old')",
+                             [("first", OWNER), ("second", OWNER), ("private", OTHER)])
+        reject({"versions": versions})
+        reject({"event_code": EVENT})
+        reject({**payload, "user_id": OWNER}, user_id=OTHER)
+        for event_code in (None, "", "C108", 109, [EVENT]):
+            with self.subTest(event_code=event_code):
+                reject({**payload, "event_code": event_code})
+        for invalid in (None, [], dict(versions), ["first", "old"], [versions[0]], [*versions, versions[0]],
+                        [*versions, ["private", "old"]], [["first", "old", "extra"], versions[1]],
+                        [["first", "wrong"], versions[1]], [[" ", "old"], versions[1]], [["first", ""], versions[1]],
+                        [[1, "old"], versions[1]], [["first", False], versions[1]], [[[], "old"], versions[1]]):
+            with self.subTest(versions=invalid):
+                reject({**payload, "versions": invalid})
+        with db.get_conn() as conn:
+            conn.execute("UPDATE booths SET updated_at = 'new' WHERE id = 'second'")
+        reject(payload)
+        self.create(day=3)
+        reject({**payload, "versions": [versions[0], ["second", "new"]], "force_new": True})
+        self.assertEqual(len(self.request("GET", suffix="?scope=unassigned")[1]["booths"]), 2)
+
     def test_http_session_isolation_create_edit_stale_and_patch_move(self):
         self.start_http()
         payload = {"event_code": EVENT, "day": 1, "booth": ADDRESS, "user_id": OTHER}

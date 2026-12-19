@@ -614,6 +614,47 @@ class BoothConflict(ValueError):
         super().__init__("该展位已有记录，请核对" if code == "BOOTH_CONFLICT" else "摊位已变更或不存在，请重新读取")
 
 
+def confirm_user_booth_event(
+    user_id: str, event_code: Any, versions: Any, db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    if not isinstance(versions, list) or not versions:
+        raise BoothConflict("BOOTH_STALE", [])
+    expected: dict[str, str] = {}
+    for pair in versions:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise BoothConflict("BOOTH_STALE", [])
+        booth_id, version = pair
+        if not all(isinstance(value, str) and value.strip() for value in pair) or booth_id in expected:
+            raise BoothConflict("BOOTH_STALE", [])
+        expected[booth_id] = version
+
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        config = load_event_config()
+        if not isinstance(event_code, str) or not event_code.strip() or event_code != config["event_code"]:
+            raise BoothConflict("BOOTH_STALE", [])
+        current = conn.execute(
+            "SELECT 1 FROM booths WHERE user_id = ? AND event_code = ? LIMIT 1", (user_id, event_code),
+        ).fetchone()
+        unassigned = dict(conn.execute(
+            "SELECT id, updated_at FROM booths WHERE user_id = ? AND event_code = ''", (user_id,),
+        ))
+        if current or unassigned != expected:
+            raise BoothConflict("BOOTH_STALE", [])
+        result = conn.executemany(
+            "UPDATE booths SET event_code = ?, updated_at = ? "
+            "WHERE user_id = ? AND event_code = '' AND id = ? AND updated_at = ?",
+            ((event_code, _booth_version(version), user_id, booth_id, version) for booth_id, version in expected.items()),
+        )
+        if result.rowcount != len(expected):
+            raise BoothConflict("BOOTH_STALE", [])
+        rows = conn.execute(
+            "SELECT * FROM booths WHERE user_id = ? AND event_code = ? ORDER BY day, id", (user_id, event_code),
+        )
+        return [_row_to_booth(row, config) for row in rows]
+
+
 _LOCATION_FIELDS = ("booth", "hall", "map_id", "x", "y", "ax", "ay")
 _EDIT_FIELDS = set(CSV_FIELDS) - {"id", "is_custom", "links", *_LOCATION_FIELDS}
 
