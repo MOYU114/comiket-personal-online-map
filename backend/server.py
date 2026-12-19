@@ -48,17 +48,20 @@ from .cloud_sync import (
 )
 from .config import COMIKET_X_RESEARCH_SKILL_PATH, DATA_DIR, DB_PATH, STATIC_DIR, load_event_config
 from .coords import get_booth_cells_for_map, resolve_booth_coords
+from .hall_entrances import _has_hall_rules, _validate_visit_ends, _validate_visits
 from .db import (
     batch_update_user_booths,
     delete_user_booth,
     export_user_booths_csv,
     get_planner_weights,
+    get_venue_choices,
     import_csv_text_for_user,
     init_db,
     list_user_booths,
     patch_user_booth,
     save_planner_weights,
     save_user_settings,
+    save_venue_choices,
     upsert_user_booth,
 )
 from .exporter import generate_markdown
@@ -223,6 +226,36 @@ def parse_cookie_value(raw_cookie: str | None, name: str) -> str | None:
             val = v.strip().strip('"')
             return val or None
     return None
+
+
+def _normalize_venue_choices(config: dict[str, Any], raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict) or set(raw) - {"starts", "ends", "orders"}:
+        raise ValueError("无效的分馆选择字段")
+    enabled = _has_hall_rules(config)
+    result: dict[str, Any] = {"starts": {}, "ends": {}, "orders": {}}
+    for key in ("starts", "ends"):
+        values = raw.get(key, {})
+        if not isinstance(values, dict):
+            raise ValueError("分馆选择必须按日期分组")
+        for day_key, choices in values.items():
+            if str(day_key) not in ("1", "2", "3"):
+                raise ValueError("无效的分馆选择日期")
+            day = int(day_key)
+            normalized = (_validate_visits(choices, day, enabled) if key == "starts"
+                          else _validate_visit_ends(choices, day, enabled))
+            if normalized:
+                result[key][str(day)] = normalized
+    orders = raw.get("orders", {})
+    if not isinstance(orders, dict):
+        raise ValueError("分馆站序必须按日期分组")
+    for day_key, ids in orders.items():
+        if str(day_key) not in ("1", "2", "3"):
+            raise ValueError("无效的分馆选择日期")
+        if not isinstance(ids, list) or any(not isinstance(item, str) or not item for item in ids) or len(set(ids)) != len(ids):
+            raise ValueError("分馆站序必须是不重复的摊位 ID 数组")
+        if ids:
+            result["orders"][str(day_key)] = list(ids)
+    return result
 
 
 class ComiketRequestHandler(BaseHTTPRequestHandler):
@@ -635,6 +668,11 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"weights": weights, "defaults": DEFAULT_PLANNER_WEIGHTS})
                 return
 
+            if path == "/api/venue/choices":
+                cfg = load_event_config()
+                self._send_json({"event": cfg["event_code"], "choices": get_venue_choices(uid, cfg["event_code"])})
+                return
+
             if path == "/api/route":
                 day = int((qs.get("day") or ["1"])[0])
                 entry_id = (qs.get("entry") or [None])[0]
@@ -837,6 +875,14 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     save_planner_weights(uid, weights)
                     schedule_gcs_backup()
                 self._send_json(result)
+                return
+
+            if path == "/api/venue/choices":
+                cfg = load_event_config()
+                choices = _normalize_venue_choices(cfg, body)
+                saved = save_venue_choices(uid, cfg["event_code"], choices)
+                schedule_gcs_backup()
+                self._send_json({"event": cfg["event_code"], "choices": saved})
                 return
 
             if path == "/api/auth/password":

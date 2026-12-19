@@ -7,7 +7,7 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
-| `GET` | `/api/config` | 届次配置、当天起点 `entrances`、可选的分馆规则 `hall_entrances`、优先级定义与登录能力配置 |
+| `GET` | `/api/config` | 届次配置、当天起点 `hall_entrances.doors`（含 `default_entries` / `legacy_entries`）、只读 `passage_rules`、优先级定义与登录能力配置 |
 | `GET` | `/api/booth-cells` | 官方摊位格库与预计算岛块外框（支持 `?map_id=e123\|e7\|w12&event=C109` 与 gzip 缓存） |
 | `GET` | `/api/skills/comiket-x-research` | 获取标准 AI 参展调研 Skill（默认返回 JSON `{ok, name, filename, content}`；`?download=1` 下载 `comiket-x-research-SKILL.md`；`?format=text\|md\|markdown\|raw` 返回纯 Markdown；文件缺失时返回 `404`） |
 | `GET` | `/api/nav-graph` | 当前届次（或 `?event=C109`）的官方通道导航图 JSON（供前端同构寻路与离线缓存使用） |
@@ -38,6 +38,8 @@
 | `POST` | `/api/route/confirm` | 校验并原子保存路线、全局偏好或两者；返回 `route`、`booths`、`request_id` |
 | `GET` | `/api/settings/planner` | 获取当前用户的生效参数 `weights` 和系统默认参数 `defaults` |
 | `POST` | `/api/settings/planner` | 保存 `{"weights":{…}}`，返回生效参数及默认值。传入 `preview: true` 与路线参数可只预览，响应另含 `route` |
+| `GET` | `/api/venue/choices` | 读取当前届次本人手选的入口/出口与站序 `{"event","choices":{"starts","ends","orders"}}`；按 `user_id` + `event_code` 隔离 |
+| `POST` | `/api/venue/choices` | 保存 `{"starts":{"1":{…}},"ends":{…},"orders":{"1":["id",…]}}`，触发 GCS 备份，返回 `{event, choices}`；非法字段/日期/到访选择/重复站序返回 400 |
 | `POST` | `/api/route/order` | 仅旧客户端尚未建立 M20 方案时可写旧手排。已有方案拒绝此接口与 `reset_order`，改用显式确认 |
 | `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与地图坐标 |
 | `POST` | `/api/x/parse` | 抓取 X 链接或从粘贴文本中提取摊位信息（仅传 `url` 时若抓取失败返回 `422` `X_NOT_VISIBLE` 表示锁推/私密/看不到账号，或 `504` `X_NETWORK` 表示上游抓取服务超时/连不上；传 `raw_text` 时走本地正则提取） |
@@ -49,13 +51,15 @@
 
 ### 分馆入口、出口与馆内首尾段
 
-`entry` 是当天起点。`hall_entrances.doors` 可包含已核实或未核实门位，选门时使用 `arrival.candidates` / `departure.candidates`。自动推荐优先已核实门，未核实门可作为后备并在候选、界面和导出中标「未核实」；未核实门允许用户明确手选。未配置同届规则时沿用原有路线格式。读取当天路线后，取本次首摊的 `visit_key` 原样回传。键由届次、日期、来向地图、目标地图和首摊 ID 组成，同一天再次入馆可另选。
+`entry` 是当天起点，取值来自 `hall_entrances.doors` 的新门位 ID（`E1a`…`W2b`）；生产配置不再有顶层 `entrances` / `default_entries`。默认起点由 `hall_entrances.default_entries` 给出（`1`→`E1a`，`2`→`E1a`，`3`→`E7a`）。旧客户端仍可传旧 ID（`e1_galleria` 等），服务端按 `hall_entrances.legacy_entries` 自动迁移到新门位，并回写 `route_plans` 中的已保存起点；未知/非法 ID 仍返回 400。`hall_entrances.doors` 可包含已核实或未核实门位，选门时使用 `arrival.candidates` / `departure.candidates`。自动推荐优先已核实门，未核实门可作为后备并在候选、界面和导出中标「未核实」；未核实门允许用户明确手选。未配置同届规则的其他届次沿用原有路线格式。读取当天路线后，取本次首摊的 `visit_key` 原样回传。键由届次、日期、来向地图、目标地图和首摊 ID 组成，同一天再次入馆可另选。
+
+**账号级选择持久化**　`GET /api/venue/choices` 返回 `{"event": "<event_code>", "choices": {"starts": {"1": {<visit_starts>}}, "ends": {"1": {<visit_ends>}}, "orders": {"1": ["<booth_id>", …]}}}`；`POST` 接受同样结构（可只带部分子对象），只允许 `starts` / `ends` / `orders`，日期键限 `"1"`/`"2"`/`"3"`，`starts`/`ends` 的值沿用下述 `visit_starts` / `visit_ends` 校验，`orders` 为不重复的非空字符串 ID 数组。登录后按 `user_id` 严格隔离、按届次分组保存；未登录返回 401，浏览器端继续使用本地存储。POST 会触发一次 GCS 备份。本机已有选择而服务端为空时，前端自动上推。
 
 以下 `POST /api/route` 示例假设第 2 天仅有一站 `demo1`，使用模拟馆内点。登录态和来源校验与其他个人接口相同。临时位置只放在 JSON 请求体中，避免写入 URL 或日志。
 
 ```json
 {
-  "day": 2, "entry": "e1_galleria", "ticket": "early", "mode": "smart",
+  "day": 2, "entry": "E1a", "ticket": "early", "mode": "smart",
   "ordered_ids": ["demo1"],
   "visit_starts": {
     "C109|2|e123|e7|demo1": {
@@ -90,6 +94,26 @@
 
 **与 M20 的边界**　入口或出口重算不提交动线草稿。旧 `POST /api/route/order` 可携带 `visit_starts` / `visit_ends` 重算返回值，保存的仍是旧站序。当前带临时选择的重算与分日导出直接调用规划器，不能据此判断 M20 锁有效或版本一致。编辑、确认仍走下述接口；浏览器端由分馆面板在重读或确认后重新套用有效选择，失效项丢弃并提示。
 
+### M20 第 4 期通行规则（只读配置）
+
+通道单行/封路规则由 `/api/config` 的 `passage_rules` 下发，与 `hall_entrances` 平级，**没有写入接口**（编辑入口归动线编辑器 scope）：
+
+```json
+"passage_rules": {
+  "event_code": "C109",
+  "rules": [
+    {"id": "rule-1", "map_id": "e123", "kind": "one_way", "status": "verified",
+     "from": {"x": 50, "y": 50}, "to": {"x": 75, "y": 50},
+     "days": [1, 2], "windows": [[0, 330]], "evidence": "官方案内 …"}
+  ]
+}
+```
+
+- `kind`：`one_way` 允许 `from→to`、禁反向；`closed` 双向禁行。`from`/`to` 为地图百分比坐标，按 0.75 容差匹配 M13 nav 边端点，匹配不到则忽略。
+- `event_code` 必须等于当前届次且 `rules` 非空才启用；`status` 非 `verified`、`days` 不含当天、`windows` 不覆盖 [0,330) 或未包含当前时刻的规则不生效。C109 当前为 `rules: []`，不新增无官方依据的规则。
+- 启用时寻路改用有向邻接表，禁用同通道边直连快捷路径与预计算无向距离缓存；`plan_route` 把当日与已知时刻透传至寻路，米数、分钟数、`corridor_pts`、总时长及 Markdown/PDF 导出均遵守规则。Web (`static/core/router.js`) 与后端 (`backend/router.py`) 同构，`activePassageRules` 可由前端查询活动规则。
+- 分馆面板以只读 `<details class="hall-rules">` 展示规则条数、类型、地图、日期、时段、状态与依据；不提供任何编辑控件或 API。
+
 ### 动线草稿与确认（M20 第 1～2 期）
 
 `GET /api/route?day=1` 顶层 `preferred_side` 缺省为 `left`。`edit` 提供 `fixed`（含旧手排）、`legacy`（仅有旧手排，尚未确认完整方案）、`revision`（从 0 开始）、`version`、`side_version`、`context_changed`、`mesh`、`locks` 和 `invalid_locks`。两个版本为不透明字符串，不能互换。未传入口和票种时优先还原当天确认值。日程切换后重新读取，不能复用上日版本。
@@ -97,7 +121,7 @@
 预览请求示例（假定当天仅有以下三个虚构站点）：
 
 ```json
-{"day":1,"entry":"e1_galleria","ticket":"early","version":"<edit.version>","ordered_ids":["demo1","demo2","demo3"],"locks":[["demo1","demo2"]],"unlocked":[],"strategy":"shortest","selected_ids":["demo3","demo2","demo1"],"request_id":7}
+{"day":1,"entry":"E1a","ticket":"early","version":"<edit.version>","ordered_ids":["demo1","demo2","demo3"],"locks":[["demo1","demo2"]],"unlocked":[],"strategy":"shortest","selected_ids":["demo3","demo2","demo1"],"request_id":7}
 ```
 
 - `day` 为具体日期，`entry`、`ticket` 与读取时相同。`ordered_ids` 是当天全部有效 ID 的排列，已买站保留原位；`locks` 仅接受同图可达、有向相邻的 ID 对。`unlocked` 必须恰为相对已保存版解除的对，包括失效段；无解除可省略。客户端不传坐标、边或折线。只在外部删除了全部站点且要解除残留锁时允许提交空序列。

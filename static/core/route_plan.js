@@ -327,10 +327,20 @@
       const pref = await readMeta(sideKey);
       const booths = await listBooths();
       const targets = new Map(booths.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => [booth.id, booth]));
-      const entryId = entry || saved.entry || config.default_entries[day];
+      const rawEntryId = entry || saved.entry || null;
       const ticketType = ticket || saved.ticket || "early";
-      if (typeof entryId !== "string" || !config.entrances[entryId]?.days?.includes(day) ||
-          typeof ticketType !== "string" || !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
+      let entryId;
+      try {
+        entryId = router.resolveDayEntry(config, rawEntryId, day).id;
+      } catch (_) {
+        throw new Error("该日入口或票种无效");
+      }
+      if (saved.entry && saved.entry !== entryId) {
+        saved.entry = entryId;
+        await setMeta(key, encode(saved));
+      }
+      if (typeof entryId !== "string" || typeof ticketType !== "string" ||
+          !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
         throw new Error("该日入口或票种无效");
       }
       const legacy = !saved.ordered_ids && [...targets.values()].some(booth => booth.route_order > 0);

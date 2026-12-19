@@ -14,6 +14,7 @@
 | **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | `docs/reviews/phase-m20-p1-p2-review.md` |
 | **M22** | [m22-list-merge-order](./m22-list-merge-order/) | `feat/list-merge-order` | 清单合并成一张表、顺序列可编辑插队、与地图弹窗「移到第 N 位」共用逻辑 | `docs/reviews/phase-m22-review.md` |
 | **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
+| **Venue 后续** | [venue-followups](./venue-followups/requirements.md) | `feat/venue-followups` | 新门位当天起点与旧数据迁移、入口/出口选择随账号保存、M20 第 4 期单向/封路通行规则（scope: venue） | `docs/reviews/phase-venue-followups-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 

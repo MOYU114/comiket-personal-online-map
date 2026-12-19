@@ -5,7 +5,6 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from backend.config import CONFIG_PATH
 from backend.coords import resolve_booth_coords
 from backend.exporter import generate_markdown
 from backend.router import _segment_hits_any_obstacle, available_entrances, available_exits, load_nav_graph, plan_route, travel_cost
@@ -48,7 +47,7 @@ def inside(map_id="e7", point_x=12.42, point_y=90.2, start=60):
 
 class TestHallRouting(unittest.TestCase):
     def setUp(self):
-        self.config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        self.config = json.loads((ROOT / "tests/fixtures/event_config_legacy.json").read_text(encoding="utf-8"))
         self.east = door("link", "e7", "東7", 12.42, 90.2, y=93.39)
         self.doors = [self.east]
         self.config["hall_entrances"] = {"event_code": "C109", "doors": self.doors}

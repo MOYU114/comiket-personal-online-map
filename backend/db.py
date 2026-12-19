@@ -268,6 +268,7 @@ def init_db(db_path: Path | None = None) -> None:
                     sheet_verify_code TEXT NOT NULL DEFAULT '',
                     sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa',
                     planner_weights TEXT NOT NULL DEFAULT '{}',
+                    venue_choices TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
                 );
 
@@ -333,6 +334,8 @@ def init_db(db_path: Path | None = None) -> None:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa'")
             if "planner_weights" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN planner_weights TEXT NOT NULL DEFAULT '{}'")
+            if "venue_choices" not in settings_cols:
+                conn.execute("ALTER TABLE user_settings ADD COLUMN venue_choices TEXT NOT NULL DEFAULT '{}'")
 
             booth_cols = {r["name"] for r in conn.execute("PRAGMA table_info(booths)").fetchall()}
             booth_migrations = [
@@ -1331,6 +1334,54 @@ def save_planner_weights(user_id: str, weights: dict[str, Any], db_path: Path | 
             """,
             (user_id, encoded, _utcnow()),
         )
+
+
+def read_venue_choices(conn: sqlite3.Connection, user_id: str, event_code: str) -> dict[str, Any]:
+    row = conn.execute("SELECT venue_choices FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return {"starts": {}, "ends": {}, "orders": {}}
+    try:
+        all_choices = json.loads(row["venue_choices"])
+    except (ValueError, TypeError):
+        all_choices = {}
+    stored = all_choices.get(event_code) if isinstance(all_choices, dict) else None
+    if not isinstance(stored, dict):
+        return {"starts": {}, "ends": {}, "orders": {}}
+    return {
+        "starts": stored.get("starts") if isinstance(stored.get("starts"), dict) else {},
+        "ends": stored.get("ends") if isinstance(stored.get("ends"), dict) else {},
+        "orders": stored.get("orders") if isinstance(stored.get("orders"), dict) else {},
+    }
+
+
+def get_venue_choices(user_id: str, event_code: str, db_path: Path | None = None) -> dict[str, Any]:
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        return read_venue_choices(conn, user_id, event_code)
+
+
+def save_venue_choices(user_id: str, event_code: str, choices: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    if not isinstance(choices, dict):
+        raise ValueError("分馆选择必须为对象")
+    init_db(db_path)
+    with _DB_LOCK, get_conn(db_path) as conn:
+        row = conn.execute("SELECT venue_choices FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+        try:
+            stored = json.loads(row["venue_choices"]) if row is not None and row["venue_choices"] else {}
+        except (ValueError, TypeError):
+            stored = {}
+        if not isinstance(stored, dict):
+            stored = {}
+        stored[event_code] = choices
+        conn.execute(
+            """
+            INSERT INTO user_settings (user_id, venue_choices, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                venue_choices=excluded.venue_choices, updated_at=excluded.updated_at
+            """,
+            (user_id, json.dumps(stored, ensure_ascii=False, allow_nan=False), _utcnow()),
+        )
+        return read_venue_choices(conn, user_id, event_code)
 
 
 def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, Any]:

@@ -21,7 +21,10 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   let ticketTime = "";
   let owner = ui.user?.id;
   let eventCode = ui.config?.event_code;
+  let hydrateToken = 0;
+  let saveChain = Promise.resolve();
   loadChoices();
+  loadServerChoices();
 
   function enabled() {
     return Boolean(ui.config?.event_code && ui.config.hall_entrances?.event_code === ui.config.event_code);
@@ -50,19 +53,13 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
     for (const day of Object.keys(ends)) delete ends[day];
     for (const day of Object.keys(orders)) delete orders[day];
     loadChoices();
+    loadServerChoices();
     panel.replaceChildren();
     panel.hidden = true;
     origin.hidden = false;
     origin.querySelector("select").disabled = false;
     region = ticketTime = "";
-    if ((Object.keys(starts).length || Object.keys(ends).length) && typeof window !== "undefined" &&
-        ui.config && ui.day && typeof window.refreshRouteAndRender === "function") {
-      setTimeout(() => {
-        if (enabled() && (Object.keys(starts).length || Object.keys(ends).length)) {
-          window.refreshRouteAndRender().catch?.(() => {});
-        }
-      }, 0);
-    }
+    if ((Object.keys(starts).length || Object.keys(ends).length) && enabled()) scheduleRefresh();
   }
 
   function syncRoute(route) {
@@ -72,32 +69,87 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   }
 
   function storeKey() {
-    return owner && eventCode ? `comiket:hall-visits:v1:${eventCode}:${owner}` : "";
+    return eventCode ? `comiket:hall-visits:v1:${eventCode}:${owner || "anonymous"}` : "";
+  }
+
+  function choicesPayload() {
+    return { starts: { ...starts }, ends: { ...ends }, orders: { ...orders } };
+  }
+
+  function applyChoices(data) {
+    for (const day of Object.keys(starts)) delete starts[day];
+    for (const day of Object.keys(ends)) delete ends[day];
+    for (const day of Object.keys(orders)) delete orders[day];
+    for (const [day, choices] of Object.entries(data?.starts || {})) {
+      if (choices && typeof choices === "object" && Object.keys(choices).length) starts[day] = choices;
+    }
+    for (const [day, choices] of Object.entries(data?.ends || {})) {
+      if (choices && typeof choices === "object" && Object.keys(choices).length) ends[day] = choices;
+    }
+    for (const [day, ids] of Object.entries(data?.orders || {})) {
+      if (Array.isArray(ids) && ids.length) orders[day] = ids;
+    }
   }
 
   function loadChoices() {
     const key = storeKey();
     if (!key || typeof localStorage === "undefined") return;
     try {
-      const saved = JSON.parse(localStorage.getItem(key) || "{}");
-      for (const [day, choices] of Object.entries(saved.starts || {})) {
-        if (choices && typeof choices === "object" && Object.keys(choices).length) starts[day] = choices;
-      }
-      for (const [day, choices] of Object.entries(saved.ends || {})) {
-        if (choices && typeof choices === "object" && Object.keys(choices).length) ends[day] = choices;
-      }
-      for (const [day, ids] of Object.entries(saved.orders || {})) {
-        if (Array.isArray(ids) && ids.length) orders[day] = ids;
-      }
+      applyChoices(JSON.parse(localStorage.getItem(key) || "{}"));
+    } catch (_) {}
+  }
+
+  function persistLocal() {
+    const key = storeKey();
+    if (!key || typeof localStorage === "undefined") return;
+    try {
+      localStorage.setItem(key, JSON.stringify(choicesPayload()));
     } catch (_) {}
   }
 
   function persistChoices() {
-    const key = storeKey();
-    if (!key || typeof localStorage === "undefined") return;
+    persistLocal();
+    if (owner && typeof provider.saveVenueChoices === "function") {
+      const payload = choicesPayload();
+      saveChain = saveChain.then(() => provider.saveVenueChoices(payload)).catch(() => {});
+    }
+    return saveChain;
+  }
+
+  function scheduleRefresh() {
+    if (typeof window === "undefined" || typeof window.refreshRouteAndRender !== "function" || !ui.config || !ui.day) return;
+    setTimeout(() => {
+      if (owner === ui.user?.id && eventCode === ui.config?.event_code &&
+          (Object.keys(starts).length || Object.keys(ends).length)) {
+        window.refreshRouteAndRender().catch?.(() => {});
+      }
+    }, 0);
+  }
+
+  async function loadServerChoices() {
+    if (!owner || eventCode !== (ui.config?.event_code || eventCode) || typeof provider.loadVenueChoices !== "function") return;
+    const token = ++hydrateToken;
+    const expectedOwner = owner;
+    const expectedEvent = eventCode;
+    let remote;
     try {
-      localStorage.setItem(key, JSON.stringify({ starts, ends, orders }));
-    } catch (_) {}
+      remote = await provider.loadVenueChoices();
+    } catch (_) {
+      return;
+    }
+    if (token !== hydrateToken || owner !== expectedOwner || eventCode !== expectedEvent) return;
+    const hasRemote = Boolean(remote && ((remote.starts && Object.keys(remote.starts).length) ||
+      (remote.ends && Object.keys(remote.ends).length) || (remote.orders && Object.keys(remote.orders).length)));
+    const hasLocal = Boolean(Object.keys(starts).length || Object.keys(ends).length || Object.keys(orders).length);
+    if (hasRemote) {
+      const before = JSON.stringify(choicesPayload());
+      applyChoices(remote);
+      const changed = before !== JSON.stringify(choicesPayload());
+      persistLocal();
+      if (changed) scheduleRefresh();
+    } else if (hasLocal) {
+      persistChoices();
+    }
   }
 
   function checkSession() {
@@ -280,6 +332,25 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
       <p>验票与馆内绕行分开。离开验票范围后请按当日再入场指引排队，东区不能再入场。</p></details>`;
   }
 
+  function passageInfo() {
+    const raw = ui.config?.passage_rules;
+    const rules = raw && raw.event_code === ui.config?.event_code && Array.isArray(raw.rules) ? raw.rules : [];
+    const kinds = { one_way: "单向通行", closed: "通道封闭" };
+    const labels = rules.map((rule) => {
+      const kind = rule?.kind || rule?.type || "";
+      const parts = [kinds[kind] || "未分类", escapeHtml(String(rule?.map_id || "")),
+        escapeHtml(String(rule?.status || "verified"))];
+      if (Array.isArray(rule?.days) && rule.days.length) parts.push(`第 ${escapeHtml(rule.days.join("/"))} 天`);
+      if (Array.isArray(rule?.windows) && rule.windows.length) {
+        parts.push(escapeHtml(rule.windows.map(([a, b]) => `${a}-${b}`).join("、")));
+      }
+      return `<li>${parts.join(" · ")}${rule?.evidence ? `<small>${escapeHtml(String(rule.evidence))}</small>` : ""}</li>`;
+    }).join("");
+    return `<details class="hall-rules"><summary>本届通行规则（只读，${escapeHtml(rules.length)} 条）</summary>` +
+      (rules.length ? `<ul>${labels}</ul>` : "<p>本届尚未录入有据可查的单向/封路规则，寻路按原始通道网络计算。</p>") +
+      "<p>规则数据由 event_config 提供，编辑入口归动线编辑器，此面板只做展示。</p></details>";
+  }
+
   function render() {
     checkSession();
     const active = enabled();
@@ -295,7 +366,7 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
     if (!active) return "";
     if (overview) {
       const open = panel.querySelector("details")?.open;
-      panel.innerHTML = ticketInfo();
+      panel.innerHTML = ticketInfo() + passageInfo();
       if (open) panel.querySelector("details").open = true;
       return "";
     }
@@ -355,7 +426,8 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
       <div class="hall-row"><button type="button" class="btn btn-sm" data-action="exit-list" aria-expanded="${escapeHtml(expandedExit)}" ${!ui.day || !exits.length ? "disabled" : ""}>本次出馆 ${expandedExit ? "▴" : "▾"}</button>
       <span>${escapeHtml(exitSummary)}</span>${exitLegend}</div>
       <div class="hall-row"><span role="status">${exitDetails}</span>${exitActions.join("")}</div>
-      ${expandedExit ? `<div class="hall-list">${exits.map(exitDoor => `<button type="button" class="btn" data-exit="${escapeHtml(exitDoor.id)}" aria-pressed="${escapeHtml(exitDoor.id === departure?.exit_id)}">${escapeHtml(exitDoor.label)}<small>${exitDoor.status === "unverified" ? "未核实 · " : ""}${escapeHtml(exitDoor.sign)} · ${escapeHtml(exitDoor.reason || exitDoor.landmark)}</small></button>`).join("")}</div>` : ""}`;
+      ${expandedExit ? `<div class="hall-list">${exits.map(exitDoor => `<button type="button" class="btn" data-exit="${escapeHtml(exitDoor.id)}" aria-pressed="${escapeHtml(exitDoor.id === departure?.exit_id)}">${escapeHtml(exitDoor.label)}<small>${exitDoor.status === "unverified" ? "未核实 · " : ""}${escapeHtml(exitDoor.sign)} · ${escapeHtml(exitDoor.reason || exitDoor.landmark)}</small></button>`).join("")}</div>` : ""}
+      ${passageInfo()}`;
     let layer = "";
     const previewPts = isExitDraft ? draft?.step?.exit_pts : draft?.step?.corridor_pts;
     if (ui.showRoute && previewPts?.length > 1) {
@@ -649,6 +721,7 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
     starts,
     ends,
     syncRoute,
+    flushChoices: () => saveChain,
     hasStarts: day => Boolean(starts[day] && Object.keys(starts[day]).length),
     hasEnds: day => Boolean(ends[day] && Object.keys(ends[day]).length),
   };

@@ -39,6 +39,7 @@ from .coords import load_booth_cells, resolve_booth_coords, to_half_width
 from .route_plan import export_routes
 from .db import get_planner_weights, list_user_booths
 from .exporter import format_arrival, format_departure
+from .hall_entrances import default_entry_id
 from .router import plan_route
 
 # B4 landscape dimensions matching official Comiket SVG maps (1031.81 x 728.504 pt)
@@ -1222,9 +1223,8 @@ def generate_route_pdf(
         items = list_user_booths(user_id, db_path=db_path)
     else:
         items = []
-    entries = dict(entries_by_day or {})
-    for key, value in (cfg.get("default_entries") or {}).items():
-        entries.setdefault(int(key), value)
+    entries = {day: default_entry_id(cfg, day) for day in [int(item["day"]) for item in (cfg.get("days") or [])]}
+    entries.update(entries_by_day or {})
     event_code = str(cfg.get("event_code") or "C109")
     days_cfg = cfg.get("days") or []
     valid_days = [int(d["day"]) for d in days_cfg]

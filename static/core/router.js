@@ -232,6 +232,115 @@
     return null;
   }
 
+  function _rulePoint(value) {
+    let x, y;
+    if (_isPlainObject(value)) {
+      x = value.x;
+      y = value.y;
+    } else if (Array.isArray(value) && value.length === 2) {
+      [x, y] = value;
+    } else {
+      return null;
+    }
+    if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return [x, y];
+  }
+
+  function _hasPassageRules(config) {
+    const raw = config && config.passage_rules;
+    if (!_isPlainObject(raw) || raw.event_code !== config.event_code) return false;
+    return Array.isArray(raw.rules) && raw.rules.length > 0;
+  }
+
+  function _ruleWindowActive(windows, elapsed) {
+    if (!Array.isArray(windows) || !windows.length) return true;
+    const parsed = [];
+    for (const window of windows) {
+      if (!Array.isArray(window) || window.length !== 2) return false;
+      const [begin, end] = window;
+      if (typeof begin !== "number" || typeof end !== "number" || !(begin >= 0 && begin < end && end <= DAY_END)) return false;
+      parsed.push([begin, end]);
+    }
+    if (elapsed === null || elapsed === undefined) {
+      let covered = 0.0;
+      for (const [begin, end] of [...parsed].sort((a, b) => a[0] - b[0])) {
+        if (begin > covered) return false;
+        covered = Math.max(covered, end);
+      }
+      return covered >= DAY_END;
+    }
+    return parsed.some(([begin, end]) => begin <= elapsed && elapsed < end);
+  }
+
+  function _matchRuleEdge(rule, nodes, edges, closed) {
+    const start = _rulePoint(rule.from);
+    const end = _rulePoint(rule.to);
+    if (!start || !end) return null;
+    let best = null;
+    for (const edge of edges) {
+      const u = Math.trunc(Number(edge[0]));
+      const v = Math.trunc(Number(edge[1]));
+      for (const [a, b] of [[u, v], [v, u]]) {
+        if (a >= nodes.length || b >= nodes.length) continue;
+        const na = nodes[a];
+        const nb = nodes[b];
+        const da = Math.hypot(Number(na[0]) - start[0], Number(na[1]) - start[1]);
+        const db = Math.hypot(Number(nb[0]) - end[0], Number(nb[1]) - end[1]);
+        if (da <= 0.75 && db <= 0.75) {
+          const score = da + db;
+          if (best === null || score < best[0]) best = [score, a, b];
+        }
+      }
+      if (closed) continue;
+    }
+    return best ? [best[1], best[2]] : null;
+  }
+
+  function activePassageRules(config, mapId, day = null, elapsed = null) {
+    if (!_hasPassageRules(config)) return [];
+    const graph = _getMapNavGraph(mapId, config);
+    if (!graph) return [];
+    const nodes = graph.nodes;
+    const edges = graph.edges;
+    const active = [];
+    const seen = new Set();
+    for (const rule of config.passage_rules.rules) {
+      if (!_isPlainObject(rule) || rule.map_id !== mapId) continue;
+      if ((rule.status === undefined ? "verified" : rule.status) !== "verified") continue;
+      const ruleDays = rule.days;
+      if (day !== null && day !== undefined && ruleDays !== null && ruleDays !== undefined
+        && (!Array.isArray(ruleDays) || !ruleDays.some((value) => typeof value === "number" && value === day))) continue;
+      if (!_ruleWindowActive(rule.windows, elapsed)) continue;
+      const kind = rule.kind || rule.type;
+      if (kind !== "one_way" && kind !== "closed") continue;
+      const ruleId = typeof rule.id === "string" && rule.id.trim() ? rule.id : "";
+      if (!ruleId || seen.has(ruleId)) continue;
+      const edge = _matchRuleEdge(rule, nodes, edges, kind === "closed");
+      if (!edge) continue;
+      seen.add(ruleId);
+      active.push({ ...rule, kind, u: edge[0], v: edge[1] });
+    }
+    return active;
+  }
+
+  function _filteredBaseAdj(mapGraph, config, mapId, day, elapsed) {
+    const baseAdj = _buildBaseAdj(mapGraph);
+    const active = activePassageRules(config, mapId, day, elapsed);
+    if (!active.length) return baseAdj;
+    const blocked = new Set();
+    for (const rule of active) {
+      const u = Number(rule.u);
+      const v = Number(rule.v);
+      if (rule.kind === "closed") {
+        blocked.add(`${u}|${v}`);
+        blocked.add(`${v}|${u}`);
+      } else {
+        blocked.add(`${v}|${u}`);
+      }
+    }
+    return baseAdj.map((adj, u) => adj.filter(([v]) => !blocked.has(`${u}|${v}`)));
+  }
+
   function _buildBaseAdj(mapGraph) {
     const cached = _baseAdjCache.get(mapGraph);
     if (cached) return cached;
@@ -284,13 +393,16 @@
     return out;
   }
 
-  function _findNavMeshPath(mapGraph, startPt, endPt, config, trace = false, startAttachment = null, endAttachment = null) {
+  function _findNavMeshPath(mapGraph, startPt, endPt, config, trace = false, startAttachment = null, endAttachment = null, opts = {}) {
     const attS = startAttachment || _attachPointToNavGraph(startPt, mapGraph, config);
     const attE = endAttachment || _attachPointToNavGraph(endPt, mapGraph, config);
     if (!attS || !attE) return null;
 
     const nodes = mapGraph.nodes;
-    const baseAdj = _buildBaseAdj(mapGraph);
+    const mapId = opts.mapId || (startPt && startPt.map_id) || (endPt && endPt.map_id);
+    const baseAdj = mapId
+      ? _filteredBaseAdj(mapGraph, config, String(mapId), opts.day ?? null, opts.elapsed ?? null)
+      : _buildBaseAdj(mapGraph);
     const nBase = nodes.length;
     const scaleX = Number(mapGraph.scale_x);
     const scaleY = Number(mapGraph.scale_y);
@@ -315,7 +427,7 @@
     linkDyn(eIdx, attE.u, attE.du);
     linkDyn(eIdx, attE.v, attE.dv);
 
-    if (attS.edge_idx === attE.edge_idx) {
+    if (attS.edge_idx === attE.edge_idx && !_hasPassageRules(config)) {
       const directW =
         Math.hypot((attE.proj_x - attS.proj_x) * scaleX, (attE.proj_y - attS.proj_y) * scaleY) * attS.wm;
       linkDyn(sIdx, eIdx, directW);
@@ -403,6 +515,7 @@
       byMap.get(mid).push([k, pt]);
     }
 
+    if (_hasPassageRules(config)) return cache;
     for (const [mid, items] of byMap.entries()) {
       if (items.length < 2) continue;
       if (strictMesh) {
@@ -511,6 +624,10 @@
 
   function _isPlainObject(v) {
     return v !== null && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function _own(obj, key) {
+    return _isPlainObject(obj) && Object.prototype.hasOwnProperty.call(obj, key);
   }
 
   function _checkNumber(value, field, upper) {
@@ -856,10 +973,11 @@
     }
   }
 
-  function findCorridorPath(mapId, startPt, endPt, config) {
+  function findCorridorPath(mapId, startPt, endPt, config, day = null, elapsed = null) {
     const mapGraph = _getMapNavGraph(mapId, config);
     if (mapGraph) {
-      const navRes = _findNavMeshPath(mapGraph, startPt, endPt, config);
+      const navRes = _findNavMeshPath(mapGraph, startPt, endPt, config, false, null, null,
+        { mapId, day, elapsed });
       if (navRes) return navRes;
     }
 
@@ -1129,6 +1247,82 @@
     return _eligibleDoors(config, mapId, day, "out").filter(([door]) => _openAt(door, elapsedMin)).map(([door]) => ({ ...door }));
   }
 
+  function _validDoorFields(door, doors, mapId, day, kind = "in") {
+    if (!_isPlainObject(door) || door.map_id !== mapId || !(HALLS[mapId] || []).includes(door.hall)) return false;
+    const allowedDirections = kind === "in" ? ["in", "both"] : ["out", "both"];
+    if (!["verified", "unverified"].includes(door.status) || !allowedDirections.includes(door.direction) || door.id === "e1_wall") return false;
+    const textFields = ["id", "group_id", "label", "sign", "landmark", "evidence"];
+    if (!textFields.every((field) => typeof door[field] === "string" && door[field].trim())) return false;
+    const identifiers = doors.filter(_isPlainObject).map((item) => item.id);
+    if (identifiers.indexOf(door.id) !== identifiers.lastIndexOf(door.id)) return false;
+    if (!["x", "y", "ax", "ay"].every((axis) => _inRange(door[axis]))) return false;
+    if (!Array.isArray(door.days) || !door.days.some((value) => Number.isInteger(value) && value === day)
+        || !_validWindows(door.windows)) return false;
+    return true;
+  }
+
+  function dayStartEntrances(config, day) {
+    if (![1, 2, 3].includes(day)) return [];
+    if (!_hasHallRules(config)) {
+      return Object.values(config && config.entrances || {}).filter((entry) => _isPlainObject(entry)
+        && (!("days" in entry) || (entry.days || []).includes(day))).map((entry) => ({ ...entry }));
+    }
+    const doors = config.hall_entrances.doors;
+    if (!Array.isArray(doors)) return [];
+    return doors.filter((door) => _isPlainObject(door) && door.id && Object.keys(HALLS).some((mapId) => _validDoorFields(door, doors, mapId, day, "in")))
+      .map((door) => ({ ...door }));
+  }
+
+  function _normalizeEntryId(config, entryId) {
+    if (typeof entryId !== "string" || !_hasHallRules(config)) return entryId;
+    const legacy = config.hall_entrances.legacy_entries || {};
+    return _own(legacy, entryId) && typeof legacy[entryId] === "string" && legacy[entryId] ? legacy[entryId] : entryId;
+  }
+
+  function defaultEntryId(config, day) {
+    if (_hasHallRules(config)) {
+      const defaults = config.hall_entrances.default_entries || {};
+      const raw = _normalizeEntryId(config, defaults[String(day)]);
+      const doors = dayStartEntrances(config, day);
+      const ids = new Set(doors.map((door) => door.id));
+      if (typeof raw === "string" && ids.has(raw)) return raw;
+      const legacyDefaults = config.default_entries || {};
+      const legacyRaw = legacyDefaults[String(day)];
+      if (legacyRaw && _own(config.entrances, legacyRaw) && _isPlainObject(config.entrances[legacyRaw])
+        && (!("days" in config.entrances[legacyRaw]) || (config.entrances[legacyRaw].days || []).includes(day))) return legacyRaw;
+      return doors.length ? doors[0].id : null;
+    }
+    const defaults = config && config.default_entries || {};
+    return defaults[String(day)] || null;
+  }
+
+  function resolveDayEntry(config, entryId, day) {
+    if (entryId !== null && entryId !== undefined && typeof entryId !== "string") throw new Error("当天起点无效或当日不可用");
+    if (_hasHallRules(config)) {
+      const doors = dayStartEntrances(config, day);
+      const byId = new Map(doors.map((door) => [door.id, door]));
+      if (entryId !== null && entryId !== undefined && entryId !== "") {
+        const mapped = _normalizeEntryId(config, entryId);
+        if (byId.has(mapped)) return { ...byId.get(mapped) };
+        const legacyEntry = _own(config.entrances, entryId) ? config.entrances[entryId] : null;
+        if (_isPlainObject(legacyEntry) && (!("days" in legacyEntry) || (legacyEntry.days || []).includes(day))) return { ...legacyEntry };
+        throw new Error("当天起点无效或当日不可用");
+      }
+      const defaultId = defaultEntryId(config, day);
+      if (byId.has(defaultId)) return { ...byId.get(defaultId) };
+      const legacyEntry = _own(config.entrances, defaultId) ? config.entrances[defaultId] : null;
+      if (_isPlainObject(legacyEntry) && (!("days" in legacyEntry) || (legacyEntry.days || []).includes(day))) return { ...legacyEntry };
+      throw new Error("当天起点无效或当日不可用");
+    }
+    const entrances = config && config.entrances || {};
+    const requestedId = entryId || defaultEntryId(config, day);
+    const fallbackId = defaultEntryId(config, day);
+    const entry = (_own(entrances, requestedId) ? entrances[requestedId] : null)
+      || (_own(entrances, fallbackId) ? entrances[fallbackId] : null);
+    if (!_isPlainObject(entry) || ("days" in entry && !(entry.days || []).includes(day))) throw new Error("当天起点无效或当日不可用");
+    return { ...entry };
+  }
+
   function _validateVisitEnds(visitEnds, day, enabled) {
     if (visitEnds == null) return new Map();
     if (!_isPlainObject(visitEnds)) throw new Error("visit_ends 必须是到访键与出口组成的对象");
@@ -1388,7 +1582,7 @@
       }
       if (meters === null) {
         if (_getMapNavGraph(mid, config)) {
-          meters = findCorridorPath(mid, a, b, config).meters;
+          meters = findCorridorPath(mid, a, b, config, b.day || a.day, timeKnown ? tMin : null).meters;
         } else {
           const grid = (config.corridor_grids || {})[mid];
           if (!grid) {
@@ -1828,7 +2022,7 @@
     startOverride = null, startMinOverride = null, excludeBought = false } = {}) {
     const weights = validatePlannerWeights(plannerWeights == null ? {} : plannerWeights);
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
-    if (!cfg || !cfg.entrances) {
+    if (!cfg || (!cfg.entrances && !_hasHallRules(cfg))) {
       throw new Error("planRoute requires event config with entrances and corridor_grids");
     }
     const enabled = _hasHallRules(cfg);
@@ -1836,14 +2030,13 @@
     const starts = _validateVisits(visitStarts, day, enabled);
     const ends = _validateVisitEnds(visitEnds, day, enabled);
     const effectiveDay = day === 0 ? 1 : day;
-    const entrances = cfg.entrances;
-    const defaultEntryId = (cfg.default_entries && cfg.default_entries[String(effectiveDay)]) || "e1_galleria";
-    const entryKey = entryId || defaultEntryId;
-    const dayEntry = Object.prototype.hasOwnProperty.call(entrances, entryKey) ? entrances[entryKey] : null;
-    if (enabled && ((entryId !== null && typeof entryId !== "string") || !dayEntry
-        || (dayEntry.days !== undefined && !dayEntry.days.includes(effectiveDay)))) {
+    let entry;
+    try {
+      entry = resolveDayEntry(cfg, entryId, effectiveDay);
+    } catch (_) {
       throw new Error("当天起点无效或当日不可用");
     }
+    const configuredEntry = entry;
     if (enabled && startOverride !== null) {
       if (!_isPlainObject(startOverride) || !startOverride.map_id) throw new Error("无效的实时位置");
       for (const axis of ["x", "y", "ax", "ay"]) {
@@ -1851,7 +2044,6 @@
       }
     }
     if (enabled && startMinOverride !== null) _checkNumber(startMinOverride, "start_min_override", DAY_END);
-    let entry = dayEntry || entrances[defaultEntryId];
     if (startOverride && startOverride.map_id) {
       const startX = Number(startOverride.x ?? 50);
       const startY = Number(startOverride.y ?? 50);
@@ -1985,7 +2177,7 @@
         let choice = starts.get(visitKey) || null;
         starts.delete(visitKey);
         if (gps && idx === 1 && prev.map_id === b.map_id) {
-          starts.delete(`${cfg.event_code}|${effectiveDay}|${dayEntry.map_id}|${b.map_id}|${b.id}`);
+          starts.delete(`${cfg.event_code}|${effectiveDay}|${configuredEntry.map_id}|${b.map_id}|${b.id}`);
           choice = null;
         }
         if (choice && choice.inside_point) {
@@ -2009,7 +2201,11 @@
         if (crossHall) transfers += 1;
       } else if (prev.map_id === b.map_id && (strictMesh || Object.prototype.hasOwnProperty.call(cfg.corridor_grids, b.map_id))) {
         const graph = strictMesh && _getMapNavGraph(b.map_id, cfg);
-        const cp = strictMesh ? graph && _findNavMeshPath(graph, prev, b, cfg) : findCorridorPath(b.map_id, prev, b, cfg);
+        const elapsed = known ? curMin : null;
+        const cp = strictMesh
+          ? graph && _findNavMeshPath(graph, prev, b, cfg, false, null, null,
+            { mapId: b.map_id, day: effectiveDay, elapsed })
+          : findCorridorPath(b.map_id, prev, b, cfg, effectiveDay, elapsed);
         if (!cp) throw new Error(`第 ${idx} 站无可达馆内通道`);
         corridorPts = cp.pts;
         legMeters = cp.meters;
@@ -2137,8 +2333,12 @@
     inferEffectiveTier,
     computeBoothHeat,
     findCorridorPath,
+    activePassageRules,
     availableEntrances,
     availableExits,
+    dayStartEntrances,
+    defaultEntryId,
+    resolveDayEntry,
     travelCost,
     evaluateRouteCost: _evaluateRouteCost,
     optimizeTimeAware: _optimizeTimeAware,
