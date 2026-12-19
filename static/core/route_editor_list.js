@@ -236,6 +236,7 @@
     }
 
     const closest = (event, selector) => event.target instanceof Element ? event.target.closest(selector) : null;
+    let committing = false;
 
     container.addEventListener("click", event => {
       const edit = closest(event, "[data-edit]");
@@ -259,11 +260,16 @@
       if (!(el instanceof Element)) return;
       const { route } = state();
       if (el.matches(".order-num-input")) {
+        // Moving re-renders the list synchronously; the removed focused input fires a native
+        // change while the DOM is being replaced, so ignore that re-entrant event.
+        if (committing) return;
         const hit = (route?.steps || []).findIndex(step => step.booth_id === el.dataset.id);
         if (hit < 0) return actions.toast("跨天不混排，请先切换到该摊位所在的日期");
         // Same position (including a value restored after a failed edit) → no toast on blur.
         if (Number(el.value) === hit + 1) { el.value = String(hit + 1); return; }
-        return applyFrom(route, hit, el);
+        committing = true;
+        try { return applyFrom(route, hit, el); }
+        finally { committing = false; }
       }
       if (el.matches(".prio-select")) return actions.patch(el.dataset.id, { priority: el.value });
       if (el.matches(".chk-bought")) return actions.patch(el.dataset.id, { bought: el.checked });
