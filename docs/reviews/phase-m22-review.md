@@ -8,14 +8,14 @@ scope: editor
 scope_exempt: scripts/sync_mobile_assets.py # 离线打包需把 /route_editor.css 改写成相对路径，见下方说明
 reviewed_commit: fa834f2b829fb36c60287356f278df9d6a041b41
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T16:46:41+08:00
+updated_at: 2026-12-19T17:30:00+08:00
 ---
 
 # M22 清单合并与插队排序
@@ -49,3 +49,37 @@ updated_at: 2026-12-19T16:46:41+08:00
 ## 范围与红线
 
 只声明 `scope: editor`，跨范围仅 `scripts/sync_mobile_assets.py`（理由如上）。未推 `main`、未改 `supervisor_signoff`、未写 `APPROVED_TERMINATE`；`reviewed_commit` 填特性分支最新提交 `fa834f2b829fb36c60287356f278df9d6a041b41`，与本次合入改动同一次推送。
+
+---
+
+## Claude 审核（第 1 轮）· CHANGES_REQUESTED
+
+- 审核对象：`fa834f2`（特性分支 `feat/list-merge-order`），集成树 `ef65971` 同步抽查。
+- CI：`fa834f2` 的 GitHub Actions「CI & Multi-Platform Gate」`verify` 为 success（run 50466767614）；基于最新 `origin/main`（942e994）。本地不重跑全量。
+- 实机：用 `tests/m22_browser.js` 同一夹具（1 日目 6 站 + 2 日目 2 站），在特性分支和集成树各开一次 1440×960 与 375×812，切换「地图 / 动线 / 清单」三个标签并量尺寸。
+
+### 逻辑部分（通过）
+
+`destinations()` 只给出 `route_groups.move` 能落到的位置，锁链、已买、选区边界都走 `splitGroups`，没有绕过；地图弹窗 `#popMoveTo`、行内下拉、数字输入三处共用 `destinations()/resolvePosition()/apply()`，最后都进 `routeEditor.move()` 的 M20 草稿，确认前 `ui.route` 不变；跨天行不给顺序控件。这部分不用返工。
+
+### 需要修改
+
+**R1（排名信息冗余，必须改）**：每个站点行的「顺序」格里同时放了 5 样东西：`#N` 徽标、值为 N 的数字框、「第 N 位（当前）」下拉、拖拽把手 `⋮⋮`、↑↓ 两个按钮，“第几位”在同一格里重复了三次；表头上方还有「按访问顺序排列（即优先级顺序）」一行，左侧动线区又加了 `.itinerary-hint` 解释同一件事。另外优先级格里「不去」按钮和「去」勾选框是同一个开关的两种写法，完整模式「信息」列的优先级小标签又重复了一次 S/A/B/C。
+改法：顺序格只留一个控件，即一个显示 N、可直接改数字的输入框（样式做成徽标，失焦或回车生效），左边一个拖拽把手；去掉独立的 `.step-num` 徽标和行内 `.order-move-select`（“移到第 N 位”的下拉只保留在地图弹窗里，仍调用同一个 `destinations()`）；↑↓ 只在手机上保留，且和输入框放在同一行。删掉「去」勾选框（「不去」按钮已经表达），删掉「信息」列里的优先级小标签，表头上方的说明行和 `.itinerary-hint` 合成一句。
+
+**R2（表格缩放，必须改）**：
+- 1440px：右侧清单面板宽 579px，但 `.merged-list-table` 的 `min-width: 780px`（完整模式实测 924px），紧凑模式就要横向滚动；「已买」列在 x=1360–1424，被面板右边（1421）切掉一截，「备注」「动线」两列整列在可视区外。每行高 115px，一屏只能看到约 5 行。
+- 375px：表格 `min-width: 690px` 放在 353px 宽的容器里，「已买」勾选框在 x≈463，必须先横向滚动才能打勾，而现场最常用的动作就是打勾；每行高 143px，「动线」标签里清单被 `max-height: 340px` 限高，整页滚动里再套一个滚动区，一屏只能看到 2～3 行。
+- 改法：紧凑模式在 1440px 下不允许横向滚动（表格宽度 ≤ 面板宽度），行高目标 ≤ 56px；可以把「画师 / 展位 / 日期」合成一格两行显示。375px 改为每站两行的卡片式行：第一行「顺序输入框 + 画师 + 已买勾选」，第二行「展位 + 优先级下拉」，主要操作不需要横向滚动；次要列只在「完整」模式出现，可以横向滚动。去掉「动线」标签里清单的 `max-height` 内层滚动。
+- 测试：在 `tests/m22_browser.js` 里加断言，1440px 和 375px 紧凑模式下 `#listContainer` 的 `scrollWidth <= clientWidth`，且每行 `.chk-bought` 都在视口横向范围内。
+
+**R3（地图为空 / 效果图证据有误，必须改）**：我在特性分支和集成树、1440px 和 375px、「地图 → 清单 → 地图」来回切换下都没有复现空地图：`#mapSvg` 正常显示东 1～3 馆格子，6 个站点编号和路线都在。但提交的 `specs/m22-list-merge-order/design/merged-list-1440.png` 里地图只有设施图标、没有馆内格子，说明截图时地图还没画完，或者某个加载顺序下地图确实会空。改法：截图前等地图画完（等 `#mapSvg` 里摊位格出现、`booth_cells` 加载完成），重新截 6 张图；在 `m22_browser.js` 里加断言“合并表渲染后地图里有摊位格和 N 个站点标记”，防止以后真的出现空地图。如果开发方能复现空地图，需要说明原因并修复，不能只换图。
+
+**R4（小问题，建议一起改）**：
+- 数字输入了一个不可达的位次（例如被锁段挡住）时只弹提示，输入框里仍然留着错误数字，没有恢复成当前位次；失焦时还会再触发一次 `change`，提示弹两次。失败后应把值恢复成当前位次。
+- `ord` 取 `step.order`，而下拉的“当前”取 `index + 1`，两者不一致时会显示两个不同的位次；R1 改完后统一用 `index + 1`。
+- 每行渲染都对每个分块调用一次 `route_groups.move`，整表是 O(n³)；站点多时（例如 80 站以上）可以改成只在打开下拉或输入时才算可达位置。
+
+### 复审要求
+
+R1～R3 改完后把状态改成 `FIXED_READY_FOR_REVERIFY`，`reviewed_commit` 更新为特性分支最新提交，附上重新截的 1440px / 375px 图（紧凑模式整表无横向滚动、地图有内容）。
