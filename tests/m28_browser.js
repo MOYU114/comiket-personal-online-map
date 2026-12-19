@@ -142,7 +142,15 @@ async function main() {
     await p.goto("about:blank");
     fault="/api/"+endpoint; code="stall"; hits=0;
     await p.goto(url,{waitUntil:"domcontentloaded"});
-    await p.waitForSelector("#startupStage");
+    // M31 completes boot before the route GET; only critical reads own startupStage.
+    if (endpoint === 'route') {
+      await p.waitForSelector('#startupRoute:disabled');
+      await p.waitForFunction(()=>ComiketStartupGuard.state.booted && ui.routeLoading &&
+        document.querySelector('#listContainer').textContent.includes('架空') &&
+        ComiketStartup.snapshot().some(e=>e.stage==='interactive' && e.status==='ready'));
+      assert.equal(await p.locator('#startupStage,#startupRecovery').count(),0);
+      assert.equal(hits,1);
+    } else await p.waitForSelector('#startupStage');
     if (endpoint === "config") {
       await p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2);
     } else if (endpoint === "auth/me") {
@@ -153,7 +161,8 @@ async function main() {
     } else if (endpoint === "booths") {
       await p.waitForFunction(()=>window.__COMIKET_UI__?.booths?.length===2);
     } else {
-      await p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2 || !!document.querySelector("#startupRecovery"));
+      await p.waitForSelector('#startupRoute:enabled');
+      assert.match(await p.innerText('#startupRoute'),/动线恢复失败.*重试/);
     }
     await p.waitForFunction(()=>ComiketStartup.snapshot().some(e=>e.status==="retry"));
     await p.waitForFunction(()=>ComiketStartup.snapshot().some(e=>e.status==="timeout"));
@@ -161,6 +170,14 @@ async function main() {
     assert.ok(await p.evaluate(()=>ComiketStartup.snapshot().some(e=>e.status==='retry')));
     if (shots && width!==393) await p.screenshot({path:path.join(shots,`${width===375?'mobile':'desktop'}-${width}-${endpoint}.png`)});
     fault=null;
+    if (endpoint==='route') {
+      assert.deepEqual(await p.evaluate(()=>ComiketStartup.snapshot().filter(e=>e.stage==='route').map(e=>e.status).filter(s=>['retry','timeout'].includes(s))),['retry','timeout']);
+      assert.equal(await p.locator('#startupStage,#startupRecovery').count(),0);
+      assert.ok(await p.evaluate(()=>!ui.route && !ui.routeLoading && ui.booths.length===2));
+      await p.click('#startupRoute');
+      await p.waitForFunction(()=>ui.route?.steps.length===2 && !document.querySelector('#startupRoute') && ComiketStartup.snapshot().some(e=>e.stage==='route' && e.status==='ok'));
+      console.log('M28 route nonblocking, timeout and retry OK');
+    }
     await verify(p,version);
   }
   await p.evaluate(async()=>{const store=ComiketIDBStore.getStore();await store.appendPending(__COMIKET_UI__.user.id,{boothId:__COMIKET_UI__.booths[0].id,patch:{memo:'pending'}})});

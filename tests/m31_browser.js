@@ -17,12 +17,21 @@ async function main(){
   await p.click("#btnAuthSubmit");
   const ready=()=>p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2);
   await ready();
+  let plans=0;
+  p.on('request',req=>{if(new URL(req.url()).pathname==='/api/route') plans++;});
+  const unavailable=async()=>{
+    assert.deepEqual(await p.evaluate(()=>[ComiketStartup.canPlan(),!!ui.route,
+      !!document.querySelector('#startupRecovery'),ui.booths.length,
+      document.querySelector('#listContainer').textContent.includes('架空')]),[false,false,false,2,true]);
+    assert.equal(plans,0);
+  };
   const url="**/api/nav-graph";
   await p.route(url,()=>{});
   await p.reload({waitUntil:"domcontentloaded"});
   await p.waitForFunction(()=>window.ComiketStartupGuard?.state.booted && document.querySelector("#listContainer").textContent.includes("架空") && document.querySelector("#startupRoute")?.disabled);
   await p.waitForSelector("#startupRoute:enabled");
   assert.equal(await p.evaluate(()=>ComiketStartup.graphStatus("e123").state),"error");
+  await unavailable();
   await p.unroute(url);
   await p.route(url,async r=>{
     const nav=await (await r.fetch()).json();
@@ -33,10 +42,12 @@ async function main(){
   await p.click("#startupRoute");
   await p.waitForSelector("#startupRoute:enabled");
   assert.deepEqual(await p.evaluate(()=>["e123","e7","w12"].map(id=>ComiketStartup.graphStatus(id).state)),["error","ready","error"]);
+  await unavailable();
   await p.unroute(url);
   await p.click("#startupRoute");
   await ready();
   await p.waitForSelector("#startupRoute",{state:"detached"});
+  assert.equal(plans,1);
   await p.evaluate(async()=>{
     const router=window.ComiketRouter, original=router.graphStatus;
     router.graphStatus=(_,id)=>{ if(id==="w12") throw Error(); return {state:"ready",map_id:id}; };
@@ -44,6 +55,21 @@ async function main(){
     router.graphStatus=original;
   });
   assert.deepEqual(await p.evaluate(()=>[ComiketStartup.graphStatus("w12").state,ComiketStartup.graphStatus("e123").state,ui.route.steps.length]),["error","ready",2]);
+  assert.equal(plans,2);
+  for(const fail of [false,true]) {
+    assert.equal(await p.evaluate(async fail=>{
+      const original=boothData.planRoute, owner=ui.user, route=ui.route;
+      let release;
+      try {
+        boothData.planRoute=()=>new Promise((resolve,reject)=>{release=fail?reject:resolve;});
+        const pending=refreshRouteAndRender();
+        const next={...owner,id:'fixture-B'}, current={...route,owner:'B'};
+        ui.user=next; ui.route=current; ui.routeLoading=false;
+        release(fail?new Error('late A'):{steps:[{}]});
+        return !(await pending) && ui.user===next && ui.route===current && !ui.routeLoading;
+      } finally {boothData.planRoute=original;ui.user=owner;ui.route=route;}
+    },fail),true);
+  }
   assert.equal(await p.evaluate(async()=>{
     const original=boothData.planRoute;
     let release;
