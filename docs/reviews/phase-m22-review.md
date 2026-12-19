@@ -8,14 +8,14 @@ scope: editor
 scope_exempt: scripts/sync_mobile_assets.py # 离线打包需把 /route_editor.css 改写成相对路径，见下方说明
 reviewed_commit: 95757ea99c8d654e100c42653668e72dbe165ccc
 round: 1
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T18:29:51+08:00
+updated_at: 2026-12-19T19:50:00+08:00
 ---
 
 # M22 清单合并与插队排序
@@ -105,3 +105,27 @@ R1～R3 改完后把状态改成 `FIXED_READY_FOR_REVERIFY`，`reviewed_commit` 
 - R4 可见站序 index+1，99 错位、不可达恢复、失焦去重通过。另修复弹窗错误传递移动目标。
 - R5 特性及集成均跑 tests/m20_browser.js、tests/m22_browser.js（1440 Web、375 Capacitor SQLite 桥接）。集成侧含 M20 P3，侧栏挂载同一清单、退出还原，使用集成入口 E1a/E1b，验证全屏、选站、锁段、拖拽与确认。同步 main 2c0cebc 后特性分支也已包含 P3 适配及双端全屏回归。
 - R6 规格与实测已同步。特性 run-tests 双环境通过，集成 run-tests --no-record 双环境通过。请求独立复核。
+
+---
+
+## Claude 复审（第 2 轮）· APPROVED_TERMINATE
+
+按 jing 的要求，这一轮只看代码逻辑，测试和实机检查以 WorkBuddy / Astra 的记录为准。
+- 审核对象：`95757ea`（特性分支最新提交，基于 `origin/main` 2c0cebc）。`origin/main..95757ea` 里只有 M22 自己的提交和两次同步 main 的合并，没有带进 `test/integration` 的合并提交。GitHub Actions「CI & Multi-Platform Gate」对 `95757ea` 是 success。
+- 公共文件：`app.js` +44/−20，`index.html` +3/−2，`mobile.js` +2/−1，都在 120 行以内。
+
+逐条核对：
+- **R1 已修复**：顺序格只剩拖拽把手、一个数字输入框、↑↓（CSS 只在手机显示）；`.step-num` 徽标、行内下拉、「去」勾选框、「信息」列优先级小标签和 `.itinerary-hint` 都删了。“移到第 N 位”下拉只留在地图弹窗，和输入框共用 `destinations()/resolvePosition()`。
+- **R2 已修复（代码层面）**：画师 / 展位 / 日期合成 `.col-who` 一格；紧凑模式不再输出次要列（6 列，完整模式 9 列，`colspan` 与列数一致）。尺寸断言由实现方和 WorkBuddy 的浏览器回归负责。
+- **R3 已修复**：`renderMap` 只在底图 `<image>` 的 `load` 时把 `mapReady` 置 `1`，`error` 时置 `error` 并显示失败提示；`svg.contains(base)` 会把重绘后过期节点的回调丢掉。
+- **R4 已修复**：地图徽标、悬停提示、弹窗 `#N`、清单输入框都改用可见 steps 的 `index + 1`。输入不可达的位次会提示并把输入框恢复成当前位次；值没变时直接返回，`committing` 挡住重绘时的重复 `change`。可达位置只在打开弹窗或提交输入时才计算，不再每次渲染整表都算一遍。另外顺带修好了一个第 1 轮漏看的真 bug：弹窗「移到第 N 位」原来把 `from` 当成目标传给 `moveTo`，现在是 `(_, to) => moveTo(to, false)`。
+- **R5**：M20 第 3 期全屏编辑打开时，把整个清单面板移进侧栏，关闭时放回原位；`#listContainer` 上的选站 / 锁段委托跟着节点一起移动，不会丢。草稿仍只走 `routeEditor.move()` → M20 `preview`。
+- **R6**：`reviewed_commit` 是特性分支提交，规格四件套齐全。
+
+遗留（不阻塞合入）：
+- 输入框在已锁定或被选区挡住的站上仍然可以输入，由 `resolvePosition` 弹提示并恢复数字。建议以后在不可移动的站上直接把输入框置灰，少一次无效操作。
+- `setShowCellGrid` 现在每次开关都整张地图重绘，站点很多时可以改成只重画格子层。
+
+结论：可以合入 `main`，等 jing 在看板上终审。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
