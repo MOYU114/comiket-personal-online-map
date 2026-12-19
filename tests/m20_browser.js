@@ -227,7 +227,10 @@ async function exercise(browser, data, mobile) {
     await click('[data-edit-action="undo"]');
     assert.equal(await line(), before);
     await click('[data-route-scope="selected"]');
-    for (const number of [2, 3]) await click(`.route-step[data-idx="${number}"] [data-route-select]`);
+    for (const number of [2, 3]) {
+      await page.locator(`.route-step[data-idx="${number}"] [data-route-select]`).click({ force: true });
+      await wait();
+    }
     await page.getByLabel("连选起站").selectOption(initial[6]);
     await page.getByLabel("连选止站").selectOption(initial[5]);
     await page.getByRole("button", { name: "加入选区" }).click();
