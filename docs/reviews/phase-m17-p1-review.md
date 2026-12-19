@@ -10,12 +10,12 @@ round: 3
 status: APPROVED_TERMINATE
 spec_partial: true
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T16:40:00+08:00
+updated_at: 2026-12-19T17:23:25+08:00
 ---
 
 # Phase M17 Phase 1 评审单（iOS PWA 离线增强：图标、Service Worker 缓存、IndexedDB 队列与离线 UI）
@@ -183,5 +183,8 @@ updated_at: 2026-12-19T16:40:00+08:00
 - **改了什么**：网页版可以添加到 iPhone 主屏幕离线使用。断网时地图、清单和路线照常打开，离线勾「已买」、改备注会先存在手机里，联网后自动同步；同步不上的条目（比如摊位已被删）会单独提示，不会卡住其他修改；有未同步修改时退出登录会先确认。
 - **为什么**：M17 第 1 期，场内信号差时也要能用。
 - **影响范围**：新增离线缓存、手机本地存储和离线状态栏；后端只加了离线缓存所需的文件入口。M17 第 2 期（iOS 安装包打包）未做，规格目录暂不归档。
+
+### 主管终审 · 2026-12-19 17:23（看板按钮）
+jing 于 2026-12-19 17:23 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

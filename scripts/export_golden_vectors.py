@@ -114,6 +114,12 @@ def build_golden_vectors() -> dict:
         {"name": "d3_empty", "booths": sample_booths, "day": 3, "entry_id": "e1_galleria", "mode": "smart", "ticket_type": "early"},
     ]
 
+    # `tests/test_m3_android_offline.py` compares these vectors against the JS
+    # router with `hall_entrances` removed (legacy parity config), so generate
+    # the route expectations with the same config to keep the two engines in sync.
+    # This also keeps historical `entry_id` values (e.g. `w_atrium`) reproducible.
+    legacy_cfg = {k: v for k, v in cfg.items() if k != "hall_entrances"}
+
     route_cases = []
     for sc in route_scenarios:
         res = plan_route(
@@ -122,7 +128,7 @@ def build_golden_vectors() -> dict:
             entry_id=sc["entry_id"],
             mode=sc["mode"],
             ticket_type=sc["ticket_type"],
-            config=cfg,
+            config=legacy_cfg,
         )
         route_cases.append({
             "name": sc["name"],

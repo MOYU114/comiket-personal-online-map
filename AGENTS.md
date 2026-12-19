@@ -162,6 +162,7 @@ updated_at: 2026-12-18T20:20:00+08:00
    | `editor` 动线编辑器 | 编辑弹窗、拖动吸附、摊位格与动线叠加、一键生成、探索 | `backend/route_plan.py`、`backend/route_groups.py`、`static/core/route_*.js`、`static/core/manual_route_editor.js` |
    | `offline` 离线与平台 | PWA、Service Worker、IndexedDB、安卓/iOS 打包 | `static/sw.js`、`static/manifest.json`、`static/core/data_provider.js`、`static/core/idb_*.js`、`mobile/` |
    | `import` 录入与识别 | 粘贴识别、展位选择器、CSV 导入、OCR、AI Skill | `backend/booth_*.py`、`backend/x_*.py`、`static/core/booth_*.js`、`static/core/x_parser.js` |
+   | `governance` 流程与看板 | 门禁脚本、CI、评审模板与流程规范 | `scripts/agent_guard.py`、`.github/**`（`AGENTS.md` 属共享文件） |
    - 评审单 frontmatter 必须写 `scope:`；改到其他范围的文件必须写进 `scope_exempt:` 并说明理由，由 Claude 审核，否则看板拒绝合入。
    - 公共文件（`static/app.js`、`static/index.html`、`static/styles.css`、`static/mobile.*`、`backend/server.py`、`backend/db.py`、`backend/config.py`）每个文件单次改动不超过 **120 行**，只做接线，逻辑放进本范围的模块。
    - 各范围的样式写进自己的 css 文件（如 `static/route_editor.css`、`static/hall_entrances.css`、`static/offline.css`），不要堆进 `styles.css`。

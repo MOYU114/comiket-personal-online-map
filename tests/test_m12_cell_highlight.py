@@ -34,15 +34,16 @@ class TestM12CellGeometryAndHighlight(unittest.TestCase):
         samples = [
             # up
             ("東1 カ-10", "up"),
-            ("東7 I-13", "up"),
+            ("東1 ウ-06", "up"),
             # down
-            ("東1 カ-45", "down"),
+            ("東1 カ-44", "down"),
             ("東7 I-35", "down"),
             # left
             ("東1 ア-23", "left"),
             ("東1 ア-30", "left"),
-            # right
+            # right (wall, plus an M23 island corner-row cell with a vertical split)
             ("西2 あ-05", "right"),
+            ("東7 I-13", "right"),
             # diag_up_right (all 18 East 7 diagonal wall cells)
             *[(f"東7 A-{i:02d}", "diag_up_right") for i in range(1, 19)],
         ]
@@ -193,7 +194,7 @@ console.log(JSON.stringify({
 
             self.assertTrue(by_artist["Alpha"]["exact"])
             self.assertEqual(by_artist["Alpha"]["space_half"], "a")
-            self.assertEqual(by_artist["Alpha"]["cell_dir"], "up")
+            self.assertEqual(by_artist["Alpha"]["cell_dir"], "right")  # M23 island corner row: vertical a/b split
             self.assertEqual(by_artist["Alpha"]["facing_aisle"], "right")
             self.assertEqual(len(by_artist["Alpha"]["cell_bbox"]), 4)
 
