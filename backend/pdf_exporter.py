@@ -37,6 +37,9 @@ from .cell_geometry import (
 from .config import STATIC_DIR, load_event_config
 from .coords import load_booth_cells, resolve_booth_coords, to_half_width
 from .route_plan import export_routes
+from .db import get_planner_weights, list_user_booths
+from .exporter import format_arrival, format_departure
+from .router import plan_route
 
 # B4 landscape dimensions matching official Comiket SVG maps (1031.81 x 728.504 pt)
 PAGE_W = 1031.81
@@ -325,7 +328,7 @@ def _draw_map_header(
     shape.finish(color=None, fill=hex_to_rgb_unit("#2563eb"))
 
     title = _safe_text(f"[{event_code}] {day_label} · {map_label} 馆 规划动线图")
-    if "preferred_side" in route:
+    if route.get("preferred_side"):
         title += " · 右行优先" if route["preferred_side"] == "right" else " · 左行优先"
     shape.insert_text(
         fitz.Point(MARGIN_X + 12.0, MARGIN_Y + 15.5),
@@ -339,7 +342,7 @@ def _draw_map_header(
     if len(entry_lbl) > 22:
         entry_lbl = entry_lbl[:22] + "..."
     meta = _safe_text(
-        f"入口：{entry_lbl} | 本馆 {hall_steps_count} 摊 (当日共 {len(route['steps'])} 摊) "
+        f"当天起点：{entry_lbl} | 本馆 {hall_steps_count} 摊 (当日共 {len(route['steps'])} 摊) "
         f"| 步行约 {route['total_meters']}m / 排队约 {route['total_queue_mins']}分 "
         f"| 预计 {route['start_clock']}-{route['finish_clock']} | 当日预算 ¥{day_budget:,}"
     )
@@ -431,33 +434,34 @@ def _draw_route_polylines(
         b = step["booth"]
         if b.get("map_id") != map_id:
             continue
-        cpts = step.get("corridor_pts")
-        if not cpts or len(cpts) < 2:
-            continue
-        pts: list[fitz.Point] = []
-        for raw_pt in cpts:
-            if isinstance(raw_pt, dict):
-                px, py = float(raw_pt["x"]), float(raw_pt["y"])
-            else:
-                px, py = float(raw_pt[0]), float(raw_pt[1])
-            p = _pct_to_pt(px, py, map_rect)
-            if not pts or math.hypot(p.x - pts[-1].x, p.y - pts[-1].y) >= 0.25:
-                pts.append(p)
-        if len(pts) >= 2:
-            if "preferred_side" not in route:
-                legs.append(pts)
+        for path_key in ("corridor_pts", "exit_pts"):
+            cpts = step.get(path_key)
+            if not cpts or len(cpts) < 2:
                 continue
-            shifted = [pts[0]]
-            for start, end in zip(pts, pts[1:]):
-                dx, dy = end.x - start.x, end.y - start.y
-                length = math.hypot(dx, dy)
-                offset = min(1.3, length / 8) * (-1 if route["preferred_side"] == "right" else 1)
-                inset = min(0.24, 2.4 / length)
-                for part in (inset, 1 - inset):
-                    shifted.append(fitz.Point(start.x + dx * part + dy * offset / length,
-                                              start.y + dy * part - dx * offset / length))
-                shifted.append(end)
-            legs.append(shifted)
+            pts: list[fitz.Point] = []
+            for raw_pt in cpts:
+                if isinstance(raw_pt, dict):
+                    px, py = float(raw_pt["x"]), float(raw_pt["y"])
+                else:
+                    px, py = float(raw_pt[0]), float(raw_pt[1])
+                p = _pct_to_pt(px, py, map_rect)
+                if not pts or math.hypot(p.x - pts[-1].x, p.y - pts[-1].y) >= 0.25:
+                    pts.append(p)
+            if len(pts) >= 2:
+                if "preferred_side" not in route:
+                    legs.append(pts)
+                    continue
+                shifted = [pts[0]]
+                for start, end in zip(pts, pts[1:]):
+                    dx, dy = end.x - start.x, end.y - start.y
+                    length = math.hypot(dx, dy)
+                    offset = min(1.3, length / 8) * (-1 if route["preferred_side"] == "right" else 1)
+                    inset = min(0.24, 2.4 / length)
+                    for part in (inset, 1 - inset):
+                        shifted.append(fitz.Point(start.x + dx * part + dy * offset / length,
+                                                  start.y + dy * part - dx * offset / length))
+                    shifted.append(end)
+                legs.append(shifted)
 
     if not legs:
         return
@@ -704,17 +708,24 @@ def _draw_map_page(
     # Layer 2: Route polylines with white halo + direction arrows
     _draw_route_polylines(page, route, map_id, map_rect)
 
-    # Layer 3: Entrance marker if this hall holds the day's entrance
-    entry = route.get("entry") or {}
-    if entry.get("map_id") == map_id:
+    starts = [(step["arrival"], step["order"]) for step in hall_steps if step.get("arrival")]
+    if not cfg.get("hall_entrances") and route.get("entry", {}).get("map_id") == map_id:
+        starts.append((route["entry"], None))
+    for entry, order in starts:
+        if entry.get("mode") == "pending":
+            continue
         ep = _pct_to_pt(float(entry.get("x", 50.0)), float(entry.get("y", 50.0)), map_rect)
-        pill_w, pill_h = 26.0, 12.0
+        elbl = {"inside": "自选", "day_start": "起点"}.get(entry.get("mode"), "入口")
+        if entry.get("status") == "unverified":
+            elbl += "·未核实"
+        if order:
+            elbl += f" #{order}"
+        ew = _text_width(elbl, 7.2)
+        pill_w, pill_h = ew + 10.0, 12.0
         erect = fitz.Rect(ep.x - pill_w * 0.5, ep.y - pill_h * 0.5, ep.x + pill_w * 0.5, ep.y + pill_h * 0.5)
         eshape = page.new_shape()
         eshape.draw_rect(erect)
         eshape.finish(color=(1.0, 1.0, 1.0), fill=hex_to_rgb_unit("#059669"), width=1.2)
-        elbl = "入口"
-        ew = _text_width(elbl, 7.2)
         eshape.insert_text(
             fitz.Point(ep.x - ew * 0.5, ep.y + 2.6),
             elbl,
@@ -723,6 +734,21 @@ def _draw_map_page(
             color=(1.0, 1.0, 1.0),
         )
         eshape.commit()
+
+    exits = [(step["departure"], step["order"]) for step in hall_steps
+             if step.get("departure") and step["departure"].get("mode") != "none"
+             and step["departure"].get("x") is not None and step["departure"].get("y") is not None]
+    for departure, order in exits:
+        xp = _pct_to_pt(float(departure["x"]), float(departure["y"]), map_rect)
+        xlbl = "出口" + ("·未核实" if departure.get("status") == "unverified" else "") + (f" #{order}" if order else "")
+        xw = _text_width(xlbl, 7.2)
+        xrect = fitz.Rect(xp.x - xw * 0.5 - 5.0, xp.y - 6.0, xp.x + xw * 0.5 + 5.0, xp.y + 6.0)
+        xshape = page.new_shape()
+        xshape.draw_rect(xrect)
+        xshape.finish(color=(1.0, 1.0, 1.0), fill=hex_to_rgb_unit("#2563eb"), width=1.1)
+        xshape.insert_text(fitz.Point(xp.x - xw * 0.5, xp.y + 2.6), xlbl,
+                           fontname="cjk", fontsize=7.2, color=(1.0, 1.0, 1.0))
+        xshape.commit()
 
     # Layer 4: Compact pure `#order` badges (strictly NO artist callouts or leader lines!)
     _resolve_badge_collisions(badge_specs, map_rect)
@@ -780,7 +806,7 @@ def _draw_checklist_header(
     entry_lbl = _safe_text(route.get("entry", {}).get("label", ""))
     ticket_lbl = _safe_text(route.get("ticket_label", ""))
     meta = _safe_text(
-        f"共 {len(route['steps'])} 摊 · 入口：{entry_lbl} · {ticket_lbl} · "
+        f"共 {len(route['steps'])} 摊 · 当天起点：{entry_lbl} · {ticket_lbl} · "
         f"步行约 {route['total_meters']}m（步行 {route['total_walk_mins']}分 + 排队 {route['total_queue_mins']}分）· "
         f"预计 {route['start_clock']}-{route['finish_clock']} · 当日预算 ¥{day_budget:,}"
     )
@@ -909,8 +935,9 @@ def _draw_checklist_pages(
     for row_idx, step in enumerate(route["steps"]):
         b = step["booth"]
 
-        # Cross-hall transfer callout row
-        if step.get("cross_hall"):
+        # Cross-hall transfer / departure callout row
+        arrival = " ｜ ".join(part for part in (format_arrival(step), format_departure(step)) if part)
+        if arrival:
             xfer_h = 20.0
             if y + xfer_h > bottom_limit:
                 flush_page(row_shape, txt_shape)
@@ -919,9 +946,8 @@ def _draw_checklist_pages(
             row_shape.finish(color=hex_to_rgb_unit("#f59e0b"), fill=hex_to_rgb_unit("#fef3c7"), width=0.6)
             row_shape.draw_rect(fitz.Rect(MARGIN_X, y, MARGIN_X + 3.5, y + xfer_h))
             row_shape.finish(color=None, fill=hex_to_rgb_unit("#d97706"))
-            via = _safe_text(step.get("via") or "跨馆移动")
             xtxt = _truncate_text(
-                f">> 跨馆移动：{via}（约 {step.get('leg_meters', 0)}m / 约 {step.get('leg_mins', 0)}分）",
+                f">> {_safe_text(arrival)}",
                 8.2,
                 PAGE_W - 2.0 * MARGIN_X - 18.0,
             )
@@ -1164,6 +1190,9 @@ def generate_route_pdf(
     config: dict[str, Any] | None = None,
     user_id: str | None = None,
     db_path: Path | None = None,
+    visit_starts_by_day: dict[int, dict] | None = None,
+    visit_ends_by_day: dict[int, dict] | None = None,
+    ordered_ids_by_day: dict[int, list[str]] | None = None,
 ) -> bytes:
     """Generate a Comiket Web Catalog style vector PDF route + numbered checklist.
 
@@ -1186,6 +1215,16 @@ def generate_route_pdf(
     """
     fitz = _require_fitz()
     cfg = config or load_event_config()
+    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
+    if booths is not None:
+        items = booths
+    elif user_id is not None:
+        items = list_user_booths(user_id, db_path=db_path)
+    else:
+        items = []
+    entries = dict(entries_by_day or {})
+    for key, value in (cfg.get("default_entries") or {}).items():
+        entries.setdefault(int(key), value)
     event_code = str(cfg.get("event_code") or "C109")
     days_cfg = cfg.get("days") or []
     valid_days = [int(d["day"]) for d in days_cfg]
@@ -1199,8 +1238,20 @@ def generate_route_pdf(
     else:
         raise ValueError(f"无效的日程参数：day={day}")
 
-    _items, routes = export_routes(cfg, target_days, entries_by_day, ticket_type, mode,
-                                   booths=booths, user_id=user_id, db_path=db_path)
+    if visit_starts_by_day or visit_ends_by_day or ordered_ids_by_day:
+        routes = {
+            target: plan_route(
+                items, day=target, entry_id=entries.get(target), mode=mode, ticket_type=ticket_type,
+                config=cfg, planner_weights=weights,
+                visit_starts=(visit_starts_by_day or {}).get(target),
+                visit_ends=(visit_ends_by_day or {}).get(target),
+                ordered_ids=(ordered_ids_by_day or {}).get(target),
+            )
+            for target in target_days
+        }
+    else:
+        _items, routes = export_routes(cfg, target_days, entries_by_day, ticket_type, mode,
+                                       booths=booths, user_id=user_id, db_path=db_path)
     day_plans: list[tuple[int, dict[str, Any], int]] = []
     for d in target_days:
         route = routes[d]

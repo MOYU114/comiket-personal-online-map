@@ -22,6 +22,7 @@
     let svgEl = null;
     let stageWrapEl = null;
     let viewportEl = null;
+    let resizeObserver = null;
     const vb = { x: 0, y: 0, w: BASE_W, h: BASE_H };
 
     function _stageRect() {
@@ -97,6 +98,8 @@
       if (svgEl.style && typeof svgEl.style.setProperty === "function") {
         svgEl.style.setProperty("--map-scale", s.toFixed(3));
         svgEl.style.setProperty("--pin-scale", pinScale.toFixed(3));
+        const pixelsPerUnit = _meetMetrics(vb.w, vb.h).k;
+        if (pixelsPerUnit > 0) svgEl.style.setProperty("--hall-scale", (1 / pixelsPerUnit).toFixed(4));
         svgEl.style.setProperty("--route-stroke", `${routeStroke.toFixed(2)}px`);
         svgEl.style.setProperty("--route-halo", `${routeHalo.toFixed(2)}px`);
         svgEl.style.setProperty("--route-dash", `${dashOn.toFixed(2)}px ${dashOff.toFixed(2)}px`);
@@ -117,9 +120,14 @@
     }
 
     function init(nextSvgEl, nextStageWrapEl, nextViewportEl) {
+      resizeObserver?.disconnect();
       svgEl = nextSvgEl || null;
       stageWrapEl = nextStageWrapEl || null;
       viewportEl = nextViewportEl || (svgEl && svgEl.parentElement) || null;
+      if (stageWrapEl && typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(apply);
+        resizeObserver.observe(stageWrapEl);
+      }
       if (viewportEl && viewportEl.style) {
         viewportEl.style.transform = "";
       }

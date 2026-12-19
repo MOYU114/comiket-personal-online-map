@@ -180,9 +180,27 @@ const routeEditor = window.ComiketRouteEditorUI.create({
   saved(result, changedOrder) {
     routeRefresh++;
     ui.booths = result.booths;
+    const finish = () => {
+      if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
+      showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
+    };
+    const hall = window.__COMIKET_HALL_ENTRANCES__;
+    const day = result.route?.day;
+    if (hall && (hall.hasStarts(day) || hall.hasEnds(day))) {
+      hall.syncRoute(result.route);
+      boothData.planRoute({ day, entryId: result.route.entry.id, ticketType: result.route.ticket_type,
+        mode: result.route.mode }).then((route) => {
+          if (route?.day === day) displayConfirmedRoute(route);
+          else displayConfirmedRoute(result.route);
+          finish();
+        }).catch(() => {
+          displayConfirmedRoute(result.route);
+          finish();
+        });
+      return;
+    }
     displayConfirmedRoute(result.route);
-    if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
-    showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
+    finish();
   },
 });
 
@@ -1170,6 +1188,18 @@ function renderMap() {
           </g>
         `);
       }
+    }
+    if (s.exit_pts && s.exit_pts.length >= 2 && ui.showRoute) {
+      const centers = s.exit_pts.map(point => ({ x: point.x / 100 * W, y: point.y / 100 * H }));
+      const worldPts = window.ComiketRouteEditor?.offsetPath(centers, route.preferred_side) || centers;
+      const segState = stateByOrder.get(s.order) || "upcoming";
+      const dStr = worldPts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+      routeLayers[segState].push(`
+        <g class="route-seg-group route-exit-seg" data-sim-step-order="${Number(s.order)}">
+          <path d="${dStr}" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" class="route-halo route-seg--${segState}" />
+          <path d="${dStr}" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" class="route-line route-seg--${segState}" />
+        </g>
+      `);
     }
   }
   if (ui.showRoute) {
@@ -4147,14 +4177,16 @@ function _parseDownloadFilename(contentDisposition, fallback) {
 }
 
 async function downloadRoutePdf(targetDay, statusEl, modalFoot) {
-  const qs = new URLSearchParams({
-    day: String(targetDay),
+  const body = {
+    day: targetDay,
     mode: ui.routeMode,
-  });
-  if (targetDay) qs.set("ticket", ui.ticketByDay[targetDay] || ui.ticketType);
+  };
+  if (targetDay) body.ticket = ui.ticketByDay[targetDay] || ui.ticketType;
   for (const d of [1, 2, 3]) {
-    if (ui.entryByDay[d]) qs.set(`entry_${d}`, ui.entryByDay[d]);
+    if (ui.entryByDay[d]) body[`entry_${d}`] = ui.entryByDay[d];
   }
+  const hallOptions = window.__COMIKET_HALL_ENTRANCES__?.exportOptions?.();
+  if (hallOptions) Object.assign(body, hallOptions);
   const btns = Array.from(modalFoot.querySelectorAll("button"));
   btns.forEach((b) => { b.disabled = true; });
   if (statusEl) {
@@ -4162,9 +4194,11 @@ async function downloadRoutePdf(targetDay, statusEl, modalFoot) {
     statusEl.textContent = "⏳ 正在生成 Comiket Web Catalog 高清矢量 PDF...";
   }
   try {
-    const res = await fetch(`/api/export/pdf?${qs.toString()}`, {
-      method: "GET",
+    const res = await fetch(`/api/export/pdf`, {
+      method: "POST",
       credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
     });
     if (res.status === 401) {
       document.getElementById("modalBackdrop").classList.remove("open");
