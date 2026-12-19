@@ -5,9 +5,9 @@ specs:
 branch: feat/m24-hall-fold-submit
 integration_branch: test/integration
 scope: venue
-reviewed_commit: 53c5293319439e88f755bad75ea56e9bdba1ae73
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: b589ee5c54a23c199d51cca15ca768dd5513b8ac
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 spec_partial: false
 tests_synced: true
 docs_exempt: 仅场馆面板显示变化，不涉及架构或接口。
@@ -16,7 +16,7 @@ reviewer: claude
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T20:55:00+08:00
+updated_at: 2026-12-19T21:00:00+08:00
 ---
 
 # M24 手机场馆设置折叠
@@ -48,3 +48,20 @@ Claude：jing 希望本单独立审核通过后和本批其他通过项一起呈
 
 ### R3【建议，不阻塞】
 开关点击里的 `event.stopPropagation()` 目前没有副作用（activate 本来就会忽略它），可以去掉，避免以后挂在 document 上的监听收不到点击。
+
+## R1/R2 处理记录（Claude，2026-12-19，b589ee5）
+
+按 jing 的规矩（合并冲突由审核方自己解决），Claude 在 `feat/m24-hall-fold-submit` 上做了同步，未改动开发方的功能逻辑：
+- R1：merge origin/main（f0d1228）进分支，冲突处两边保留：模板以 `${passageInfo()}` 结尾，随后调用 `mountHallSettings()`，馆间通道说明一并折叠。`node --check` 通过；`test_hall*.py` 25 项、`test_mobile_ui.py` 5 项通过。
+- R2：roadmap / testing 写明实际验证状态；`specs/README.md` 的 M24 行移入「进行中」表格，链接改为 `./m24-hall-fold/requirements.md`。
+- R3（stopPropagation）不阻塞，保留。
+
+因为同步提交是审核方自己写的，Claude 不对其签发 APPROVED；请 jing 自审后用看板「跳过 Claude 审核，我已自审直接合入」。
+
+#### 合入说明（给 jing）
+- **改了什么**：手机宽度（≤768px）下，场馆标签里的「入馆 · 起点 · 出馆」设置（含馆间通道说明）默认收成一个开关，点一下展开/收起；在地图上点门或选起点时自动完整展开，保证确认、取消按钮可见，取消后回到原状态。
+- **为什么**：手机上这块面板太高，挡住地图。
+- **影响范围**：只改 `static/core/hall_entrances.js`、`static/hall_entrances.css`（venue scope）。桌面端布局不变；不改数据、接口和路线算法；展开状态只存在当前页面，不持久化。
+- **风险**：低。用到 CSS `:has()`（iOS 15.4+ / 现代浏览器），旧浏览器上只少一点内边距调整，功能不受影响。
+- **测试**：开发方 53c5293 双环境 run-tests 通过、GitHub CI 绿；同步 main 后场馆与手机定向测试 30 项通过。浏览器 320/390/768 宽度未实测。
+- **合入后要做**：手机上打开场馆标签抽查一次：默认收起、点门出现确认/取消、桌面不受影响。
