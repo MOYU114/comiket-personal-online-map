@@ -96,3 +96,11 @@ Playwright + `/Applications/Google Chrome.app` 无头模式，本地 `app.py` �
 - 提审分支：`feat/m23-ab-half-cells`（从 `origin/main` `942e994` 切出）。
 - 评审单：`docs/reviews/phase-m23-review.md`，`status: READY_FOR_REVIEW`，`reviewed_commit` = 特性分支最新提交（见评审单 frontmatter），`tests_synced: true`。
 - 与合入 `test/integration` 的改动在同一次 `git push origin test/integration` 中携带评审单；不推 `main`、不改 `supervisor_signoff`。
+
+## R1 离线存量坐标
+
+Node SQLite 重开旧库，检查 listBooths、planRoute 和原始行。
+
+基于 04ade1d，修复前复现旧行 y=64.08，修复后 10 项专项通过。模拟旧坐标写入临时 SQLite，重开后同新建路线终点 y=63.8，原始行未改。未做真机升级。
+
+`python -B -Wignore -m unittest discover -s tests -q`：有 PyMuPDF 退出码 0；无 PyMuPDF（独立 venv）首次非零未保留失败摘要，第二次 M13 530.45ms 超 500ms。未改阈值。单测、全量再次运行：['AssertionError: 525.935625191778 not less than 500.0 : 40-booth shortest plan_route took 525.94ms Ran 1 test in 0.542s FAILED (failures=1)', 'Ran 295 tests in 227.689s OK (skipped=9)']。

@@ -687,6 +687,8 @@
       const resolved = boothStr && r.map_id !== "pending" && resolvedConfig && coordsMod ? coordsMod.resolveBoothCoords(boothStr, resolvedConfig) : null;
       const spaceHalf = selector.splitBooth(boothStr).seat;
       const hasCell = Boolean(resolved && resolved.exact && Array.isArray(resolved.cell_bbox));
+      // Stored points can predate the bundled cell table. Keep manual/unmapped rows intact.
+      const point = hasCell && resolved.map_id === r.map_id && r.map_id !== "w3" ? resolved : r;
       return {
         id: r.id,
         event_code: r.event_code,
@@ -710,10 +712,10 @@
         notes: r.notes || "",
         memo: r.memo || "",
         links: parseLinks(r.links_json),
-        x: Number(r.x),
-        y: Number(r.y),
-        ax: Number(r.ax),
-        ay: Number(r.ay),
+        x: Number(point.x),
+        y: Number(point.y),
+        ax: Number(point.ax),
+        ay: Number(point.ay),
         exact: Boolean(resolved && resolved.exact),
         cell_bbox: hasCell ? [...resolved.cell_bbox] : null,
         space_half: spaceHalf,

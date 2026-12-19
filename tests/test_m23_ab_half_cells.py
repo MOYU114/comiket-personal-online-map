@@ -348,6 +348,59 @@ console.log("M21_SELECTOR_OK:" + cases.length);
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("M21_SELECTOR_OK:4", res.stdout)
 
+    def test_offline_reopen_legacy_half_cell(self):
+        import tempfile
+        script = r"""
+const assert = require('node:assert/strict');
+const {DatabaseSync} = require('node:sqlite');
+const dp = require('./static/core/data_provider.js');
+const coords = require('./static/core/coords.js');
+const config = require('./data/event_config.json');
+const code = '東1 ウ-01a';
+const point = b => [b.x, b.y, b.ax, b.ay];
+let db;
+async function open() {
+  const driver = {
+    async open() { db = new DatabaseSync(process.argv[1]); },
+    async execute(sql) { db.exec(sql); },
+    async run(sql, args = []) { return db.prepare(sql).run(...args); },
+    async query(sql, args = []) { return db.prepare(sql).all(...args); },
+  };
+  const p = dp.createAndroidSqliteProvider({driver, config});
+  await p.init();
+  return p;
+}
+async function endpoint(p) {
+  const route = await p.planRoute({day:1, entryId:'e1_galleria', mode:'smart', ticketType:'early'});
+  return route.steps[0].corridor_pts.at(-1);
+}
+(async () => {
+  const fresh = await open();
+  await fresh.importCsvText('day,priority,artist,booth\n1,A,M23,' + code, {replace:true});
+  const expected = coords.resolveBoothCoords(code, config);
+  const end = await endpoint(fresh);
+  assert.equal(end.y, 63.8);
+  db.exec('UPDATE booths SET x=91.16, y=64.08, ax=92, ay=64.08, is_custom=1');
+  db.close();
+  const reopened = await open();
+  const [row] = await reopened.listBooths();
+  assert.equal(row.cell_dir, 'right');
+  assert.deepEqual(point(row), point(expected));
+  assert.deepEqual(await endpoint(reopened), end);
+  assert.deepEqual(point(db.prepare('SELECT * FROM booths').get()), [91.16,64.08,92,64.08]);
+  for (const [address, map] of [['','e123'], ['unknown','e123'], [code,'pending'],
+                                [code,'e7'], ['西3 No.123','w3']]) {
+    db.prepare('UPDATE booths SET booth=?, map_id=?').run(address, map);
+    assert.deepEqual(point((await reopened.listBooths())[0]), [91.16,64.08,92,64.08]);
+  }
+  db.close();
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(["node", "-e", script, str(Path(folder) / "offline.db")],
+                                    cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_route_endpoint_uses_new_half_cell_positions(self) -> None:
         """Route corridor endpoint follows the new a/b aisle-side coordinate."""
         cfg = load_event_config()

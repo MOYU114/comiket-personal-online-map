@@ -38,3 +38,7 @@ Comiket 官方会场图中，每个岛摊按**外圈逆时针**编号并分 a/b 
 | AC5 | 地图涂色、M21 面板、路线终点、PDF 导出取新半格位置 | 同上 + 浏览器截图前后对比 + 相关既有测试同步 |
 | AC6 | 全量测试在装 / 不装 PyMuPDF 两种环境通过 | `unittest discover -s tests -q` |
 | AC7 | 同次推送带 `docs/reviews/phase-m23-review.md`（`READY_FOR_REVIEW`，`reviewed_commit` 填特性分支提交） | 评审单与 `test/integration` 推送记录 |
+
+## R1 离线存量坐标
+
+AC5：历史离线展位重开后四坐标与精确格表和新记录一致，保留手动定位、未解析、pending、跨图和企业展位，不迁移。

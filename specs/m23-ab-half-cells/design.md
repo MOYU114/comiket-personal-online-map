@@ -76,3 +76,7 @@
 - **PyMuPDF 可选**：格表是静态产物，运行时不依赖 fitz；仅重算脚本与 M11 PDF 导出测试依赖。测试需覆盖装 / 不装两种环境。
 - **性能用例抖动**：`test_nav_mesh_routing` 的计时断言受机器负载影响，单独复跑通过；未放宽阈值。
 - **PDF 重算来源**：本地 `C109Map_all_B4.pdf` 的第 1–3 页拆分为 `C109Map_{e123,e7,w12}_B4.pdf`，与原格表逐格复现一致（改动前 `cells` 完全相等）后才应用修正。
+
+## R1 离线存量坐标
+
+在 offline 范围的 static/core/data_provider.js 的 _rowToBooth 统一读取同图精确 CAD 点和方向。is_custom 是创建来源，不代表手动坐标。依赖 M23 04ade1d。
