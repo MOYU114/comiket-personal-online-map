@@ -126,7 +126,7 @@ class TestHallRouting(unittest.TestCase):
         cost = travel_cost(route["entry"], self.target, self.config)
         self.assertEqual(cost["mins"], step["leg_mins"])
         self.assertEqual(self.node(cost={"previous": route["entry"], "booth": self.target, "elapsed": 0}), {"result": cost})
-        self.assertEqual(step["corridor_pts"][-1], {"x": 12.65, "y": 83.74})
+        self.assertEqual(step["corridor_pts"][-1], {"x": 12.65, "y": 84.06})  # M23: 東7 W-48a corner-row a/b y
         self.assertNotIn("靠近本段首摊", step["arrival"]["reason"])
 
     def test_browse_without_targets_filters_dates_and_half_open_windows(self):
@@ -260,7 +260,7 @@ class TestHallRouting(unittest.TestCase):
         self.assertEqual(after["corridor_pts"], following["corridor_pts"])
         self.assertEqual(original, self.plan([second, first], **options))
         west2, = self.plan([second], entry_id="e7_south")["steps"]
-        self.assertEqual((west2["arrival"]["entrance_id"], west2["approach_meters"]), ("west-d", 86))
+        self.assertEqual((west2["arrival"]["entrance_id"], west2["approach_meters"]), ("west-d", 87))  # M23: 西2 い-52b corner-row a/b y
 
     def test_arrival_direction_fallback_and_stable_tie_break(self):
         self.add_galleria()
