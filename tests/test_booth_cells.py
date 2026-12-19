@@ -37,9 +37,10 @@ class TestOfficialBoothCells(unittest.TestCase):
         self.assertGreater(up_ab["y"], up_b["y"])
 
         # 2. dir="down" (y increases): a is upper (smaller y), b is lower (larger y)
-        dn_a = resolve_booth_coords("東1 カ-45a")
-        dn_b = resolve_booth_coords("東1 カ-45b")
-        dn_ab = resolve_booth_coords("東1 カ-45ab")
+        # M23: カ-45 is now an island bottom-row corner (vertical split); use a middle-row cell.
+        dn_a = resolve_booth_coords("東1 カ-44a")
+        dn_b = resolve_booth_coords("東1 カ-44b")
+        dn_ab = resolve_booth_coords("東1 カ-44ab")
         self.assertEqual(dn_a["dir"], "down")
         self.assertLess(dn_a["y"], dn_ab["y"])
         self.assertLess(dn_ab["y"], dn_b["y"])

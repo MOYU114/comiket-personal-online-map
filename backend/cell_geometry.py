@@ -8,6 +8,14 @@ Coordinate convention:
 - Reference map canvas aspect ratio is `BASE_MAP_W x BASE_MAP_H` (`1800 x 1270`).
 - All polygon functions return ordered 4-vertex lists `[[x0, y0], [x1, y1], [x2, y2], [x3, y3]]`
   in percentage coordinates rounded to 4 decimal places.
+
+M23 a/b split contract (`dir` = direction of INCREASING booth numbers):
+Island booths are numbered counterclockwise around the outer ring, and the a/b
+divider is perpendicular to that travel direction with `a` upstream (toward the
+previous/smaller number) and `b` downstream (toward the next/larger number).
+`compute_half_cell_polygon()` already implements this contract for each `dir`;
+`island_half_cell_dir()` is the single source of truth that maps an island ring
+position to the correct `dir` when the official cell table is generated (M23).
 """
 from __future__ import annotations
 
@@ -132,6 +140,43 @@ def normalize_cell_dir(cell_dir: str | None) -> str:
     if d in ("up", "down", "left", "right"):
         return d
     return "up"
+
+
+# M23: counterclockwise island outer-ring a/b splitting.
+#
+# An island is a 2-column (left/right) x N-row rectangle of booth cells. Numbers
+# run counterclockwise around the outer ring: right column bottom -> top, then
+# across the top row right -> left, then left column top -> bottom, then across
+# the bottom row left -> right (wrapping back to number 1). `dir` below is the
+# direction of increasing numbers, so `compute_half_cell_polygon()` puts `a` on
+# the upstream half and `b` on the downstream half:
+#   - left column, middle rows: horizontal cut, a top / b bottom   -> "down"
+#   - right column, middle rows: horizontal cut, a bottom / b top  -> "up"
+#   - top row (either column): vertical cut, a right / b left      -> "left"
+#   - bottom row (either column): vertical cut, a left / b right   -> "right"
+ISLAND_RING_CELL_DIRS: dict[tuple[str, str], str] = {
+    ("left", "top"): "left",
+    ("right", "top"): "left",
+    ("left", "bottom"): "right",
+    ("right", "bottom"): "right",
+    ("left", "middle"): "down",
+    ("right", "middle"): "up",
+}
+
+
+def island_half_cell_dir(column: str, row: str) -> str:
+    """Return the `dir` for an island's counterclockwise outer-ring cell (M23).
+
+    `column` is `"left"` / `"right"` (which side of the 2-column island the cell
+    is on); `row` is `"top"` / `"middle"` / `"bottom"` (its position inside the
+    island's row sequence). Wall and shutter/door booths follow the same
+    counterclockwise rule directly via their wall's numbering direction.
+    """
+    col = str(column or "").strip().lower()
+    rw = str(row or "").strip().lower()
+    if (col, rw) not in ISLAND_RING_CELL_DIRS:
+        raise ValueError(f"Unsupported island ring position: column={column!r}, row={row!r}")
+    return ISLAND_RING_CELL_DIRS[(col, rw)]
 
 
 def parse_space_half(booth_code: str | None, is_double_space: bool = False, fallback: str = "ab") -> str:

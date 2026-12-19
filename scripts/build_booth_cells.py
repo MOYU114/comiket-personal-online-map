@@ -12,14 +12,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 DATA_DIR = ROOT_DIR / "data"
 EVENT_CONFIG_PATH = DATA_DIR / "event_config.json"
+
+from backend.cell_geometry import island_half_cell_dir  # noqa: E402  (M23 single source of truth)
 
 MAP_FILES = {
     "e123": "{event}Map_e123_B4.pdf",
@@ -105,7 +110,13 @@ def _cluster_by_x(rects: list[tuple[float, float, float, float]], tol: float = 3
 
 
 def _compute_ab_axis(x0: float, y0: float, x1: float, y1: float, direction: str) -> tuple[list[float], list[float], list[float]]:
-    """Return (a_xy, b_xy, ab_xy) in percent coordinates for an axis-aligned booth cell."""
+    """Return (a_xy, b_xy, ab_xy) in percent coordinates for an axis-aligned booth cell.
+
+    M23: `direction` is the counterclockwise direction of increasing booth numbers;
+    `a` is the upstream half (toward the smaller number) and `b` the downstream
+    half. It must stay consistent with `backend.cell_geometry.compute_half_cell_polygon`
+    (and its JS twin), whose polygon centroids are exactly these a/b points.
+    """
     cx = (x0 + x1) / 2.0
     cy = (y0 + y1) / 2.0
     w = x1 - x0
@@ -266,6 +277,15 @@ def _subdivide_interval(start: float, end: float, internal_ticks: list[float], e
     return [(edges[i], edges[i + 1]) for i in range(len(edges) - 1)]
 
 
+def _island_row_kind(row_idx: int, row_count: int) -> str:
+    """Classify a row inside one island sub-block as top / middle / bottom (M23)."""
+    if row_idx == 0:
+        return "top"
+    if row_idx == row_count - 1:
+        return "bottom"
+    return "middle"
+
+
 def _extract_island_column_cells(
     event: str,
     hall: str,
@@ -278,7 +298,14 @@ def _extract_island_column_cells(
     grids: dict[str, Any],
     min_tick_len: float = 5.0,
 ) -> list[dict[str, Any]]:
-    """Extract all right-side (bottom->top) and left-side (top->bottom) cells for an island column."""
+    """Extract all right-side (bottom->top) and left-side (top->bottom) cells for an island column.
+
+    M23: each sub-block is a 2-column island numbered counterclockwise around its
+    outer ring. Top/bottom rows turn the corner, so their cells are split
+    vertically (a/b left-right) instead of horizontally. `dir` comes from the
+    shared `backend.cell_geometry.island_half_cell_dir`, keeping the generated
+    `a`/`b` points consistent with the polygons used by map/PDF rendering.
+    """
     # Sort sub-blocks bottom -> top (descending y1)
     sbs_b2t = sorted(subblocks, key=lambda sb: -sb[3])
     sb_rows: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]] = []
@@ -293,32 +320,37 @@ def _extract_island_column_cells(
     corner_nums = {1, half_count, half_count + 1, 2 * half_count}
     cells: list[dict[str, Any]] = []
 
-    # Right half: 1 .. half_count, bottom -> top (dir="up", facing_aisle="right")
+    # Right half: 1 .. half_count, bottom -> top (increasing numbers upstream a -> downstream b)
     num = 1
     for (x0, _y0, x1, _y1), intervals in sb_rows:
         xmid = (x0 + x1) / 2.0
-        for cy0, cy1 in reversed(intervals):
+        row_count = len(intervals)
+        for row_idx in range(row_count - 1, -1, -1):
+            cy0, cy1 = intervals[row_idx]
             tier = "corner" if num in corner_nums else "island"
+            direction = island_half_cell_dir("right", _island_row_kind(row_idx, row_count))
             cells.append(
                 _make_cell(
                     event, hall, map_id, block, num,
                     xmid, cy0, x1, cy1,
-                    page_w, page_h, "up", "right", tier, grids,
+                    page_w, page_h, direction, "right", tier, grids,
                 )
             )
             num += 1
 
-    # Left half: half_count+1 .. 2*half_count, top -> bottom (dir="down", facing_aisle="left")
+    # Left half: half_count+1 .. 2*half_count, top -> bottom (increasing numbers upstream a -> downstream b)
     num = half_count + 1
     for (x0, _y0, x1, _y1), intervals in reversed(sb_rows):
         xmid = (x0 + x1) / 2.0
-        for cy0, cy1 in intervals:
+        row_count = len(intervals)
+        for row_idx, (cy0, cy1) in enumerate(intervals):
             tier = "corner" if num in corner_nums else "island"
+            direction = island_half_cell_dir("left", _island_row_kind(row_idx, row_count))
             cells.append(
                 _make_cell(
                     event, hall, map_id, block, num,
                     x0, cy0, xmid, cy1,
-                    page_w, page_h, "down", "left", tier, grids,
+                    page_w, page_h, direction, "left", tier, grids,
                 )
             )
             num += 1
