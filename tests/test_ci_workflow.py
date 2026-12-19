@@ -75,14 +75,18 @@ class TestCIWorkflowAndPy312Parity(unittest.TestCase):
         self.assertIn("bash mobile/scripts/setup-android.sh", text)
 
     def test_compute_badge_anchor_matches_js_on_midpoint_cell(self) -> None:
-        """Regression for Python 3.12+ Neumaier `sum()` divergence on 東7 I-13a (`y=31.71625`)."""
+        """Regression for Python 3.12+ Neumaier `sum()` divergence on 東7 I-13a.
+
+        M23: this cell is now an island corner row (vertical split, dir="right"),
+        so the midpoint anchor moved to `y=31.4015`; parity is still asserted.
+        """
         r = resolve_booth_coords("東7 I-13a")
         self.assertIsNotNone(r)
         assert r is not None
         poly = cg.compute_half_cell_polygon(r["cell_bbox"], r["dir"], "a")
         self.assertIsNotNone(poly)
         py_anc = cg.compute_badge_anchor(poly, r["facing_aisle"], 11.0)
-        self.assertEqual(py_anc, [28.4061, 31.7163])
+        self.assertEqual(py_anc, [27.9066, 31.4015])
 
         node_script = (
             "const cg = require(process.argv[1]);"
