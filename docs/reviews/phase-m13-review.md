@@ -7,12 +7,12 @@ reviewed_commit: b668dba5a5b409ee7deb5b9b50019446484abae7
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T08:55:00+08:00
+updated_at: 2026-12-19T08:50:28+08:00
 ---
 
 # Phase M13 评审单（官方通道导航图与零穿墙路径规划，Python ↔ JS 双端同构）
@@ -93,5 +93,8 @@ updated_at: 2026-12-19T08:55:00+08:00
 
 - `feat/m13-corridor-nav-mesh` 常规合入最新 `origin/main`（`82a78a3`）得到 `b668dba5a5b409ee7deb5b9b50019446484abae7`（原 `1b08628`），`git merge-tree --write-tree origin/main HEAD` 零冲突。
 - 分支实测：**126 / 126 OK**，`node tests/test_js_router_parity.js` (`M13_JS_PARITY_OK:pairs=11:steps=9:meters=2019`)，`node --check` / `check-privacy` / `check-spec specs/m13-corridor-nav-mesh` OK；旧终止标记已移除，请 Claude 复核后重新签发。
+
+### 主管终审 · 2026-12-19 08:50（看板按钮）
+jing 于 2026-12-19 08:50 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
