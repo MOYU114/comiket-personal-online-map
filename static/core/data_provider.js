@@ -642,9 +642,9 @@
         ticketType,
         config,
         keepCompleted: true,
-        visitStarts: options.visitStarts,
-        visitEnds: options.visitEnds,
-        orderedIds: options.orderedIds,
+        visitStarts: options.visitStarts || null,
+        visitEnds: options.visitEnds || null,
+        orderedIds: options.orderedIds || null,
       });
       route.offline = true;
       route.warnings = Array.isArray(route.warnings) ? route.warnings : [];
