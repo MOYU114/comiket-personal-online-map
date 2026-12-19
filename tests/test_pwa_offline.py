@@ -118,16 +118,11 @@ class TestM17PWAStaticAssets(unittest.TestCase):
         self.assertIn('pathname === "/api/booths"', sw_text)
         self.assertIn("canCacheUrl", sw_text)
         self.assertRegex(sw_text, r"caches\.delete\(key\)")
-        # Every cache.put call must be guarded by canCacheUrl / never-cached API paths.
-        self.assertEqual(sw_text.count("cache.put("), 3)
-        self.assertIn("if (response && response.ok && canCacheUrl(new URL(request.url)))", sw_text)
-        self.assertIn("if (response && response.ok && canCacheUrl(new URL(event.request.url)))", sw_text)
         self.assertIn("!isNeverCachedPath(url.pathname)", sw_text)
-        self.assertNotIn("cache.put(event.request, response", sw_text)
-        # User API responses are plain pass-through in fetch handler (Network-Only).
-        self.assertRegex(sw_text, r"if \(url\.pathname\.startsWith\(\"/api/\"\) \|\| url\.pathname === \"/sw\.js\"\)")
-        self.assertIn("event.respondWith(fetch(request));", sw_text)
-
+        self.assertIn("!canCacheUrl(url)", sw_text)
+        self.assertIn("!PRECACHE_URLS.includes(path)", sw_text)
+        self.assertNotIn("cache.put(event.request", sw_text)
+        self.assertFalse(any(url.startswith("/api/") for url in re.findall(r'"(/[^"]+)"',sw_text.split("const PRECACHE_URLS = [")[1].split("];")[0])))
         app_js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn('globalThis.ComiketOffline?.fallbackApi?.(url, opts, err)', app_js)
         self.assertIn('window.ComiketOffline?.clearAfterLogout?.()', app_js)

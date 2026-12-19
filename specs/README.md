@@ -15,6 +15,8 @@
 | **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
 | **M23** | [m23-ab-half-cells](./m23-ab-half-cells/requirements.md) | `feat/m23-ab-half-cells` | scope: venue · 修正岛摊 a/b 半格逆时针划分方向（三图全量重算、四消费方同步、截图岛回归） | `docs/reviews/phase-m23-review.md` |
 
+- [M28 浏览器启动可靠性](m28-pwa-startup-reliability/requirements.md) · offline · P0
+
 ## 已合入 `main` 归档（`specs/archive/`）
 
 | 阶段 | 归档目录 | 合并基线 / 线上版本 | 状态 | 评审文档 |
