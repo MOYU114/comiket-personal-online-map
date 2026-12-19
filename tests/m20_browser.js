@@ -48,6 +48,92 @@ async function nativeBridge(page, booths) {
   return sql;
 }
 
+async function exerciseBoothMoves(page, { mobile, click, order, initial, expected }) {
+  const waitDay = day => page.waitForFunction(target => {
+    const ui = window.__COMIKET_UI__;
+    return ui?.day === target && ui.route?.day === target && !ui.routeLoading;
+  }, day);
+  const checkPlan = async ({ day, ids, locks, ticket, entry }) => {
+    await waitDay(day);
+    assert.deepEqual(await order(), ids);
+    assert.deepEqual(await page.evaluate(() => {
+      const { route, routeDraft } = window.__COMIKET_UI__;
+      return {
+        ids: route.steps.map(step => step.booth_id), locks: route.edit.locks, invalid: route.edit.invalid_locks,
+        fixed: route.edit.fixed, side: route.preferred_side, draft: routeDraft,
+      };
+    }), { ids, locks, invalid: [], fixed: true, side: "right", draft: null });
+    assert.equal(await page.inputValue("#ticketSelect"), ticket);
+    assert.equal(await page.inputValue("#entrySelect"), entry);
+  };
+  const record = id => page.evaluate(key => {
+    const { day, booth, budget } = window.__COMIKET_UI__.booths.find(item => item.id === key);
+    return { day, booth, budget };
+  }, id);
+  const first = { day: 1, ids: expected, locks: [initial.slice(0, 2), initial.slice(1, 3)], ticket: "pm", entry: "e1_wall" };
+  const locked = initial[2];
+  const unlocked = initial[4];
+  await page.click('.day-tab[data-day="2"]');
+  await waitDay(2);
+  const reversed = (await order()).reverse();
+  assert.equal(reversed.length, 2);
+  await click("#btnRouteEdit");
+  await click('[data-move="down"][data-idx="0"]');
+  await click('[data-lock-index="0"]');
+  await click('[data-edit-action="save"]');
+  await page.waitForSelector("#routeEditControls", { state: "hidden" });
+  const second = { day: 2, ids: reversed, locks: [reversed], ticket: "early", entry: "e1_galleria" };
+  await checkPlan(second);
+
+  await page.click('.day-tab[data-day="1"]');
+  await checkPlan(first);
+  const original = await record(locked);
+  await click("#btnRouteEdit");
+  await click(`[data-lock-index="${expected.indexOf(locked) - 1}"]`);
+  if (mobile) await page.click('[data-mobile-tab-target="list"]');
+  const editLocked = page.locator(`[data-edit="${locked}"]`);
+  page.once("dialog", dialog => dialog.dismiss());
+  await editLocked.click();
+  assert(await page.isHidden("#xModalBackdrop"));
+  assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.routeDraft.edit.locks), first.locks.slice(0, 1));
+  page.once("dialog", dialog => dialog.accept());
+  await editLocked.click();
+  await page.waitForSelector("#xModalBackdrop");
+  await checkPlan(first);
+  await page.selectOption("#xfDay", "2");
+  await checkPlan(second);
+  await page.fill("#xfBudget", "3500");
+  await page.click("#xfEditLocation");
+  await page.fill("#xfNumber", "06");
+  await page.click("#xfCancelLocation");
+  await page.click("#btnSaveXArtist");
+  await page.locator("#xfSaveStatus").filter({ hasText: /解锁/ }).waitFor();
+  assert(await page.isVisible("#xModalBackdrop"));
+  assert.equal(await page.inputValue("#xfDay"), "2");
+  assert.equal(await page.inputValue("#xfBooth"), original.booth);
+  assert.equal(await page.inputValue("#xfBudget"), "3500");
+  await page.click("#xModalCancel");
+  await checkPlan(first);
+  assert.deepEqual(await record(locked), original);
+
+  const moving = await record(unlocked);
+  await page.click(`[data-edit="${unlocked}"]`);
+  await page.selectOption("#xfDay", "2");
+  await checkPlan(second);
+  await page.click("#btnSaveXArtist");
+  await page.waitForSelector("#xModalBackdrop", { state: "hidden" });
+  const destination = { ...second, ids: [...reversed, unlocked] };
+  await checkPlan(destination);
+  assert.equal(await page.evaluate(() => window.__COMIKET_UI__.selectedBoothId), unlocked);
+  await page.reload();
+  if (mobile) await page.click('[data-mobile-tab-target="route"]');
+  await checkPlan({ ...first, ids: expected.filter(id => id !== unlocked) });
+  assert.deepEqual(await record(locked), original);
+  await page.click('.day-tab[data-day="2"]');
+  await checkPlan(destination);
+  assert.deepEqual(await record(unlocked), { ...moving, day: 2 });
+}
+
 async function exercise(browser, data, mobile) {
   const url = `http://127.0.0.1:${data.port}`;
   const context = await browser.newContext({ viewport: mobile ? { width: 375, height: 812 } : { width: 1440, height: 960 }, hasTouch: mobile });
@@ -154,10 +240,12 @@ async function exercise(browser, data, mobile) {
     assert.equal(await page.inputValue("#entrySelect"), "e1_wall");
     assert.match(await page.textContent("#routePlanLabel"), /右行优先/);
     if (!mobile) assert.equal(commits, 2);
+    await exerciseBoothMoves(page, { mobile, click, order, initial, expected });
+    if (!mobile) assert.equal(commits, 3);
     assert.deepEqual(errors, []);
     console.log(mobile ? "375px Capacitor bridge + SQLite OK" : "1440px HTTP + SQLite OK");
   } catch (error) {
-    console.error(errors, await page.locator("#toast, #routeDraftNotice, #routeDraftDiff").allTextContents());
+    console.error(errors, await page.locator("#toast, #routeDraftNotice, #routeDraftDiff, #xfSaveStatus").allTextContents());
     throw error;
   } finally {
     await context.close();
