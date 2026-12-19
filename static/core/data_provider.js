@@ -1011,6 +1011,14 @@
       async getPlannerWeights() {
         return req("/api/settings/planner");
       },
+      async loadVenueChoices() {
+        const data = await req("/api/venue/choices");
+        return data.choices || { starts: {}, ends: {}, orders: {} };
+      },
+      async saveVenueChoices(choices) {
+        const data = await req("/api/venue/choices", { method: "POST", body: JSON.stringify(choices || {}) });
+        return data.choices || { starts: {}, ends: {}, orders: {} };
+      },
       async savePlannerWeights(weights) {
         return req("/api/settings/planner", { method: "POST", body: JSON.stringify({ weights }) });
       },
@@ -1570,6 +1578,33 @@
       }
     }
 
+    async function loadVenueChoices() {
+      await ensureInit();
+      const event = (await loadConfig()).event_code || "";
+      try {
+        const parsed = JSON.parse(await _getMeta(`venue_choices:${event}`) || "{}");
+        return parsed && typeof parsed === "object" ? {
+          starts: parsed.starts && typeof parsed.starts === "object" ? parsed.starts : {},
+          ends: parsed.ends && typeof parsed.ends === "object" ? parsed.ends : {},
+          orders: parsed.orders && typeof parsed.orders === "object" ? parsed.orders : {},
+        } : { starts: {}, ends: {}, orders: {} };
+      } catch (_) {
+        return { starts: {}, ends: {}, orders: {} };
+      }
+    }
+
+    async function saveVenueChoices(choices) {
+      await ensureInit();
+      const event = (await loadConfig()).event_code || "";
+      const normalized = {
+        starts: choices?.starts && typeof choices.starts === "object" ? choices.starts : {},
+        ends: choices?.ends && typeof choices.ends === "object" ? choices.ends : {},
+        orders: choices?.orders && typeof choices.orders === "object" ? choices.orders : {},
+      };
+      await _setMeta(`venue_choices:${event}`, JSON.stringify(normalized));
+      return normalized;
+    }
+
     async function getPlannerWeights() {
       await ensureInit();
       const saved = await _loadSavedPlannerWeights();
@@ -1843,6 +1878,8 @@
         confirmRoute: write(plans.confirm),
       }),
       getPlannerWeights: serialized(getPlannerWeights),
+      loadVenueChoices: serialized(loadVenueChoices),
+      saveVenueChoices: serialized(saveVenueChoices),
       savePlannerWeights: serialized(savePlannerWeights),
       previewPlannerWeights: serialized(previewPlannerWeights),
       previewCsv: serialized(previewCsv),

@@ -1027,9 +1027,11 @@ function renderTopAndKpis() {
 
   const effDay = ui.day === 0 ? 1 : ui.day;
   const entrySelect = document.getElementById("entrySelect");
-  const validEntries = Object.values(ui.config.entrances).filter(e => e.days.includes(effDay));
+  const validEntries = window.ComiketRouter?.dayStartEntrances?.(ui.config, effDay) || [];
+  const selectedEntry = ui.entryByDay[effDay] ||
+    window.ComiketRouter?.defaultEntryId?.(ui.config, effDay) || "";
   entrySelect.innerHTML = validEntries.map(e =>
-    `<option value="${escapeHtml(e.id)}" ${ui.entryByDay[effDay] === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`
+    `<option value="${escapeHtml(e.id)}" ${selectedEntry === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`
   ).join("");
   const ticketEl = document.getElementById("ticketSelect");
   if (ticketEl) ticketEl.value = ui.ticketByDay[effDay] || "early";

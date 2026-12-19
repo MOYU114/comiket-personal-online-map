@@ -9,11 +9,6 @@
     { "day": 2, "date": "2026-12-30", "label": "2日目 12/30", "full_label": "2日目：2026年12月30日（水）" },
     { "day": 3, "date": "2026-12-31", "label": "3日目 12/31", "full_label": "3日目：2026年12月31日（木）" }
   ],
-  "default_entries": {
-    "1": "e1_galleria",
-    "2": "e1_galleria",
-    "3": "e7_south"
-  },
   "maps": {
     "e123": { "id": "e123", "label": "東1・2・3", "image": "/maps/e123.svg", "width": 1800, "height": 1270 },
     "e7":   { "id": "e7",   "label": "東7",       "image": "/maps/e7.svg",   "width": 1800, "height": 1270 },
@@ -34,17 +29,18 @@
     },
     { "map_id": "w3", "halls": ["西3", "西4"], "keyboard": "corporate" }
   ],
-  "entrances": {
-    "e1_galleria": { "id": "e1_galleria", "label": "東1 ガレリア入口（东馆常规入口）", "map_id": "e123", "hall": "東1", "x": 85.1, "y": 69.0, "ax": 85.1, "ay": 65.5, "days": [1, 2, 3] },
-    "e1_wall":     { "id": "e1_wall",     "label": "東1 右侧壁列入口（早朝/壁摊直冲）", "map_id": "e123", "hall": "東1", "x": 94.6, "y": 65.5, "ax": 94.6, "ay": 65.5, "days": [1, 2, 3] },
-    "e2_galleria": { "id": "e2_galleria", "label": "東2 ガレリア入口（东2正门）",       "map_id": "e123", "hall": "東2", "x": 53.9, "y": 69.0, "ax": 53.9, "ay": 65.5, "days": [1] },
-    "e3_galleria": { "id": "e3_galleria", "label": "東3 ガレリア入口（靠東3壁）",       "map_id": "e123", "hall": "東3", "x": 24.4, "y": 69.0, "ax": 24.4, "ay": 65.5, "days": [1] },
-    "e7_south":    { "id": "e7_south",    "label": "東7 正面入口（东馆联络通道侧）",     "map_id": "e7",   "hall": "東7", "x": 15.2, "y": 90.2, "ax": 15.2, "ay": 87.5, "days": [2, 3] },
-    "w12_atrium":  { "id": "w12_atrium",  "label": "西アトリウム入口（西1・西2 1F）",    "map_id": "w12",  "hall": "西2", "x": 60.4, "y": 41.0, "ax": 60.4, "ay": 35.8, "days": [3] },
-    "w3_corp":     { "id": "w3_corp",     "label": "西3 企業ブース入口（4F 企业馆优先）", "map_id": "w3",   "hall": "西3", "x": 50.0, "y": 80.0, "ax": 50.0, "ay": 80.0, "days": [1, 2, 3] }
-  },
   "hall_entrances": {
     "event_code": "C109",
+    "default_entries": { "1": "E1a", "2": "E1a", "3": "E7a" },
+    "legacy_entries": {
+      "e1_galleria": "E1a",
+      "e1_wall": "E1a",
+      "e2_galleria": "E2a",
+      "e3_galleria": "E3a",
+      "e7_south": "E7a",
+      "w12_atrium": "W2a",
+      "w3_corp": "W2a"
+    },
     "transfer_endpoint": "目标馆门口（估算，不含馆内首段）",
     "doors": [
       { "id": "E1a", "group_id": "E1", "map_id": "e123", "hall": "東1", "label": "東1 中廊 · 近贩卖处", "landmark": "近贩卖处", "sign": "ガレリア", "x": 85.1, "y": 69.0, "ax": 85.1, "ay": 69.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
@@ -59,6 +55,10 @@
       { "id": "W2a", "group_id": "W2a", "map_id": "w12", "hall": "西2", "label": "西2 中庭 · 近洗手间", "landmark": "近洗手间", "sign": "アトリウム · あ", "x": 60.98, "y": 41.91, "ax": 60.4, "ay": 41.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
       { "id": "W2b", "group_id": "W2b", "map_id": "w12", "hall": "西2", "label": "西2 中庭 · 近社团窗口", "landmark": "近社团窗口", "sign": "サークル窓口", "x": 68.71, "y": 52.11, "ax": 71.5, "ay": 51.47, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] }
     ]
+  },
+  "passage_rules": {
+    "event_code": "C109",
+    "rules": []
   },
   "zone_transfers": {
     "e123->e7":  { "meters": 280, "mins": 7,  "via": "经东展示栋联络通道 → 東7" },

@@ -58,7 +58,7 @@ flowchart TB
 
 ## 3. 分馆入口、出口与到访首尾段（Issue #1）
 
-**配置与通行条件**　`data/event_config.json` 的 `entrances` 和 `default_entries` 定义当天起点。`hall_entrances` 按届次提供 `e123`、`e7`、`w12` 的门位，验票提示不授予通行权限；门位按 `direction` 区分入口（`in`/`both`）与出口（`out`/`both`），均须 `status=verified`、日期、时段、文本字段、唯一 ID 和路网挂接全部满足。Web 读取 `/api/config` 和 `/api/nav-graph`，Android 使用打包的同届配置与路网。缺少匹配的分馆规则时沿用原有路由。
+**配置与通行条件**　`data/event_config.json` 的当天起点已统一到 `hall_entrances.doors`（11 个新门位 `E1a`…`W2b`），顶层 `entrances` / `default_entries` 名单已移除；`hall_entrances.default_entries` 给出每日默认（`E1a`/`E1a`/`E7a`），`legacy_entries` 提供 7 个旧 ID 到新门位的迁移映射。`hall_entrances` 按届次提供 `e123`、`e7`、`w12` 的门位，验票提示不授予通行权限；门位按 `direction` 区分入口（`in`/`both`）与出口（`out`/`both`），均须 `status=verified`、日期、时段、文本字段、唯一 ID 和路网挂接全部满足。Web 读取 `/api/config` 和 `/api/nav-graph`，Android 使用打包的同届配置与路网。`backend/hall_entrances.py` 与 `static/core/router.js` 同构提供 `day_start_doors`、`normalize_entry_id`、`default_entry_id`、`resolve_day_entry`，`plan_route`、`read_route`、离线 `route_plan.js` 和 Markdown/PDF 导出共用；保存的旧起点在读取时自动迁移并回写。缺少匹配的分馆规则的其他届次沿用原有路由格式。
 
 `backend/hall_entrances.py` 与 `static/core/hall_entrances.js` 同构实现门位筛选、校验和馆内首尾段计算；`backend/router.py` 和 `static/core/router.js` 先校验门 ID 唯一性、馆别、方向、状态、证据、日期、坐标与路网挂接，再按预计到门或离摊时间检查左闭右开的开放时段。时间未知时只接受覆盖全天的时段。有首摊或末摊时还要验证可走路径。状态允许 `verified` 与 `unverified`；未核实门允许手选（界面和导出标「未核实」），自动排序仍将已核实门置前；只有关闭、方向不符、不可达或非法状态返回 400。C109 的 11 个门位已对照 Big Sight 官方总图和 C109 会场图标记为 `verified`、`direction: both`、`days: [1,2,3]`、`windows: [[0,330]]`，东1–3 上沿外墙卷帘门不加入。
 
@@ -67,6 +67,14 @@ flowchart TB
 - `zone_transfers` 估算到目标馆门口，峰时修正只计一次。M13 从门内 `ax/ay` 到首摊挂接点寻路并逐段检查碰撞，`x/y` 用于地图标记。评分和最终时间轴共用分段成本，馆内按到门时的速度计时，排队另计。
 - 已在馆内时从指定时间和可走点出发，换馆成本为零。无有效起点时保留目标和已知成本，首段及受影响的时间待定，不跨图直连。Markdown 和 PDF 分列换馆与首段，PDF 只在相应分图标记已知起点。
 
-**交互与会话**　`static/core/hall_entrances.js` 管理分馆面板、SVG 入口圆标和出口方标、预览。无当前目标时从 `availableEntrances` / `availableExits` 取门，有目标时入口使用该次 `arrival.candidates`，出口使用该次末摊 `departure.candidates`；无可用出口显示「本馆暂无已核实出口」，不伪造路线。门标与路线开关分开，预览只显示一条虚线。确认后按日保留到访入口、出口选择及站序，写入浏览器本地存储 `comiket:hall-visits:v1:<event>:<user>`，刷新或切换日期后回读并重新校验；失效项丢弃并提示，用户或届次变化时清空。预览和刷新分别校验请求序号与上下文，选点要与 M15 加摊、M20 草稿和 M21 改位互斥；M20 确认后重新套用有效入口/出口选择。
+**交互与会话**　`static/core/hall_entrances.js` 管理分馆面板、SVG 入口圆标和出口方标、预览。无当前目标时从 `availableEntrances` / `availableExits` 取门，有目标时入口使用该次 `arrival.candidates`，出口使用该次末摊 `departure.candidates`；无可用出口显示「本馆暂无已核实出口」，不伪造路线。门标与路线开关分开，预览只显示一条虚线。确认后按日保留到访入口、出口选择及站序。**登录后**经 `provider.loadVenueChoices` / `saveVenueChoices` 存到服务端 `user_settings.venue_choices`（按 `user_id` + `event_code` 分组，`GET` / `POST /api/venue/choices`），换设备可读回；远端为空而本地有选择时自动上推。水合用竞态令牌，写入用串行 Promise 链（`flushChoices()` 暴露给测试）。**未登录**仍只写浏览器本地存储 `comiket:hall-visits:v1:<event>:anonymous`，离线 Provider 使用 `venue_choices:<event>` 元数据键。刷新或切换日期后回读并重新校验；失效项丢弃并提示，用户或届次变化时清空。预览和刷新分别校验请求序号与上下文，选点要与 M15 加摊、M20 草稿和 M21 改位互斥；M20 确认后重新套用有效入口/出口选择。
 
 **数据边界**　`static/core/data_provider.js` 将 Web 临时选择放入 [POST 请求体](../api.md#分馆入口出口与馆内首尾段)，Android 从 SQLite 读取清单并在本地计算；PDF 导出改由 POST 传递同一份选择。Web 断网重算依赖已加载的路网和权重。自选位置不写入清单、动线偏好或云同步数据，也不进入 URL 或日志。动线确认仍由 M20 负责。当前 Web 临时重算、权重预览和带分日选择的导出直接调用 `plan_route`，与 M20 的 `read_route`、`export_routes` 分开，尚需验证确认版票种、站序和锁能否完整保留。
+
+## 4. M20 第 4 期 · 单向/封路通行规则（有向图）
+
+**配置**　`data/event_config.json` 的 `passage_rules` 与 `hall_entrances` 平级，含 `event_code` 与 `rules[]`；每条规则带 `id`、`map_id`、`kind`（`one_way` / `closed`）、`from` / `to` 坐标、可选 `days` / `windows` / `status` / `evidence`。C109 尚无有据可查的单向/封路资料，配置留 `rules: []`，行为与未配置时完全一致；不新增虚构规则。规则编辑入口归 editor scope，本模块只读取与展示。
+
+**双端同构**　`backend/router.py` 与 `static/core/router.js` 一一对应实现 `active_passage_rules` / `activePassageRules`、`_filtered_base_adj`、`_has_passage_rules`、`_rule_window_active` / `_ruleWindowActive`、`_match_rule_edge` / `_matchRuleEdge`：按届次、地图、状态、日期、时段、规则 ID 去重及坐标容差 0.75 匹配 M13 nav 边，生成有向邻接表（`one_way` 禁反向，`closed` 双向禁行）。启用规则时禁用「同 corridor edge 直连」快捷路径与 `_build_distance_cache` 的预计算距离，所有距离由 Dijkstra 实时计算。`plan_route` 把 `effective_day` 与已知 `cur_min`（未知传 `null`）沿 `find_corridor_path` → `travel_cost` → strict mesh 分支透传，保证评分、时间轴与 `corridor_pts` 一致；Markdown/PDF 直接复用 `route["steps"]`，因此导出自动遵守规则。`static/core/coords.js` 的 `pyRound` 在 `ndigits=0` 时按精确二进制平局判断，避免 Python/JS 总步行分钟数差 1。
+
+**只读展示**　`static/core/hall_entrances.js` 的 `passageInfo()` 在分馆面板追加 `<details class="hall-rules">`（样式在 `static/hall_entrances.css`），列出规则条数、类型、地图、日期、时段、状态与依据并注明「只读、编辑入口归动线编辑器」；动态文本一律经 `escapeHtml`。不提供任何写入接口或编辑控件。
