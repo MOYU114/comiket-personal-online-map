@@ -7,18 +7,39 @@ reviewed_commit: cfe512e128464c997d7050c4c3e7980b08c9a4b4
 scope: editor
 scope_exempt: "backend/router.py, backend/exporter.py, backend/pdf_exporter.py, static/core/data_provider.js"
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
-reviewer: claude
+reviewer: workbuddy-review
 implementer: workbuddy
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T01:51:00+08:00
+updated_at: 2026-12-20T01:58:34+08:00
 ---
 
 # M29 动线自由编辑与自定义途经点
+
+## 独立代审 · Round 1 · WorkBuddy（受委托接手）
+
+**请求修改，R1 阻塞。** 基线 `cfe512e128464c997d7050c4c3e7980b08c9a4b4`。[特性 CI](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50519528915) 与 [集成 68525db CI](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50520244469) 两个 verify 均成功。`check-spec` 和 `python3 -m unittest -v tests.test_m29_waypoints`（5 项）通过。另测拆散有途经点的站对会拒绝，重读后原点及备注仍在。用相同 4、12、40 个東1 カ区样例对照 deea372 与特性提交的 shortest，三组完整路线对象一致，原 500 ms 断言保留。与后合入 M28 的 main 2d23baa 试合并无文本冲突。未独立复跑真机或全量。
+
+### R1（高）途经点停留跨入新步速时段后，后续普通路段仍按旧出发时间计时
+
+`backend/route_plan.py:249–299` 和 `static/core/route_plan.js:253–302` 只有当前段带手动路径时才重算步行时间。其余段沿用原 `leg_mins` 再平移 ETA；前一段的停留会改变下一段出发时刻，可能跨过 `backend/router.py:1048–1053` 的步速分界。两端一致但都算早了，影响后续到达时间和结束时间。
+
+复现：复用 `tests.test_m29_waypoints.Waypoints`，按顺序 `load(['東1 カ-18a','東1 カ-13a','東1 カ-48a','東3 ヒ-02a'])`，`p = self.path(1)`，`p['visits'][0].update(x=85.15, y=53.6, stay_mins=25)`，只在第 2→3 站添加该点，第 3→4 站不手调。用 `m20.payload(self.route, manual_paths=[p])` 预览、确认、重开。对照不停车时末段 181 米需 3.3 分钟；停车后第 3 站 `leave_min=40.1`（11:10），此时步速 28 米/分，`router.travel_cost` 按新时刻返回 **6.5 分钟**，但第 4 站仍为 **3.3 分钟**、ETA 11:14。Python 预览、确认、重开、`read_route(export=True)` 和 JS 离线 SQLite 确认重开一致复现，单段低估 3.2 分钟。
+
+请在固定站序和既定途经约束下，从首个时间变动的路段起，按更新后的时间逐段重算普通段和手动段的步行、排队、ETA、离开及结束时间，同步校验迟到标记和提醒；不要只平移旧时间。给 Python 和离线 JS 补上述 0/25 分钟对照以及跨 90 分钟边界的回归，断言末段实际耗时、后续 ETA、总时长及保存重开一致，不能只比较两端相等。
+
+### 其他观察（非阻塞）
+
+- 手动交换第 2、3 站命中的是“手动路径必须对应当前顺序中的有向相邻站点”，建议和策略重排统一提示先移段或删除，并明确草稿已保留。
+- 允许停留 1440 分钟时，四站原样例实测总长 1460 分钟，结束仅显示 10:50（零停留为 10:51），建议跨日时显示日期偏移，避免误解为当天。
+
+请在原单回复 R1，更新 testing.md 和特性提交，双环境 CI 通过后置 `FIXED_READY_FOR_REVERIFY`。
+
+## 开发方提审记录
 
 特性分支 `feat/m29-path-edit-waypoints`，基于 deea372（含正式合入的 M26）。整单，独立于 M30。需求、设计、执行记录及用例见 [Spec](../../specs/m29-path-edit-waypoints/requirements.md) 和 [测试记录](../../specs/m29-path-edit-waypoints/testing.md)。
 
