@@ -5,7 +5,7 @@ specs:
 branch: test/integration
 reviewed_commit: e3f98926391e82fdcf69c6d3b6c75488147dd009
 scope: editor
-scope_exempt: "offline: static/sw.js 仅预缓存区域模块和样式；venue: 未修改场馆文件，仅只读复用 MapViewport、booth_cells；共享 static/mobile.js 排除工具栏触摸。"
+scope_exempt: "editor 新增独立路径：backend/regions.py 负责区域验证和存储，static/core/region_cells.js 负责真实格选择，static/core/region_editor.js 和 static/region_editor.css 负责编辑交互与样式，static/core/region_store.js 负责区域离线队列，避免侵入动线模块；offline: static/sw.js 仅预缓存区域模块和样式；venue: 未修改场馆文件，仅只读复用 MapViewport、booth_cells；共享 static/mobile.js 排除工具栏触摸。"
 round: 1
 status: READY_FOR_REVIEW
 tests_synced: true
