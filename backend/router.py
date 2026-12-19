@@ -186,11 +186,27 @@ def _attach_point_to_nav_graph(
     scale_y = float(map_graph["scale_y"])
     has_normal = (nx != 0.0 or ny != 0.0)
 
+    # A point already on an edge has the minimum possible projection cost.
+    # Test bounding boxes first, preserving edge order and rounded ties.
+    nearby = []
+    if not has_normal and scale_x > 0 and scale_y > 0:
+        dx, dy = 1e-6 / scale_x, 1e-6 / scale_y
+        for i, edge in enumerate(edges):
+            a, b = nodes[edge[0]], nodes[edge[1]]
+            if ((a[0] < fx-dx and b[0] < fx-dx) or (a[0] > fx+dx and b[0] > fx+dx)
+                    or (a[1] < fy-dy and b[1] < fy-dy) or (a[1] > fy+dy and b[1] > fy+dy)):
+                continue
+            qx, qy, _ = _project_point_to_segment(fx, fy, *a[:2], *b[:2])
+            if round(math.hypot((qx-fx)*scale_x, (qy-fy)*scale_y), 6) == 0 and not _segment_hits_any_obstacle(
+                    fx, fy, qx, qy, obstacles):
+                nearby.append((i, edge))
+                break
+
     for require_facing in (True, False):
         if require_facing and not has_normal:
             continue
         candidates: list[tuple[float, int, float, float, float, int, int]] = []
-        for ei, edge in enumerate(edges):
+        for ei, edge in nearby or enumerate(edges):
             u, v = int(edge[0]), int(edge[1])
             ax, ay = nodes[u][0], nodes[u][1]
             bx, by = nodes[v][0], nodes[v][1]
@@ -1220,40 +1236,47 @@ def _optimize_group_geometric(
         cur = nxt
 
     if len(route) >= 3:
-        def total_len(arr: list[dict[str, Any]]) -> float:
-            clock = start_min
-            clock_known = True
-            first = travel_cost(start_node, arr[0], config, t_min=clock, dist_cache=dist_cache,
-                                halls=halls, time_known=clock_known)
-            s = first["meters"]
+        # Route candidates share stops. Keep the exact clock and pending state:
+        # a door may close or a walking-speed window may change at any instant.
+        @lru_cache(maxsize=32768)
+        def transition(previous, target, clock, known):
+            cost = travel_cost(stops[previous], stops[target], config, t_min=clock,
+                               dist_cache=dist_cache, halls=halls, time_known=known)
             if halls and heat_map:
-                clock += first["mins"] + _queue_mins_at(heat_map[arr[0]["id"]], clock + first["mins"])
-                clock_known = clock_known and not first.get("pending")
-            for i in range(len(arr) - 1):
-                cost = travel_cost(arr[i], arr[i + 1], config, t_min=clock, dist_cache=dist_cache,
-                                   halls=halls, time_known=clock_known)
-                s += cost["meters"]
-                if halls and heat_map:
-                    clock += cost["mins"] + _queue_mins_at(heat_map[arr[i + 1]["id"]], clock + cost["mins"])
-                    clock_known = clock_known and not cost.get("pending")
-            return s
+                mins = cost["mins"]
+                clock += mins + _queue_mins_at(heat_map[stops[target]["id"]], clock + mins)
+                known = known and not cost.get("pending")
+            return cost["meters"], clock, known
+
+        stops = [start_node, *group]
+        indices = {id(stop): i for i, stop in enumerate(stops)}
+        order = [indices[id(stop)] for stop in route]
+
+        def total_len(arr: list[int]) -> float:
+            clock, known, previous, total = start_min, True, 0, 0
+            for target in arr:
+                meters, clock, known = transition(previous, target, clock, known)
+                total += meters
+                previous = target
+            return total
 
         improved = True
         guard = 0
         while improved and guard < 40:
             guard += 1
             improved = False
-            cur_len = total_len(route)
-            for i in range(len(route) - 1):
-                for k in range(i + 1, len(route)):
-                    cand = route[:i] + list(reversed(route[i : k + 1])) + route[k + 1 :]
+            cur_len = total_len(order)
+            for i in range(len(order) - 1):
+                for k in range(i + 1, len(order)):
+                    cand = order[:i] + list(reversed(order[i : k + 1])) + order[k + 1 :]
                     if total_len(cand) + 1 < cur_len:
-                        route = cand
+                        order = cand
                         improved = True
                         break
                 if improved:
                     break
 
+        route = [stops[i] for i in order]
     return route
 
 
