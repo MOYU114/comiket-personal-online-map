@@ -100,7 +100,8 @@ class TestM11PdfExport(unittest.TestCase):
         self._tmp.cleanup()
 
     def _get(self, path: str, authenticated: bool = True) -> tuple[int, dict[str, str], bytes]:
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        # 等待上限不是性能断言：本机负载 15+ 时全天 PDF 导出会超过 15s，放宽到 60s（jing 2026-12-19）
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
         headers: dict[str, str] = {}
         if authenticated:
             headers["Cookie"] = f"{auth.SESSION_COOKIE}={self.token}"

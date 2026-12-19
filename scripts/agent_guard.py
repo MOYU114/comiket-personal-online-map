@@ -14,17 +14,32 @@ Subcommands:
         `tests_synced: true`, and ZERO code changes outside `docs/reviews/` since `reviewed_commit`).
     check-merge <review_md> [--skip-tests]
         Full pre-merge gate: check-privacy + check-review --require-supervisor + unittest suite.
+    run-tests [--env both|with-pymupdf|without-pymupdf|current] [--no-record]
+        Developer-side full test run: unittest suite (per module, parallel) + node checks.
+        `without-pymupdf` blocks `fitz` via sitecustomize to mimic the CI matrix leg without PyMuPDF.
+        A passing run is recorded per commit under `<git-common-dir>/agent_guard/test-runs.json`.
+    check-submit <review_md>
+        Pre-submission self-check the implementer MUST run before asking for review:
+        pushed branch, complete review frontmatter, reviewed_commit on the feature branch
+        (not a test/integration merge), based on latest origin/main, clean worktree,
+        scope gate, and both test environments green (local record or GitHub CI).
     install-hooks
         Install local git pre-commit and pre-push hooks protecting `main` / `master`.
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import fnmatch
+import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -297,6 +312,353 @@ def check_review(
     return errors
 
 
+# ---------------------------------------------------------------------------
+# run-tests / check-submit（jing 2026-12-19：测试由开发方与 CI 负责，审核方不再跑全量）
+# ---------------------------------------------------------------------------
+
+TEST_ENVS = ("with-pymupdf", "without-pymupdf")
+SUBMIT_STATUSES = {"READY_FOR_REVIEW", "FIXED_READY_FOR_REVERIFY"}
+WORK_BRANCH_PREFIXES = ("feat/", "fix/", "chore/")
+INTEGRATION_BRANCH = "test/integration"
+CI_WORKFLOW_FILE = "ci-release.yml"
+DEFAULT_SCOPES_FILE = Path.home() / "comiket-dashboard" / "scopes.json"
+NO_PYMUPDF_SITECUSTOMIZE = (
+    "import sys\n"
+    "# agent_guard run-tests --env without-pymupdf: behave as if PyMuPDF is not installed\n"
+    "sys.modules['fitz'] = None\n"
+    "sys.modules['pymupdf'] = None\n"
+)
+
+
+def _git_common_dir(cwd: Path = ROOT_DIR) -> Path:
+    raw = _run_git(["rev-parse", "--git-common-dir"], cwd=cwd).stdout.strip()
+    p = Path(raw)
+    return p if p.is_absolute() else (cwd / p).resolve()
+
+
+def _test_record_path(cwd: Path = ROOT_DIR) -> Path:
+    return _git_common_dir(cwd) / "agent_guard" / "test-runs.json"
+
+
+def load_test_records(cwd: Path = ROOT_DIR) -> dict[str, Any]:
+    path = _test_record_path(cwd)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def record_test_run(sha: str, env_name: str, summary: str, cwd: Path = ROOT_DIR) -> None:
+    path = _test_record_path(cwd)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = load_test_records(cwd)
+    data.setdefault(sha, {})[env_name] = {
+        "ok": True,
+        "summary": summary,
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    # keep the file small: newest 200 commits
+    if len(data) > 200:
+        for old in sorted(data, key=lambda k: max((v.get("at", "") for v in data[k].values()), default=""))[:-200]:
+            data.pop(old, None)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _working_tree_dirty(cwd: Path = ROOT_DIR) -> list[str]:
+    out = _run_git(["status", "--porcelain", "--untracked-files=normal"], cwd=cwd).stdout
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def _node_test_files(cwd: Path) -> list[Path]:
+    """Standalone node tests. Files that read JSON from stdin are driven by their Python twin."""
+    files = []
+    for f in sorted((cwd / "tests").glob("test_*.js")):
+        text = f.read_text(encoding="utf-8", errors="ignore")
+        if "readFileSync(0" in text or "process.stdin" in text:
+            continue
+        files.append(f)
+    return files
+
+
+def run_node_checks(cwd: Path = ROOT_DIR) -> list[str]:
+    """`node` syntax check of every static JS file + standalone node tests."""
+    if not shutil.which("node"):
+        return ["未找到 node，无法跑前端 JS 检查"]
+    errors: list[str] = []
+    js_files = sorted(list((cwd / "static").glob("*.js")) + list((cwd / "static" / "core").glob("*.js")))
+    if js_files:
+        check_js = (
+            "const fs=require('fs'),vm=require('vm');let bad=0;"
+            "for(const f of process.argv.slice(1)){try{new vm.Script(fs.readFileSync(f,'utf8'),{filename:f});}"
+            "catch(e){bad++;console.error(f+': '+e.message);}}process.exit(bad?1:0);"
+        )
+        r = subprocess.run(["node", "-e", check_js, *[str(j) for j in js_files]], cwd=str(cwd),
+                           text=True, capture_output=True)
+        if r.returncode != 0:
+            errors.append("前端 JS 语法检查失败：\n" + r.stderr[-2000:])
+    for f in _node_test_files(cwd):
+        r = subprocess.run(["node", str(f)], cwd=str(cwd), text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            errors.append(f"node 测试失败 {f.relative_to(cwd).as_posix()}：\n{r.stdout[-1000:]}\n{r.stderr[-1500:]}")
+    return errors
+
+
+def run_python_suite(env_name: str, cwd: Path = ROOT_DIR, jobs: int | None = None) -> tuple[list[str], str]:
+    """Run each tests/test_*.py module in its own interpreter, in parallel. Returns (errors, summary)."""
+    env = _clean_git_env()
+    tmpdir = None
+    if env_name == "without-pymupdf":
+        tmpdir = tempfile.mkdtemp(prefix="agent_guard_nofitz_")
+        Path(tmpdir, "sitecustomize.py").write_text(NO_PYMUPDF_SITECUSTOMIZE, encoding="utf-8")
+        env["PYTHONPATH"] = tmpdir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    elif env_name == "with-pymupdf":
+        probe = subprocess.run([sys.executable, "-c", "import fitz"], cwd=str(cwd), env=env, capture_output=True)
+        if probe.returncode != 0:
+            return ["当前 Python 没装 PyMuPDF，无法跑 with-pymupdf 环境（pip install -r requirements-cloud.txt）"], ""
+
+    modules = sorted((cwd / "tests").glob("test_*.py"))
+    failures: list[str] = []
+    t0 = time.monotonic()
+
+    def _one(tf: Path) -> tuple[str, int, str]:
+        r = subprocess.run([sys.executable, "-m", "unittest", f"tests.{tf.stem}"], cwd=str(cwd), env=env,
+                           text=True, capture_output=True)
+        return tf.name, r.returncode, (r.stdout + r.stderr)
+
+    try:
+        workers = jobs or max(2, min(len(modules) or 1, (os.cpu_count() or 4)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            for name, rc, out in ex.map(_one, modules):
+                status = "ok" if rc == 0 else "FAILED"
+                print(f"[agent_guard] [{env_name}] {name}: {status}", flush=True)
+                if rc != 0:
+                    failures.append(f"[{env_name}] {name} 失败：\n{out[-2500:]}")
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    summary = f"{len(modules)} 个测试模块，{time.monotonic() - t0:.0f}s"
+    return failures, summary
+
+
+def run_tests(env_choice: str = "both", record: bool = True, cwd: Path = ROOT_DIR, jobs: int | None = None) -> list[str]:
+    if record:
+        dirty = _working_tree_dirty(cwd)
+        if dirty:
+            return ["工作区有未提交改动，先提交再跑（通过记录按提交记账）：\n  " + "\n  ".join(dirty[:15])]
+    sha = _run_git(["rev-parse", "HEAD"], cwd=cwd).stdout.strip()
+    envs = list(TEST_ENVS) if env_choice == "both" else [env_choice]
+    errors: list[str] = []
+    node_errors = run_node_checks(cwd)
+    errors.extend(node_errors)
+    for env_name in envs:
+        errs, summary = run_python_suite(env_name, cwd=cwd, jobs=jobs)
+        errors.extend(errs)
+        if not errs and not node_errors and record and env_name in TEST_ENVS:
+            record_test_run(sha, env_name, summary + " + node 检查", cwd=cwd)
+            print(f"[agent_guard] 已记录 {sha[:10]} 在 {env_name} 环境测试通过（{summary}）")
+    return errors
+
+
+def _ci_status_for_commit(sha: str, cwd: Path = ROOT_DIR) -> tuple[str, str]:
+    """Return (state, detail). state: success / failure / pending / unknown."""
+    if not shutil.which("gh"):
+        return "unknown", "没装 gh"
+    r = subprocess.run(
+        ["gh", "run", "list", "--commit", sha, "--workflow", CI_WORKFLOW_FILE, "--limit", "20",
+         "--json", "status,conclusion,event,url"],
+        cwd=str(cwd), env=_clean_git_env(), text=True, capture_output=True,
+    )
+    if r.returncode != 0:
+        return "unknown", (r.stderr.strip().splitlines() or ["gh 查询失败"])[-1]
+    try:
+        runs = [x for x in json.loads(r.stdout or "[]") if x.get("event") in ("push", "workflow_dispatch")]
+    except ValueError:
+        return "unknown", "gh 输出无法解析"
+    if not runs:
+        return "unknown", "该提交还没有 CI 运行记录"
+    if any(x.get("conclusion") == "success" for x in runs):
+        return "success", next(x.get("url", "") for x in runs if x.get("conclusion") == "success")
+    if any(x.get("status") != "completed" for x in runs):
+        return "pending", runs[0].get("url", "")
+    return "failure", runs[0].get("url", "")
+
+
+def _load_scopes(path: Path | None = None) -> dict[str, Any] | None:
+    cand = path or Path(os.environ.get("COMIKET_SCOPES_FILE", str(DEFAULT_SCOPES_FILE)))
+    try:
+        return json.loads(cand.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _split_list(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    raw = str(raw or "").split("#")[0]
+    return [x.strip() for x in re.split(r"[,\s]+", raw) if x.strip()]
+
+
+def scope_gate(meta: dict[str, Any], base: str, head: str, cfg: dict[str, Any], cwd: Path = ROOT_DIR) -> list[str]:
+    """Same rules as the dashboard merge script: files outside `scope` (+shared/hub/scope_exempt) are rejected."""
+    if str(meta.get("phase", "")).startswith("phase-plan-"):
+        return []
+    names = _split_list(meta.get("scope"))
+    if not names:
+        return ["评审单缺少 scope（venue / editor / offline / import / governance）"]
+    unknown = [n for n in names if n not in cfg.get("scopes", {})]
+    if unknown:
+        return [f"评审单 scope 写的是未知范围：{', '.join(unknown)}"]
+    allowed = list(cfg.get("shared", [])) + list(cfg.get("hub", []))
+    for n in names:
+        allowed += cfg["scopes"][n]["paths"]
+    exempt = _split_list(meta.get("scope_exempt"))
+    diff = _run_git(["diff", "--no-renames", "--name-only", f"{base}...{head}"], cwd=cwd).stdout
+    changed = {f.strip() for f in diff.splitlines() if f.strip() and not f.startswith("docs/reviews/")}
+    problems = [f"越界改动 {f}（不属于 {' '.join(names)}，需写进 scope_exempt 并说明理由）"
+                for f in sorted(changed) if not any(fnmatch.fnmatch(f, g) for g in allowed + exempt)]
+    limit = int(cfg.get("hub_max_lines", 0) or 0)
+    if limit:
+        for f in sorted(changed & set(cfg.get("hub", []))):
+            if f in exempt:
+                continue
+            stat_out = _run_git(["diff", "--numstat", f"{base}...{head}", "--", f], cwd=cwd, check=False).stdout.split()
+            if len(stat_out) >= 2 and stat_out[0].isdigit() and stat_out[1].isdigit():
+                n = int(stat_out[0]) + int(stat_out[1])
+                if n > limit:
+                    problems.append(f"公共文件 {f} 改动 {n} 行，超过 {limit} 行上限")
+    return problems
+
+
+def _read_review_for_submit(review_path: Path, cwd: Path) -> tuple[str | None, str]:
+    """Prefer the file on disk (may live in the integration worktree), then origin/test/integration, then HEAD."""
+    p = review_path if review_path.is_absolute() else (cwd / review_path)
+    if p.is_file():
+        return p.read_text(encoding="utf-8"), str(p)
+    rel = review_path.as_posix()
+    for ref in (f"origin/{INTEGRATION_BRANCH}", "HEAD"):
+        r = _run_git(["show", f"{ref}:{rel}"], cwd=cwd, check=False)
+        if r.returncode == 0:
+            return r.stdout, f"{ref}:{rel}"
+    return None, rel
+
+
+def check_submit(
+    review_path: Path,
+    cwd: Path = ROOT_DIR,
+    fetch: bool = True,
+    query_ci: bool = True,
+    scopes: dict[str, Any] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Returns (errors, notes)."""
+    errors: list[str] = []
+    notes: list[str] = []
+
+    branch = get_current_branch(cwd=cwd)
+    if not branch.startswith(WORK_BRANCH_PREFIXES):
+        return [f"请在自己的特性分支（feat/ fix/ chore/）上运行 check-submit，当前是 `{branch}`"], notes
+
+    if fetch:
+        f = _run_git(["fetch", "origin", "main", INTEGRATION_BRANCH, branch], cwd=cwd, check=False)
+        if f.returncode != 0:
+            f = _run_git(["fetch", "origin", "main"], cwd=cwd, check=False)
+            if f.returncode != 0:
+                errors.append("git fetch origin 失败，无法确认 origin/main 与远端分支状态")
+
+    # 1. 工作区干净
+    dirty = _working_tree_dirty(cwd)
+    if dirty:
+        errors.append("工作区不干净，先提交或清理：\n    " + "\n    ".join(dirty[:15]))
+
+    # 2. 分支已推送且远端与本地一致
+    head = _run_git(["rev-parse", "HEAD"], cwd=cwd).stdout.strip()
+    remote = _run_git(["rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}"], cwd=cwd, check=False)
+    remote_sha = remote.stdout.strip() if remote.returncode == 0 else ""
+    if not remote_sha:
+        errors.append(f"分支 `{branch}` 还没推送：git push -u origin {branch}")
+    elif remote_sha != head:
+        errors.append(f"本地 {head[:10]} 与 origin/{branch} {remote_sha[:10]} 不一致，先 push（或 pull）")
+
+    # 3. 评审单存在且 frontmatter 完整
+    text, where = _read_review_for_submit(review_path, cwd)
+    if text is None:
+        errors.append(f"找不到评审单 {where}（磁盘、origin/{INTEGRATION_BRANCH}、HEAD 都没有）")
+        return errors, notes
+    notes.append(f"评审单读取自 {where}")
+    meta, _ = parse_frontmatter(text)
+    for key in ("phase", "scope", "status", "reviewed_commit"):
+        if not str(meta.get(key, "") if not isinstance(meta.get(key), list) else " ".join(meta.get(key))).strip():
+            errors.append(f"评审单 frontmatter 缺少 `{key}`")
+    if "specs" not in meta:
+        errors.append("评审单 frontmatter 缺少 `specs`（无 spec 时写 `specs: []`）")
+    status = str(meta.get("status", "")).strip()
+    if status and status not in SUBMIT_STATUSES:
+        errors.append(f"status 应为 READY_FOR_REVIEW 或 FIXED_READY_FOR_REVERIFY，当前是 {status!r}")
+    if meta.get("tests_synced") is not True:
+        errors.append("评审单需写 tests_synced: true（并已更新 specs/<feature>/testing.md）")
+    specs = meta.get("specs") or []
+    for sp in ([specs] if isinstance(specs, str) else specs):
+        if sp and sp != "[]":
+            errors.extend(check_spec_dir(Path(sp), cwd=cwd))
+
+    # 4. reviewed_commit 在特性分支上，且不是 test/integration 上的合并提交
+    rc_raw = str(meta.get("reviewed_commit", "")).strip()
+    rc = ""
+    if rc_raw:
+        v = _run_git(["rev-parse", "--verify", "-q", f"{rc_raw}^{{commit}}"], cwd=cwd, check=False)
+        if v.returncode != 0:
+            errors.append(f"reviewed_commit `{rc_raw}` 在本仓库不存在（是否没 push / 填错？）")
+        else:
+            rc = v.stdout.strip()
+    if rc:
+        tip = remote_sha or head
+        if _run_git(["merge-base", "--is-ancestor", rc, tip], cwd=cwd, check=False).returncode != 0:
+            errors.append(f"reviewed_commit {rc[:10]} 不在分支 `{branch}` 上；必须填本特性分支的提交")
+        else:
+            ok, files, _ = non_review_diff_since(rc, target_ref=tip, cwd=cwd)
+            if not ok and files:
+                errors.append(f"reviewed_commit {rc[:10]} 之后分支上还有代码改动（{', '.join(files[:8])}），请把 reviewed_commit 更新为分支最新提交")
+        integ = _run_git(["rev-parse", "--verify", "-q", f"refs/remotes/origin/{INTEGRATION_BRANCH}"], cwd=cwd, check=False)
+        if integ.returncode == 0:
+            first_parent = set(_run_git(["rev-list", "--first-parent", f"origin/main..origin/{INTEGRATION_BRANCH}"], cwd=cwd, check=False).stdout.split())
+            merges = set(_run_git(["rev-list", "--merges", f"origin/main..{rc}"], cwd=cwd, check=False).stdout.split())
+            if rc in first_parent and rc in merges:
+                errors.append(f"reviewed_commit {rc[:10]} 是 test/integration 上的合并提交，必须填特性分支自己的提交")
+            elif merges & first_parent:
+                errors.append(f"reviewed_commit {rc[:10]} 的历史里带进了 test/integration 的合并提交（会把别的单子一起带进 main），请从 origin/main 重新切分支或 rebase 掉")
+        # 5. 基于最新 origin/main
+        if _run_git(["merge-base", "--is-ancestor", "origin/main", rc], cwd=cwd, check=False).returncode != 0:
+            behind = _run_git(["rev-list", "--count", f"{rc}..origin/main"], cwd=cwd, check=False).stdout.strip()
+            errors.append(f"reviewed_commit 没有基于最新 origin/main（落后 {behind} 个提交）：git fetch origin && git rebase origin/main，测试后重新 push 并更新 reviewed_commit")
+
+    # 6. 范围门禁（与看板合入脚本同一套规则）
+    if rc:
+        cfg = scopes if scopes is not None else _load_scopes()
+        if cfg is None:
+            notes.append("未找到 scopes.json（~/comiket-dashboard/scopes.json 或 $COMIKET_SCOPES_FILE），跳过范围门禁")
+        else:
+            errors.extend(scope_gate(meta, "origin/main", rc, cfg, cwd=cwd))
+
+    # 7. 两种测试环境都通过：本地记录或 GitHub CI 绿
+    if rc:
+        rec = load_test_records(cwd).get(rc, {})
+        local_ok = all(rec.get(e, {}).get("ok") for e in TEST_ENVS)
+        if local_ok:
+            notes.append(f"本地测试记录：{rc[:10]} 两种环境均通过")
+        else:
+            state, detail = _ci_status_for_commit(rc, cwd) if query_ci else ("unknown", "未查询 CI")
+            if state == "success":
+                notes.append(f"GitHub CI 已通过：{detail}")
+            else:
+                missing = [e for e in TEST_ENVS if not rec.get(e, {}).get("ok")]
+                hint = {"pending": f"CI 还在跑（{detail}），等它变绿再提审",
+                        "failure": f"CI 失败（{detail}），先修好",
+                        "unknown": f"CI 状态未知（{detail}）"}[state]
+                errors.append(f"{rc[:10]} 缺少测试通过记录（{', '.join(missing)}），且{hint}。"
+                              f"本地可跑：python3 scripts/agent_guard.py run-tests")
+    return errors, notes
+
+
 def install_hooks(cwd: Path = ROOT_DIR, force: bool = False) -> Path:
     hooks_rel = _run_git(["rev-parse", "--git-path", "hooks"], cwd=cwd).stdout.strip()
     hooks_dir = Path(hooks_rel) if Path(hooks_rel).is_absolute() else (cwd / hooks_rel)
@@ -364,6 +726,17 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--skip-tests", action="store_true", help="Skip running unittest suite")
     p_merge.add_argument("--target-ref", default="HEAD", help="Git ref to verify (default: HEAD)")
 
+    p_tests = sub.add_parser("run-tests", help="Run full test suite (both PyMuPDF envs) and record the pass")
+    p_tests.add_argument("--env", default="both", choices=["both", *TEST_ENVS, "current"],
+                         help="both (default) / with-pymupdf / without-pymupdf / current (CI: as installed)")
+    p_tests.add_argument("--no-record", action="store_true", help="Do not record the pass (CI)")
+    p_tests.add_argument("--jobs", type=int, default=None, help="Parallel test modules (default: CPU count)")
+
+    p_submit = sub.add_parser("check-submit", help="Implementer pre-submission self-check (run before READY_FOR_REVIEW)")
+    p_submit.add_argument("review_file", help="Path to docs/reviews/phase-*-review.md (disk path, or repo path on origin/test/integration)")
+    p_submit.add_argument("--no-fetch", action="store_true", help="Skip git fetch origin")
+    p_submit.add_argument("--no-ci", action="store_true", help="Do not query GitHub CI via gh")
+
     p_hooks = sub.add_parser("install-hooks", help="Install local git pre-commit and pre-push hooks")
     p_hooks.add_argument("--force", action="store_true", help="Backup and overwrite existing unmanaged hooks")
 
@@ -390,6 +763,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             if test_res.returncode != 0:
                 errors.append("单元测试未通过，拒绝合并至 main")
+    elif args.cmd == "run-tests":
+        errors = run_tests(args.env, record=not args.no_record and args.env != "current", jobs=args.jobs)
+    elif args.cmd == "check-submit":
+        errors, notes = check_submit(Path(args.review_file), fetch=not args.no_fetch, query_ci=not args.no_ci)
+        for n in notes:
+            print(f"[agent_guard] {n}")
     elif args.cmd == "install-hooks":
         try:
             hooks_dir = install_hooks(force=args.force)
