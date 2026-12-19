@@ -1,20 +1,16 @@
-# M26 Testing
+# M26 回归 · 93d84f8b6309c2df5be163e23dd44e9c2fae763b
 
-## 当前基线
-- worktree：`~/comiket-worktrees/feat-m26-lane-snap-fix`
-- 分支：`feat/m26-lane-snap-fix`
-- 基线：`origin/main` `0db1eede30cd13b5af9c33e3b3337d64728190bd`
+基于 origin/main f799a99。执行 `python3 scripts/agent_guard.py run-tests --env both --no-record` 两套通过，最终文档提交再跑 `run-tests` 记账。精确比较，未放宽距离容差。
 
-## 已执行
-- `python3 scripts/build_nav_graph.py --event C109 --verify`
-  - e123: nodes=856, edges=1282, islands=178, walls=8, blocked=6
-  - e7: nodes=362, edges=535, islands=67, walls=2, blocked=1
-  - w12: nodes=586, edges=887, islands=142, walls=2, blocked=4
-  - 结果：VERIFY OK，三馆保持单连通且 0 edge collision。
-- `python3 -m unittest discover -s tests -p 'test_m26_lane_snap_fix.py' -q`：3/3 OK。
-- 浏览器截图命令已尝试，但当前 worktree Node 环境缺少 `playwright` 模块，未能生成 375/1440 截图；因此不可提审，待依赖环境恢复后补采集。
+| 场景 | 原始 → 加泳道 → 对齐岛摊终点 |
+|---|---|
+| 東7 W-48a / API、离线 Markdown | 20 → 16 → 13 m；跨馆总段 300 → 296 → 293 m，换馆仍 280 m |
+| 60 分钟自选起点 / 25、63 分钟到门 | 步行 0.7 → 0.6 → 0.5 分钟；ETA 60.5、25.5、63.5 |
+| 東7 自动出口 | out-near 18 → out-far 16 → out-far 13 m；手选 out-near 15 m |
+| 西1 自动、手选 | 91 → 91 → 90 m，138 → 138 → 137 m；自动 1.7 → 1.6 分钟 |
+| 西2 い-52b | 87 → 83 → 82 m |
+| Android golden 六场景 | 1668、1379、1277、1457、1698、0 m 前后相同；折点与接入坐标重导 |
 
-## 门禁阻塞
-- 当前 `run-tests --env current --no-record` 未通过：既有 `test_hall_api.py`、`test_hall_routing.py`、`test_m3_android_offline.py` 的距离期望因 nav mesh 新增中间泳道发生变化；`test_m20_phase3.py` 的横向边标签断言也需适配新增 h:65.2 线。
-- 因全量测试未绿且缺少 Node `playwright`，尚未创建 READY_FOR_REVIEW 评审单，也未提交 test/integration；不合 main。
+新增过道消除绕行；终点落在可走边，不再计向摊位面伸出的短线。`python3 scripts/export_golden_vectors.py` 采用与 JS 同一 legacy 入口 fixture 去掉 hall_entrances，仍读真实 C109 路网；24 坐标、6 场景 deep equal。`test_m20_phase3` 按横道两侧实际格子判断双侧标注，保留每馆每区块至少一次。
 
+`python3 scripts/build_nav_graph.py --verify --sync-aisles`：东123、东7、西12 各 1282、535、887 边，单连通且无碰撞。`python3 -m unittest tests.test_m26_lane_snap_fix` 2/2，4430 格逐格检查 a/b/ab 正面边并固定种子随机投影（误差 ≤0.0051 地图单位）。`node tests/m26_browser.js` 在本机 Chrome 375/1440 均通过，第 13→14 站同道拖动，途经点 (36.95,52.1004)，終点 ハ-08a (36.95,53.34)。六张截图随评审单提交。
