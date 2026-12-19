@@ -357,3 +357,14 @@ class TestM15MapFirstEditing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBatchRequiresSelection(unittest.TestCase):
+    def test_targeted_batch_actions_need_booth_ids(self) -> None:
+        """Targeted map batch actions must never fall back to every booth of the user."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_db = Path(tmp) / "guard.db"
+            db.init_db(tmp_db)
+            for action in ("set_priority", "set_bought", "remove_from_route", "add_to_route"):
+                with self.assertRaises(ValueError):
+                    db.batch_update_user_booths("u-guard", action, 0, db_path=tmp_db, booth_ids=[], priority="S", bought=True)

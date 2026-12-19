@@ -682,6 +682,8 @@ def batch_update_user_booths(
 ) -> list[dict[str, Any]]:
     init_db(db_path)
     clean_ids = [str(x).strip() for x in (booth_ids or []) if str(x).strip()]
+    if action in ("set_priority", "set_bought", "remove_from_route", "add_to_route") and not clean_ids:
+        raise ValueError("请先选择要批量操作的摊位")
     with _DB_LOCK, get_conn(db_path) as conn:
         now = _utcnow()
         params: list[Any] = [now, user_id]

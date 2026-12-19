@@ -770,6 +770,9 @@
       const idSet = Array.isArray(opts && opts.booth_ids) && opts.booth_ids.length
         ? new Set(opts.booth_ids.map((x) => String(x)))
         : null;
+      if (!idSet && ["set_priority", "set_bought", "remove_from_route", "add_to_route"].includes(action)) {
+        throw new Error("请先选择要批量操作的摊位");
+      }
       for (const b of all) {
         if (idSet) {
           if (!idSet.has(b.id)) continue;
