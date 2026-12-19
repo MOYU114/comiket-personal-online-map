@@ -169,6 +169,11 @@ async function exercise(browser, data, mobile) {
   const order = () => page.locator(".route-step").evaluateAll(items => items.map(item => item.dataset.id));
   const line = () => page.locator(".route-line").first().getAttribute("d");
   const click = async selector => { await page.locator(selector).first().click(); await wait(); };
+  const capture = async name => {
+    if (!process.env.M20_SCREENSHOTS) return;
+    const filename = `${name}-${page.viewportSize().width}.png`;
+    await page.screenshot({ path: path.join(process.env.M20_SCREENSHOTS, filename) });
+  };
   try {
     await page.goto(url);
     if (mobile) await page.click('[data-mobile-tab-target="route"]');
@@ -183,6 +188,11 @@ async function exercise(browser, data, mobile) {
     if (mobile) {
       await click('[data-mobile-tab-target="map"]');
       assert(await page.locator("#routeDraftStrip").isVisible());
+      await capture("map-draft");
+      await click("#btnDraftFold");
+      assert(await page.isHidden("#draftStripStatus"));
+      await click("#btnDraftFold");
+      assert(await page.isVisible("#draftStripStatus"));
       await click("#btnDraftPanel");
       assert(await page.locator("#routeEditControls").isVisible());
     }
@@ -193,6 +203,8 @@ async function exercise(browser, data, mobile) {
     for (const number of [2, 3, 5, 6]) await click(`.route-step[data-idx="${number}"] [data-route-select]`);
     assert.match(await page.textContent("#routeGroups"), /已选 4 站 · 分 2 段/);
     await click('[data-strategy="strict"]');
+    await page.locator("#routeEditControls").scrollIntoViewIfNeeded();
+    await capture("groups");
     await click('[data-route-scope="all"]');
     await click('[data-edit-action="cancel"]');
     assert.deepEqual(await order(), initial);
@@ -208,6 +220,9 @@ async function exercise(browser, data, mobile) {
       await page.locator(`.map-pin[data-id="${initial[1]}"]`).first().dispatchEvent("click");
       await click("#popMoveUpBtn");
       assert.equal((await order())[0], initial[1]);
+      await page.selectOption("#popMoveTo", "3");
+      await wait();
+      assert.equal((await order())[3], initial[1]);
       await click("#popCloseBtn");
       await click('[data-edit-action="cancel"]');
       await click("#btnResetOrder");
@@ -224,6 +239,8 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual((await order()).slice(1, 4), initial.slice(0, 3));
     await click('[data-route-side="right"]');
     const expected = await order();
+    await page.locator(".route-step.is-locked").first().scrollIntoViewIfNeeded();
+    await capture("locked");
     assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.route.steps.map(step => step.booth_id)), initial);
     if (!mobile) {
       await click('[data-edit-action="save"]');
