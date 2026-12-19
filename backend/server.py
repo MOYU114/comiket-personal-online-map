@@ -202,6 +202,57 @@ def _get_gzipped_static(target: Path, raw: bytes) -> bytes:
     return compressed
 
 
+BUILD_PLACEHOLDER = "__CMK_BUILD__"
+_BUILD_TEMPLATED_FILES = ("sw.js", "index.html")
+_BUILD_ID_LOCK = threading.Lock()
+_BUILD_ID: str | None = None
+
+
+def compute_build_id(static_dir: Path = STATIC_DIR, data_dir: Path = DATA_DIR) -> str:
+    """Content hash of every file the web app / service worker can cache.
+
+    The service worker embeds this in its cache name, so any deploy that changes a
+    static or /data/ asset produces new sw.js bytes, a fresh install and a coherent
+    precache. Without it the old SW kept serving yesterday's index.html/app.js
+    against today's API (P0 2026-12-19: blank screen after deploy).
+    """
+    import hashlib
+
+    digest = hashlib.sha256()
+    roots = [(static_dir, "static"), (data_dir, "data")]
+    for base, label in roots:
+        if not base.is_dir():
+            continue
+        for path in sorted(p for p in base.rglob("*") if p.is_file()):
+            rel = path.relative_to(base).as_posix()
+            if label == "data" and path.suffix.lower() not in (".json", ".svg"):
+                continue
+            if rel.startswith(".") or "/." in rel:
+                continue
+            digest.update(f"{label}/{rel}\0".encode("utf-8"))
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()[:12]
+
+
+def get_build_id() -> str:
+    global _BUILD_ID
+    override = os.environ.get("CMK_BUILD_ID", "").strip()
+    if override:
+        return re.sub(r"[^A-Za-z0-9._-]", "", override)[:40] or "dev"
+    with _BUILD_ID_LOCK:
+        if _BUILD_ID is None:
+            try:
+                _BUILD_ID = compute_build_id()
+            except OSError:
+                _BUILD_ID = "dev"
+        return _BUILD_ID
+
+
+def _apply_build_template(raw: bytes) -> bytes:
+    return raw.replace(BUILD_PLACEHOLDER.encode("ascii"), get_build_id().encode("ascii"))
+
+
 def _schedule_user_sync(user_id: str) -> None:
     """Schedule GCS SQLite snapshot backup only (user Sheets auto-sync runs on frontend with memory OAuth token)."""
     _ = user_id
@@ -467,10 +518,13 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 ctype = f"{ctype}; charset=utf-8"
         base_ctype = ctype.split(";")[0].strip().lower()
         raw = target.read_bytes()
+        templated = target.parent == STATIC_DIR.resolve() and target.name in _BUILD_TEMPLATED_FILES
+        if templated:
+            raw = _apply_build_template(raw)
         extra_headers: list[tuple[str, str]] = []
         accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
         if base_ctype in _COMPRESSIBLE_TYPES and len(raw) >= 1024 and "gzip" in accept_enc:
-            raw = _get_gzipped_static(target, raw)
+            raw = gzip.compress(raw, compresslevel=6) if templated else _get_gzipped_static(target, raw)
             extra_headers.extend([("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")])
         elif base_ctype in _COMPRESSIBLE_TYPES:
             extra_headers.append(("Vary", "Accept-Encoding"))
@@ -640,6 +694,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({
                     "authenticated": user is not None,
                     "user": user,
+                    # A session cookie was sent but is unknown/expired: the client
+                    # shows an explicit re-login prompt instead of a silent reset.
+                    "session_expired": user is None and bool(self._get_session_token()),
                     "google_client_id": cfg["google_client_id"],
                     "allow_registration": cfg["allow_registration"],
                 })
