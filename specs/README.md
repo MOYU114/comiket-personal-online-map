@@ -14,7 +14,6 @@
 | **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | `docs/reviews/phase-m20-p1-p2-review.md` |
 | **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
 | **M23** | [m23-ab-half-cells](./m23-ab-half-cells/requirements.md) | `feat/m23-ab-half-cells` | scope: venue · 修正岛摊 a/b 半格逆时针划分方向（三图全量重算、四消费方同步、截图岛回归） | `docs/reviews/phase-m23-review.md` |
-| **M24** | [m24-hall-fold](./m24-hall-fold/requirements.md) | `feat/m24-hall-fold-submit` | scope: venue · 手机端（≤768px）入馆、起点、出馆设置默认折叠，选点/草稿时保持展开 | `docs/reviews/phase-m24-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
@@ -47,6 +46,7 @@
 | **—** | [archive/m23-ab-half-cells](./archive/m23-ab-half-cells/) | 已合入 `main`（`8fdca45`） | ✅ 已归档（合入时自动） | [phase-m23-review.md](../docs/reviews/phase-m23-review.md) |
 | **Venue 后续** | [archive/venue-followups](./archive/venue-followups/) | 已合入 `main`（`b81de46`） | ✅ 已归档（合入时自动） | [phase-venue-followups-review.md](../docs/reviews/phase-venue-followups-review.md) |
 | **M22** | [archive/m22-list-merge-order](./archive/m22-list-merge-order/) | 已合入 `main`（`8674861`） | ✅ 已归档（合入时自动） | [phase-m22-review.md](../docs/reviews/phase-m22-review.md) |
+| **M24** | [archive/m24-hall-fold](./archive/m24-hall-fold/) | 已合入 `main`（`2f7997f`） | ✅ 已归档（合入时自动） | [phase-m24-review.md](../docs/reviews/phase-m24-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
