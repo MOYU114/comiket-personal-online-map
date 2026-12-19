@@ -1,9 +1,5 @@
 # 跨模块整体架构设计（PC Web / Mobile Web / Android Offline App）
 
-## M30 · 摊位区域标记
-
-`static/core/region_cells.js` 建立真实格键索引、手势历史与分组路径，`region_editor.js` 将选择、管理、预览接到 M15 视口和 M20 灰格之上，个人半格与路线仍在上层。`region_store.js` 在现有 IndexedDB meta 按用户/届次/地图保存快照及待同步变更，`backend/regions.py` 在已认证会话中校验官方键、逐 ID 合并到 map_regions；版本和时间由服务端生成。SW 预缓存模块，断网时读取本机副本，回网重传。区域不进入个人清单、路网或寻路输入。
-
 ## 1. 多端共享核心架构
 
 ```mermaid
@@ -85,6 +81,6 @@ flowchart TB
 
 **只读展示**　`static/core/hall_entrances.js` 的 `passageInfo()` 在分馆面板追加 `<details class="hall-rules">`（样式在 `static/hall_entrances.css`），列出规则条数、类型、地图、日期、时段、状态与依据并注明「只读、编辑入口归动线编辑器」；动态文本一律经 `escapeHtml`。不提供任何写入接口或编辑控件。
 
-## M28 浏览器启动
+## 个人表格绑定
 
-服务端按静态内容签发 X-Cmk-Build，HTML 引用同代 JS/CSS。SW 仅处理静态白名单，完整安装后写 ready 标记；缓存读取上限 1.1 秒，同代网络补读上限 4 秒。首次未受控导航须结合浏览器 Navigation Timing 和入口日志诊断。core/pwa_startup.js 对配置、身份、清单、动线 GET 执行 8+7 秒预算。离线身份仅供本地视图，恢复在线先验证账号。
+`backend/sync_settings.py` 在 SQLite 初始化时仅保留有本人授权标记的表格目标，不更改规划偏好或摊位。`backend/cloud_sync.py` 使用本人 `drive.file` 授权访问表格，数据库快照独立运行。切换表格时自动推送默认关闭。

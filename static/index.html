@@ -612,11 +612,7 @@
     <div class="modal-body">
       <div class="cloud-status-card">
         <div class="cloud-status-row">
-          <span class="cloud-status-label">数据库持久化</span>
-          <span class="cloud-badge local" id="cloudGcsBadge">本地 SQLite</span>
-        </div>
-        <div class="cloud-status-row">
-          <span class="cloud-status-label">云盘授权模式</span>
+          <span class="cloud-status-label">表格同步</span>
           <span class="cloud-badge local" id="cloudAuthModeBadge">未绑定</span>
         </div>
         <div class="cloud-status-row">
@@ -630,12 +626,8 @@
         <div class="cloud-error-box" id="cloudLastError" style="display:none;"></div>
       </div>
 
-      <!-- Batch 2: Google User Incremental Drive OAuth + Picker / One-Click Create -->
       <div id="cloudOauthBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;font-size:12px;color:#1e3a8a;line-height:1.55;">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <span>🔐 <strong>本人 Google 云盘增量授权</strong>（仅单文件 `drive.file` 权限）</span>
-          <span class="cloud-badge local" id="cloudDriveTokenBadge">未授权</span>
-        </div>
+        <div id="cloudBindingHint">新建表格后会立即写入当前摊位清单。</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
           <button type="button" class="btn btn-sm btn-primary" id="btnAuthGoogleDrive">🔗 授权我的 Google 云盘</button>
           <button type="button" class="btn btn-sm btn-success" id="btnCreateGoogleSheet">✨ 一键新建我的 Comiket 表格</button>
@@ -651,11 +643,6 @@
         </div>
       </div>
 
-      <div id="cloudLegacyMigrationBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;font-size:12px;color:#92400e;line-height:1.55;">
-        <div><strong>⚠️ 旧版服务账号绑定迁移指引</strong>：旧版共享服务账号同步已下线，您原先绑定的表格链接仍保留在上方供查阅。</div>
-        <div style="margin-top:4px;">请点击上方「📂 从云盘选择表格」重新授权该文件，或点击「✨ 一键新建我的 Comiket 表格」切换为更安全的本人 Google 单文件授权。</div>
-      </div>
-
       <div id="cloudPullPreviewBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;font-size:12.5px;color:#14532d;line-height:1.55;">
         <div id="cloudPullPreviewText" style="font-weight:600;"></div>
         <div style="margin-top:4px;font-size:11.5px;color:#166534;">• 合并追加：保留本地独有摊位与已打卡「已买」状态（推荐） · 覆盖本地：整表替换为云端数据</div>
@@ -667,23 +654,19 @@
       </div>
 
       <div class="form-grid" id="cloudSheetFormWrap" style="margin-top:12px;">
-        <div class="form-field full">
-          <label for="cloudSheetId">当前绑定的 Google Sheet ID（仅通过「一键新建」或「从云盘选择」授权）</label>
-          <input type="text" id="cloudSheetId" placeholder="点击上方「一键新建」或「从云盘选择表格」自动填入" readonly />
-        </div>
         <div class="form-field">
-          <label for="cloudSheetTab">Sheet Tab 工作表名</label>
+          <label for="cloudSheetTab">工作表名</label>
           <input type="text" id="cloudSheetTab" value="booths" placeholder="booths" />
         </div>
         <div class="form-field" style="justify-content:flex-end;">
           <label class="inline-chk" style="margin-bottom:7px;font-size:12.5px;color:var(--text);">
-            <input type="checkbox" id="cloudAutoSync" /> AUTO_SYNC（会话内已授权时自动推送）
+            <input type="checkbox" id="cloudAutoSync" /> 本次授权有效期间自动推送更改
           </label>
         </div>
       </div>
 
       <div class="x-status" id="cloudActionStatus" style="margin-top:10px;margin-bottom:0;"></div>
-      <p class="cloud-help-note" id="cloudHelpNote">提示：Google 登录用户使用本人单文件授权（drive.file）直连个人 Google 表格，无需共享给任何第三方服务账号；非 Google 用户请使用本地 CSV 导入导出。</p>
+      <p class="cloud-help-note" id="cloudHelpNote">仅访问你在这里创建或选定的 Google 表格。推送会覆盖目标工作表中的清单，拉取前可预览。</p>
     </div>
     <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
       <button class="btn btn-primary" id="btnCloudSave">💾 保存配置</button>

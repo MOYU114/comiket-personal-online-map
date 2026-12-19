@@ -367,7 +367,7 @@ def _login_or_register_google_identity(info: dict[str, Any], db_path: Path | Non
                 )
                 conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
                 conn.execute(
-                    "UPDATE user_settings SET google_sheet_id = '', auto_sync_sheet = 0, sheet_verified = 0 WHERE user_id = ?",
+                    "UPDATE user_settings SET personal_sheet_id = '', google_sheet_tab = 'booths', auto_sync_sheet = 0 WHERE user_id = ?",
                     (row["id"],),
                 )
                 password_reset_for_security = True
