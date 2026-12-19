@@ -239,3 +239,7 @@
 - **新增回归**：`tests/test_m20_phase3.py` 新增 4 项——删除端点、改到第 3 天、设 NONE + 批量 `remove_from_route`、已存方案被改坏（途经点或 `pts` 失效，模拟路网升级导致重新生成失败）；每项断言 `read_route`、`read_route(export=True)`、`export_routes`、`edit_route` 预览都不抛错，失效段回到自动最短且与 `edit.invalid_manual_paths` / 告警一致，改坏的已存数据若由客户端显式提交仍被拒绝。`tests/test_m20_phase3.js` 新增同样的删除 / 移日 / NONE（含批量）/ 已存方案失效四组离线场景，断言 `planRoute`、`exportMarkdown`、`previewRoute` 均可用。`tests/m20_browser.js` 新增 1440px 浏览器复现链：选未锁定段拖出途经点并确认 → DELETE 端点摊位 → 刷新 → `GET /api/route?day=1` 为 200、`manual_paths` 为 0 → 点「编辑动线」弹窗可打开。
 
 **边界**：未修改 `data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/map_viewport.js`、`static/core/data_provider.js`；venue 的入口/出口与单行、封路仍归 hall 修复。M20 第 4 期（探索优先等）未做，`spec_partial: true` 不变。
+
+### 浏览器回归选择器修正（R4）
+
+R4 浏览器回归在编辑弹窗仍保持打开时，使用强制点击编辑页外的站点选择框，避免弹窗遮挡造成测试自身误报；完整 `tests/m20_browser.js` 四个场景均通过。该修正只影响测试稳定性，不改变产品代码。
