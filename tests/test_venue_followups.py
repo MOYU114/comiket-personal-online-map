@@ -259,6 +259,63 @@ const driver = {
         self.assertIn("venue_choices", json.dumps(data))
 
 
+class OfflineDayStarts(unittest.TestCase):
+    def check_provider(self, platform):
+        script = r"""
+const assert = require("node:assert/strict");
+const data = require("./static/core/data_provider.js");
+const cfg = require("./data/event_config.json");
+const platform = JSON.parse(require("fs").readFileSync(0, "utf8"));
+assert.equal(Object.hasOwn(cfg, "entrances"), false);
+let reads = 0;
+const config = new Proxy(cfg, {get(target, key) {
+  if (["entrances", "default_entries"].includes(key)) reads++;
+  return target[key];
+}});
+(async () => {
+  let provider, db;
+  if (platform === "web") {
+    globalThis.__COMIKET_UI__ = {user: {id: "demo"}};
+    provider = data.createWebApiProvider({
+      apiFetch: async () => { throw new TypeError("Failed to fetch"); },
+      offlineStore: {
+        async getMeta(key) { return key === "config" ? config : null; },
+        async getSnapshot() { return {booths: []}; }, async listPending() { return []; }
+      }
+    });
+  } else {
+    db = new (require("node:sqlite").DatabaseSync)(":memory:");
+    const driver = {
+      async open() {}, async close() {}, async execute(sql) { db.exec(sql); },
+      async run(sql, args = []) { return db.prepare(sql).run(...args); },
+      async query(sql, args = []) { return db.prepare(sql).all(...args); }
+    };
+    provider = data.createAndroidSqliteProvider({driver, config});
+  }
+  try {
+    for (const [day, entryId, id] of [[3, null, "E7a"], [1, "e2_galleria", "E2a"], [2, "W2a", "W2a"]]) {
+      const route = await provider.planRoute({day, entryId});
+      if (platform === "web") assert.equal(route.offline, true);
+      assert.equal(route.entry.id, id);
+      assert.equal(route.entry.label, cfg.hall_entrances.doors.find(d => d.id === id).label);
+    }
+    await assert.rejects(provider.planRoute({day: 1, entryId: "invalid-door"}));
+    console.log(JSON.stringify({reads}));
+  } finally { db?.close(); }
+})().catch(e => {console.error(e); process.exitCode = 1;});
+"""
+        try:
+            self.assertEqual(node(script, platform), {"reads": 0})
+        except subprocess.CalledProcessError as err:
+            self.fail(err.stderr)
+
+    def test_web_network_failure_uses_doors(self):
+        self.check_provider("web")
+
+    def test_android_sqlite_uses_doors(self):
+        self.check_provider("android")
+
+
 class PassageRulesParityTests(unittest.TestCase):
     def setUp(self):
         self.nodes = mesh_config()["nav_graph"]["maps"]["e123"]["nodes"]

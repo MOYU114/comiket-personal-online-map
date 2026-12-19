@@ -6,9 +6,9 @@ branch: test/integration
 integration_branch: test/integration
 scope: venue
 scope_exempt: backend/route_plan.py, static/core/data_provider.js, static/core/route_plan.js  # 跨范围接线说明：backend/route_plan.py（editor）只在 _read 中用 normalize_entry_id / resolve_day_entry 迁移已保存的旧起点并 UPDATE route_plans，不改锁、版本与站序语义；static/core/data_provider.js（offline）只新增 loadVenueChoices / saveVenueChoices 两个 Provider 方法与 venue_choices:<event> 元数据键，不改离线同步/缓存/用户隔离；static/core/route_plan.js（editor）只在 read 中用 router.resolveDayEntry 校验入口并回写 saved.entry，不改锁对、草稿或版本冲突规则。
-reviewed_commit: 760a84935eed6232c45af5e2c83f7b53086b0dd7
-round: 1
-status: READY_FOR_REVIEW
+reviewed_commit: 3d9571c67934ad06f926772359a2c837fa1d35a6
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
@@ -17,16 +17,14 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:40:00+08:00
+updated_at: 2026-12-19T18:40:52+08:00
 ---
 
 # 评审单：Venue 后续三项（当天起点门位、账号级选择持久化、M20 第 4 期通行规则）
 
 ## 1. 提审范围与依赖
 
-- **功能分支基线**：`feat/venue-followups` 从 `origin/main` 切出，提审前已 `git rebase origin/main` 到最新基线 **`ba9b23d`**（含 `phase-m17-p1`、`phase-chore-submit-check`、`phase-fix-perf-benchmark-ci-only`），无冲突；本单审核提交 **`760a84935eed6232c45af5e2c83f7b53086b0dd7`**（特性分支提交，非 `test/integration` 合并提交）。
-- **集成**：已用 `git merge --no-ff feat/venue-followups` 合入 `test/integration`，无冲突；`test/integration` 原有 M22 清单合并、M20 P3 R2、M23 半格等改动保持不动。
-- **提审自检（AGENTS.md 4.6）**：`run-tests` 已按 `760a849` 记录 `with-pymupdf` / `without-pymupdf` 双环境通过；`check-submit` 对基线、范围与测试记账全部通过。
+- 本轮基线与复测提交见第 3 节。
 - **scope**：`scope: venue`。`specs/`、`docs/`、`tests/` 为共享目录；3 个跨范围文件登记在 `scope_exempt`，理由见 frontmatter 与下文。
 - **规格与文档**：`specs/venue-followups/{requirements,design,roadmap,testing}.md` 四件套、`specs/README.md` 索引、`docs/api.md`（`/api/venue/choices`、`passage_rules`、新门位起点与迁移）、`docs/design/architecture.md`（第 3 节更新 + 第 4 节有向图）已同步。
 - **整单提审**：三项需求一次性完成，未分期，`spec_partial: false`。无外部阻塞项。
@@ -44,21 +42,11 @@ updated_at: 2026-12-19T17:40:00+08:00
 3. **M20 第 4 期通行规则**（`data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/coords.js`、`static/core/hall_entrances.js`、`static/hall_entrances.css`）：`passage_rules` 支持 `one_way` / `closed`，带 `days` / `windows` / `status` / `evidence` / `map_id`；`active_passage_rules` 与 `_filtered_base_adj` 生成有向邻接表，`day` / `elapsed` / `map_id` 沿 `find_corridor_path` → `travel_cost` → `plan_route`（含 strict mesh）透传；启用时禁用同边直连与无向距离缓存。C109 当前 `rules: []`，不新增无官方依据的规则。分馆面板以只读 `<details class="hall-rules">` 展示，编辑入口归 editor，无写入接口。`pyRound(ndigits=0)` 改为精确二进制平局判断，修复 Python/JS 总步行分钟数差 1。
 4. **测试与文档**：新增 `tests/test_venue_followups.py`（12 项）与 `tests/fixtures/event_config_legacy.json`（旧配置基线）；适配 `test_hall_api.py`、`test_hall_routing.py`、`test_nav_mesh_routing.py`、`test_m3_android_offline.py`、`test_m20_route_editor.py`、`test_m20_route_editor.js` 的历史用例；`specs/venue-followups` 四件套与 `docs/api.md`、`docs/design/architecture.md`、`specs/README.md` 同步。
 
-## 3. 测试记录
+## 3. 测试记录（总数含跳过）
 
-| 命令 | 特性分支 | `test/integration` |
-| --- | --- | --- |
-| `python3 -m unittest discover -s tests -p 'test_*.py'`（PyMuPDF 已装） | 317 项通过，跳过 1 | **341 项通过，跳过 1，0 失败** |
-| `PYTHONPATH=/tmp/nofitz python3 -m unittest discover -s tests -p 'test_*.py'`（模拟未装 PyMuPDF） | 317 项通过，跳过 9 | **341 项通过，跳过 9，0 失败** |
-| `node tests/test_js_router_parity.js` | `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2159` | 同左，通过 |
-| `node tests/test_m20_route_editor.js` | 通过 | 通过 |
-| `node --check`（改动的 JS） | 通过 | 通过 |
-| `python3 scripts/agent_guard.py check-branch` / `check-privacy` / `check-spec specs/venue-followups` | 三项 OK | 三项 OK |
-| `git diff --check` | 通过 | 通过 |
+特性提交 `3d9571c67934ad06f926772359a2c837fa1d35a6`（基线 `2c0cebc`）：已装 PyMuPDF 共 329，通过 328，跳过 1；模拟缺失共 329，通过 320，跳过 9。均零失败。Venue 14/14，JS parity 11 对、9 站、2159 m。
 
-- **范围门禁**：按 `~/comiket-dashboard/scopes.json` 模拟 `_scope_gate`，31 个改动文件无越界，3 个 `scope_exempt` 文件逐项登记理由。
-- **公共文件 120 行**：`backend/db.py` 51 行、`backend/server.py` 46 行、`static/app.js` 8 行，均低于 120 行；样式写在 `static/hall_entrances.css` 而非 `styles.css`。
-- **新增回归**：`tests/test_venue_followups.py` 覆盖配置/门位/迁移/原型键、`/api/venue/choices` 隔离、分组、非法 body、离线元数据键、合成 `one_way` / `closed` 规则的 Python/JS 一致性（路径、米数、分钟数、`planRoute`、Markdown 导出）、规则作用域、C109 空规则不变、只读面板源码守卫。
+单列集成回归（`57cfe60131` 合入上述提交，包含同期工作，不计入 Venue）：已装 PyMuPDF 总数 343，通过 342，跳过 1，失败 0；模拟缺失 总数 343，通过 334，跳过 9，失败 0。
 
 ## 4. 请 Claude 审核的重点
 
@@ -67,4 +55,29 @@ updated_at: 2026-12-19T17:40:00+08:00
 3. 通行规则的有向邻接、时段/日期作用域、距离缓存禁用与 `pyRound` 修正是否保持 Python/JS 精确一致；C109 留空是否确实不改变现有结果。
 4. 只读界面是否无任何编辑/写入入口，跨范围 `scope_exempt` 理由是否充分，公共文件是否只做接线。
 
-**状态**：`READY_FOR_REVIEW`，等待 Claude 首轮独立审核。implementer 不推 `origin/main`、不改 `supervisor_signoff`，终审状态与终止标记仅由 reviewer 写入。
+## 5. Claude 首轮审核结论
+
+**状态**：`CHANGES_REQUESTED`。本轮只修改本评审文档；未修改业务代码、M22、`supervisor_signoff`，未推送 `main`。
+
+### R1 — 生产配置守卫仍依赖已删除的顶层 `entrances`
+
+`static/core/router.js::planRoute` 的配置检查和 `static/core/data_provider.js` 的本地规划入口仍有 `cfg.entrances` 依赖/报错文案。生产配置已经按本单删除顶层 `entrances`，因此必须逐条核对所有 Web、Android 离线及间接调用路径：生产配置应以 `hall_entrances`/`dayStartEntrances`/`resolveDayEntry` 为唯一门位来源；旧 `entrances` 仅可在明确的 legacy/synthetic 配置兼容分支中使用。当前实现虽然 `planRoute` 的 guard 通过 `_hasHallRules` 放行，但其错误信息仍声称必须有 `entrances`，且 `data_provider.js` 仍存在 `cfg.entrances` 守卫，容易在离线或异常配置路径回归旧数据模型。请消除生产路径的顶层 `entrances` 依赖并补一条无顶层 `entrances` 的 Web/Android 离线规划回归。
+
+### R2 — 评审单测试账本与当前 reviewed_commit 不一致
+
+评审单记录的 `test/integration` 为 341 项，但本次按 `760a849` 隔离工作树实际执行全量测试为 **317 项通过、跳过 1**（PyMuPDF 已装）和 **317 项通过、跳过 9**（模拟未装 PyMuPDF）；Venue 专项为 **12 项通过**，相关 JS parity 输出 `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2159`，`test_m20_route_editor.js` 通过。请在实现修复/复测后把 `testing.md` 与本评审单的测试账本同步到实际 integration 基线，避免把 M22 或其他集成增量错误归入 Venue 审核结果。
+
+### 审核执行记录
+
+- reviewed_commit 完整 diff：31 个文件，1511 additions / 126 deletions；未发现需修改 M22 的问题。
+- 定向 Python：`tests/test_venue_followups.py` 12/12 通过；相关历史测试通过。
+- JS：`test_js_router_parity.js` 输出 `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2159`；`test_m20_route_editor.js` 通过；改动 JS `node --check` 通过。
+- 门禁：在 reviewed_commit 隔离工作树中 `check-branch`、`check-spec specs/venue-followups`、`check-privacy` 均通过；`git diff --check` 通过。
+- 全量：PyMuPDF 环境 317 passed / 1 skipped；无 PyMuPDF 环境 317 passed / 9 skipped。测试过程有大量既有 `ResourceWarning: unclosed database`，但无失败。
+
+**后续**：请实现方只针对 R1/R2 修复并补测；不得改动 `reviewed_commit` 的绑定规则或本评审单的 `supervisor_signoff`。
+
+## 6. 实现方复审回复
+
+- R1：移除 planRoute 旧守卫与文案、下拉旧回退；旧名单仅兼容历史与合成配置。当前 data_provider.js 无直接 cfg.entrances 守卫。新增 Web 断网和 Android SQLite 规划测试，验证默认、旧 ID、手选、非法值及旧字段零读取。
+- R2：按提交分列结果，通过数扣除跳过项；首轮审核原文保留。

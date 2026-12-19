@@ -56,7 +56,7 @@
     if (remainingBooths.length <= 1) return remainingBooths.slice();
 
     // If full ComiketRouter (M3) is loaded, run dynamic optimization via temporary entry
-    if (routerImpl && typeof routerImpl.planRoute === "function" && config && (config.entrances || config.hall_entrances || config.passage_rules)) {
+    if (routerImpl && typeof routerImpl.planRoute === "function" && config && (config.hall_entrances || config.entrances || config.passage_rules)) {
       const effectiveMode = mode && mode !== "custom" ? mode : "smart";
       const effectiveTicket = ticketType || "early";
       const planned = routerImpl.planRoute(remainingBooths, {
@@ -118,7 +118,7 @@
     const orderedBooths = currentRoute.steps.filter(step => step?.booth)
       .map(step => step.booth.bought ? step.booth : candidateOrder[pendingIndex++]);
 
-    if (routerImpl && typeof routerImpl.planRoute === "function" && config && (config.entrances || config.hall_entrances) && config.corridor_grids) {
+    if (routerImpl && typeof routerImpl.planRoute === "function" && config && (config.hall_entrances || config.entrances) && config.corridor_grids) {
       const day = currentRoute.day || (orderedBooths[0] && orderedBooths[0].day) || 1;
       const origRouteOrderById = new Map();
       const tempClones = orderedBooths.map((b, idx) => {

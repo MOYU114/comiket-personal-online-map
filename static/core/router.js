@@ -1261,10 +1261,25 @@
     return true;
   }
 
+  // Legacy snapshots and synthetic fixtures predate per-hall day starts.
+  function _legacyStarts(config) {
+    if (!config || (_hasHallRules(config) && (config.hall_entrances.default_entries || config.hall_entrances.legacy_entries))) return {};
+    return _isPlainObject(config.entrances) ? config.entrances : {};
+  }
+
+  function _legacyDefaults(config) {
+    return Object.keys(_legacyStarts(config)).length ? config.default_entries || {} : {};
+  }
+
+  function _legacyDoor(config, id) {
+    const legacy = _legacyStarts(config);
+    return _own(legacy, id) && _isPlainObject(legacy[id]) ? legacy[id] : null;
+  }
+
   function dayStartEntrances(config, day) {
     if (![1, 2, 3].includes(day)) return [];
     if (!_hasHallRules(config)) {
-      return Object.values(config && config.entrances || {}).filter((entry) => _isPlainObject(entry)
+      return Object.values(_legacyStarts(config)).filter((entry) => _isPlainObject(entry)
         && (!("days" in entry) || (entry.days || []).includes(day))).map((entry) => ({ ...entry }));
     }
     const doors = config.hall_entrances.doors;
@@ -1286,13 +1301,13 @@
       const doors = dayStartEntrances(config, day);
       const ids = new Set(doors.map((door) => door.id));
       if (typeof raw === "string" && ids.has(raw)) return raw;
-      const legacyDefaults = config.default_entries || {};
+      const legacyDefaults = _legacyDefaults(config);
       const legacyRaw = legacyDefaults[String(day)];
-      if (legacyRaw && _own(config.entrances, legacyRaw) && _isPlainObject(config.entrances[legacyRaw])
-        && (!("days" in config.entrances[legacyRaw]) || (config.entrances[legacyRaw].days || []).includes(day))) return legacyRaw;
+      const legacy = _legacyDoor(config, legacyRaw);
+      if (legacy && (!("days" in legacy) || legacy.days?.includes(day))) return legacyRaw;
       return doors.length ? doors[0].id : null;
     }
-    const defaults = config && config.default_entries || {};
+    const defaults = _legacyDefaults(config);
     return defaults[String(day)] || null;
   }
 
@@ -1304,17 +1319,17 @@
       if (entryId !== null && entryId !== undefined && entryId !== "") {
         const mapped = _normalizeEntryId(config, entryId);
         if (byId.has(mapped)) return { ...byId.get(mapped) };
-        const legacyEntry = _own(config.entrances, entryId) ? config.entrances[entryId] : null;
+        const legacyEntry = _legacyDoor(config, entryId);
         if (_isPlainObject(legacyEntry) && (!("days" in legacyEntry) || (legacyEntry.days || []).includes(day))) return { ...legacyEntry };
         throw new Error("当天起点无效或当日不可用");
       }
       const defaultId = defaultEntryId(config, day);
       if (byId.has(defaultId)) return { ...byId.get(defaultId) };
-      const legacyEntry = _own(config.entrances, defaultId) ? config.entrances[defaultId] : null;
+      const legacyEntry = _legacyDoor(config, defaultId);
       if (_isPlainObject(legacyEntry) && (!("days" in legacyEntry) || (legacyEntry.days || []).includes(day))) return { ...legacyEntry };
       throw new Error("当天起点无效或当日不可用");
     }
-    const entrances = config && config.entrances || {};
+    const entrances = _legacyStarts(config);
     const requestedId = entryId || defaultEntryId(config, day);
     const fallbackId = defaultEntryId(config, day);
     const entry = (_own(entrances, requestedId) ? entrances[requestedId] : null)
@@ -2022,8 +2037,8 @@
     startOverride = null, startMinOverride = null, excludeBought = false } = {}) {
     const weights = validatePlannerWeights(plannerWeights == null ? {} : plannerWeights);
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
-    if (!cfg || (!cfg.entrances && !_hasHallRules(cfg))) {
-      throw new Error("planRoute requires event config with entrances and corridor_grids");
+    if (!_isPlainObject(cfg)) {
+      throw new Error("planRoute requires an event configuration");
     }
     const enabled = _hasHallRules(cfg);
     if (enabled && ![0, 1, 2, 3].includes(day)) throw new Error("无效的规划日期");
