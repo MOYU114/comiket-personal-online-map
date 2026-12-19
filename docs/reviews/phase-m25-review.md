@@ -38,3 +38,8 @@ updated_at: 2026-12-19T22:00:00+08:00
 - R4：執筆者名后遇到页面标签项立即停止，artist 保持空；新增 `NEW告知画像`/頒布物回归。
 - R5：重新运行两套 agent_guard 测试，with/without-pymupdf 均通过 40 个测试模块；未发现代码级失败。
 - R6：统一 testing.md、roadmap 与本评审单的 Round 2 记录和提交基线。
+
+#### 功能截图
+
+- `docs/reviews/screenshots/phase-m25/mobile-375-ks-works.png`：移动宽度下粘贴 KS' Works 后确认表显示社团名、日期、東1 ケ-30ab、画师和链接，并展示一个展位待填写状态。
+- `docs/reviews/screenshots/phase-m25/desktop-1440-ks-works.png`：桌面宽度下同一确认表的识别成功结果与展位留空待用户修正提示。

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from backend.auth import register_email_user
-from backend.booth_text_parser import parse_booth_text
+from backend.booth_text_parser import parse_booth_text, parse_booth_text_many
 from backend.config import load_event_config
 from backend.db import init_db, upsert_user_booth
 from backend.server import ComiketRequestHandler
@@ -71,6 +71,15 @@ class TestM18ManualPasteImport(unittest.TestCase):
         self.assertIsNone(rows[1]["booth"])
         self.assertIsNone(rows[1]["hall"])
         self.assertIsNone(rows[1]["artist"])
+
+    def test_m25_catalog_without_blank_line_keeps_second_circle_name(self):
+        text = ("Alpha\nサークルの詳細へ\n配置情報\n火曜日 東ケ30ab\n執筆者名\nA\n"
+                "Beta\nサークルの詳細へ\n配置情報\n水曜日 東ケ31a\n執筆者名\nB")
+        cfg = load_event_config()
+        py = parse_booth_text_many(text, cfg, for_selector=True)
+        js = _run_js_booth_parser([{"text": text, "config": cfg, "many": True, "forSelector": True}])[0]
+        self.assertEqual(py, js)
+        self.assertEqual([row["circle"] for row in py], ["Alpha", "Beta"])
 
     def test_m25_catalog_fullwidth_config_and_artist_page_item(self):
         text = ("Gamma\nサークルの詳細へ\n配置情報\n水曜日 東ケ３０ａｂ\n"
