@@ -1,0 +1,185 @@
+"""Day-scoped confirmed routes, read-only drafts and independent global walking preferences."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+
+from . import db, router
+from .config import load_event_config
+from .route_groups import generator
+
+
+class RouteConflict(ValueError):
+    pass
+
+
+def _version(*values):
+    return hashlib.sha256(json.dumps(values, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _pairs(values):
+    if not isinstance(values, list) or any(
+        not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(key, str) and key for key in pair)
+        for pair in values
+    ):
+        raise ValueError("路段只接受一对有向站点 ID")
+    pairs = {tuple(pair) for pair in values}
+    if len(pairs) != len(values):
+        raise ValueError("重复的锁定路段")
+    return pairs
+
+
+def _order(booths, ids):
+    ranks = {key: index for index, key in enumerate(ids, 1)}
+    return [dict(booth, route_order=ranks[booth["id"]]) if booth["id"] in ranks else booth for booth in booths]
+
+
+def _trace(pair, by_id, config):
+    first, second = (by_id.get(key) for key in pair)
+    if not first or not second or first["map_id"] != second["map_id"]:
+        return None
+    graph = router._get_map_nav_graph(first["map_id"], config)
+    path = graph and router._find_nav_mesh_path(graph, first, second, config, trace=True)
+    if not path:
+        return None
+    return {"pair": list(pair), "map_id": first["map_id"], **path}
+
+
+def _read(conn, uid, config, day, entry, ticket, mode, weights=None):
+    event = config["event_code"]
+    if type(day) is not int or day not in {item["day"] for item in config["days"]}:
+        raise ValueError("请选择具体日期")
+    row = conn.execute("SELECT plan FROM route_plans WHERE user_id=? AND event=? AND day=?",
+                       (uid, event, day)).fetchone()
+    saved = json.loads(row[0]) if row else {}
+    pref = conn.execute("SELECT preferred_side, revision FROM route_preferences WHERE user_id=?", (uid,)).fetchone()
+    side = "right" if pref and pref[0] == "right" else "left"
+    if weights is None:
+        row = conn.execute("SELECT planner_weights FROM user_settings WHERE user_id=?", (uid,)).fetchone()
+        weights = json.loads(row[0]) if row else {}
+    booths = [db._row_to_booth(row) for row in conn.execute(
+        "SELECT * FROM booths WHERE user_id=? ORDER BY day, id", (uid,))]
+    targets = {booth["id"]: booth for booth in booths if booth["day"] == day and booth["priority"] != "NONE"}
+    entry = entry or saved.get("entry") or config["default_entries"][str(day)]
+    ticket = ticket or saved.get("ticket") or "early"
+    if (not isinstance(entry, str) or day not in config["entrances"].get(entry, {}).get("days", [])
+            or not isinstance(ticket, str) or ticket not in router.TICKET_META):
+        raise ValueError("该日入口或票种无效")
+    fixed = bool(saved) or any(booth["route_order"] > 0 for booth in targets.values())
+    if saved:
+        db.project_route_order(booths, day, saved)
+    options = dict(day=day, entry_id=entry, ticket_type=ticket, config=config,
+                   planner_weights=weights, keep_completed=True)
+    route = router.plan_route(booths, mode="custom" if fixed else mode, **options)
+    ids = [step["booth_id"] for step in route["steps"]]
+    adjacent = set(zip(ids, ids[1:]))
+    legs = saved.get("locked_legs", [])
+    invalid = [leg["pair"] for leg in legs if tuple(leg["pair"]) not in adjacent
+               or _trace(leg["pair"], targets, config) != leg]
+    if invalid:
+        route["warnings"].append({"level": "warn", "code": "invalid_lock",
+                                  "message": "原锁定站点或路网已变动，暂停引导，请编辑并解锁失效段。"})
+        for step in route["steps"]:
+            if any(step["booth_id"] in pair for pair in invalid):
+                step["corridor_pts"] = None
+    mesh = _version(config.get("nav_graph") or router.load_nav_graph(event))
+    route["preferred_side"] = side
+    route["edit"] = {
+        "fixed": fixed, "revision": saved.get("revision", 0),
+        "context_changed": bool(saved) and (entry != saved["entry"] or ticket != saved["ticket"]),
+        "version": _version(uid, event, day, saved, entry, ticket, targets, weights, mesh),
+        "side_version": _version(uid, pref[1] if pref else 0), "mesh": mesh,
+        "locks": [leg["pair"] for leg in legs], "invalid_locks": invalid,
+    }
+    return booths, targets, options, route
+
+
+def read_route(uid, day=1, entry=None, ticket=None, mode="smart", *, db_path=None, weights=None, export=False):
+    db.init_db(db_path)
+    with db.get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        route = _read(conn, uid, load_event_config(), day, entry, ticket, mode, weights)[-1]
+    if export and route["edit"]["invalid_locks"]:
+        raise ValueError("有失效的锁定路段，请修复后再导出")
+    return route
+
+
+def _draft(body, booths, targets, options, current):
+    edit = current["edit"]
+    if body.get("version") != edit["version"]:
+        raise RouteConflict("清单、动线或路网已变更，请对照最新计划重新编辑")
+    ids = body.get("ordered_ids")
+    if (not isinstance(ids, list) or (not ids and not edit["invalid_locks"]) or len(ids) != len(targets)
+            or not all(isinstance(key, str) for key in ids) or set(ids) != set(targets)):
+        raise ValueError("当天已选站点须完整且不重复")
+    for index, step in enumerate(current["steps"]):
+        booth = step["booth"]
+        if booth["bought"] and booth["id"] != ids[index]:
+            raise ValueError("已买站不能移动")
+        if not all(math.isfinite(booth[key]) and 0 <= booth[key] <= 100 for key in ("x", "y", "ax", "ay")):
+            raise ValueError("站点坐标超出底图")
+    pairs = _pairs(body.get("locks"))
+    if not pairs <= set(zip(ids, ids[1:])):
+        raise ValueError("不能拆分或反转锁定段")
+    if _pairs(edit["locks"]) - pairs != _pairs(body.get("unlocked", [])) or pairs & _pairs(edit["invalid_locks"]):
+        raise ValueError("请显式解锁原路段后再调整")
+    reports = []
+    reorder = None
+    if "strategy" in body:
+        strategy = body["strategy"]
+        selection = body.get("selected_ids", ids)
+        if (strategy not in ("smart", "strict", "shortest") or not isinstance(selection, list)
+                or not all(isinstance(key, str) and key in targets for key in selection)):
+            raise ValueError("无效的策略或选区")
+        reorder = generator(strategy, pairs, set(selection), reports)
+    route = router.plan_route(_order(booths, ids), mode="custom", reorder=reorder, strict_mesh=True, **options)
+    ids = [step["booth_id"] for step in route["steps"]]
+    legs = [_trace(pair, targets, options["config"]) for pair in zip(ids, ids[1:]) if pair in pairs]
+    if len(legs) != len(pairs) or not all(legs):
+        raise ValueError("只能锁定有可达路网的同图相邻站")
+    route["edit"] = dict(edit, locks=[leg["pair"] for leg in legs], invalid_locks=[])
+    route["preferred_side"] = current["preferred_side"]
+    plan = dict(ordered_ids=ids, locked_legs=legs, entry=options["entry_id"], ticket=options["ticket_type"],
+                revision=edit["revision"] + 1, mesh=edit["mesh"])
+    return route, plan, reports
+
+
+def edit_route(uid, body, *, confirm=False, db_path=None):
+    fields = {"day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "request_id"}
+    fields.update(("preferred_side", "side_version") if confirm else ("strategy", "selected_ids"))
+    if not isinstance(body, dict) or set(body) - fields or type(body.get("request_id", 0)) is not int:
+        raise ValueError("无效的动线编辑字段")
+    changing = "ordered_ids" in body
+    if not changing and (not confirm or "preferred_side" not in body or {"locks", "unlocked", "version"} & set(body)):
+        raise ValueError("缺少当天动线")
+    day = body.get("day")
+    config = load_event_config()
+    db.init_db(db_path)
+    with db.get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE" if confirm else "BEGIN")
+        context = (conn, uid, config, day, body.get("entry"), body.get("ticket"), "smart")
+        booths, targets, options, current = _read(*context)
+        if "preferred_side" in body:
+            if body["preferred_side"] not in ("left", "right"):
+                raise ValueError("无效的通行偏好")
+            if body.get("side_version") != current["edit"]["side_version"]:
+                raise RouteConflict("通行偏好已变更，请对照最新计划重新编辑")
+        if changing:
+            route, plan, reports = _draft(body, booths, targets, options, current)
+            if not confirm:
+                return {"route": route, "groups": reports, "request_id": body.get("request_id")}
+            if plan["ordered_ids"]:
+                conn.execute("INSERT OR REPLACE INTO route_plans VALUES (?, ?, ?, ?)",
+                             (uid, config["event_code"], day, json.dumps(plan, allow_nan=False)))
+            else:
+                conn.execute("DELETE FROM route_plans WHERE user_id=? AND event=? AND day=?", (uid, config["event_code"], day))
+            conn.execute("UPDATE booths SET route_order=0 WHERE user_id=? AND day=?", (uid, day))
+            now = db._utcnow()
+            conn.executemany("UPDATE booths SET route_order=?, updated_at=? WHERE user_id=? AND day=? AND id=?",
+                             [(rank, now, uid, day, key) for rank, key in enumerate(plan["ordered_ids"], 1)])
+        if "preferred_side" in body:
+            conn.execute("""INSERT INTO route_preferences VALUES (?, ?, 1) ON CONFLICT(user_id) DO UPDATE SET
+                            preferred_side=excluded.preferred_side, revision=revision+1""", (uid, body["preferred_side"]))
+        booths, _, _, route = _read(*context)
+        return {"route": route, "booths": booths, "request_id": body.get("request_id")}

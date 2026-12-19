@@ -280,7 +280,7 @@
     return out;
   }
 
-  function _findNavMeshPath(mapGraph, startPt, endPt, config) {
+  function _findNavMeshPath(mapGraph, startPt, endPt, config, trace = false) {
     const attS = _attachPointToNavGraph(startPt, mapGraph, config);
     const attE = _attachPointToNavGraph(endPt, mapGraph, config);
     if (!attS || !attE) return null;
@@ -356,11 +356,15 @@
     if (!Number.isFinite(dist[eIdx])) return null;
 
     const chain = [];
+    const vertices = [];
     let cur = eIdx;
     while (cur !== -1) {
       if (cur === sIdx) chain.push({ x: attS.proj_x, y: attS.proj_y });
       else if (cur === eIdx) chain.push({ x: attE.proj_x, y: attE.proj_y });
-      else chain.push({ x: nodes[cur][0], y: nodes[cur][1] });
+      else {
+        chain.push({ x: nodes[cur][0], y: nodes[cur][1] });
+        if (trace) vertices.push(cur);
+      }
       cur = prev[cur];
     }
     chain.reverse();
@@ -372,6 +376,7 @@
     ];
     const cleaned = _cleanPolyline(rawPts);
     const meters = pyRound(dist[eIdx] + attS.attach_m + attE.attach_m + 2.0);
+    if (trace) return { pts: cleaned, meters, vertices: vertices.reverse(), edges: [attS.edge_idx, attE.edge_idx], path: rawPts };
     return { pts: cleaned, meters };
   }
 
@@ -1384,7 +1389,8 @@
     return warnings;
   }
 
-  function planRoute(booths, { day = 1, entryId = null, mode = "smart", ticketType = "early", config = null, plannerWeights = null } = {}) {
+  function planRoute(booths, { day = 1, entryId = null, mode = "smart", ticketType = "early", config = null, plannerWeights = null,
+    reorder = null, keepCompleted = false, strictMesh = false } = {}) {
     const weights = validatePlannerWeights(plannerWeights == null ? {} : plannerWeights);
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
     if (!cfg || !cfg.entrances) {
@@ -1430,7 +1436,8 @@
     for (const b of selected) {
       heatMap[b.id] = _computeBoothHeat(b, tType, cfg, weights, socialById[b.id], estimates);
     }
-    const distCache = _buildDistanceCache([entry, ...selected], cfg);
+    const custom = mode === "custom" && selected.some(booth => booth.route_order > 0);
+    const distCache = custom && !reorder ? null : _buildDistanceCache([entry, ...selected], cfg);
 
     let ordered = [];
     if (mode === "custom") {
@@ -1478,6 +1485,7 @@
       ordered = _optimizeTimeAware(entry, selected, heatMap, startMin, cfg, distCache);
     }
 
+    if (reorder) ordered = reorder(ordered, entry, startMin, heatMap, cfg, distCache);
     const steps = [];
     let totalMeters = 0.0;
     let totalWalkMins = 0.0;
@@ -1492,8 +1500,16 @@
       const h = heatMap[b.id];
       let corridorPts, legMeters, legMins, crossHall, via, peakW2e;
 
-      if (prev.map_id === b.map_id && Object.prototype.hasOwnProperty.call(cfg.corridor_grids, b.map_id)) {
-        const cp = findCorridorPath(b.map_id, prev, b, cfg);
+      const completed = keepCompleted && b.bought;
+      if (completed) {
+        corridorPts = null;
+        legMeters = legMins = 0;
+        crossHall = peakW2e = false;
+        via = "";
+      } else if (prev.map_id === b.map_id && Object.prototype.hasOwnProperty.call(cfg.corridor_grids, b.map_id)) {
+        const graph = strictMesh && _getMapNavGraph(b.map_id, cfg);
+        const cp = strictMesh ? graph && _findNavMeshPath(graph, prev, b, cfg) : findCorridorPath(b.map_id, prev, b, cfg);
+        if (!cp) throw new Error(`第 ${idx} 站无可达馆内通道`);
         corridorPts = cp.pts;
         legMeters = cp.meters;
         const speed = _walkSpeedAt(curMin);
@@ -1513,9 +1529,9 @@
       }
 
       const etaMin = curMin + legMins;
-      const queueMins = _queueMinsAt(h, etaMin);
+      const queueMins = completed ? 0 : _queueMinsAt(h, etaMin);
       const leaveMin = etaMin + queueMins;
-      const lateRisk = etaMin > h.soft_deadline_min;
+      const lateRisk = !completed && etaMin > h.soft_deadline_min;
 
       totalMeters += legMeters;
       totalWalkMins += legMins;
@@ -1548,10 +1564,10 @@
         step.auto_heat_score = h.auto_heat_score;
       }
       steps.push(step);
-      prev = b;
+      if (!completed) prev = b;
     }
 
-    const warnings = _buildWarnings(steps, tType);
+    const warnings = _buildWarnings(steps.filter(step => !keepCompleted || !step.booth.bought), tType);
     const totalMins = pyRound(totalWalkMins + totalQueueMins);
 
     return {
@@ -1586,6 +1602,15 @@
     computeBoothHeat,
     findCorridorPath,
     travelCost,
+    evaluateRouteCost: _evaluateRouteCost,
+    optimizeTimeAware: _optimizeTimeAware,
+    optimizeGeometric: _optimizeGroupGeometric,
+    queueMinsAt: _queueMinsAt,
+    traceLeg(first, second, config) {
+      if (!first || !second || first.map_id !== second.map_id) return null;
+      const graph = _getMapNavGraph(first.map_id, config);
+      return graph && _findNavMeshPath(graph, first, second, config, true);
+    },
     planRoute,
   };
 

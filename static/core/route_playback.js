@@ -99,7 +99,7 @@
 
     for (let i = 0; i < rawSteps.length; i++) {
       const s = rawSteps[i];
-      if (!s || !s.booth) continue;
+      if (!s || !s.booth || (route.edit && s.booth.bought)) continue;
       const mapId = s.booth.map_id;
       if (!VALID_MAP_IDS.has(mapId)) continue;
 
@@ -109,6 +109,7 @@
           x: (Number(p.x) / 100) * W,
           y: (Number(p.y) / 100) * H,
         }));
+        if (route.preferred_side && root.ComiketRouteEditor) pts = root.ComiketRouteEditor.offsetPath(pts, route.preferred_side);
       } else if (Number.isFinite(Number(s.booth.x)) && Number.isFinite(Number(s.booth.y))) {
         const pt = {
           x: (Number(s.booth.x) / 100) * W,

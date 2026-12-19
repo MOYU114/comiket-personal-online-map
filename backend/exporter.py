@@ -9,13 +9,14 @@ from typing import Any
 from .config import load_event_config
 from .db import get_conn, get_planner_weights, init_db, list_user_booths
 from .router import plan_route
+from .route_plan import read_route
 
 
 def generate_markdown(
     booths: list[dict[str, Any]] | None = None,
     entries_by_day: dict[int, str] | None = None,
     mode: str = "smart",
-    ticket_type: str = "early",
+    ticket_type: str | None = None,
     config: dict[str, Any] | None = None,
     user_id: str | None = None,
     db_path: Path | None = None,
@@ -57,16 +58,22 @@ def generate_markdown(
         "",
     ]
 
+    routes = {}
     for day_info in cfg["days"]:
         d = int(day_info["day"])
-        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type,
-                       config=cfg, planner_weights=weights)
+        if user_id and booths is None:
+            r = read_route(user_id, d, (entries_by_day or {}).get(d), ticket_type, mode, db_path=db_path, export=True)
+        else:
+            r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type or "early",
+                           config=cfg, planner_weights=weights)
+        routes[d] = r
         day_booths = [b for b in items if b["day"] == d]
         day_budget = sum(b["budget"] for b in day_booths if b["priority"] != "NONE")
 
         lines.append(f"## {day_info['full_label']}")
         lines.append("")
         lines.append(f"- **入口**：{r['entry']['label']} ｜ **入场票种**：{r.get('ticket_label', '早鸟票 (10:30)')}")
+        lines.append("- **通行偏好**：" + ("右行优先" if r.get("preferred_side") == "right" else "左行优先"))
         lines.append(
             f"- **已选**：{len(r['steps'])} 摊 ｜ **预估步行**：约 {r['total_meters']}m（步行 {r.get('total_walk_mins', 0)}分 + 排队 {r.get('total_queue_mins', 0)}分，预计 {r.get('finish_clock', '')} 买完）｜ **当日预算**：¥{day_budget:,}"
         )
@@ -104,8 +111,7 @@ def generate_markdown(
     lines.append("| :---: | :---: | :---: | :--- | :--- | :--- | :--- | ---: | :--- | :--- |")
     for day_info in cfg["days"]:
         d = int(day_info["day"])
-        r = plan_route(items, day=d, entry_id=entries.get(d), mode=mode, ticket_type=ticket_type,
-                       config=cfg, planner_weights=weights)
+        r = routes[d]
         ord_map = {s["booth_id"]: s["order"] for s in r["steps"]}
         for b in [x for x in items if x["day"] == d]:
             status = "✅已买" if b["bought"] else ("☑️要去" if b["priority"] != "NONE" else "☐不去")
@@ -140,7 +146,7 @@ def main() -> None:
     parser.add_argument("--db", type=Path, help="Optional SQLite DB path")
     parser.add_argument("--out", type=Path, help="Output Markdown file path (prints to stdout if omitted)")
     parser.add_argument("--mode", default="smart", choices=["smart", "strict", "shortest", "custom"])
-    parser.add_argument("--ticket", default="early", choices=["early", "am", "pm"])
+    parser.add_argument("--ticket", choices=["early", "am", "pm"])
     args = parser.parse_args()
 
     uid = _resolve_cli_user_id(args.user, db_path=args.db)

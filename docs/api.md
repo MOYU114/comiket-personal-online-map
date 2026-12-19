@@ -31,15 +31,32 @@
 | `POST` | `/api/booths/import-preview` | `csv_text` 与可选 `column_map` → `format`、`event_name`、`event_mismatch`、`colors`、`color_map`、`column_map`、`rows`，不写入摊位 |
 | `POST` | `/api/booths/import-csv` | 兼容旧版 `csv_text`，或提交确认后的 `rows` 与可选 `color_map`。行模式默认合并，显式 `replace: true` 覆盖。返回 `booths`、`count` |
 | `POST` | `/api/booths/refresh-heat` | 通过 X 公开接口批量补全画师热度数据 |
-| `GET` | `/api/route` | 计算路线（参数：`day`、`entry`、`mode`、`ticket`） |
+| `GET` | `/api/route` | 读取当天确认版、旧手排或建议（参数：`day`、`entry`、`mode`、`ticket`）；确认版不因策略参数而重排 |
+| `POST` | `/api/route/preview` | 只读模拟完整草稿，可指定一次性策略和多组选区；返回 `route`、`groups`、`request_id` |
+| `POST` | `/api/route/confirm` | 校验并原子保存路线、全局偏好或两者；返回 `route`、`booths`、`request_id` |
 | `GET` | `/api/settings/planner` | 获取当前用户的生效参数 `weights` 和系统默认参数 `defaults` |
 | `POST` | `/api/settings/planner` | 保存 `{"weights":{…}}`，返回生效参数及默认值。传入 `preview: true` 与路线参数可只预览，响应另含 `route` |
-| `POST` | `/api/route/order` | 保存自定义路线顺序并返回重算后的路线 |
+| `POST` | `/api/route/order` | 仅旧客户端尚未建立 M20 方案时可写旧手排。已有方案拒绝此接口与 `reset_order`，改用显式确认 |
 | `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与地图坐标 |
 | `POST` | `/api/x/parse` | 抓取 X 链接或从粘贴文本中提取摊位信息（仅传 `url` 时若抓取失败返回 `422` `X_NOT_VISIBLE` 表示锁推/私密/看不到账号，或 `504` `X_NETWORK` 表示上游抓取服务超时/连不上；传 `raw_text` 时走本地正则提取） |
 | `GET` | `/api/export/markdown` | 导出 Obsidian Markdown 清单 |
-| `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`entry` 或 `entry_1`–`entry_3`；`mode` 默认 `smart`；`ticket` 默认 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
+| `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`entry` 或 `entry_1`–`entry_3`；`mode` 默认 `smart`；`ticket` 缺省读取当天确认值或 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
 | `GET` | `/api/export/csv` | 下载 CSV |
+
+### 动线草稿与确认（M20 第 1～2 期）
+
+`GET /api/route?day=1` 顶层 `preferred_side` 缺省为 `left`。`edit` 提供 `fixed`（含旧手排）、`revision`（从 0 开始）、`version`、`side_version`、`context_changed`、`mesh`、`locks` 和 `invalid_locks`。两个版本为不透明字符串，不能互换。未传入口和票种时优先还原当天确认值。日程切换后重新读取，不能复用上日版本。
+
+预览请求示例（假定当天仅有以下三个虚构站点）：
+
+```json
+{"day":1,"entry":"e1_galleria","ticket":"early","version":"<edit.version>","ordered_ids":["demo1","demo2","demo3"],"locks":[["demo1","demo2"]],"unlocked":[],"strategy":"shortest","selected_ids":["demo3","demo2","demo1"],"request_id":7}
+```
+
+- `day` 为具体日期，`entry`、`ticket` 与读取时相同。`ordered_ids` 是当天全部有效 ID 的排列，已买站保留原位；`locks` 仅接受同图可达、有向相邻的 ID 对。`unlocked` 必须恰为相对已保存版解除的对，包括失效段；无解除可省略。客户端不传坐标、边或折线。只在外部删除了全部站点且要解除残留锁时允许提交空序列。
+- `strategy` 可选 `smart`、`strict`、`shortest`；不传时只校验手排。省略 `selected_ids` 为全天，空数组不生成。`groups` 返回从 1 起的 `first`、`last`、`reason` 和变化的 `boundaries`。仅预览支持这两个策略字段。可选整数 `request_id` 原样返回。
+- 确认提交**预览后的完整站序与锁对**，不再调用生成策略。混合确认加 `preferred_side`（`left` / `right`）及 `side_version`。仅改偏好示例：`{"day":1,"preferred_side":"right","side_version":"<edit.side_version>"}`，不固定建议，不改变路线版本。任何一项失败全部回滚。版本冲突返回 HTTP 409 `ROUTE_CONFLICT`，非法输入、主动拆锁或删除锁端点返回 400。
+- Sheets/CSV 仍只交换清单与兼容站序，不包含锁或通行偏好。若外部覆盖导致锁失效，保留原记录、提示修复，拒绝导出错误路线。离线 Provider 对应 `planRoute`、`previewRoute`、`confirmRoute`，以本地 SQLite 身份为边界，确认成功后才推进 `sync_version`。
 
 ### 热度计算与手动覆盖
 

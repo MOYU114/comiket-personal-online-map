@@ -114,6 +114,11 @@
       }
 
       const appUi = getUi();
+      if (appUi?.route?.edit?.invalid_locks.length) {
+        textEl.textContent = "锁定路段失效，暂停引导，请先解锁修复";
+        if (buyBtn) buyBtn.style.display = "none";
+        return;
+      }
       const next =
         root.ComiketGeo && appUi && appUi.route
           ? root.ComiketGeo.findNextUnboughtStop(pos, appUi.route, appUi.config)
@@ -127,6 +132,7 @@
 
       const distLabel = next.dist_meters != null ? `约 ${next.dist_meters}m` : "跨馆";
       textEl.textContent = `📍 ${state.simulating ? "[模拟] " : ""}原路线保底跟随 · 下一站 #${next.step.order} ${next.booth.artist} (${next.booth.booth}) · ${distLabel}`;
+      textEl.textContent += appUi.route.preferred_side === "right" ? " · 右行优先" : " · 左行优先";
       if (buyBtn) {
         buyBtn.style.display = "inline-flex";
         buyBtn.dataset.boothId = next.booth.id;

@@ -10,7 +10,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
-| **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 待实现 · 动线草稿、有向路段锁、多选分组、双向泳道吸附与未走通道优先 | 随实现提审 |
+| **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | 分期提审，`spec_partial: true` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 

@@ -1,0 +1,188 @@
+"use strict";
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const { chromium } = require("playwright");
+
+const fixture = `
+import json, sys
+from test_m20_route_editor import RouteEditorTests, auth, db, server, ThreadingHTTPServer, threading, patch
+tests = RouteEditorTests()
+tests.setUp()
+try:
+    with patch.object(server, 'schedule_gcs_backup'), patch.object(server.ComiketRequestHandler, 'log_message'), ThreadingHTTPServer(('127.0.0.1', 0), server.ComiketRequestHandler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        print(json.dumps(dict(port=httpd.server_port, token=auth.create_session(tests.uid), booths=db.list_user_booths(tests.uid))), flush=True)
+        sys.stdin.readline()
+        httpd.shutdown()
+finally:
+    tests.doCleanups()
+`;
+
+async function nativeBridge(page, booths) {
+  const sql = new DatabaseSync(":memory:");
+  const provider = require("../static/core/data_provider.js").createAndroidSqliteProvider({
+    config: require("../data/event_config.json"), driver: {
+      async open() {},
+      async execute(statement) { sql.exec(statement); },
+      async run(statement, values) { sql.prepare(statement).run(...values); },
+      async query(statement, values) { return sql.prepare(statement).all(...values); },
+    },
+  });
+  await provider.importRows(booths);
+  await page.exposeFunction("sqliteCall", (method, options) => {
+    if (method === "execute") sql.exec(options.statements);
+    if (method === "run") sql.prepare(options.statement).run(...options.values);
+    if (method === "query") return { values: sql.prepare(options.statement).all(...options.values) };
+    if (method === "beginTransaction") sql.exec("BEGIN IMMEDIATE");
+    if (method === "commitTransaction") sql.exec("COMMIT");
+    if (method === "rollbackTransaction") sql.exec("ROLLBACK");
+    return {};
+  });
+  await page.addInitScript(() => {
+    const plugin = new Proxy({}, { get: (target, method) => options => window.sqliteCall(method, options) });
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { CapacitorSQLite: plugin } };
+  });
+  return sql;
+}
+
+async function exercise(browser, data, mobile) {
+  const url = `http://127.0.0.1:${data.port}`;
+  const context = await browser.newContext({ viewport: mobile ? { width: 375, height: 812 } : { width: 1440, height: 960 }, hasTouch: mobile });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(8000);
+  if (!mobile) await context.addCookies([{ name: "cmk_session", value: data.token, url }]);
+  const sql = mobile ? await nativeBridge(page, data.booths) : null;
+  let commits = 0;
+  let fail = true;
+  await page.route("**/*", route => {
+    const resource = new URL(route.request().url());
+    if (resource.origin !== url) return route.abort();
+    if (mobile && /^\/data\/(event_config|nav_graph_C109|booth_cells_C109)\.json$/.test(resource.pathname)) {
+      return route.fulfill({ path: path.join(__dirname, "..", resource.pathname), contentType: "application/json" });
+    }
+    if (mobile && resource.pathname.startsWith("/api/")) {
+      errors.push(resource.pathname);
+      return route.abort();
+    }
+    if (resource.pathname === "/api/route/confirm") {
+      commits++;
+      if (fail) {
+        fail = false;
+        return route.fulfill({ status: 503, json: { error: "模拟写入失败" } });
+      }
+    }
+    if (resource.pathname === "/api/route/order") errors.push("legacy write");
+    return route.continue();
+  });
+  const wait = () => page.waitForFunction(() => !document.querySelector("#routeDraftDiff").textContent.includes("正在预览"));
+  const order = () => page.locator(".route-step").evaluateAll(items => items.map(item => item.dataset.id));
+  const line = () => page.locator(".route-line").first().getAttribute("d");
+  const click = async selector => { await page.locator(selector).first().click(); await wait(); };
+  try {
+    await page.goto(url);
+    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    await page.waitForSelector(".route-step");
+    const initial = await order();
+    assert.equal(initial.length, 19);
+    assert.equal(await page.locator(".route-step .rs-name").first().textContent(), "样例 <甲> & 乙");
+    const before = await line();
+    await click("#btnRouteEdit");
+    await click('[data-route-side="right"]');
+    assert.notEqual(await line(), before);
+    if (mobile) {
+      await click('[data-mobile-tab-target="map"]');
+      assert(await page.locator("#routeDraftStrip").isVisible());
+      await click("#btnDraftPanel");
+      assert(await page.locator("#routeEditControls").isVisible());
+    }
+    assert.equal(await page.evaluate(() => window.__COMIKET_UI__.route.preferred_side), "left");
+    await click('[data-edit-action="undo"]');
+    assert.equal(await line(), before);
+    await click('[data-route-scope="selected"]');
+    for (const number of [2, 3, 5, 6]) await click(`.route-step[data-idx="${number}"] [data-route-select]`);
+    assert.match(await page.textContent("#routeGroups"), /已选 4 站 · 分 2 段/);
+    await click('[data-strategy="strict"]');
+    await click('[data-route-scope="all"]');
+    await click('[data-edit-action="cancel"]');
+    assert.deepEqual(await order(), initial);
+    await page.selectOption("#ticketSelect", "pm");
+    await page.waitForFunction(() => window.__COMIKET_UI__.route.start_clock === "12:30");
+    await page.selectOption("#entrySelect", "e1_wall");
+    await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "e1_wall");
+    if (!mobile) {
+      await page.locator('.route-step[data-idx="0"]').dragTo(page.locator('.route-step[data-idx="2"]'));
+      await wait();
+      assert.equal((await order())[2], initial[0]);
+      await click('[data-edit-action="undo"]');
+      await page.locator(`.map-pin[data-id="${initial[1]}"]`).first().dispatchEvent("click");
+      await click("#popMoveUpBtn");
+      assert.equal((await order())[0], initial[1]);
+      await click("#popCloseBtn");
+      await click('[data-edit-action="cancel"]');
+      await click("#btnResetOrder");
+      await click('[data-edit-action="cancel"]');
+      assert.equal(commits, 0);
+    }
+    await click("#btnRouteEdit");
+    await click('[data-lock-index="0"]');
+    await click('[data-lock-index="1"]');
+    page.once("dialog", dialog => dialog.dismiss());
+    await page.selectOption("#ticketSelect", "early");
+    assert.equal(await page.inputValue("#ticketSelect"), "pm");
+    await click('[data-move="down"][data-idx="0"]');
+    assert.deepEqual((await order()).slice(1, 4), initial.slice(0, 3));
+    await click('[data-route-side="right"]');
+    const expected = await order();
+    assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.route.steps.map(step => step.booth_id)), initial);
+    if (!mobile) {
+      await click('[data-edit-action="save"]');
+      await page.waitForFunction(() => document.querySelector("#routeDraftNotice").textContent.includes("模拟写入失败"));
+      assert.deepEqual(await order(), expected);
+    }
+    await click('[data-edit-action="save"]');
+    await page.waitForSelector("#routeEditControls", { state: "hidden" });
+    await page.reload();
+    await page.waitForSelector(".route-step");
+    assert.deepEqual(await order(), expected);
+    assert.equal(await page.locator(".is-locked").count(), 2);
+    assert.equal(await page.inputValue("#ticketSelect"), "pm");
+    assert.equal(await page.inputValue("#entrySelect"), "e1_wall");
+    assert.match(await page.textContent("#routePlanLabel"), /右行优先/);
+    if (!mobile) assert.equal(commits, 2);
+    assert.deepEqual(errors, []);
+    console.log(mobile ? "375px Capacitor bridge + SQLite OK" : "1440px HTTP + SQLite OK");
+  } catch (error) {
+    console.error(errors, await page.locator("#toast, #routeDraftNotice, #routeDraftDiff").allTextContents());
+    throw error;
+  } finally {
+    await context.close();
+    sql?.close();
+  }
+}
+
+async function main() {
+  const child = spawn("python3", ["-B", "-c", fixture], { env: { ...process.env, PYTHONPATH: "tests" }, stdio: ["pipe", "pipe", "inherit"] });
+  let browser;
+  try {
+    let json = "";
+    for await (const chunk of child.stdout) {
+      json += chunk;
+      if (json.includes("\n")) break;
+    }
+    const data = JSON.parse(json.trim());
+    browser = await chromium.launch({ channel: "chrome", headless: true });
+    await exercise(browser, data, false);
+    await exercise(browser, data, true);
+  } finally {
+    child.stdin.end("\n");
+    await browser?.close();
+    if (child.exitCode === null) await once(child, "exit");
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

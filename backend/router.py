@@ -273,6 +273,7 @@ def _find_nav_mesh_path(
     start_pt: dict[str, Any],
     end_pt: dict[str, Any],
     config: dict[str, Any],
+    *, trace: bool = False,
 ) -> dict[str, Any] | None:
     att_s = _attach_point_to_nav_graph(start_pt, map_graph, config)
     att_e = _attach_point_to_nav_graph(end_pt, map_graph, config)
@@ -339,6 +340,7 @@ def _find_nav_mesh_path(
         return None
 
     chain: list[dict[str, float]] = []
+    vertices = []
     cur = e_idx
     while cur != -1:
         if cur == s_idx:
@@ -347,6 +349,8 @@ def _find_nav_mesh_path(
             chain.append({"x": att_e["proj_x"], "y": att_e["proj_y"]})
         else:
             chain.append({"x": nodes[cur][0], "y": nodes[cur][1]})
+            if trace:
+                vertices.append(cur)
         cur = prev[cur]
     chain.reverse()
 
@@ -357,6 +361,9 @@ def _find_nav_mesh_path(
     ]
     cleaned = _clean_polyline(raw_pts)
     meters = round(dist[e_idx] + att_s["attach_m"] + att_e["attach_m"] + 2.0)
+    if trace:
+        return {"pts": cleaned, "meters": meters, "vertices": vertices[::-1],
+                "edges": [att_s["edge_idx"], att_e["edge_idx"]], "path": raw_pts}
     return {"pts": cleaned, "meters": meters}
 
 
@@ -1284,6 +1291,9 @@ def plan_route(
     start_min_override: float | None = None,
     exclude_bought: bool = False,
     planner_weights: dict[str, Any] | None = None,
+    reorder=None,
+    keep_completed: bool = False,
+    strict_mesh: bool = False,
 ) -> dict[str, Any]:
     """Plan an ordered Comiket route with HeatScore, timeline simulation, and risk warnings.
 
@@ -1349,7 +1359,8 @@ def plan_route(
         b["id"]: _compute_booth_heat(b, t_type, cfg, weights, social[b["id"]], estimates)
         for b in selected
     }
-    dist_cache = _build_distance_cache([entry, *selected], cfg)
+    custom = mode == "custom" and any(booth.get("route_order", 0) > 0 for booth in selected)
+    dist_cache = {} if custom and not reorder else _build_distance_cache([entry, *selected], cfg)
 
     ordered: list[dict[str, Any]] = []
     if mode == "custom":
@@ -1386,6 +1397,9 @@ def plan_route(
         # Default 'smart': Comiket battle-tested heat + timeline + anti-backtrack optimization
         ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache=dist_cache)
 
+    if reorder:
+        ordered = reorder(ordered, entry, start_min, heat_map, cfg, dist_cache)
+
     # Simulate exact timeline & build corridor SVG polylines
     steps: list[dict[str, Any]] = []
     total_meters = 0.0
@@ -1397,8 +1411,18 @@ def plan_route(
 
     for idx, b in enumerate(ordered, start=1):
         h = heat_map[b["id"]]
-        if prev["map_id"] == b["map_id"] and b["map_id"] in cfg["corridor_grids"]:
-            cp = find_corridor_path(b["map_id"], prev, b, cfg)
+        completed = keep_completed and b.get("bought")
+        if completed:
+            corridor_pts, leg_meters, leg_mins = None, 0, 0
+            cross_hall, via, peak_w2e = False, "", False
+        elif prev["map_id"] == b["map_id"] and b["map_id"] in cfg["corridor_grids"]:
+            if strict_mesh:
+                graph = _get_map_nav_graph(b["map_id"], cfg)
+                cp = graph and _find_nav_mesh_path(graph, prev, b, cfg)
+                if not cp:
+                    raise ValueError(f"第 {idx} 站无可达馆内通道")
+            else:
+                cp = find_corridor_path(b["map_id"], prev, b, cfg)
             corridor_pts = cp["pts"]
             leg_meters = cp["meters"]
             speed = _walk_speed_at(cur_min)
@@ -1418,9 +1442,9 @@ def plan_route(
                 transfers += 1
 
         eta_min = cur_min + leg_mins
-        queue_mins = _queue_mins_at(h, eta_min)
+        queue_mins = 0 if completed else _queue_mins_at(h, eta_min)
         leave_min = eta_min + queue_mins
-        late_risk = eta_min > h["soft_deadline_min"]
+        late_risk = not completed and eta_min > h["soft_deadline_min"]
 
         total_meters += leg_meters
         total_walk_mins += leg_mins
@@ -1450,9 +1474,10 @@ def plan_route(
             "via": via,
             "corridor_pts": corridor_pts,
         })
-        prev = b
+        if not completed:
+            prev = b
 
-    warnings = _build_warnings(steps, t_type)
+    warnings = _build_warnings([step for step in steps if not keep_completed or not step["booth"].get("bought")], t_type)
     total_mins = round(total_walk_mins + total_queue_mins)
 
     return {

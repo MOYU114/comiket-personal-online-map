@@ -62,6 +62,7 @@
 
     if (acceptBtn) {
       acceptBtn.addEventListener("click", () => {
+        if (getUi()?.editingRoute) return;
         const nextRoute = ctrl.acceptSuggestion();
         const appUi = getUi();
         if (nextRoute && appUi) {
@@ -81,6 +82,7 @@
 
     if (restoreBtn) {
       restoreBtn.addEventListener("click", () => {
+        if (getUi()?.editingRoute) return;
         const orig = ctrl.restoreOriginalRoute();
         const appUi = getUi();
         if (orig && appUi) {
@@ -94,7 +96,7 @@
 
     root.addEventListener("comiket:gps-position", (ev) => {
       const appUi = getUi();
-      if (!ctrl.state.enabled || !appUi || !appUi.route || !ev.detail) return;
+      if (!ctrl.state.enabled || !appUi || !appUi.route || appUi.editingRoute || !ev.detail) return;
       ctrl.evaluate({
         pos: ev.detail,
         currentRoute: appUi.route,

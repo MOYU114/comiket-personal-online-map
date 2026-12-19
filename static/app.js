@@ -16,6 +16,7 @@ const ui = {
   day: 1,
   mapId: "e123",
   entryByDay: {},
+  ticketByDay: {},
   lastPrioById: {},
   routeMode: "smart",
   ticketType: "early",
@@ -107,6 +108,7 @@ function renderTierTag(b, compact = false) {
 }
 
 async function api(url, opts = {}) {
+  if (ui.offlineRequest) return ui.offlineRequest(url, opts);
   const { skipAuthRedirect, headers, ...fetchOpts } = opts;
   const res = await fetch(url, {
     credentials: "same-origin",
@@ -143,6 +145,29 @@ function showToast(msg) {
   clearTimeout(showToast._tid);
   showToast._tid = setTimeout(() => t.classList.remove("show"), 2200);
 }
+
+const routeData = window.ComiketDataProvider.isCapacitorNative()
+  ? window.ComiketDataProvider.createAndroidSqliteProvider({ driver: window.ComiketDataProvider.createCapacitorSqliteDriver() })
+  : window.ComiketDataProvider.createWebApiProvider({ apiFetch: api });
+let routeRefresh = 0;
+const routeEditor = window.ComiketRouteEditorUI.create({
+  ui, provider: routeData, render: renderAll, toast: showToast, escapeHtml, reload: loadUserData, focus: focusBooth,
+  prepare() {
+    stopRouteSimulation(true);
+    mapModeCtrl.exitToPan();
+    clearBatchSelection(false);
+    ui.showCellGrid = false;
+    ui.showRoute = true;
+    document.getElementById("mapPopover").classList.remove("open");
+  },
+  saved(result, changedOrder) {
+    routeRefresh++;
+    ui.booths = result.booths;
+    displayConfirmedRoute(result.route);
+    if (changedOrder && !routeData.isOffline) scheduleFrontendAutoSync();
+    showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
+  },
+});
 
 // ========== LOSSLESS SVG VIEWBOX PAN & ZOOM WITH ADAPTIVE ROUTE/PIN LOD ==========
 const mapStageWrap = document.getElementById("mapStageWrap");
@@ -414,6 +439,7 @@ function finishMarqueeSelect(x0Px, y0Px, x1Px, y1Px) {
 }
 
 async function handleMapTapAtClient(clientX, clientY) {
+  if (ui.editingRoute) return false;
   if (ui.mapId === "overview") return false;
   if (ui.mapMode !== "add" && !ui.showCellGrid) return false;
   const cached = await ensureBoothCellsLoaded(ui.mapId);
@@ -514,7 +540,7 @@ mapStageWrap.addEventListener("pointerdown", (e) => {
     e.target.closest(".map-mobile-mode-fab")
   ) return;
 
-  const isBoxSelect = ui.mapMode === "select" || (e.shiftKey && ui.mapId !== "overview");
+  const isBoxSelect = !ui.editingRoute && (ui.mapMode === "select" || (e.shiftKey && ui.mapId !== "overview"));
   if (!isBoxSelect && e.target.closest(".map-pin")) return;
 
   dragState.pointerId = e.pointerId;
@@ -588,7 +614,7 @@ mapStageWrap.addEventListener("pointermove", (e) => {
     const bid = pinEl.dataset.id;
     const b = ui.booths.find((x) => x.id === bid);
     if (b) {
-      const step = (ui.route && ui.route.steps || []).find((s) => s.booth_id === bid);
+      const step = routeEditor.visible()?.steps.find(item => item.booth_id === bid);
       const prioLabel = b.priority === "NONE" ? "不去" : b.priority;
       const etaText = step && step.eta_str ? ` · #${step.order} ETA ${escapeHtml(step.eta_str)}` : "";
       const boughtText = b.bought ? " · ✓已买" : "";
@@ -682,7 +708,7 @@ async function ensureParserBoothCellsLoaded(cfg) {
   if (!cfg || !window.ComiketCoords || typeof window.ComiketCoords.setBoothCells !== "function") return;
   const eventCode = String(cfg.event_code || "C109").trim().toUpperCase();
   if (_boothCellsLoadedFor === eventCode) return;
-  if (window.ComiketData && window.ComiketData.isOffline) {
+  if (routeData.isOffline) {
     _boothCellsLoadedFor = eventCode;
     return;
   }
@@ -724,9 +750,6 @@ function populateModalDaySelect(cfg) {
 function applyConfig(cfg) {
   ui.config = cfg;
   window.__COMIKET_CONFIG__ = cfg;
-  for (const [k, v] of Object.entries(cfg.default_entries || {})) {
-    if (!ui.entryByDay[Number(k)]) ui.entryByDay[Number(k)] = v;
-  }
   populateModalDaySelect(cfg);
   ensureParserBoothCellsLoaded(cfg);
   document.getElementById("eventBadge").textContent = cfg.event_code || "C109";
@@ -738,15 +761,30 @@ function applyConfig(cfg) {
   if (authTitle) authTitle.textContent = `${cfg.event_name || "Comiket"} Planner`;
 }
 
-async function refreshRouteAndRender() {
-  if (!ui.config) return;
-  stopRouteSimulation(true);
-  const effDay = ui.day === 0 ? 1 : ui.day;
-  const entry = ui.entryByDay[effDay] || ui.config.default_entries[String(effDay)] || "e1_galleria";
-  const qs = new URLSearchParams({ day: String(effDay), entry, mode: ui.routeMode, ticket: ui.ticketType });
-  ui.route = await api(`/api/route?${qs.toString()}`);
+function displayConfirmedRoute(route) {
+  ui.routeLoading = false;
+  ui.route = route;
+  ui.entryByDay[route.day] = route.entry.id;
+  ui.ticketByDay[route.day] = ui.ticketType = route.ticket_type;
+  ui.routeMode = route.edit?.fixed ? "custom" : "smart";
   window.dispatchEvent(new CustomEvent("comiket:route-refreshed", { detail: { route: ui.route } }));
   renderAll();
+}
+
+async function refreshRouteAndRender() {
+  if (!ui.config) return false;
+  stopRouteSimulation(true);
+  const token = ++routeRefresh;
+  const day = ui.day || 1;
+  ui.routeLoading = true;
+  try {
+    const route = await routeData.planRoute({ day, entryId: ui.entryByDay[day], ticketType: ui.ticketByDay[day] });
+    if (token !== routeRefresh || day !== (ui.day || 1)) return false;
+    displayConfirmedRoute(route);
+    return true;
+  } finally {
+    if (token === routeRefresh) ui.routeLoading = false;
+  }
 }
 
 const PFILTER_LABELS = {
@@ -821,27 +859,16 @@ async function reloadFromServer() {
   await loadUserData();
 }
 
-async function applyCustomOrder(orderedIds) {
-  const effDay = ui.day === 0 ? 1 : ui.day;
-  const entry = ui.entryByDay[effDay] || ui.config.default_entries[String(effDay)] || "e1_galleria";
-  ui.routeMode = "custom";
-  const res = await api("/api/route/order", {
-    method: "POST",
-    body: JSON.stringify({ day: effDay, ordered_ids: orderedIds, entry, ticket: ui.ticketType }),
-  });
-  ui.booths = res.booths;
-  ui.route = res.route;
-  window.dispatchEvent(new CustomEvent("comiket:route-refreshed", { detail: { route: ui.route } }));
-  renderAll();
-  scheduleFrontendAutoSync();
-  showToast("已更新自定义路径并重算走廊路线");
-}
-
 async function patchBooth(id, patch) {
-  const res = await api(`/api/booths/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: JSON.stringify(patch),
-  });
+  if (routeEditor.saving) return showToast("动线正在保存，请稍候");
+  if (patch.priority && !routeEditor.leave()) return renderAll();
+  let res;
+  try {
+    res = await api(`/api/booths/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+  } catch (error) {
+    renderAll();
+    return showToast(error.message);
+  }
   ui.booths = res.booths;
   if (patch.priority && patch.priority !== "NONE") ui.lastPrioById[id] = patch.priority;
   scheduleFrontendAutoSync();
@@ -865,6 +892,7 @@ function buildDayTabs() {
   ].join("");
   wrap.querySelectorAll(".day-tab").forEach(btn => {
     btn.addEventListener("click", async () => {
+      if (!routeEditor.leave()) return;
       ui.day = Number(btn.dataset.day);
       ui.selectedBoothId = null;
       document.getElementById("mapPopover").classList.remove("open");
@@ -928,10 +956,8 @@ function renderTopAndKpis() {
   entrySelect.innerHTML = validEntries.map(e =>
     `<option value="${escapeHtml(e.id)}" ${ui.entryByDay[effDay] === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`
   ).join("");
-  document.getElementById("modeSelect").value = ui.routeMode;
   const ticketEl = document.getElementById("ticketSelect");
   if (ticketEl) ticketEl.value = ui.ticketType;
-  document.getElementById("btnResetOrder").style.display = ui.routeMode === "custom" ? "inline-flex" : "none";
   document.getElementById("chkShowRoute").checked = ui.showRoute;
   document.getElementById("chkShowUnselected").checked = ui.showUnselected;
   const chkShowLabels = document.getElementById("chkShowLabels");
@@ -942,7 +968,7 @@ function renderTopAndKpis() {
 
 function renderMap() {
   const svg = document.getElementById("mapSvg");
-  const route = ui.route;
+  const route = ui.routeDraft || ui.route;
   const W = 1800, H = 1270;
   const orderMap = new Map((route?.steps || []).map(s => [s.booth_id, s.order]));
   const cg = window.ComiketCellGeometry || null;
@@ -1065,7 +1091,8 @@ function renderMap() {
   const routeLayers = { visited: [], upcoming: [], next: [] };
   for (const s of mapSteps) {
     if (s.corridor_pts && s.corridor_pts.length >= 2) {
-      const worldPts = s.corridor_pts.map(p => ({ x: p.x / 100 * W, y: p.y / 100 * H }));
+      const centers = s.corridor_pts.map(point => ({ x: point.x / 100 * W, y: point.y / 100 * H }));
+      const worldPts = window.ComiketRouteEditor?.offsetPath(centers, route.preferred_side) || centers;
       animPathPts.push(...worldPts);
       if (ui.showRoute) {
         const segState = stateByOrder.get(s.order) || "upcoming";
@@ -1362,7 +1389,7 @@ function renderOverviewMap(svg, route) {
 }
 
 function renderItinerary() {
-  const route = ui.route;
+  const route = routeEditor.visible();
   const stats = document.getElementById("itineraryStats");
   const warnBox = document.getElementById("itineraryWarnings");
   const list = document.getElementById("itineraryList");
@@ -1399,10 +1426,12 @@ function renderItinerary() {
     if (s.cross_hall) {
       html += `<div class="route-transfer">🚶 跨馆移动：${escapeHtml(s.via)}（约 ${Number(s.leg_meters)}m / ${Number(s.leg_mins)}分钟）</div>`;
     }
+    const controls = routeEditor.stationControls(route, i);
     const reasonTip = escapeHtml((s.heat_reasons || []).join(" · "));
     const tierPill = renderTierTag({ effective_tier: s.effective_tier, is_wall: b.is_wall }, true);
     html += `
-      <div class="route-step ${b.bought ? "bought" : ""}" data-id="${escapeHtml(b.id)}" data-idx="${i}" draggable="true">
+      <div class="route-step ${b.bought ? "bought" : ""} ${escapeHtml(controls.classes)}" data-id="${escapeHtml(b.id)}" data-idx="${i}" draggable="${!b.bought}">
+        ${controls.checkbox}
         <span class="drag-handle" title="按住拖拽调整顺序">⋮⋮</span>
         <span class="step-num" style="background:${b.bought ? "#059669" : escapeHtml(m.color)}">${Number(s.order)}</span>
         <div style="flex:1;min-width:0;">
@@ -1422,10 +1451,11 @@ function renderItinerary() {
           <div style="font-size:11px;color:var(--muted);margin-top:2px;">
             排 ~${Number(s.queue_mins ?? 0)}分 · 步行 ${Number(s.leg_meters)}m · 预算 ¥${Number(b.budget || 0).toLocaleString()} · ${escapeHtml(b.characters)}
           </div>
+          ${controls.lock}
         </div>
         <div class="move-btns">
-          <button class="move-btn" data-move="up" data-idx="${i}" ${i === 0 ? "disabled" : ""} title="前移一位">↑</button>
-          <button class="move-btn" data-move="down" data-idx="${i}" ${i === totalSteps - 1 ? "disabled" : ""} title="后移一位">↓</button>
+          <button class="move-btn" data-move="up" data-idx="${i}" ${b.bought || i === 0 ? "disabled" : ""} title="前移一位">↑</button>
+          <button class="move-btn" data-move="down" data-idx="${i}" ${b.bought || i === totalSteps - 1 ? "disabled" : ""} title="后移一位">↓</button>
         </div>
         <label class="inline-chk route-bought-lbl" style="font-size:11px;color:var(--muted);">
           <input type="checkbox" class="chk-bought" data-id="${escapeHtml(b.id)}" ${b.bought ? "checked" : ""} /> 已买
@@ -1440,10 +1470,11 @@ function renderItinerary() {
   });
 
   let dragFromIdx = null;
-  const currentIds = () => (ui.route?.steps || []).map(x => x.booth_id);
 
   list.querySelectorAll(".route-step").forEach(el => {
-    el.addEventListener("click", () => focusBooth(el.dataset.id));
+    el.addEventListener("click", event => {
+      if (!event.target.closest(".route-select, .route-lock")) focusBooth(el.dataset.id);
+    });
 
     el.addEventListener("dragstart", (e) => {
       dragFromIdx = Number(el.dataset.idx);
@@ -1462,11 +1493,8 @@ function renderItinerary() {
       el.classList.remove("drag-over");
       const toIdx = Number(el.dataset.idx);
       if (dragFromIdx === null || dragFromIdx === toIdx) return;
-      const ids = currentIds();
-      const [moved] = ids.splice(dragFromIdx, 1);
-      ids.splice(toIdx, 0, moved);
+      routeEditor.move(dragFromIdx, toIdx);
       dragFromIdx = null;
-      applyCustomOrder(ids);
     });
     el.addEventListener("dragend", () => {
       dragFromIdx = null;
@@ -1479,10 +1507,7 @@ function renderItinerary() {
       const idx = Number(btn.dataset.idx);
       const dir = btn.dataset.move === "up" ? -1 : 1;
       const target = idx + dir;
-      const ids = currentIds();
-      if (target < 0 || target >= ids.length) return;
-      [ids[idx], ids[target]] = [ids[target], ids[idx]];
-      applyCustomOrder(ids);
+      routeEditor.move(idx, target, true);
     });
   });
 
@@ -1713,7 +1738,7 @@ function openBoothPopover(id) {
   if (!b) return;
   ui.selectedBoothId = id;
   const pop = document.getElementById("mapPopover");
-  const steps = (ui.route && ui.route.steps) || [];
+  const steps = routeEditor.visible()?.steps || [];
   const stepIdx = steps.findIndex(s => s.booth_id === id);
   const step = stepIdx >= 0 ? steps[stepIdx] : null;
   const isInRoute = b.priority !== "NONE";
@@ -1753,8 +1778,9 @@ function openBoothPopover(id) {
     <div class="pop-action-row">
       <button type="button" class="btn btn-sm pop-bought-btn${b.bought ? " is-bought" : ""}" id="popBoughtBtn">${b.bought ? "✅ 已买（取消）" : "⬜ 标为已买"}</button>
       <button type="button" class="btn btn-sm" id="popRouteToggleBtn">${isInRoute ? "✖ 移出路线" : "➕ 加入路线"}</button>
-      ${step ? `<button type="button" class="btn btn-sm" id="popMoveUpBtn"${canMoveUp ? "" : " disabled"} title="提前一位（自动切换自定义顺序）">↑ 提前</button>` : ""}
-      ${step ? `<button type="button" class="btn btn-sm" id="popMoveDownBtn"${canMoveDown ? "" : " disabled"} title="推后一位（自动切换自定义顺序）">↓ 推后</button>` : ""}
+      ${step && !b.bought ? `<button type="button" class="btn btn-sm" id="popMoveUpBtn"${canMoveUp ? "" : " disabled"}>↑ 提前</button>` : ""}
+      ${step && !b.bought ? `<button type="button" class="btn btn-sm" id="popMoveDownBtn"${canMoveDown ? "" : " disabled"}>↓ 推后</button>` : ""}
+      ${step && !b.bought && routeEditor.selected ? `<button type="button" class="btn btn-sm" id="popRouteSelect">${routeEditor.selected.has(id) ? "取消选中" : "选入本段"}</button>` : ""}
       <button type="button" class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
       <button type="button" class="btn btn-sm btn-danger" id="popDeleteBtn">🗑 删除</button>
       <span style="margin-left:auto;display:inline-flex;gap:6px;font-size:11.5px;">${renderSafeLinks(b.links, "", " ↗", false)}</span>
@@ -1780,27 +1806,24 @@ function openBoothPopover(id) {
     }
     openBoothPopover(id);
   };
-  const moveUpBtn = document.getElementById("popMoveUpBtn");
-  if (moveUpBtn && window.ComiketMapEditor) {
-    moveUpBtn.onclick = async () => {
-      const nextIds = window.ComiketMapEditor.computeReorderedIds(steps, id, -1);
-      if (!nextIds) return;
-      await applyCustomOrder(nextIds);
-      openBoothPopover(id);
-    };
-  }
-  const moveDownBtn = document.getElementById("popMoveDownBtn");
-  if (moveDownBtn && window.ComiketMapEditor) {
-    moveDownBtn.onclick = async () => {
-      const nextIds = window.ComiketMapEditor.computeReorderedIds(steps, id, 1);
-      if (!nextIds) return;
-      await applyCustomOrder(nextIds);
-      openBoothPopover(id);
-    };
+  document.getElementById("popRouteSelect")?.addEventListener("click", () => {
+    routeEditor.selection(id);
+    openBoothPopover(id);
+  });
+  for (const [buttonId, direction] of [["popMoveUpBtn", -1], ["popMoveDownBtn", 1]]) {
+    document.getElementById(buttonId)?.addEventListener("click", async () => {
+      await routeEditor.move(stepIdx, stepIdx + direction, true);
+      if (ui.editingRoute && ui.selectedBoothId === id) openBoothPopover(id);
+    });
   }
   document.getElementById("popDeleteBtn").onclick = async () => {
     if (!confirm(`确定删除摊位「${b.artist} (${b.booth})」吗？`)) return;
-    const res = await api(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
+    let res;
+    try {
+      res = await api(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch (error) {
+      return showToast(error.message);
+    }
     ui.booths = res.booths;
     ui.selectedBoothId = null;
     pop.classList.remove("open");
@@ -2108,6 +2131,7 @@ function recenterSimFollow() {
 }
 
 function renderAll() {
+  routeEditor.update();
   renderTopAndKpis();
   renderMap();
   renderItinerary();
@@ -2761,7 +2785,12 @@ document.getElementById("btnSaveXArtist").onclick = async () => {
 
 document.getElementById("btnDeleteBooth").onclick = async () => {
   if (!xEditId || !confirm("确定删除这个摊位吗？")) return;
-  const res = await api(`/api/booths/${encodeURIComponent(xEditId)}`, { method: "DELETE" });
+  let res;
+  try {
+    res = await api(`/api/booths/${encodeURIComponent(xEditId)}`, { method: "DELETE" });
+  } catch (error) {
+    return showToast(error.message);
+  }
   ui.booths = res.booths;
   if (ui.selectedBoothId === xEditId) ui.selectedBoothId = null;
   closeXModal();
@@ -2781,30 +2810,19 @@ document.querySelectorAll(".map-tab").forEach(btn => {
 });
 
 document.getElementById("entrySelect").addEventListener("change", (e) => {
+  const choice = e.target.value;
+  if (!routeEditor.leave()) return renderTopAndKpis();
   const effDay = ui.day === 0 ? 1 : ui.day;
-  ui.entryByDay[effDay] = e.target.value;
-  refreshRouteAndRender();
-});
-
-document.getElementById("modeSelect").addEventListener("change", (e) => {
-  ui.routeMode = e.target.value;
+  ui.entryByDay[effDay] = choice;
   refreshRouteAndRender();
 });
 
 document.getElementById("ticketSelect").addEventListener("change", (e) => {
-  ui.ticketType = e.target.value;
+  const choice = e.target.value;
+  if (!routeEditor.leave()) return renderTopAndKpis();
+  ui.ticketByDay[ui.day || 1] = choice;
   refreshRouteAndRender();
 });
-
-document.getElementById("btnResetOrder").onclick = async () => {
-  const effDay = ui.day === 0 ? 1 : ui.day;
-  const res = await api("/api/booths/batch", { method: "POST", body: JSON.stringify({ action: "reset_order", day: effDay }) });
-  ui.booths = res.booths;
-  ui.routeMode = "smart";
-  await refreshRouteAndRender();
-  showToast("已重置为实战热度优先规划");
-  scheduleFrontendAutoSync();
-};
 
 document.getElementById("chkShowRoute").addEventListener("change", (e) => { ui.showRoute = e.target.checked; renderMap(); });
 document.getElementById("chkShowUnselected").addEventListener("change", (e) => { ui.showUnselected = e.target.checked; renderMap(); });
@@ -2963,7 +2981,12 @@ document.getElementById("btnBatchWallS").onclick = async () => {
 };
 
 document.getElementById("btnBatchClear").onclick = async () => {
-  const res = await api("/api/booths/batch", { method: "POST", body: JSON.stringify({ action: "clear_day", day: ui.day }) });
+  let res;
+  try {
+    res = await api("/api/booths/batch", { method: "POST", body: JSON.stringify({ action: "clear_day", day: ui.day }) });
+  } catch (error) {
+    return showToast(error.message);
+  }
   ui.booths = res.booths;
   await refreshRouteAndRender();
   showToast("已清空当前视图勾选并保存");
@@ -3829,8 +3852,8 @@ async function downloadRoutePdf(targetDay, statusEl, modalFoot) {
   const qs = new URLSearchParams({
     day: String(targetDay),
     mode: ui.routeMode,
-    ticket: ui.ticketType,
   });
+  if (targetDay) qs.set("ticket", ui.ticketByDay[targetDay] || ui.ticketType);
   for (const d of [1, 2, 3]) {
     if (ui.entryByDay[d]) qs.set(`entry_${d}`, ui.entryByDay[d]);
   }
@@ -4192,6 +4215,13 @@ function closeAllModalsAndPopovers() {
 }
 
 function clearSessionState() {
+  routeRefresh++;
+  ui.routeLoading = false;
+  routeEditor.reset();
+  window.ComiketRerouteUi?.ctrl.syncExternalRoute(null);
+  window.ComiketRerouteUi?.syncUi();
+  ui.entryByDay = {};
+  ui.ticketByDay = {};
   ui.user = null;
   ui.googleDriveToken = null;
   ui.googleDriveTokenExp = 0;
@@ -4880,6 +4910,10 @@ function closePlannerDialog() {
 
 // ========== BOOT ==========
 async function boot() {
+  if (routeData.isOffline) {
+    await routeData.init();
+    ui.offlineRequest = window.ComiketRouteNative.connect(routeData);
+  }
   captureShareTargetParams();
   const [cfg, me] = await Promise.all([
     api("/api/config", { skipAuthRedirect: true }),

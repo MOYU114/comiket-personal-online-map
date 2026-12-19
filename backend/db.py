@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .cell_geometry import parse_space_half
-from .config import DB_PATH, EXAMPLE_CSV_PATH
+from .config import DB_PATH, EXAMPLE_CSV_PATH, load_event_config
 from .coords import resolve_booth_coords
 
 CSV_FIELDS = [
@@ -229,6 +229,19 @@ def init_db(db_path: Path | None = None) -> None:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+                CREATE TABLE IF NOT EXISTS route_plans (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    event TEXT NOT NULL,
+                    day INTEGER NOT NULL,
+                    plan TEXT NOT NULL,
+                    PRIMARY KEY(user_id, event, day)
+                );
+                CREATE TABLE IF NOT EXISTS route_preferences (
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    preferred_side TEXT NOT NULL CHECK(preferred_side IN ('left','right')),
+                    revision INTEGER NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS user_settings (
                     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -547,11 +560,26 @@ def _insert_or_replace_booth(conn: sqlite3.Connection, nb: dict[str, Any]) -> No
 def list_user_booths(user_id: str, db_path: Path | None = None) -> list[dict[str, Any]]:
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
+        conn.execute("BEGIN")
         rows = conn.execute(
             "SELECT * FROM booths WHERE user_id = ? ORDER BY day ASC, id ASC",
             (user_id,),
         ).fetchall()
-        return [_row_to_booth(r) for r in rows]
+        booths = [_row_to_booth(row) for row in rows]
+        for row in conn.execute("SELECT day, plan FROM route_plans WHERE user_id=? AND event=?",
+                                (user_id, load_event_config()["event_code"])):
+            project_route_order(booths, row["day"], json.loads(row["plan"]))
+        return booths
+
+
+def project_route_order(booths, day, plan):
+    """Keep legacy consumers and Sheet exports on the confirmed order after external replacement."""
+    targets = {booth["id"]: booth for booth in booths if booth["day"] == day and booth["priority"] != "NONE"}
+    known = set(plan["ordered_ids"])
+    ids = [key for key in plan["ordered_ids"] if key in targets]
+    ids.extend(key for key in targets if key not in known)
+    for rank, key in enumerate(ids, 1):
+        targets[key]["route_order"] = rank
 
 
 def replace_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: Path | None = None) -> list[dict[str, Any]]:
@@ -572,6 +600,30 @@ def replace_user_booths(user_id: str, raw_rows: list[dict[str, Any]], db_path: P
             nb = normalize_booth_dict({**row, "id": scoped_id}, user_id, strict_heat=False)
             _insert_or_replace_booth(conn, nb)
     return list_user_booths(user_id, db_path=db_path)
+
+
+def _protect_route(conn, user_id, ids, day=0, *, legacy=False):
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    rows = conn.execute("SELECT day, plan FROM route_plans WHERE user_id=? AND event=?",
+                        (user_id, load_event_config()["event_code"]))
+    for row in rows:
+        if day and day != row["day"]:
+            continue
+        if legacy:
+            raise ValueError("已有确认动线，请在编辑动线中调整并确认")
+        for leg in json.loads(row["plan"])["locked_legs"]:
+            if not ids or any(endpoint in ids for endpoint in leg["pair"]):
+                raise ValueError("该站属于已锁定路段，请在编辑动线中先解锁并确认")
+
+
+def _protect_endpoint(conn, existing, changed):
+    if existing["route_order"] != changed["route_order"]:
+        _protect_route(conn, changed["user_id"], set(), existing["day"], legacy=True)
+    if changed["day"] != existing["day"] or changed["priority"] == "NONE" or any(
+        changed[field] != existing[field] for field in ("booth", "map_id", "x", "y", "ax", "ay")
+    ):
+        _protect_route(conn, changed["user_id"], {existing["id"]}, existing["day"])
 
 
 def upsert_user_booth(
@@ -630,6 +682,7 @@ def upsert_user_booth(
                 {**existing, **payload, "id": existing["id"], "links": merged_links, "is_custom": existing["is_custom"]},
                 user_id,
             )
+            _protect_endpoint(conn, existing, nb)
             _insert_or_replace_booth(conn, nb)
             return {k: v for k, v in nb.items() if k != "user_id"}, True
 
@@ -660,6 +713,7 @@ def patch_user_booth(
                     "x": res["x"], "y": res["y"], "ax": res["ax"], "ay": res["ay"],
                 })
         nb = normalize_booth_dict(merged, user_id)
+        _protect_endpoint(conn, current, nb)
         _insert_or_replace_booth(conn, nb)
         return {k: v for k, v in nb.items() if k != "user_id"}
 
@@ -667,6 +721,7 @@ def patch_user_booth(
 def delete_user_booth(user_id: str, booth_id: str, db_path: Path | None = None) -> bool:
     init_db(db_path)
     with _DB_LOCK, get_conn(db_path) as conn:
+        _protect_route(conn, user_id, {booth_id})
         cur = conn.execute("DELETE FROM booths WHERE id = ? AND user_id = ?", (booth_id, user_id))
         return cur.rowcount > 0
 
@@ -696,6 +751,10 @@ def batch_update_user_booths(
             scope_clause += " AND day = ?"
             params.append(day)
 
+        if action in ("clear_day", "remove_from_route", "reset_order") or (
+            action == "set_priority" and str(priority).strip().upper() == "NONE"
+        ):
+            _protect_route(conn, user_id, set(clean_ids), 0 if clean_ids else day, legacy=action == "reset_order")
         if action == "wall_to_s":
             conn.execute(f"UPDATE booths SET priority = 'S', updated_at = ? WHERE user_id = ? AND is_wall = 1{scope_clause}", params)
         elif action == "clear_day":
@@ -742,6 +801,7 @@ def save_user_route_order(user_id: str, day: int, ordered_ids: list[str], db_pat
     init_db(db_path)
     now = _utcnow()
     with _DB_LOCK, get_conn(db_path) as conn:
+        _protect_route(conn, user_id, set(), day, legacy=True)
         conn.execute("UPDATE booths SET route_order = 0, updated_at = ? WHERE user_id = ? AND day = ?", (now, user_id, day))
         for idx, bid in enumerate(ordered_ids, start=1):
             conn.execute(

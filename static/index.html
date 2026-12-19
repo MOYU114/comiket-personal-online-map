@@ -95,15 +95,7 @@
           <option value="pm">午后票 (12:30)</option>
         </select>
       </div>
-      <div class="ctrl-group">
-        <label for="modeSelect">🧭 策略</label>
-        <select id="modeSelect">
-          <option value="smart" selected>🔥 实战热度优先 (门摊→壁摊→岛摊+时间轴)</option>
-          <option value="strict">🎯 严格 S→A→B→C (层内按热度+壁摊)</option>
-          <option value="shortest">📏 纯最短步行距离 (无视热度)</option>
-          <option value="custom">✋ 自定义顺序 (拖拽 / ↑↓ 调整)</option>
-        </select>
-      </div>
+      <button type="button" class="btn btn-primary" id="btnRouteEdit">编辑动线</button>
       <button type="button" class="btn" id="btnPlannerSettings" aria-haspopup="dialog" aria-controls="plannerDialog">⚙️ 规划设置</button>
       <div class="ctrl-group" style="margin-left:auto;">
         <div class="map-mode-group" role="group" aria-label="地图交互模式">
@@ -126,6 +118,13 @@
       <div class="gps-follow-actions">
         <button type="button" class="btn btn-sm btn-success" id="btnGpsQuickBought" style="display:none;">✓ 打卡已买</button>
       </div>
+    </div>
+    <div id="routeDraftStrip" class="route-draft-strip" hidden>
+      <button type="button" class="btn btn-sm" id="btnDraftPanel">草稿 · 未生效</button>
+      <span id="draftStripStatus"></span>
+      <button type="button" class="btn btn-sm" id="btnDraftUndo">撤销一步</button>
+      <button type="button" class="btn btn-sm" id="btnDraftCancel">取消</button>
+      <button type="button" class="btn btn-sm btn-primary" id="btnDraftSave">确认生效</button>
     </div>
     <div class="reroute-banner" id="rerouteBanner" role="status" aria-live="polite">
       <span id="rerouteBannerText"></span>
@@ -211,10 +210,40 @@
     <div class="itinerary-section">
       <div class="itinerary-header">
         <div class="panel-title">
-          👣 动线规划（拖拽 ⋮⋮ 或点 ↑↓ 调序 · 点击定位）
-          <button class="btn btn-sm" id="btnResetOrder" style="display:none;margin-left:4px;">↺ 重置自动排序</button>
+          <span id="routePlanLabel">动线规划</span>
+          <button type="button" class="btn btn-sm" id="btnResetOrder">重置为热度建议</button>
         </div>
         <div class="itinerary-stats" id="itineraryStats"></div>
+      </div>
+      <div id="routeEditControls" class="route-edit-controls" hidden>
+        <div class="route-edit-row">
+          <strong>全局通行偏好</strong>
+          <button type="button" class="btn btn-sm" data-route-side="left">左行优先</button>
+          <button type="button" class="btn btn-sm" data-route-side="right">右行优先</button>
+          <span>所有日期和场馆 · 分线示意，请按现场指引通行</span>
+        </div>
+        <div class="route-edit-row">
+          <button type="button" class="btn btn-sm" data-route-scope="all">当天全部</button>
+          <button type="button" class="btn btn-sm" data-route-scope="selected">多选站点</button>
+          <button type="button" class="btn btn-sm" data-route-scope="clear">清空选择</button>
+          <span id="routeGroups"></span>
+        </div>
+        <div class="route-edit-row">
+          <strong>生成一次</strong>
+          <button type="button" class="btn btn-sm" data-strategy="smart">实战热度优先</button>
+          <button type="button" class="btn btn-sm" data-strategy="strict">严格 S→A→B→C</button>
+          <button type="button" class="btn btn-sm" data-strategy="shortest">最短步行</button>
+        </div>
+        <div id="routeDraftDiff" role="status" aria-live="polite"></div>
+        <div id="routeDraftNotice" role="alert"></div>
+        <div class="route-edit-row">
+          <button type="button" class="btn btn-sm" id="btnDraftOriginal">回到确认版</button>
+          <button type="button" class="btn btn-sm" id="btnDraftRelease">解锁失效段并重新预览</button>
+          <button type="button" class="btn btn-sm" id="btnDraftReload">放弃草稿并载入最新计划</button>
+          <button type="button" class="btn btn-sm" data-edit-action="undo">撤销一步</button>
+          <button type="button" class="btn btn-sm" data-edit-action="cancel">取消</button>
+          <button type="button" class="btn btn-sm btn-primary" data-edit-action="save">确认生效</button>
+        </div>
       </div>
       <div class="itinerary-warnings route-warnings" id="itineraryWarnings"></div>
       <div class="itinerary-list" id="itineraryList"></div>
@@ -792,6 +821,11 @@
 <script src="/core/cell_geometry.js"></script>
 <script src="/core/map_editor.js"></script>
 <script src="/core/router.js"></script>
+<script src="/core/route_groups.js"></script>
+<script src="/core/route_plan.js"></script>
+<script src="/core/route_editor.js"></script>
+<script src="/core/route_editor_ui.js"></script>
+<script src="/core/route_native.js"></script>
 <script src="/core/data_provider.js"></script>
 <script src="/core/catalog_csv.js"></script>
 <script src="/core/geo_calibration.js"></script>

@@ -152,6 +152,7 @@
         entryId,
         mode: "custom",
         ticketType: ticketType || currentRoute.ticket_type || "early",
+        keepCompleted: !!currentRoute.edit,
         config,
       });
       if (replanned && Array.isArray(replanned.steps) && replanned.steps.length === orderedBooths.length) {
@@ -163,6 +164,8 @@
         }
         return {
           ...replanned,
+          edit: currentRoute.edit,
+          preferred_side: currentRoute.preferred_side,
           mode: currentRoute.mode || replanned.mode,
           is_dynamic_preview: true,
         };
@@ -286,6 +289,18 @@
         savedMeters,
         savedMins,
       });
+      if (currentRoute.edit) {
+        const breaksLock = currentRoute.edit.locks.some(([from, to]) => {
+          const index = candidateRoute.steps.findIndex(step => step.booth.id === from);
+          const next = candidateRoute.steps[index + 1];
+          const prior = currentRoute.steps.find(step => step.booth.id === to);
+          return index < 0 || next?.booth.id !== to || !prior || JSON.stringify(next.corridor_pts) !== JSON.stringify(prior.corridor_pts);
+        });
+        if (breaksLock || currentRoute.edit.invalid_locks.length) {
+          state.pendingSuggestion = null;
+          return { triggered: false, reason: "protected_leg" };
+        }
+      }
 
       const suggestion = {
         saved_meters: savedMeters,
@@ -302,9 +317,7 @@
       state.pendingSuggestion = null;
       state.usingDynamicRoute = false;
       state.activeRoute = newRoute ? deepClone(newRoute) : null;
-      if (state.enabled) {
-        state.originalRouteSnapshot = newRoute ? deepClone(newRoute) : null;
-      }
+      state.originalRouteSnapshot = newRoute ? deepClone(newRoute) : null;
       return state.activeRoute;
     }
 

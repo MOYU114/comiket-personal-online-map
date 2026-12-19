@@ -26,6 +26,8 @@
     typeof module !== "undefined" && module.exports
       ? require("./router.js")
       : (root && root.ComiketRouter);
+  const routePlans = typeof module !== "undefined" && module.exports ? require("./route_plan.js") : root.ComiketRoutePlan;
+  const pendingByDriver = new WeakMap();
 
   const CSV_FIELDS = [
     "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
@@ -357,13 +359,13 @@
     };
   }
 
-  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null } = {}) {
+  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null, routes = {} } = {}) {
     const title = (config && config.event_name) || "Comiket Planner";
     const lines = [`# ${title} 参展清单（离线导出）`, ""];
     for (const day of [1, 2, 3]) {
       const dayBooths = (booths || []).filter((b) => b.day === day);
       if (!dayBooths.length) continue;
-      const route = routerMod.planRoute(booths, {
+      const route = routes[day] || routerMod.planRoute(booths, {
         day,
         entryId: entriesByDay[day] || null,
         mode,
@@ -372,6 +374,7 @@
         plannerWeights,
       });
       lines.push(`## Day ${day}（${route.steps.length} 摊 · 预计 ${route.total_meters}m / ${route.total_mins} 分钟）`, "");
+      if (route.preferred_side) lines.push(route.preferred_side === "right" ? "右行优先" : "左行优先");
       for (const s of route.steps) {
         const b = s.booth;
         const chk = b.bought ? "x" : " ";
@@ -433,8 +436,14 @@
           body: JSON.stringify({ day, ordered_ids: orderedIds, entry, ticket }),
         });
       },
-      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "early" } = {}) {
-        const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType });
+      async previewRoute(body) {
+        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body) });
+      },
+      async confirmRoute(body) {
+        return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+      },
+      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "" } = {}) {
+        const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType || "" });
         return req(`/api/route?${qs.toString()}`);
       },
       async getPlannerWeights() {
@@ -474,6 +483,8 @@
     let boothCellsLoadedFor = null;
     let navGraphLoadedFor = null;
     let initialized = false;
+    const plans = routePlans?.create({ driver, dbName, loadConfig, listBooths, getMeta: _getMeta,
+      setMeta: _setMeta, bump: _bumpSyncVersion, weights: _loadSavedPlannerWeights });
 
     async function loadNavGraphForEvent(cfg) {
       const eventCode = String((cfg && cfg.event_code) || "C109").trim().toUpperCase();
@@ -674,7 +685,8 @@
     async function listBooths() {
       await ensureInit();
       const rows = await driver.query("SELECT * FROM booths ORDER BY day ASC, route_order ASC, id ASC", []);
-      return (rows || []).map(_rowToBooth);
+      const booths = (rows || []).map(_rowToBooth);
+      return plans ? plans.project(booths) : booths;
     }
 
     async function upsertBooth(payload, { forceNew = false } = {}) {
@@ -703,6 +715,7 @@
           ...existing,
           ...normalized,
           id: existing.id,
+          route_order: payload.route_order === undefined ? existing.route_order : normalized.route_order,
           bought: payload.bought !== undefined ? normalized.bought : existing.bought,
           links: parseLinks([...(existing.links || []), ...(normalized.links || [])]),
           updated_at: utcNowIso(),
@@ -711,6 +724,7 @@
         target.updated_at = utcNowIso();
       }
 
+      if (existing) await plans.checkEndpoint(existing, target);
       await _saveBoothRow(target);
       const syncVersion = await _bumpSyncVersion();
       return { booth: target, updated, booths: await listBooths(), sync_version: syncVersion };
@@ -727,6 +741,7 @@
         for (const field of ['map_id', 'hall', 'x', 'y', 'ax', 'ay', 'is_double_space']) delete changed[field];
       }
       const merged = normalizeBooth(changed, cfg);
+      await plans.checkEndpoint(existing, merged);
       merged.updated_at = utcNowIso();
       await _saveBoothRow(merged);
       const syncVersion = await _bumpSyncVersion();
@@ -735,6 +750,7 @@
 
     async function deleteBooth(id) {
       await ensureInit();
+      await plans.protect(0, new Set([id]));
       await driver.run("DELETE FROM booths WHERE id = ?", [id]);
       const syncVersion = await _bumpSyncVersion();
       return { ok: true, booths: await listBooths(), sync_version: syncVersion };
@@ -772,6 +788,10 @@
         : null;
       if (!idSet && ["set_priority", "set_bought", "remove_from_route", "add_to_route"].includes(action)) {
         throw new Error("请先选择要批量操作的摊位");
+      }
+      if (["clear_day", "remove_from_route", "reset_order"].includes(action) ||
+          (action === "set_priority" && String(opts.priority).trim().toUpperCase() === "NONE")) {
+        await plans.protect(idSet ? 0 : day, idSet, action === "reset_order");
       }
       for (const b of all) {
         if (idSet) {
@@ -843,15 +863,17 @@
     async function previewPlannerWeights(rawWeights, { day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
       await ensureInit();
       const weights = routerMod.validatePlannerWeights(rawWeights || {});
-      const cfg = await loadConfig();
-      const booths = await listBooths();
-      const route = routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
+      const { route } = await plans.read({ day: day || 1, entry: entryId, mode, ticket: ticketType }, weights);
       return { weights, defaults: routerMod.DEFAULT_PLANNER_WEIGHTS, route };
     }
 
     async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
       await ensureInit();
+      await plans.protect(day, null, true);
       const all = await listBooths();
+      const eligible = new Set(all.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => booth.id));
+      if (![1, 2, 3].includes(day) || !Array.isArray(orderedIds) || new Set(orderedIds).size !== orderedIds.length ||
+          !orderedIds.every(id => eligible.has(id))) throw new Error("无效的手排站点或日期");
       const orderMap = new Map();
       (orderedIds || []).forEach((id, idx) => orderMap.set(id, idx + 1));
       const now = utcNowIso();
@@ -872,12 +894,10 @@
       return { booths, route };
     }
 
-    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType = "early" } = {}) {
+    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType = null } = {}) {
       await ensureInit();
-      const cfg = await loadConfig();
-      const booths = await listBooths();
-      const weights = await _loadSavedPlannerWeights();
-      return routerMod.planRoute(booths, { day, entryId, mode, ticketType, config: cfg, plannerWeights: weights });
+      const { route } = await plans.read({ day: day || 1, entry: entryId, mode, ticket: ticketType });
+      return route;
     }
 
     async function previewCsv(csvText, columnMap) {
@@ -962,8 +982,12 @@
     async function exportMarkdown(opts = {}) {
       const cfg = await loadConfig();
       const booths = await listBooths();
-      const weights = await _loadSavedPlannerWeights();
-      return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: weights });
+      const routes = {};
+      for (const { day } of cfg.days) {
+        routes[day] = await planRoute({ ...opts, day, entryId: opts.entriesByDay?.[day] });
+        if (routes[day].edit.invalid_locks.length) throw new Error("有失效的锁定路段，请修复后再导出");
+      }
+      return generateOfflineMarkdown(booths, cfg, { ...opts, routes });
     }
 
     async function getSyncMeta() {
@@ -1015,7 +1039,7 @@
       return { ok: true, direction: "cloud_to_local", ...imported };
     }
 
-    return {
+    const provider = {
       mode: "android_sqlite",
       isOffline: true,
       init: ensureInit,
@@ -1028,6 +1052,8 @@
       batchUpdateBooths,
       saveRouteOrder,
       planRoute,
+      async previewRoute(body) { await ensureInit(); return plans.preview(body); },
+      async confirmRoute(body) { await ensureInit(); return plans.confirm(body); },
       getPlannerWeights,
       savePlannerWeights,
       previewPlannerWeights,
@@ -1042,11 +1068,23 @@
       pushLocalToCloud,
       pullCloudOverwriteLocal,
     };
+    for (const [key, action] of Object.entries(provider)) {
+      if (typeof action !== "function") continue;
+      provider[key] = (...args) => {
+        if (!driver) return action(...args);
+        const pending = pendingByDriver.get(driver) || Promise.resolve();
+        const request = pending.then(() => action(...args));
+        pendingByDriver.set(driver, request.catch(() => {}));
+        return request;
+      };
+    }
+    return provider;
   }
 
   function createCapacitorSqliteDriver() {
     let conn = null;
     let sqlitePlugin = null;
+    let inTransaction = false;
     return {
       async open(dbName = "comiket_offline") {
         const cap = typeof window !== "undefined" ? window.Capacitor : null;
@@ -1074,7 +1112,21 @@
         return sqlitePlugin.execute({ database: conn, statements, transaction: true });
       },
       async run(statement, values = []) {
-        return sqlitePlugin.run({ database: conn, statement, values, transaction: true });
+        return sqlitePlugin.run({ database: conn, statement, values, transaction: !inTransaction });
+      },
+      async transaction(action) {
+        await sqlitePlugin.beginTransaction({ database: conn });
+        inTransaction = true;
+        try {
+          const result = await action();
+          await sqlitePlugin.commitTransaction({ database: conn });
+          return result;
+        } catch (error) {
+          await sqlitePlugin.rollbackTransaction({ database: conn });
+          throw error;
+        } finally {
+          inTransaction = false;
+        }
       },
       async query(statement, values = []) {
         const res = await sqlitePlugin.query({ database: conn, statement, values });
