@@ -3,6 +3,9 @@ phase: phase-m25
 scope: import
 specs:
   - specs/m25-catalog-paste
+scope_exempt:
+  - backend/coords.py: 统一南馆坐标规范化，与 parser 的南馆正则同步
+  - static/core/coords.js: 统一南馆坐标规范化，与 parser 的南馆正则同步
 branch: feat/m25-catalog-paste
 reviewed_commit: c8c3509ad561005e34a2ccd71677c763777dd490
 round: 2
