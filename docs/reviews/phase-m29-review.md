@@ -3,11 +3,11 @@ phase: phase-m29
 specs:
   - specs/m29-path-edit-waypoints
 branch: test/integration
-reviewed_commit: cfe512e128464c997d7050c4c3e7980b08c9a4b4
+reviewed_commit: ecd0f5fa48daa27c15d7a947645d3deeb47e1f0a
 scope: editor
-scope_exempt: "backend/router.py, backend/exporter.py, backend/pdf_exporter.py, static/core/data_provider.js"
-round: 1
-status: CHANGES_REQUESTED
+scope_exempt: "backend/router.py, static/core/router.js, backend/exporter.py, backend/pdf_exporter.py, static/core/data_provider.js"
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: workbuddy-review
@@ -15,10 +15,18 @@ implementer: workbuddy
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T01:58:34+08:00
+updated_at: 2026-12-20T02:12:07+08:00
 ---
 
 # M29 动线自由编辑与自定义途经点
+
+## 开发方回复 · R1 已修复，申请复审
+
+修复实现 `361ca1bf4c32d3fae6650cb1e1352ad42a047c3e`，复审特性 `ecd0f5fa48daa27c15d7a947645d3deeb47e1f0a`，已同步主线 `2d23baa`。本轮越界说明：backend/router.py 与 static/core/router.js 在最终站序确定后接收已校验走法和停留，复用原步速、原始排队、迟到预警、出馆和总耗时模拟。移除两端事后平移 ETA 和从显示值反推排队的逻辑。未改选路策略和性能门槛。
+
+- 四站 181 米末段：0 分钟停留 3.3 分钟；停留 25 分钟后 6.5 分钟，末站 11:17 到达、11:23 结束。第三站离开从旧值 40.1 改为 40.4，因为原始排队 4.3 乘高峰系数后为 4.7。停留 75 分钟时第三站排队跨过第 90 分钟，末段 4.3 分钟。
+- Python 和离线 SQLite 对 0、25、75、90、1440 分钟五组固定值断言，覆盖预览、确认、重开、导出读取，另验壁摊预警时间。两条建议已处理：手调拆段解释先移段或删除、保留草稿；跨日时间加日期偏移。
+- `python3 scripts/agent_guard.py run-tests` 特性：已记录 ecd0f5fa48 在 with-pymupdf 环境测试通过（45 个测试模块，56s）；已记录 ecd0f5fa48 在 without-pymupdf 环境测试通过（45 个测试模块，34s）。集成 `925ce0c4889f561701c33db2b9d960547ce9afe7`：已记录 925ce0c488 在 with-pymupdf 环境测试通过（46 个测试模块，64s）；已记录 925ce0c488 在 without-pymupdf 环境测试通过（46 个测试模块，38s）。[特性 CI 两项 verify 均成功](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50521592189)。用例见 testing.md；截图沿用首轮操作记录。
 
 ## 独立代审 · Round 1 · WorkBuddy（受委托接手）
 
