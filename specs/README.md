@@ -8,9 +8,9 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `chore/plan-m20-route-editor` | 需求草案，待确认 · 动线编辑、局部生成、多点绕行、双向分流与探索优先 | 尚未提审 |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
+| **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `chore/plan-m20-route-editor` | 需求评审 · 确认后固定动线、局部生成、探索优先、多点绕行与全局左行 / 右行优先 | `docs/reviews/phase-plan-m20-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
