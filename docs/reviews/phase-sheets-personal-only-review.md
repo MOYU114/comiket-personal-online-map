@@ -9,15 +9,16 @@ specs:
 branch: test/integration
 reviewed_commit: 53f90dc7e1659ba0b622fda62a15cd381857212b
 round: 1
-status: CHANGES_REQUESTED
+status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: workbuddy-review
 implementer: workbuddy
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T01:20:18+08:00
+updated_at: 2026-12-20T03:33:51+08:00
+review_override: "jing 2026-12-20T03:33:51+08:00 (owner override, no Claude approval; status was CHANGES_REQUESTED)"
 ---
 
 # 个人 Google 表格同步
@@ -39,3 +40,9 @@ updated_at: 2026-12-20T01:20:18+08:00
 ## 验证
 
 详见 `specs/fix-sheets-personal-only/testing.md`。定向云盘 15、规划 24 项通过，双环境门禁通过。集成 374 项中通过 373，跳过 1。使用临时库与模拟 Google API。请关注重复升级、未绑定零请求、选表权限和换表后的自动推送。
+
+### 主管 override 合入 · 2026-12-20 03:33（看板按钮）
+jing 于 2026-12-20 03:33 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `CHANGES_REQUESTED`（第 1 轮），由 jing 本人审核后合入 `reviewed_commit` 53f90dc。上面的状态与终止标记由合并脚本按 jing 的 override 写入，隐私检查照常执行；其他检查的结果只作提醒，见合入输出。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
