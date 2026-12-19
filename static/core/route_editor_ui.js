@@ -101,6 +101,9 @@
     byId("plannerCancel")?.addEventListener?.("click", restoreOpacity);
     byId("plannerSave")?.addEventListener?.("click", () => { opacityBeforeDialog = null; });
 
+    const listPanel = byId("listContainer")?.closest?.('[data-panel="list"]');
+    const listHome = listPanel?.parentNode;
+    const listNext = listPanel?.nextSibling;
     function openModal() {
       if (modalOpen || !modal) return;
       modalOpen = true;
@@ -112,6 +115,7 @@
         if (strip) modalSidebar.append(strip);
         if (controls) modalSidebar.append(controls);
         if (itinerarySection) modalSidebar.append(itinerarySection);
+        if (listPanel) modalSidebar.append(listPanel);
       }
       document.body?.classList?.add("route-editor-open");
       byId("routeEditorDrawerHandle")?.setAttribute?.("aria-expanded", "true");
@@ -124,6 +128,7 @@
     function closeModal() {
       if (!modalOpen) return;
       modalOpen = false;
+      if (listHome) listHome.insertBefore(listPanel, listNext);
       if (itinerarySection) {
         if (itineraryAnchor?.parentNode) itineraryAnchor.parentNode.insertBefore(itinerarySection, itineraryAnchor.nextSibling);
       }
@@ -486,15 +491,18 @@
       event.currentTarget?.setAttribute?.("aria-expanded", String(!collapsed));
     });
     document.addEventListener?.("keydown", event => { if (event.key === "Escape" && modalOpen) leave(); });
-    byId("itineraryList").addEventListener("change", event => {
-      if (event.target.dataset.routeSelect) selection(event.target.dataset.routeSelect);
-    });
-    byId("itineraryList").addEventListener("click", event => {
-      const button = event.target.closest("[data-lock-index]");
-      if (!button) return;
-      if (!editor.state) { showPanel(); return; }
-      if (!editor.state.previewing) editor.toggleLock(Number(button.dataset.lockIndex));
-    });
+    // M22: the merged checklist now owns the station rows; keep both containers wired.
+    for (const host of [byId("itineraryList"), byId("listContainer")].filter(Boolean)) {
+      host.addEventListener("change", event => {
+        if (event.target.dataset?.routeSelect) selection(event.target.dataset.routeSelect);
+      });
+      host.addEventListener("click", event => {
+        const button = event.target.closest("[data-lock-index]");
+        if (!button) return;
+        if (!editor.state) { showPanel(); return; }
+        if (!editor.state.previewing) editor.toggleLock(Number(button.dataset.lockIndex));
+      });
+    }
     root.addEventListener("beforeunload", event => {
       if (!editor.state) return;
       event.preventDefault();

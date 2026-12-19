@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
 GOLDEN_PATH = ROOT / "tests" / "fixtures" / "golden_vectors.json"
 CONFIG_PATH = ROOT / "data" / "event_config.json"
+LEGACY_CONFIG_PATH = ROOT / "tests" / "fixtures" / "event_config_legacy.json"
 
 
 def _load_sync_module():
@@ -36,7 +37,7 @@ const fs = require("fs");
 const coords = require({json.dumps(str(STATIC_DIR / "core" / "coords.js"))});
 const router = require({json.dumps(str(STATIC_DIR / "core" / "router.js"))});
 
-const cfg = JSON.parse(fs.readFileSync({json.dumps(str(CONFIG_PATH))}, "utf8"));
+const cfg = JSON.parse(fs.readFileSync({json.dumps(str(LEGACY_CONFIG_PATH))}, "utf8"));
 const golden = JSON.parse(fs.readFileSync({json.dumps(str(GOLDEN_PATH))}, "utf8"));
 const legacyConfig = {{ ...cfg }};
 delete legacyConfig.hall_entrances;

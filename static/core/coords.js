@@ -81,7 +81,10 @@
     const floorVal = Math.floor(scaled);
     const diff = scaled - floorVal;
     let rounded;
-    if (Math.abs(diff - 0.5) < 1e-12) {
+    // ndigits=0 时 CPython 用精确的二进制值判断平局，不能放宽容差；
+    // 仅 ndigits>0 的定点舍入需要贴近十进制平局（如 15.95）。
+    const tie = ndigits === 0 ? diff === 0.5 : Math.abs(diff - 0.5) < 1e-12;
+    if (tie) {
       // Match CPython's exact-decimal IEEE-754 rounding (e.g. 15.95 is 15.949999999999999289... -> 15.9)
       if (ndigits > 0) {
         const sign = val < 0 ? -1 : 1;

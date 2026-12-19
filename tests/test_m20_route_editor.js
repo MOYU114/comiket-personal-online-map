@@ -127,8 +127,11 @@ async function checkVisitSelection() {
   const connection = new DatabaseSync(":memory:");
   try {
     const event = structuredClone(config);
-    const door = { ...event.entrances.e2_galleria, id: "test-door", group_id: "test", direction: "in",
-      sign: "案内", landmark: "模拟地标", evidence: "仅测试", status: "verified", windows: [[0, 330]] };
+    const door = { ...event.hall_entrances.doors.find(item => item.id === "E2a"), id: "test-door",
+      group_id: "test", direction: "in", sign: "案内", landmark: "模拟地标", evidence: "仅测试",
+      status: "verified", windows: [[0, 330]] };
+    delete event.hall_entrances.default_entries;
+    delete event.hall_entrances.legacy_entries;
     event.hall_entrances.doors = [door, { ...door, id: "e1_wall" }];
     const dbName = "m20-visit";
     const provider = data.createAndroidSqliteProvider({ driver: sqlite(connection), config: event, dbName });
@@ -194,7 +197,7 @@ async function checkVisitSelection() {
 }
 
 async function checkDayMoves(provider, other, connection) {
-  const context = { entryId: "e1_wall", ticketType: "pm" };
+  const context = { entryId: "E1a", ticketType: "pm" };
   const manual = await provider.planRoute(context);
   assert.equal(manual.entry.id, context.entryId);
   assert.equal(manual.edit.legacy, true);

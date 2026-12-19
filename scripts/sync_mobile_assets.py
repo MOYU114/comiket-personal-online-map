@@ -32,6 +32,7 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
         ('href="/gps_nav.css"', 'href="./gps_nav.css"'),
         ('href="/realtime_reroute.css"', 'href="./realtime_reroute.css"'),
         ('href="/offline.css"', 'href="./offline.css"'),
+        ('href="/route_editor.css"', 'href="./route_editor.css"'),
         ('src="/core/map_viewport.js"', 'src="./core/map_viewport.js"'),
         ('src="/core/route_playback.js"', 'src="./core/route_playback.js"'),
         ('src="/core/coords.js"', 'src="./core/coords.js"'),

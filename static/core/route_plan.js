@@ -340,10 +340,25 @@
       const pref = await readMeta(sideKey);
       const booths = await listBooths();
       const targets = new Map(booths.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => [booth.id, booth]));
-      const entryId = entry || saved.entry || config.default_entries[day];
+      const rawEntryId = entry || saved.entry || null;
       const ticketType = ticket || saved.ticket || "early";
-      if (typeof entryId !== "string" || !config.entrances[entryId]?.days?.includes(day) ||
-          typeof ticketType !== "string" || !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
+      let entryId;
+      try {
+        entryId = router.resolveDayEntry(config, rawEntryId, day).id;
+      } catch (_) {
+        throw new Error("该日入口或票种无效");
+      }
+      const aliases = config.hall_entrances?.legacy_entries;
+      let migrateEntry = false;
+      if (typeof saved.entry === "string" && aliases && Object.prototype.hasOwnProperty.call(aliases, saved.entry)) {
+        const canonical = router.resolveDayEntry(config, saved.entry, day).id;
+        if (canonical !== saved.entry && canonical === aliases[saved.entry]) {
+          saved.entry = canonical;
+          migrateEntry = true;
+        }
+      }
+      if (typeof entryId !== "string" || typeof ticketType !== "string" ||
+          !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
         throw new Error("该日入口或票种无效");
       }
       const legacy = !saved.ordered_ids && [...targets.values()].some(booth => booth.route_order > 0);
@@ -388,6 +403,8 @@
         manual_paths: paths, invalid_manual_paths: dropped,
       };
       applyManualPaths(route, paths, config);
+      // Persist only a verified alias conversion after all read-time checks succeed.
+      if (migrateEntry) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };
     }
 
