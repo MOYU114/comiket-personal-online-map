@@ -10,12 +10,12 @@ status: APPROVED_TERMINATE
 spec_partial: false
 docs_exempt: 纯文档改动，仅更新 AGENTS.md 流程规范
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: claude
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T16:00:00+08:00
+updated_at: 2026-12-19T15:58:08+08:00
 ---
 
 # 评审单：AGENTS.md 写入多 coder 分工与提审规范
@@ -33,5 +33,8 @@ updated_at: 2026-12-19T16:00:00+08:00
 - **合入后要做的**：各 coder 窗口下次开工前 `git fetch` 读一遍 AGENTS.md 4.5。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 15:58（看板按钮）
+jing 于 2026-12-19 15:58 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
