@@ -1,3 +1,9 @@
+# 实测记录 · 2026-12-20
+
+基线 deea372，代码提交 8f6ebabd17390434bc09e924ba968f49f59bcd3d。`python3 scripts/agent_guard.py run-tests`：with-pymupdf 45/45（26s），without-pymupdf 45/45（32s）。最终文档提交的 SHA、CI 与集成记录随评审单同步。
+
+`node tests/test_m30_regions.js` 与 `python3 -m unittest discover -s tests -p test_m30_regions.py` 通过。`python3 tests/m30_preview.py <截图目录>` 使用临时 SQLite、真实页面、Chrome 375×812 触屏模拟与 1440×900 桌面。两端カ、オ、エ 12→28→27 格，撤销重做后保存为一条；五站 ID 与路径点一致。双指打断不提交，调整属性、刷新、断网编辑、重连及删除通过。验证独立 a/b 填色及取消 a 后的透明度。修复底部导航遮挡、旧版 M12 独立渲染兼容和触屏入口；未改旧测试。截图不含真实用户数据。
+
 # 测试计划
 
 1. Node 真实格库与历史：中心/边缘、跨区岛、异形空洞、重复、单击、撤销重做；叠层、色值、删除恢复、账号届次地图与离线队列。
