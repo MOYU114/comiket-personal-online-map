@@ -517,23 +517,26 @@ class TestCheckSubmit(unittest.TestCase):
         _git(self.repo, "checkout", "-q", "feat/m1-demo")
         self.assertTrue(any("没有基于最新 origin/main" in e for e in self._check()))
 
-    def test_screenshots_required_for_mobile_and_desktop(self) -> None:
-        """jing 2026-12-19: reviews for jing must show the feature at 375px and 1440px."""
+    def _notes(self) -> list[str]:
+        for env in agent_guard.TEST_ENVS:
+            agent_guard.record_test_run(self.rc, env, "test", cwd=self.repo)
+        return agent_guard.check_submit(self.review, cwd=self.repo, query_ci=False, scopes=SUBMIT_SCOPES)[1]
+
+    def test_screenshots_recommended_not_required(self) -> None:
+        """jing 2026-12-19: 375px / 1440px screenshots are recommended; gaps are notes, never errors."""
         self.review.write_text(_submit_review(self.rc, screenshots_exempt="__drop__"), encoding="utf-8")
-        errs = self._check()
-        self.assertTrue(any("手机端（375px）" in e and "桌面端（1440px）" in e for e in errs), errs)
+        self.assertEqual(self._check(), [])
+        self.assertTrue(any("截图提醒" in n and "手机端（375px）" in n for n in self._notes()))
         shots = self.review.parent / "screenshots"
         shots.mkdir()
         (shots / "mobile-375.png").write_bytes(b"png")
-        body = _submit_review(self.rc, screenshots_exempt="__drop__") + "#### 功能截图\n![mobile-375](screenshots/mobile-375.png)\n"
-        self.review.write_text(body, encoding="utf-8")
-        errs = self._check()
-        self.assertTrue(any("桌面端（1440px）" in e for e in errs), errs)
-        self.assertFalse(any("手机端（375px）" in e for e in errs), errs)
-        self.review.write_text(body + "![桌面 1440](screenshots/desktop-1440.png)\n", encoding="utf-8")
-        self.assertTrue(any("截图文件找不到" in e for e in self._check()))
         (shots / "desktop-1440.png").write_bytes(b"png")
-        self.assertEqual(self._check(), [])
+        body = (_submit_review(self.rc, screenshots_exempt="__drop__") + "#### 功能截图\n"
+                "![mobile-375](screenshots/mobile-375.png)\n![桌面 1440](screenshots/desktop-1440.png)\n")
+        self.review.write_text(body, encoding="utf-8")
+        notes = self._notes()
+        self.assertFalse(any("截图提醒" in n for n in notes), notes)
+        self.assertTrue(any("手机端 1 张、桌面端 1 张" in n for n in notes), notes)
 
     def test_scope_gate_warns_out_of_scope_and_honours_exempt(self) -> None:
         (self.repo / "editor").mkdir()

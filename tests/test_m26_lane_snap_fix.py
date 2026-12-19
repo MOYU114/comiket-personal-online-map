@@ -62,3 +62,13 @@ for (const mapId of ['e123','e7','w12']) {
 }
 """
         subprocess.run(["node", "-e", script], cwd=ROOT, check=True, timeout=60)
+
+    def test_projection_tie_and_blocked_exact_hit(self):
+        from backend.router import _attach_point_to_nav_graph as attach
+        mesh = dict(nodes=[[0, 1], [2, 1], [1, 0], [1, 2]], edges=[[0, 1], [2, 3]],
+                    scale_x=1, scale_y=1, obstacles=[])
+        self.assertEqual(attach(dict(x=1, y=1), mesh, {})["edge_idx"], 0)
+        self.assertEqual(attach(dict(x=1, y=1.0000001), mesh, {})["edge_idx"], 0)
+        self.assertEqual(attach(dict(x=1, y=1.1), mesh, {})["edge_idx"], 1)
+        mesh["obstacles"] = [[0.7, 0.7, 1.3, 1.3]]
+        self.assertIsNone(attach(dict(x=1, y=1), mesh, {}))

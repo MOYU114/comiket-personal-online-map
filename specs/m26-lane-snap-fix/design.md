@@ -19,3 +19,6 @@ M13 builder 当前以同一 block 的连续 booth cell 聚合岛障碍，并从�
 
 ## 实现与复现
 灰格由 M20 blockSeparators 生成，未进入格表或障碍；已撤去绘制。跨行合并 X 投影会被其他行的壁摊吞掉，补有纵向重叠的岛间中心线，保留墙体及碰撞检查。只合并同轴同位置且相接的线段，斜边用真实投影。执行 `python3 scripts/build_nav_graph.py --verify --sync-aisles` 后运行 `python3 scripts/export_golden_vectors.py`。岛摊和角摊用最近可视纵边，a/b 保留半格 Y；壁摊和门摊保留原有接入规则。
+
+### R1 规划性能
+在单次最短规划内按有向对象和精确到达状态复用路段代价，时间及 known 不合并；对接入投影按距离下界剪枝，维持原先六位小数和边序的排序及逐段碰撞判断。
