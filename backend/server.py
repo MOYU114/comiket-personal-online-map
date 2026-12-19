@@ -73,6 +73,9 @@ MAX_AUTH_BODY_BYTES = 64 * 1024         # 64 KiB max body for auth endpoints
 AUTH_RATE_LIMIT = (10, 60.0)            # 10 requests / 60s per IP (and per target email) on auth endpoints
 GLOBAL_AUTH_RATE_LIMIT = (60, 60.0)     # 60 requests / 60s global PBKDF2 CPU protection cap
 EXTERNAL_RATE_LIMIT = (20, 60.0)        # 20 requests / 60s per IP on X fetch & Sheets sync
+PUBLIC_DATA_FILE_RE = re.compile(
+    r"^(?:event_config\.json|(?:booth_cells|nav_graph|nav_obstacles)_[A-Za-z0-9]+\.json|booths\.example\.csv)$"
+)
 
 CSP_POLICY = (
     "default-src 'self'; "
@@ -399,11 +402,25 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
         cache = "public, max-age=86400" if clean.startswith("maps/") else "no-cache"
-        self._send_static_file(target, cache)
+        self._send_static_file(target, cache, service_worker=(clean == "sw.js"))
 
-    def _send_static_file(self, target: Path, cache: str) -> None:
+    def _serve_public_data(self, rel_path: str) -> None:
+        name = rel_path[len("/data/"):].strip("/") if rel_path.startswith("/data/") else rel_path.lstrip("/")
+        target = (DATA_DIR / name).resolve()
+        if (
+            not PUBLIC_DATA_FILE_RE.match(name)
+            or not str(target).startswith(str(DATA_DIR.resolve()))
+            or not target.is_file()
+        ):
+            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+            return
+        self._send_static_file(target, "public, max-age=86400")
+
+    def _send_static_file(self, target: Path, cache: str, service_worker: bool = False) -> None:
         suffix = target.suffix.lower()
-        if target.name == "manifest.json" or suffix == ".webmanifest":
+        if service_worker:
+            ctype = "application/javascript; charset=utf-8"
+        elif target.name == "manifest.json" or suffix == ".webmanifest":
             ctype = "application/manifest+json; charset=utf-8"
         elif suffix == ".json":
             ctype = "application/json; charset=utf-8"
@@ -424,6 +441,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             extra_headers.extend([("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")])
         elif base_ctype in _COMPRESSIBLE_TYPES:
             extra_headers.append(("Vary", "Accept-Encoding"))
+        if service_worker:
+            extra_headers.append(("Service-Worker-Allowed", "/"))
         self._send_bytes(raw, ctype, cache=cache, extra_headers=extra_headers)
 
     def do_GET(self) -> None:
@@ -528,6 +547,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     "google_client_id": cfg["google_client_id"],
                     "allow_registration": cfg["allow_registration"],
                 })
+                return
+
+            if path.startswith("/data/"):
+                self._serve_public_data(path)
                 return
 
             if not path.startswith("/api/"):
