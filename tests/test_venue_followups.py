@@ -293,6 +293,26 @@ const config = new Proxy(cfg, {get(target, key) {
     provider = data.createAndroidSqliteProvider({driver, config});
   }
   try {
+    if (platform === "migration") {
+      await provider.planRoute({day: 1});
+      const key = "route_plan:C109:1";
+      const read = () => JSON.parse(db.prepare("SELECT value FROM sync_meta WHERE key=?").get(key).value);
+      for (const entry of ["E1a", "e1_wall"]) {
+        const saved = {entry, ticket: "early", revision: 5, ordered_ids: []};
+        db.prepare("INSERT OR REPLACE INTO sync_meta(key,value) VALUES(?,?)").run(key, JSON.stringify(saved));
+        await assert.rejects(provider.planRoute({day: 1, entryId: "W2a", ticketType: "invalid"}));
+        await assert.rejects(provider.planRoute({day: 1, entryId: "W2a", orderedIds: ["missing"]}));
+        assert.deepEqual(read(), saved);
+        const temporary = await provider.planRoute({day: 1, entryId: "W2a"});
+        assert.equal(temporary.entry.id, "W2a");
+        assert.equal(temporary.edit.context_changed, true);
+        assert.deepEqual(read(), {...saved, entry: "E1a"});
+        const confirmed = await provider.planRoute({day: 1});
+        assert.equal(confirmed.entry.id, "E1a");
+        assert.equal(confirmed.edit.context_changed, false);
+        assert.equal(confirmed.edit.revision, 5);
+      }
+    }
     for (const [day, entryId, id] of [[3, null, "E7a"], [1, "e2_galleria", "E2a"], [2, "W2a", "W2a"]]) {
       const route = await provider.planRoute({day, entryId});
       if (platform === "web") assert.equal(route.offline, true);
@@ -314,6 +334,82 @@ const config = new Proxy(cfg, {get(target, key) {
 
     def test_android_sqlite_uses_doors(self):
         self.check_provider("android")
+
+
+    def test_temporary_entry_never_replaces_confirmed_entry(self):
+        self.check_provider("migration")
+
+
+class VenueChoiceTiming(unittest.TestCase):
+    def check_timing(self, scenario):
+        script = r"""
+const assert = require("node:assert/strict");
+const scenario = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const elem = {addEventListener(){}, replaceChildren(){}, classList:{remove(){}}, querySelector(){return {};}};
+global.window = global;
+global.document = {readyState:"loading", addEventListener(){}, getElementById(){return elem;}};
+const cache = new Map();
+global.localStorage = {getItem:k=>cache.get(k), setItem:(k,v)=>cache.set(k,v)};
+require("./static/core/hall_entrances.js");
+const ui = {user:{id:"A"}, config:{event_code:"C109"}, day:1};
+const key = "comiket:hall-visits:v1:C109:A";
+const data = id => ({starts:{1:{visit:{entrance_id:id}}}, ends:{}, orders:{}});
+const id = payload => payload.starts[1].visit.entrance_id;
+const reads = [], writes = [];
+let release;
+const blocked = new Promise(resolve=>release=resolve);
+const provider = {
+  loadVenueChoices(){return new Promise(resolve=>reads.push(resolve));},
+  async saveVenueChoices(payload){writes.push([ui.user.id,id(payload)]); if(writes.length===1) await blocked;}
+};
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+  if(scenario==="empty") cache.set(key,JSON.stringify(data("W2a")));
+  const c = createHallEntrances({ui,provider});
+  function choose(door){c.starts[1] ??= data(door).starts[1]; c.starts[1].visit.entrance_id=door; c.syncRoute({day:1,steps:[{booth_id:"b"}]});}
+  if(scenario==="empty") {
+    reads[0]({}); await tick(); release(); await c.flushChoices();
+    assert.deepEqual(writes,[["A","W2a"]]);
+  } else if(scenario==="late") {
+    choose("W2a"); reads[0](data("E1a")); release(); await tick(); await c.flushChoices();
+    assert.equal(id(c),"W2a"); assert.equal(id(JSON.parse(cache.get(key))),"W2a");
+    assert.deepEqual(writes,[["A","W2a"]]);
+  } else {
+    choose("E1a"); await tick(); choose("E2a"); choose("W2a"); await tick();
+    assert.deepEqual(writes,[["A","E1a"]]);
+    if(scenario==="serial") {
+      release(); await c.flushChoices();
+      assert.deepEqual(writes,[["A","E1a"],["A","E2a"],["A","W2a"]]);
+    } else {
+      ui.user={id:"B"}; c.reset(); reads[1](data("E7a")); await tick(); reads[0](data("E1a")); await tick();
+      assert.equal(id(c),"E7a"); assert.equal(id(JSON.parse(cache.get(key))),"W2a");
+      if(scenario==="return"){ui.user={id:"A"};c.reset();}
+      release(); await c.flushChoices(); assert.deepEqual(writes,[["A","E1a"]]);
+      if(scenario==="switch"){choose("W2b"); await c.flushChoices(); assert.deepEqual(writes[1],["B","W2b"]);}
+    }
+  }
+  console.log(JSON.stringify(true));
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        try:
+            self.assertTrue(node(script, scenario))
+        except subprocess.CalledProcessError as err:
+            self.fail(err.stderr)
+
+    def test_late_load(self):
+        self.check_timing("late")
+
+    def test_serial_snapshots(self):
+        self.check_timing("serial")
+
+    def test_switch_account(self):
+        self.check_timing("switch")
+
+    def test_return_to_previous_account(self):
+        self.check_timing("return")
+
+    def test_first_upload_to_empty_remote(self):
+        self.check_timing("empty")
 
 
 class PassageRulesParityTests(unittest.TestCase):

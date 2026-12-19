@@ -21,7 +21,8 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   let ticketTime = "";
   let owner = ui.user?.id;
   let eventCode = ui.config?.event_code;
-  let hydrateToken = 0;
+  let session = 0;
+  let localRevision = 0;
   let saveChain = Promise.resolve();
   loadChoices();
   loadServerChoices();
@@ -42,6 +43,8 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   }
 
   function reset() {
+    session++;
+    localRevision = 0;
     refreshId++;
     cancel();
     owner = ui.user?.id;
@@ -107,19 +110,30 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
     } catch (_) {}
   }
 
+  function currentSession(epoch) {
+    return session === epoch && owner === ui.user?.id && eventCode === ui.config?.event_code;
+  }
+
   function persistChoices() {
+    const epoch = session;
+    if (!currentSession(epoch)) return saveChain;
+    localRevision++;
     persistLocal();
     if (owner && typeof provider.saveVenueChoices === "function") {
-      const payload = choicesPayload();
-      saveChain = saveChain.then(() => provider.saveVenueChoices(payload)).catch(() => {});
+      const payload = JSON.parse(JSON.stringify(choicesPayload()));
+      saveChain = saveChain.then(() => {
+        if (currentSession(epoch)) return provider.saveVenueChoices(payload);
+      }).catch(() => {});
     }
     return saveChain;
   }
 
   function scheduleRefresh() {
+    const epoch = session;
+    const revision = localRevision;
     if (typeof window === "undefined" || typeof window.refreshRouteAndRender !== "function" || !ui.config || !ui.day) return;
     setTimeout(() => {
-      if (owner === ui.user?.id && eventCode === ui.config?.event_code &&
+      if (currentSession(epoch) && revision === localRevision &&
           (Object.keys(starts).length || Object.keys(ends).length)) {
         window.refreshRouteAndRender().catch?.(() => {});
       }
@@ -128,16 +142,15 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
 
   async function loadServerChoices() {
     if (!owner || eventCode !== (ui.config?.event_code || eventCode) || typeof provider.loadVenueChoices !== "function") return;
-    const token = ++hydrateToken;
-    const expectedOwner = owner;
-    const expectedEvent = eventCode;
+    const epoch = session;
+    const revision = localRevision;
     let remote;
     try {
       remote = await provider.loadVenueChoices();
     } catch (_) {
       return;
     }
-    if (token !== hydrateToken || owner !== expectedOwner || eventCode !== expectedEvent) return;
+    if (!currentSession(epoch) || revision !== localRevision) return;
     const hasRemote = Boolean(remote && ((remote.starts && Object.keys(remote.starts).length) ||
       (remote.ends && Object.keys(remote.ends).length) || (remote.orders && Object.keys(remote.orders).length)));
     const hasLocal = Boolean(Object.keys(starts).length || Object.keys(ends).length || Object.keys(orders).length);

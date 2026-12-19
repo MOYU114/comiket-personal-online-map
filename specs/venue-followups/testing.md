@@ -6,7 +6,7 @@
 
 | 层 | 命令 | 覆盖 |
 | --- | --- | --- |
-| Python 全量 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 按特性提交统计（Venue 专项 14 项）；装 PyMuPDF 与未装两种环境各一次 |
+| Python 全量 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 按特性提交统计（Venue 专项 20 项）；装 PyMuPDF 与未装两种环境各一次 |
 | JS 语法 | `node --check static/core/*.js static/app.js ...` | 新增镜像函数与只读面板 |
 | 同构 parity | `node tests/test_js_router_parity.js` | M13 路网 11 对路径 / 9 站 |
 | 离线编辑器 | `node tests/test_m20_route_editor.js` | 入口/出口/锁/权重/改日 |
@@ -21,9 +21,9 @@
 - **通行规则**：合成 6 节点线性通道 + 绕行路；`one_way` 反向 102→119 m、`closed` 双向 119 m；`active_passage_rules` 的 `days`/`windows`/`status`/`event_code`/`map_id` 作用域；Python 与 JS 在 `activePassageRules`、`findCorridorPath`、`travelCost`、`planRoute` 完全一致；导出 Markdown 随规则变化；C109 空规则不改变结果。
 - **只读面板**：源码守卫断言 `.hall-rules`、「只读」、转义与无规则写入接口；`static/hall_entrances.css` 有对应样式。
 
-## R1/R2 复测（仅特性分支）
+## 历史 R1/R2 复测（仅特性分支）
 
-基线 `2c0cebc2a9`，本次特性提交以复审单 reviewed_commit 为准。`python3 -m unittest discover -s tests` 等价的 unittest discover，第二轮在解释器中禁用 fitz 和 pymupdf。总数含跳过。
+基线 `2c0cebc2a9`，当轮特性提交 `3d9571c`。`python3 -m unittest discover -s tests` 等价的 unittest discover，第二轮在解释器中禁用 fitz 和 pymupdf。总数含跳过。
 
 已安装 PyMuPDF：总数 329，通过 328，跳过 1，失败 0；模拟缺失：总数 329，通过 320，跳过 9，失败 0。
 
@@ -36,3 +36,9 @@ Venue 14/14；新增两个 Provider 回归，真实 C109 配置，Web 网络失�
 - `static/core/coords.js` 的 `pyRound` 在 `ndigits=0` 时改为精确二进制平局判断；此前 55.49999999999999 被 1e-12 容差误判为 55.5，导致 Python 总步行分钟数 55 / JS 56。
 - `plan_route` 保留 `configured_entry`，GPS 临时起点接管 `entry` 后仍能正确清理到访键，避免「到访已失效」。
 - JS 起点查表改用 `hasOwnProperty` 自有键判断，修复 `__proto__` / `constructor` 原型键被误当成合法入口。
+
+## 第三轮 R3/R4 · 特性分支
+
+R3：确认版 E1a、revision 5 临时换 W2a，检查 context_changed、重读和失败不落盘；旧 ID 同时存在时只迁移原值。R4：本地变更版本保护、队列快照与会话复核，覆盖迟到回读、连续写入、切换账号、切回原账号、空远端首次上推。
+
+`python3 -m unittest tests.test_venue_followups` 20/20；JS parity 11 对、9 站、2159 m。全量 unittest discover（模拟缺失时屏蔽 fitz、pymupdf）：安装 PyMuPDF：共 335，通过 334，跳过 1，失败 0；模拟缺失：共 335，通过 326，跳过 9，失败 0。`python3 scripts/agent_guard.py run-tests --jobs 3` 按提交记账。

@@ -348,9 +348,14 @@
       } catch (_) {
         throw new Error("该日入口或票种无效");
       }
-      if (saved.entry && saved.entry !== entryId) {
-        saved.entry = entryId;
-        await setMeta(key, encode(saved));
+      const aliases = config.hall_entrances?.legacy_entries;
+      let migrateEntry = false;
+      if (typeof saved.entry === "string" && aliases && Object.prototype.hasOwnProperty.call(aliases, saved.entry)) {
+        const canonical = router.resolveDayEntry(config, saved.entry, day).id;
+        if (canonical !== saved.entry && canonical === aliases[saved.entry]) {
+          saved.entry = canonical;
+          migrateEntry = true;
+        }
       }
       if (typeof entryId !== "string" || typeof ticketType !== "string" ||
           !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
@@ -398,6 +403,8 @@
         manual_paths: paths, invalid_manual_paths: dropped,
       };
       applyManualPaths(route, paths, config);
+      // Persist only a verified alias conversion after all read-time checks succeed.
+      if (migrateEntry) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };
     }
 
