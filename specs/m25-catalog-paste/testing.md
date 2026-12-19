@@ -6,4 +6,7 @@
 - 执行 `python scripts/agent_guard.py run-tests` 与 `python scripts/agent_guard.py check-submit`。
 
 ## 记录
-实现完成后填写提交 SHA、命令、通过数量与新增回归用例。
+- 实现提交：`d83b1c7fba`
+- `PYTHONPATH=. python tests/test_m18_manual_paste_import.py`：10/10 通过。
+- `python scripts/agent_guard.py run-tests`：with/without pymupdf 两套均通过，40 个测试模块。
+- 新增回归：KS' Works Web Catalog、circle.ms 链接、多社团、缺执笔者、西馆/无半格、空行与过滤项。
