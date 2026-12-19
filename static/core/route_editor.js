@@ -5,6 +5,8 @@
   const same = (first, second) => JSON.stringify(first) === JSON.stringify(second);
   const hasPair = (pairs, pair) => pairs.some(item => same(item, pair));
   const sameEntry = (route, base) => route.entry?.id === base.entry.id && route.ticket_type === base.ticket_type;
+  const pathsOf = route => route?.manual_paths || route?.edit?.manual_paths || [];
+  const pathKey = pair => pair.join("\u0000");
 
   function offsetPath(points, side) {
     if (points.length < 2) return points;
@@ -49,7 +51,7 @@
 
     function begin(base, dynamic = false) {
       if (session || !base?.edit) return;
-      session = { base, route: base, history: [], selected: null, dynamic, identity: getIdentity(),
+      session = { base, route: base, history: [], selected: null, selectedLeg: null, dynamic, identity: getIdentity(),
         previewing: false, saving: false, conflict: false, groups: [], error: "" };
       render();
     }
@@ -66,9 +68,15 @@
       render();
     }
 
-    function change(route, reports = []) {
+    function change(route, reports = [], recordHistory = true) {
       const previous = session.route;
-      if (!same(ids(previous), ids(route)) || !same(previous.edit.locks, route.edit.locks) || previous.preferred_side !== route.preferred_side) {
+      if (!same(ids(previous), ids(route)) || !same(previous.edit.locks, route.edit.locks) ||
+          !same(pathsOf(previous), pathsOf(route)) || previous.preferred_side !== route.preferred_side) {
+        if (!recordHistory) {
+          Object.assign(session, { route, groups: reports, error: "" });
+          render();
+          return;
+        }
         session.history.push({ route: previous, groups: session.groups });
         if (session.history.length > 50) session.history.shift();
       }
@@ -109,12 +117,61 @@
       select(selected);
     }
 
-    function payload(ordered, locks) {
+    function selectLeg(pair) {
+      if (!updating() || !Array.isArray(pair) || pair.length !== 2) return;
+      session.selectedLeg = pair.slice();
+      render();
+    }
+
+    function pathFor(route, pair) {
+      const saved = pathsOf(route).find(path => same(path.pair, pair));
+      if (saved) return saved.pts;
+      const index = ids(route).findIndex((id, i) => id === pair[0] && ids(route)[i + 1] === pair[1]);
+      return index >= 0 ? route.steps[index + 1]?.corridor_pts || null : null;
+    }
+
+    function waypointsFor(route, pair) {
+      const saved = pathsOf(route).find(path => same(path.pair, pair));
+      return Array.isArray(saved?.waypoints) ? saved.waypoints : [];
+    }
+
+    function setPath(pair, points, { recordHistory = true, waypoints } = {}) {
+      if (!updating() || !Array.isArray(points) || points.length < 2) return;
+      const route = session.route;
+      const paths = pathsOf(route).filter(path => !same(path.pair, pair));
+      const step = route.steps[ids(route).indexOf(pair[1])];
+      if (!step?.booth?.map_id) return;
+      const entry = { pair: pair.slice(), map_id: step.booth.map_id, pts: points.map(point => ({ x: Number(point.x), y: Number(point.y) })) };
+      if (Array.isArray(waypoints)) entry.waypoints = waypoints.map(point => ({ x: Number(point.x), y: Number(point.y), ...(point.axis ? { axis: point.axis } : {}) }));
+      paths.push(entry);
+      const next = { ...route, manual_paths: paths,
+        edit: { ...route.edit, manual_paths: paths },
+        steps: route.steps.map(item => item.booth_id === pair[1] ? { ...item, corridor_pts: entry.pts, manual_path: true } : item) };
+      session.selectedLeg = pair.slice();
+      change(next, session.groups, recordHistory);
+    }
+
+    function removePath(pair) {
+      if (!updating()) return;
+      const route = session.route;
+      const paths = pathsOf(route).filter(path => !same(path.pair, pair));
+      const index = ids(route).findIndex((id, i) => id === pair[0] && ids(route)[i + 1] === pair[1]);
+      if (index < 0) return;
+      const next = { ...route, manual_paths: paths, edit: { ...route.edit, manual_paths: paths },
+        steps: route.steps.map((item, i) => i === index + 1 ? { ...item, corridor_pts: session.base.steps[index + 1]?.corridor_pts, manual_path: false } : item) };
+      session.selectedLeg = pair.slice();
+      change(next, session.groups);
+    }
+
+    function payload(ordered, locks, paths) {
       const { base } = session;
       const body = { request_id: ++sequence, day: base.day };
       if (ordered) {
         Object.assign(body, { entry: base.entry.id, ticket: base.ticket_type, version: base.edit.version, ordered_ids: ordered, locks,
           unlocked: base.edit.locks.filter(pair => !hasPair(locks, pair)) });
+        const hasManual = paths !== undefined || pathsOf(base).length || pathsOf(session.route).length ||
+          "manual_paths" in (base.edit || {}) || "manual_paths" in (session.route.edit || {});
+        if (hasManual) body.manual_paths = paths === undefined ? pathsOf(session.route) : paths;
       }
       return body;
     }
@@ -126,7 +183,7 @@
       onError(error.message);
     }
 
-    async function preview({ order, locks, strategy, all = false } = {}) {
+    async function preview({ order, locks, paths, strategy, all = false } = {}) {
       if (!updating()) return;
       if (!checkBase()) return render();
       const { route, selected } = session;
@@ -134,7 +191,7 @@
       if (invalid.length && (strategy || order || !same(locks, route.edit.locks.filter(pair => !hasPair(invalid, pair))))) {
         return fail(new Error("请先解锁失效段并重新预览"));
       }
-      const body = payload(order || ids(route), locks || route.edit.locks);
+      const body = payload(order || ids(route), locks || route.edit.locks, paths);
       if (strategy) {
         body.strategy = strategy;
         if (selected && !all) body.selected_ids = [...selected];
@@ -179,8 +236,10 @@
     function changes(includeDay = false) {
       const { base, route } = session;
       const side = base.preferred_side !== route.preferred_side;
+      const paths = !same(pathsOf(base), pathsOf(route));
       const confirmDay = !base.edit.fixed || base.edit.legacy || base.edit.context_changed;
       const order = !same(ids(base), ids(route)) || !same(base.edit.locks, route.edit.locks) ||
+        paths ||
         Boolean(confirmDay && (!side || includeDay === true) && route.steps.length && !route.edit.invalid_locks.length);
       return { side, order };
     }
@@ -230,7 +289,9 @@
       if (restoreFailed) onError("通行偏好已保存，未能恢复本次入口和票种预览");
     }
 
-    return { get state() { return session; }, begin, cancel, reset, undo, prefer, select, selectRange, preview, move, toggleLock, save, changes, checkBase };
+    return { get state() { return session; }, begin, cancel, reset, undo, prefer, select, selectRange, selectLeg,
+      pathFor, waypointsFor, setPath, removePath, preview, move, toggleLock, save, changes, checkBase,
+      get paths() { return pathsOf(session?.route); } };
   }
 
   const api = { create, offsetPath, hasPair };

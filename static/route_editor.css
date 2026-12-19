@@ -1,3 +1,172 @@
+/* M20 第 3 期：全屏动线编辑弹窗、泳道/摊位格叠加与底图透明度 */
+.route-editor-modal[hidden] { display: none; }
+.route-editor-modal {
+  position: fixed; inset: 0; z-index: 95; padding: 0;
+  background: #dbe4f0;
+}
+.route-editor-dialog {
+  width: 100vw; height: 100dvh; margin: 0; display: flex; flex-direction: column;
+  overflow: hidden; background: #f8fafc;
+}
+.route-editor-modal-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  padding: 12px 18px; background: #fff; border-bottom: 1px solid #dbe3ee; flex: none;
+}
+.route-editor-modal-head h2 { margin: 2px 0; font-size: 17px; color: #0f172a; }
+.route-editor-modal-head p { margin: 0; color: #64748b; font-size: 12px; }
+.route-editor-kicker { color: #2563eb; font-size: 11px; font-weight: 800; letter-spacing: .06em; }
+.route-editor-close { flex: none; }
+.route-editor-body {
+  display: grid; grid-template-columns: minmax(0, 1fr) 390px;
+  min-height: 0; flex: 1;
+}
+.route-editor-map {
+  min-width: 0; min-height: 0; padding: 10px; background: #e2e8f0;
+  display: flex; flex-direction: column;
+}
+.route-editor-modal .route-editor-map > .map-stage-wrap {
+  display: block !important; width: 100% !important; height: 100% !important;
+  min-height: 0; aspect-ratio: auto; flex: 1 1 auto;
+  border-radius: 10px; box-shadow: 0 8px 25px rgba(15, 23, 42, .14);
+  overflow: hidden; background: #fff; touch-action: none;
+}
+.route-editor-sidebar {
+  min-width: 0; min-height: 0; overflow-y: auto; padding: 10px 12px 16px;
+  background: #f8fafc; border-left: 1px solid #dbe3ee;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.route-editor-sidebar-title { color: #0f172a; font-size: 13px; font-weight: 800; }
+.route-editor-drawer-handle { display: none; }
+#routeEditorSidebarSlot { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.route-editor-modal #routeDraftStrip {
+  display: flex !important; flex-wrap: wrap; align-items: center; gap: 5px;
+  margin: 0; padding: 7px 9px; border-radius: 9px; font-size: 11.5px;
+}
+.route-editor-modal #routeDraftStrip [hidden] { display: none !important; }
+.route-editor-modal .map-mobile-mode-fab,
+.route-editor-modal .map-mode-banner,
+.route-editor-modal .map-batch-bar,
+.route-editor-modal .sim-control-bar,
+.route-editor-modal .mobile-sheet-backdrop { display: none !important; }
+.route-editor-modal .route-edit-controls { margin: 0; border-radius: 10px; }
+.route-editor-modal .route-edit-row { align-items: stretch; }
+.route-editor-modal .route-edit-row > span { width: 100%; }
+.route-editor-modal .itinerary-section {
+  display: block !important; padding: 10px 0 0; border: 0; background: transparent;
+}
+.route-editor-modal .itinerary-header { margin-bottom: 8px; }
+.route-editor-modal .itinerary-list { max-height: 300px; overflow-y: auto; padding-right: 2px; }
+.route-editor-modal .itinerary-warnings:empty { display: none; }
+
+.route-modal-summary {
+  padding: 7px 9px; border-radius: 8px; background: #fff; border: 1px solid #dbeafe;
+  color: #0f3c72; font-weight: 700; font-size: 11.5px; margin-bottom: 7px;
+}
+.route-path-editor {
+  margin-bottom: 8px; padding: 9px; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff;
+}
+.route-path-editor[hidden] { display: none; }
+.route-path-list { display: flex; flex-direction: column; gap: 5px; max-height: 185px; overflow: auto; margin-top: 6px; }
+.route-path-item {
+  display: flex; align-items: center; gap: 6px; width: 100%; text-align: left;
+  padding: 6px 8px; border: 1px solid #dbe3ee; border-radius: 7px;
+  background: #f8fafc; color: #334155; cursor: pointer; font-size: 11.5px;
+}
+.route-path-item:hover, .route-path-item.is-selected { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; }
+.route-path-item.is-locked { border-left: 3px solid #234e81; }
+.route-path-item small { margin-left: auto; color: #64748b; }
+.route-path-hint { display: block; color: #64748b; font-size: 11px; line-height: 1.45; margin-top: 4px; }
+.route-path-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 7px; }
+.route-waypoint-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.route-waypoint-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+  border: 1px dashed #fdba74; border-radius: 7px; background: #fff7ed; font-size: 11px;
+}
+.route-waypoint-row small { color: #9a3412; margin-left: auto; font-variant-numeric: tabular-nums; }
+.route-waypoint-row button { padding: 2px 7px; min-height: 24px; }
+
+/* 地图叠加：摊位格、灰色隔断、泳道与标签 */
+.editor-cell-block { fill-opacity: .30; stroke-width: .75px; stroke-opacity: .65; pointer-events: none; }
+.block-separator { fill: #cbd5e1; stroke: #94a3b8; stroke-width: .5px; opacity: .92; pointer-events: none; }
+.editor-lane-line { stroke: #2563eb; stroke-width: 1.05px; opacity: .46; pointer-events: none; }
+.editor-lane-line--up, .editor-lane-line--right { stroke: #1d4ed8; }
+.editor-lane-line--down, .editor-lane-line--left { stroke: #0e7490; }
+.editor-lane-arrow { fill: #1d4ed8; opacity: .6; pointer-events: none; }
+.editor-lane-arrow--down, .editor-lane-arrow--left { fill: #0e7490; }
+.lane-block-label { pointer-events: none; }
+.block-kana-label {
+  font-size: 12.5px; font-weight: 800; fill: #1e293b;
+  paint-order: stroke; stroke: #ffffff; stroke-width: 3.4px; stroke-linejoin: round;
+}
+
+/* 选段、途经点与拖动预览 */
+.route-editor-modal .route-seg-group { cursor: pointer; }
+.route-editor-modal .route-seg-hit {
+  fill: none; stroke: transparent; stroke-width: 20; pointer-events: stroke;
+  cursor: crosshair; vector-effect: non-scaling-stroke;
+}
+.route-editor-modal .route-seg-group.is-route-dimmed { opacity: .38; }
+.route-editor-modal .route-seg-group.is-route-selected .route-line {
+  stroke: #f97316; stroke-width: calc(var(--route-stroke-px) + 2.4px); opacity: 1;
+}
+.route-editor-modal .route-seg-group.is-route-selected .route-halo {
+  stroke-width: calc(var(--route-halo-px) + 3px); opacity: 1;
+}
+.route-waypoint {
+  fill: #ffffff; stroke: #ea580c; stroke-width: 2.6px;
+  vector-effect: non-scaling-stroke; cursor: grab;
+}
+.route-waypoint:hover, .route-waypoint-group:hover .route-waypoint { fill: #ffedd5; stroke: #c2410c; cursor: grabbing; }
+.route-waypoint-label {
+  fill: #9a3412; font-size: 11px; font-weight: 800; pointer-events: none;
+  paint-order: stroke; stroke: #ffffff; stroke-width: 3px;
+}
+.editor-drag-path { stroke: #f97316; stroke-width: 3.4px; stroke-dasharray: 7 5; pointer-events: none; }
+.editor-drag-point { fill: #ffffff; stroke: #ea580c; stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
+.editor-drag-point.is-free { stroke: #64748b; }
+
+/* 规划设置：底图透明度 */
+.planner-opacity {
+  display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px;
+  font-size: 12.5px; font-weight: 600; color: #0f172a;
+}
+.planner-opacity output { color: #2563eb; font-weight: 800; margin-left: 6px; }
+.planner-opacity input[type="range"] { width: 100%; accent-color: #2563eb; }
+
+body.route-editor-open { overflow: hidden; }
+
+@media (max-width: 767px) {
+  .route-editor-modal { padding: 0; }
+  .route-editor-dialog { width: 100%; height: 100dvh; border-radius: 0; }
+  .route-editor-modal-head { padding: 8px 12px; }
+  .route-editor-modal-head h2 { font-size: 15px; }
+  .route-editor-modal-head p { display: none; }
+  .route-editor-body { display: flex; flex-direction: column; min-height: 0; }
+  .route-editor-map { flex: 1 1 auto; min-height: 0; padding: 4px; }
+  .route-editor-modal .route-editor-map > .map-stage-wrap { min-height: 170px; border-radius: 8px; }
+  .route-editor-sidebar {
+    flex: 0 0 46dvh; max-height: 46dvh; margin-top: -14px; z-index: 2;
+    border-left: 0; border-top: 1px solid #cbd5e1; border-radius: 16px 16px 0 0;
+    padding: 0 10px 12px; box-shadow: 0 -8px 22px rgba(15, 23, 42, .2);
+    transition: flex-basis .18s ease, max-height .18s ease;
+  }
+  .route-editor-modal.drawer-collapsed .route-editor-sidebar { flex-basis: 46px; max-height: 46px; overflow: hidden; }
+  .route-editor-drawer-handle {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    position: sticky; top: 0; z-index: 3; margin: 0 -10px 6px; padding: 9px 10px 7px;
+    border: 0; border-bottom: 1px solid #e2e8f0; background: #f8fafc;
+    color: #0f172a; font-size: 12px; font-weight: 800; cursor: pointer;
+  }
+  .route-editor-drawer-handle::before {
+    content: ""; width: 34px; height: 4px; border-radius: 2px; background: #94a3b8;
+    position: absolute; top: 3px; left: 50%; transform: translateX(-50%);
+  }
+  .route-editor-sidebar-title { display: none; }
+  .route-editor-modal #routeDraftStrip { display: flex !important; }
+  .route-editor-modal .itinerary-section { display: block !important; }
+  .route-editor-modal .route-edit-row button, .route-editor-modal .route-step .route-lock,
+  .route-editor-modal .route-draft-strip button { min-height: 36px; }
+}
 /* M22 · merged checklist table (editor scope). Loaded after styles.css / mobile.css. */
 #listContainer { overflow: auto; }
 #listContainer .merged-list-table { width: 100%; min-width: 0; table-layout: fixed; }
@@ -121,4 +290,12 @@
   #listContainer.is-compact tr.route-start td { display: block; }
   #listContainer.is-compact tr.route-transfer { display: block; }
   #listContainer.is-compact tr.route-transfer td { display: block; }
+}
+
+#routeEditorSidebarSlot .panel[data-panel="list"] { display: block; width: 100%; min-width: 0; }
+#routeEditorSidebarSlot #listContainer { overflow: auto; max-height: none; }
+#routeEditorSidebarSlot #listContainer.is-compact table { min-width: 540px; }
+@media (max-width: 767px) {
+  #routeEditorSidebarSlot #listContainer.is-compact table { min-width: 0; }
+  #routeEditorSidebarSlot #listContainer.is-compact tr.route-step > td.col-edit { display: flex; grid-column: 1/-1; width: auto; }
 }

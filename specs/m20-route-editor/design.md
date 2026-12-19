@@ -143,3 +143,21 @@
 三种生成动作按选区扫描，将完整锁链压为块，已买站与部分选中链作屏障。按进入时间和下一个未买站比较候选。若两组仅隔已买站，后组首站变化时回算前组出口，避免使用已过期的连接成本。不可达候选不参与比选，无解的组保留原序并说明原因。全局靠侧为当前双向图上的显示偏移，不参与成本。手绘、探索、时段与局部通行规则仍属后续期。
 
 依赖 M21 的届次与版本校验。旧库首次加列时自动补当前届次，旧站序作为手排读取，不自动创建已确认方案。确认后移动未锁站时，源日移除该站，目标日已有方案则在末尾追加，两个方案与摊位在同一事务更新。移日不能绕过已确认的端点锁；仅在草稿中解锁不生效。打卡造成绕过锁定段时，保留原锁并暂停错误引导，允许撤回打卡或显式解锁。M5 采纳与还原只切换临时引导，不覆写原计划或编辑草稿。
+
+## 第 3 期实现约定（双向泳道、拖拽绕行与地图叠加）
+
+**独立全屏弹窗。** 点击「编辑动线」后打开 `#routeEditorModal` 全屏弹窗，把 `#mapStageWrap`、`#routeDraftStrip`、`#routeEditControls` 与 `.itinerary-section` 移入弹窗：桌面左地图、右 380px 侧栏；`max-width: 767px` 时地图在上、侧栏作为底部抽屉（可折叠、内部滚动）。主页面不保留编辑面板，关闭或保存后把所有节点放回原占位。弹窗打开期间挂起 M15 点选加摊与框选，关闭后恢复原视图。
+
+**拖拽与吸附（R1 修复）。** 编辑器以 M13 导航图 `maps[mapId].edges` 合并共线边得到可走泳道线段（回退 `corridor_grids`）；吸附点投影到最近泳道线段内并返回轴方向，超出容差或落进摊位格内部时拒绝吸附；泳道附近没有候选时回退投影到真实 M13 边（容差 6），仍失败的自由点直接拒绝，不再产生「axis: free」的途经点。选中 A → B 段后可从线段或途经点手柄拖拽：拖动中仅更新临时虚线预览，松手才以 `manual_paths` 写入草稿并调用只读预览校验；失败保留上一次有效结果。`waypoints` 保存用户途经点顺序；`buildPath` 用 `ComiketRouter.traceLeg`（即 `_find_nav_mesh_path`）依次求「起点 → 途经点 1 → … → 终点」每一段的 M13 最短路后拼接，不再用直角拐点硬连，短距离附着回折只做去尖刺处理，真实绕行折返保留。
+
+**服务端与离线同构校验（R1）。** 客户端提交的 `pts` 只做格式、坐标范围与「不进入摊位格内部」检查，不作为最终几何；`backend/route_plan.py` 与 `static/core/route_plan.js` 按 `waypoints` 用同一路网重新生成规范 `pts`（每段必落在路网边上），逐段用 `_segment_hits_any_obstacle` / 等价的 Liang–Barsky 校验不穿格，并校验途经点落在泳道上且位于规范折线上。规范路径 2～64 点、坐标取整到 2 位小数；拖拽、移动、删除和恢复最短都重新生成。入口 → 第 1 站不参与手绘（编辑地图跳过首段），因为 `manual_paths` 只接受两个已选目标构成的有向相邻对；入口、出口与馆间连接归 venue。三个生成策略仍是一键初稿，`strategy` 集合统一为 `smart` / `strict` / `shortest`，不再接受 `explore` 别名；`route_editor.js` 只在有手绘或显式传入路径时提交 `manual_paths`。
+
+**已存手绘段失效容错（R4）。** 读取已保存方案时 `_manual_paths` / `manualPaths` 使用容错模式：逐段重建，任一段不再是有向相邻站、端点被移出当天、途经点或 `pts` 因路网升级而重新生成失败时，只丢弃该段（回到路由器自动最短），记入 `edit.invalid_manual_paths` 并追加 `code: invalid_manual_path` 的告警提示段号；严格校验仍用于预览/确认时客户端显式提交的路径。`_read` / 离线 `read` 因此不会整天抛错，`_check_export` 只拦失效锁、不拦已丢弃的手绘段。成员关系变更时主动清理：`backend/db.py` 的 `_prune_route_paths` 由 `delete_user_booth`、`_update_route_membership`（改日期 / 设 NONE）和 `batch_update_user_booths`（clear_day / remove_from_route / 批量 NONE）调用，按 `pair` 删除涉及该摊位的 `manual_paths` 并递增 `revision`；离线侧在 `route_plan.js` 的 `protect` 中同步修剪 `sync_meta` 里的 `route_plan:<event>:<day>`，由 `data_provider.js` 既有的 `checkEndpoint` / `deleteBooth` / `batchUpdateBooths` 调用链触发，不改动 offline 范围文件。Python 与离线 Provider 同构。
+
+**绕行代价重算（R3）。** `_apply_manual_paths` / `applyManualPaths` 按规范 `pts` 的加权长度（`scale_x` / `scale_y` + 路由器同样的 2 m 修正）重算本段 `leg_meters`，按出发时刻的 `_walk_speed_at` 重算 `leg_mins`，再顺序推移本段及后续所有 `eta_min` / `eta_str` / `leave_min` / `leave_str`，按到达时刻重算排队分档并同步 `total_meters` / `total_walk_mins` / `total_queue_mins` / `total_mins` / `finish_clock`。Python 与离线 Provider 同构；清除手绘段后路由器自动最短路的值原样恢复。
+
+**摊位格与叠加。** 显示摊位格或进入编辑时，`static/core/route_editor_map.js` 按区块生成 Catalog 风格着色格路径（沿用 `cell_geometry` 的配色体系，用户已选摊位仍由 `layerBoothCells` 用 Catalog 半格色覆盖），插入在动线层下方；动线、箭头、序号与手柄保持在上层。底图 `<image>` 透明度读取 `ui.mapOpacity`，默认 `0.55`，在「规划设置」中滑块调整并写入 `localStorage`（键 `cmk_map_opacity`），主地图与弹窗地图共用；打开规划设置时记录当时的值，点「取消」还原该值与本机存储，关闭（×）或保存则保留调整。
+
+**按过道段标区块（R2 修复）。** `blockLabelsForLanes` 用格子级邻接（不是区块外接矩形）求出每条泳道两侧的相邻区块，按垂直路口、区块边界切分泳道为过道段，每段用最大重叠/最小间距挑出上下（或左右）两侧各一个区块并标一次；横贯三馆的横向通道因此会同时标出上下两侧（同一区块列的上下两半），侧道也标。同泳道内相同区块对去重，`laneId` 保持原泳道 ID，`start` / `end` 为过道段范围，地图 `.lane-block-label` 直接按段中点定位。e123 / e7 / w12 的每个 `hall:block` 至少出现在一个过道标签里。相邻区块之间生成灰色格带。
+
+**双向分线。** 编辑模式下按当前 `preferred_side` 为每条泳道画两条平行示意线及方向箭头：左行时竖直通道左线向上、右线向下，横向通道上线向右、下线向左；右行时成对交换。箭头和偏移只作用于显示层，不写入里程、途经点或覆盖统计。单行、封路、隔离带与局部靠侧不在本期自行建模；`data/event_config.json` 不新增出口、馆间连接或通行规则，待 venue `fix/hall-entrances` 合入 `main` 后按其接口读取。

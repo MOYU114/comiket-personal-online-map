@@ -1085,7 +1085,7 @@ function renderMap() {
     <g id="layerMapBase">
       <rect width="${W}" height="${H}" fill="#f8fafc" />
       <text id="mapLoadingHint" x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="30" fill="#94a3b8">地图加载中…</text>
-      <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.96" />
+      <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="${Number.isFinite(ui.mapOpacity) ? ui.mapOpacity : 0.55}" />
     </g>
     <g id="cellGrid" style="pointer-events:none;"></g>
     <g id="layerCellHover" style="pointer-events:none;"></g>
@@ -1187,7 +1187,7 @@ function renderMap() {
       const centers = s.corridor_pts.map(point => ({ x: point.x / 100 * W, y: point.y / 100 * H }));
       const worldPts = window.ComiketRouteEditor?.offsetPath(centers, route.preferred_side) || centers;
       animPathPts.push(...worldPts);
-      if (ui.showRoute) {
+      if (ui.showRoute || ui.editingRoute) {
         const segState = stateByOrder.get(s.order) || "upcoming";
         const dStr = worldPts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
         const arrows = (window.RoutePlayback && typeof window.RoutePlayback.sampleRouteArrows === "function")
@@ -1220,7 +1220,7 @@ function renderMap() {
       `);
     }
   }
-  if (ui.showRoute) {
+  if (ui.showRoute || ui.editingRoute) {
     html += `<g id="layerRoute">${routeLayers.visited.join("") + routeLayers.upcoming.join("") + routeLayers.next.join("")}</g>`;
   }
 
@@ -1400,6 +1400,7 @@ function renderMap() {
     base.addEventListener("load", () => finish(true), { once: true });
     base.addEventListener("error", () => finish(false), { once: true });
   }
+  window.ComiketRouteEditorMap?.decorate?.({ svg, route, mapId: ui.mapId, ui });
   window.ComiketGpsNav?.redraw?.();
   lastRenderedCellGridKey = "";
   applyTransform();
@@ -3191,6 +3192,7 @@ function setShowCellGrid(enabled) {
     updateCellGridLod(true);
     clearCellHoverHighlight();
   }
+  renderMap();
 }
 
 const chkShowCellGridEl = document.getElementById("chkShowCellGrid");
