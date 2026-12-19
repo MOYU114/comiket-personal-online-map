@@ -16,16 +16,25 @@ specs:
 branch: test/integration
 reviewed_commit: ee4bb8a932d39d0a2a9c7bbc871af78e64e83c89
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 tests_synced: true
 supervisor_signoff: PENDING
-reviewer: claude
+reviewer: workbuddy-review
 implementer: workbuddy
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T23:26:11+08:00
+updated_at: 2026-12-19T23:47:20+08:00
 ---
 # M26 岛间泳道和第 14 站吸附
+
+## 独立代审 · Round 1 · WorkBuddy（按用户委托接手 Claude）
+
+**R1（阻塞）特性提交双环境 CI 均失败。** `ee4bb8a` 的 [Actions 50504612812](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50504612812) 中，[with-pymupdf](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50504612812/job/155835268367) 和 [without-pymupdf](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50504612812/job/155835268609) 都在第 7 步 Full Test Suite 退出 1。公开注解没有失败断言。依据 AGENTS.md §4.6.2，本轮在 CI 门禁退回，未进入实现审查。
+
+- 排查记录：在该 SHA 的独立工作树执行 `COMIKET_PERF_STRICT=1 python3 -m unittest discover -v -s tests -p test_nav_mesh_routing.py -k test_tc_m13_08_performance_benchmark`，3 次均通过。不能据此归因于计时，也不能替代 CI。
+- 复审条件：请从上述任务日志提取首个失败用例及断言，修复或给出同一 SHA 重跑通过的证据；在 `specs/m26-lane-snap-fix/testing.md` 记录确切基线、命令和两套结果。同步最新 main 后确认待审 SHA 两项 verify 都成功，按原单回复 R1 并转 `FIXED_READY_FOR_REVERIFY`。
+
+## 原提审说明
 
 ハ/ノ 灰格由编辑器绘制，不是官方摊位或障碍。去掉灰格，补齐局部过道，避免相近泳道合并偏移。保留墙、设施与 Liang–Barsky 校验。
 
