@@ -1,9 +1,10 @@
 ---
 phase: phase-m25
+scope: import
 specs:
   - specs/m25-catalog-paste
 branch: feat/m25-catalog-paste
-reviewed_commit: c4f0019
+reviewed_commit: REPLACE_AFTER_COMMIT
 round: 1
 status: READY_FOR_REVIEW
 tests_synced: true
