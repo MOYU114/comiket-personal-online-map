@@ -6,7 +6,8 @@
 - 执行 `python scripts/agent_guard.py run-tests` 与 `python scripts/agent_guard.py check-submit`。
 
 ## 记录
-- 实现提交：`d83b1c7fba`
-- `PYTHONPATH=. python tests/test_m18_manual_paste_import.py`：10/10 通过。
+- Round 1 修复提交：`f60470dc98`
+- `PYTHONPATH=. python tests/test_m18_manual_paste_import.py`：11/11 通过。
 - `python scripts/agent_guard.py run-tests`：with/without pymupdf 两套均通过，40 个测试模块。
-- 新增回归：KS' Works Web Catalog、circle.ms 链接、多社团、缺执笔者、西馆/无半格、空行与过滤项。
+- 新增回归：KS' Works Web Catalog、circle.ms 链接、多社团（含无空行与 Py/JS parity）、缺执笔者页面项、全角配置行、西馆/南馆空结果、空行过滤。
+- CI without-pymupdf：本地以 `COMIKET_PERF_STRICT=1` 等价门禁重跑通过；Round 1 的失败判定为性能抖动，代码修复后两套测试均绿。
