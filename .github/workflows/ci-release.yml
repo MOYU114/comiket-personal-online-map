@@ -15,8 +15,15 @@ on:
       - test/integration
 
 jobs:
+  # 特性分支一推送就在「装 / 不装 PyMuPDF」两套环境跑全量测试 + node 测试。
+  # 审核方以这里的结果为准，不在本地重复跑全量（AGENTS.md 4.6）。
   verify:
+    name: verify (${{ matrix.pymupdf }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pymupdf: [with-pymupdf, without-pymupdf]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -29,7 +36,15 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python Cloud Dependencies
-        run: python3 -m pip install --upgrade pip && pip install -r requirements-cloud.txt
+        run: |
+          python3 -m pip install --upgrade pip
+          if [ "${{ matrix.pymupdf }}" = "with-pymupdf" ]; then
+            pip install -r requirements-cloud.txt
+          else
+            grep -vi '^pymupdf' requirements-cloud.txt > "$RUNNER_TEMP/requirements-nopdf.txt"
+            pip install -r "$RUNNER_TEMP/requirements-nopdf.txt"
+            if python3 -c "import fitz" 2>/dev/null; then echo "PyMuPDF unexpectedly installed" >&2; exit 1; fi
+          fi
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v6
@@ -41,17 +56,10 @@ jobs:
           python3 scripts/agent_guard.py check-privacy
           python3 scripts/agent_guard.py check-spec specs/m0-governance specs/m1-mobile-ui specs/m2-vector-map specs/m3-android-offline
 
-      - name: Backend Unit & Security Tests
-        run: python3 -m unittest discover -s tests -v
-
-      - name: Frontend JS Syntax Check
-        run: |
-          node --check static/app.js
-          node --check static/mobile.js
-          node --check static/core/map_viewport.js
-          node --check static/core/coords.js
-          node --check static/core/router.js
-          node --check static/core/data_provider.js
+      - name: Full Test Suite (unittest + node, ${{ matrix.pymupdf }})
+        env:
+          COMIKET_PERF_STRICT: "1"
+        run: python3 scripts/agent_guard.py run-tests --env current --no-record --jobs 2
 
   main-merge-gate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'

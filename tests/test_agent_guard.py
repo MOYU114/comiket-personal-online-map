@@ -396,5 +396,145 @@ All checks look great!
             self.assertEqual(agent_guard.check_spec_dir(Path("specs") / mod, cwd=ROOT), [])
 
 
+SUBMIT_SCOPES = {
+    "shared": ["specs/**", "docs/**", "tests/**"],
+    "hub": ["hub.py"],
+    "hub_max_lines": 5,
+    "scopes": {"venue": {"paths": ["app.py", "venue/**"]}, "editor": {"paths": ["editor/**"]}},
+}
+
+
+def _submit_review(rc: str, **overrides: str) -> str:
+    meta = {
+        "phase": "phase-m1-demo",
+        "scope": "venue",
+        "status": "READY_FOR_REVIEW",
+        "reviewed_commit": rc,
+        "tests_synced": "true",
+    }
+    meta.update(overrides)
+    lines = ["---", "specs:", "  - specs/m1-demo"] + [f"{k}: {v}" for k, v in meta.items() if v != "__drop__"] + ["---", "", "# review", ""]
+    return "\n".join(lines)
+
+
+class TestCheckSubmit(unittest.TestCase):
+    """agent_guard check-submit: implementer pre-submission gate (jing 2026-12-19)."""
+
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        base = Path(self._td.name)
+        self.origin = base / "origin.git"
+        _git(base, "init", "--bare", "-b", "main", str(self.origin))
+        self.repo = _init_temp_repo(base / "work")
+        _git(self.repo, "remote", "add", "origin", str(self.origin))
+        _git(self.repo, "push", "-q", "origin", "main")
+        _git(self.repo, "checkout", "-q", "-b", "feat/m1-demo")
+        (self.repo / "app.py").write_text("print('feature')\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "feat: demo")
+        _git(self.repo, "push", "-q", "-u", "origin", "feat/m1-demo")
+        self.rc = _git(self.repo, "rev-parse", "HEAD")
+        self.review = base / "phase-m1-demo-review.md"
+        self.review.write_text(_submit_review(self.rc), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def _check(self, record: bool = True) -> list[str]:
+        if record:
+            for env in agent_guard.TEST_ENVS:
+                agent_guard.record_test_run(self.rc, env, "test", cwd=self.repo)
+        errors, _ = agent_guard.check_submit(self.review, cwd=self.repo, query_ci=False, scopes=SUBMIT_SCOPES)
+        return errors
+
+    def test_happy_path_passes(self) -> None:
+        self.assertEqual(self._check(), [])
+
+    def test_missing_test_records_blocks(self) -> None:
+        errs = self._check(record=False)
+        self.assertTrue(any("缺少测试通过记录" in e for e in errs), errs)
+        agent_guard.record_test_run(self.rc, "with-pymupdf", "t", cwd=self.repo)
+        errs = agent_guard.check_submit(self.review, cwd=self.repo, query_ci=False, scopes=SUBMIT_SCOPES)[0]
+        self.assertTrue(any("without-pymupdf" in e for e in errs), errs)
+
+    def test_unpushed_commit_blocks(self) -> None:
+        (self.repo / "app.py").write_text("print('more')\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "feat: more")
+        self.rc = _git(self.repo, "rev-parse", "HEAD")
+        self.review.write_text(_submit_review(self.rc), encoding="utf-8")
+        self.assertTrue(any("不一致" in e for e in self._check()))
+
+    def test_dirty_worktree_blocks(self) -> None:
+        (self.repo / "app.py").write_text("print('dirty')\n", encoding="utf-8")
+        self.assertTrue(any("工作区不干净" in e for e in self._check()))
+
+    def test_incomplete_frontmatter_blocks(self) -> None:
+        self.review.write_text(_submit_review(self.rc, scope="__drop__", status="APPROVED_TERMINATE"), encoding="utf-8")
+        errs = self._check()
+        self.assertTrue(any("`scope`" in e for e in errs), errs)
+        self.assertTrue(any("READY_FOR_REVIEW" in e for e in errs), errs)
+
+    def test_stale_reviewed_commit_blocks(self) -> None:
+        old = self.rc
+        (self.repo / "app.py").write_text("print('later')\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "feat: later")
+        _git(self.repo, "push", "-q", "origin", "feat/m1-demo")
+        self.rc = old
+        self.assertTrue(any("之后分支上还有代码改动" in e for e in self._check()))
+
+    def test_commit_not_on_branch_blocks(self) -> None:
+        _git(self.repo, "checkout", "-q", "-b", "feat/other", "main")
+        (self.repo / "app.py").write_text("print('other')\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "feat: other")
+        _git(self.repo, "push", "-q", "-u", "origin", "feat/other")
+        other = _git(self.repo, "rev-parse", "HEAD")
+        _git(self.repo, "checkout", "-q", "feat/m1-demo")
+        self.rc = other
+        self.review.write_text(_submit_review(other), encoding="utf-8")
+        self.assertTrue(any("不在分支" in e for e in self._check()))
+
+    def test_integration_merge_commit_blocks(self) -> None:
+        _git(self.repo, "checkout", "-q", "-b", "test/integration", "main")
+        (self.repo / "specs" / "x.md").write_text("other team\n", encoding="utf-8")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-qm", "other work")
+        _git(self.repo, "merge", "-q", "--no-ff", "-m", "merge feat", "feat/m1-demo")
+        _git(self.repo, "push", "-q", "origin", "test/integration")
+        merge_sha = _git(self.repo, "rev-parse", "HEAD")
+        _git(self.repo, "checkout", "-q", "feat/m1-demo")
+        _git(self.repo, "merge", "-q", "--ff-only", "test/integration")
+        _git(self.repo, "push", "-q", "origin", "feat/m1-demo")
+        self.rc = merge_sha
+        self.review.write_text(_submit_review(merge_sha), encoding="utf-8")
+        self.assertTrue(any("test/integration 上的合并提交" in e for e in self._check()))
+
+    def test_behind_main_blocks(self) -> None:
+        _git(self.repo, "checkout", "-q", "main")
+        (self.repo / "specs" / "news.md").write_text("main moved\n", encoding="utf-8")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-qm", "main moves")
+        _git(self.repo, "push", "-q", "origin", "main")
+        _git(self.repo, "checkout", "-q", "feat/m1-demo")
+        self.assertTrue(any("没有基于最新 origin/main" in e for e in self._check()))
+
+    def test_scope_gate_blocks_out_of_scope_and_honours_exempt(self) -> None:
+        (self.repo / "editor").mkdir()
+        (self.repo / "editor" / "x.js").write_text("1\n", encoding="utf-8")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-qm", "touch editor")
+        _git(self.repo, "push", "-q", "origin", "feat/m1-demo")
+        self.rc = _git(self.repo, "rev-parse", "HEAD")
+        self.review.write_text(_submit_review(self.rc), encoding="utf-8")
+        self.assertTrue(any("越界改动 editor/x.js" in e for e in self._check()))
+        self.review.write_text(_submit_review(self.rc, scope_exempt="editor/x.js"), encoding="utf-8")
+        self.assertEqual(self._check(), [])
+
+    def test_run_tests_refuses_dirty_tree_and_records_per_commit(self) -> None:
+        (self.repo / "app.py").write_text("print('dirty')\n", encoding="utf-8")
+        errs = agent_guard.run_tests("with-pymupdf", record=True, cwd=self.repo)
+        self.assertTrue(any("未提交改动" in e for e in errs))
+        path = agent_guard._test_record_path(self.repo)
+        self.assertTrue(str(path.resolve()).startswith(str(self.repo.resolve())))
+
+
 if __name__ == "__main__":
     unittest.main()
