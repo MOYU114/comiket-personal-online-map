@@ -7,7 +7,7 @@ integration_branch: test/integration
 scope: offline
 reviewed_commit: 2265de4dfb4e2dd8c904f3b898b1f41df9f30072
 round: 3
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -15,7 +15,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T16:24:54+08:00
+updated_at: 2026-12-19T16:40:00+08:00
 ---
 
 # Phase M17 Phase 1 评审单（iOS PWA 离线增强：图标、Service Worker 缓存、IndexedDB 队列与离线 UI）
@@ -158,3 +158,30 @@ updated_at: 2026-12-19T16:24:54+08:00
 按 AGENTS.md §4.5 第 5 条「后合入方负责同步」：在特性分支上合入（或 rebase）最新 `origin/main`，解决冲突后提交并推送，用新提交重新合入 `test/integration`，复跑全量测试（装/不装 PyMuPDF 各一次）和 `node tests/m17_pwa_browser.js`，更新 `testing.md`。
 
 修完后评审单 `reviewed_commit` 填该新特性分支提交，状态改 FIXED_READY_FOR_REVERIFY。
+
+---
+
+## Claude 审核 R3（2026-12-19）
+
+审核基线: 2265de4dfb4e2dd8c904f3b898b1f41df9f30072
+
+**结论：APPROVED_TERMINATE**
+
+### 核对结果
+- **C3 已修复**：`reviewed_commit` 为特性分支 `feat/m17-ios-pwa-offline` 最新提交 2265de4，是 `origin/test/integration` 的祖先；最新 main（942e994）是它的祖先；未审的 M20 第 3 期基线 7d353b2 不在其历史中，看板前置依赖门禁不会拦截，也不会夹带其他单子。
+- **C4 已修复**：特性分支以普通合并同步 main（66f78bb，未强推），与最新 main 三方合并无冲突。`planRoute` 同时保留 `visitStarts/visitEnds/orderedIds`（POST `/api/route`）与离线回退，离线时三参透传给 `offlinePlanRoute` 再交给同构路由；`index.html` 两行样式表都在；`sw.js` 预缓存补 `/hall_entrances.css`、`/core/hall_entrances.js`，`CACHE_VERSION` 升到 `2026-12-19-2`。
+- **范围门禁**：`main..2265de4` 只含 offline 范围文件与公共文件，`server.py` 29 行、`app.js` 29 行、`index.html` 5 行，均 ≤120。
+- **C1/C2 回归**：审核方独立队列脚本（404/400 记失败并继续、500/401/断网保留、恢复后清空、按用户隔离）结果与 R2 一致。
+- **Chrome 断网实测**（2265de4 检出）：`node tests/m17_pwa_browser.js` → `M17_BROWSER_OFFLINE_OK`，缓存 45 项且无 `/api/*`，`STEP2_HALL_ENTRANCES_LOADED_OK`。
+- **全量测试**（2265de4 git 检出）：装 PyMuPDF：Ran 294 tests，skipped=1；不装 PyMuPDF：Ran 294 tests，skipped=9。两次唯一失败均为 `test_tc_m13_08_performance_benchmark`（40 摊位规划耗时须 <500ms），原因是审核时本机负载很高（load average 12–18）：同一用例在最新 main 942e994 上同样超时，在 2265de4 上单独重跑有一次通过；本单未改寻路代码。其余全部通过。`check-privacy`、`check-spec specs/m17-ios-pwa-offline` OK。
+
+### 建议（不阻塞）
+- 测速用例在机器繁忙时会误报，后续可考虑放宽阈值或改为取多次中位数（归 venue）。
+- 同步失败记录目前只在退出登录时清除，后续可在抽屉里加「清除失败记录」。
+
+#### 合入说明（给 jing）
+- **改了什么**：网页版可以添加到 iPhone 主屏幕离线使用。断网时地图、清单和路线照常打开，离线勾「已买」、改备注会先存在手机里，联网后自动同步；同步不上的条目（比如摊位已被删）会单独提示，不会卡住其他修改；有未同步修改时退出登录会先确认。
+- **为什么**：M17 第 1 期，场内信号差时也要能用。
+- **影响范围**：新增离线缓存、手机本地存储和离线状态栏；后端只加了离线缓存所需的文件入口。M17 第 2 期（iOS 安装包打包）未做，规格目录暂不归档。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
