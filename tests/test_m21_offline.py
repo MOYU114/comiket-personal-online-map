@@ -293,6 +293,128 @@ assert.equal(legacy.updated_at, 'legacy');
 assert.equal(legacy.booth, base.booth);
 """)
 
+    def test_web_unassigned_contract_and_legacy_list(self):
+        self.run_node(r"""
+const calls = [];
+const status = { booths: [], unassigned_count: 1 };
+const pending = [{ id: 'old', event_code: '', updated_at: 'v1' }];
+const confirmed = { booths: [{ ...pending[0], event_code: base.event_code }], unassigned_count: 0 };
+const web = providers.createWebApiProvider({ apiFetch: async (url, options) => {
+  calls.push([url, options]);
+  if (url === '/api/booths') return status;
+  if (url === '/api/booths?scope=unassigned') return { booths: pending };
+  if (url === '/api/booths/confirm-event') return confirmed;
+  assert.fail(url);
+} });
+assert.equal(await web.listBoothsWithStatus(), status);
+assert.equal(await web.listBooths(), status.booths);
+assert.equal(await web.listUnassignedBooths(), pending);
+const payload = { event_code: base.event_code, versions: [['old', 'v1']] };
+assert.equal(await web.confirmBoothEvent(payload), confirmed);
+assert.deepEqual(calls, [['/api/booths', undefined], ['/api/booths', undefined],
+  ['/api/booths?scope=unassigned', undefined], ['/api/booths/confirm-event', { method: 'POST', body: JSON.stringify(payload) }]]);
+""")
+
+    def test_confirm_legacy_whole_list_preserves_raw_rows_and_unblocks_push(self):
+        self.run_node(r"""
+database.exec(providers.SQLITE_SCHEMA_SQL.replace("event_code TEXT NOT NULL DEFAULT '',", ''));
+const insert = database.prepare(`INSERT INTO booths (id, booth, artist, memo, bought, route_order, budget,
+  heat_override, followers, links_json, updated_at) VALUES (?, ?, '架空甲', '  旧备忘  ', 1, 8, 5000, 82, -1, ?, ?)`);
+const links = '[ { "label": "旧标签", "url": "https://example.test/legacy" } ]';
+insert.run('first', '東１ カ４Ａ', links, '2099-01-01T00:00:00.000Z');
+insert.run('second', base.booth, links, 'old-version');
+insert.run('raw', '旧展位・待查', links, 'old-version');
+const pushes = [];
+const cloud = connect(database, { cloudTransport: { pushSnapshot: async payload => pushes.push(payload) } });
+assert.deepEqual(await cloud.listBoothsWithStatus(), { booths: [], unassigned_count: 3 });
+assert.deepEqual(await cloud.listBooths(), []);
+database.exec(`INSERT INTO booths (id, event_code, updated_at) VALUES ('prior', 'C108', 'prior-version')`);
+const readAll = () => database.prepare('SELECT * FROM booths ORDER BY id').all();
+const before = readAll();
+const pending = await cloud.listUnassignedBooths();
+assert.deepEqual(pending.map(row => row.id), ['first', 'raw', 'second']);
+assert(pending.every(row => row.event_code === ''));
+assert.equal(pending[0].booth, '東１ カ４Ａ');
+assert.equal(pending[0].links[0].label, '旧标签');
+await rejected(cloud.pushLocalToCloud(), 'BOOTH_STALE', []);
+assert.equal(pushes.length, 0);
+assert.deepEqual(readAll(), before);
+assert.equal((await cloud.getSyncMeta()).sync_version, 0);
+const versions = pending.map(row => [row.id, row.updated_at]).reverse();
+const result = await cloud.confirmBoothEvent({ event_code: base.event_code, versions });
+assert.equal(result.unassigned_count, 0);
+assert.equal(result.booths.length, 3);
+assert.deepEqual(await connect().listBoothsWithStatus(), result);
+assert.deepEqual(await cloud.listBooths(), result.booths);
+assert.deepEqual(await cloud.listUnassignedBooths(), []);
+assert.equal((await cloud.getSyncMeta()).sync_version, 1);
+const after = readAll();
+for (const [index, row] of before.entries()) {
+  if (row.id === 'prior') assert.deepEqual(after[index], row);
+  else {
+    assert.deepEqual({ ...after[index] }, { ...row, event_code: base.event_code, updated_at: after[index].updated_at });
+    assert.notEqual(after[index].updated_at, row.updated_at);
+    assert(Date.parse(after[index].updated_at) > Date.parse('2099-01-01T00:00:00.000Z'));
+  }
+}
+await rejected(cloud.upsertBooth(base), 'BOOTH_CONFLICT', ['first', 'second']);
+await cloud.pushLocalToCloud();
+assert.equal(pushes[0].policy, 'local_overrides_cloud');
+assert.deepEqual(pushes[0].booths, result.booths);
+""")
+
+    def test_confirm_requires_exact_nonempty_version_set_and_empty_event(self):
+        self.run_node(r"""
+await store.init();
+database.exec(`INSERT INTO booths (id, updated_at) VALUES ('one', 'v1'), ('two', 'v2')`);
+const pending = await store.listUnassignedBooths();
+const versions = pending.map(row => [row.id, row.updated_at]);
+const request = { event_code: base.event_code, versions };
+const fail = payload => rejected(store.confirmBoothEvent(payload), 'BOOTH_STALE', []);
+for (const event_code of [undefined, '', 'C108', ' C109 ', [base.event_code], 109]) await fail({ event_code, versions });
+for (const invalid of [null, [], {}, [null], ['one', 'v1'], [versions[0]], [...versions, versions[0]],
+  [versions[0], versions[0]], [versions[0], ['extra', 'v2']], [...versions, ['extra', 'v3']],
+  ...[['one'], ['one', 'v1', 'extra'], ['one', 'v2'], ['', 'v1'], ['one', ''], [1, 'v1'],
+    ['one', 1], [['one'], 'v1'], ['one', ['v1']]].map(pair => [pair, versions[1]])]) {
+  await fail({ ...request, versions: invalid });
+}
+assert.deepEqual(await store.listUnassignedBooths(), pending);
+database.exec(`UPDATE booths SET updated_at = 'v3' WHERE id = 'one'`);
+await fail(request);
+database.exec(`UPDATE booths SET updated_at = 'v1' WHERE id = 'one'; INSERT INTO booths (id, updated_at) VALUES ('new', 'v4')`);
+await fail(request);
+database.exec(`DELETE FROM booths WHERE id = 'new'`);
+assert.equal((await store.getSyncMeta()).sync_version, 0);
+const added = await store.upsertBooth(base);
+await fail(request);
+assert.deepEqual(await store.listBoothsWithStatus(), { booths: added.booths, unassigned_count: 2 });
+assert.deepEqual(await store.listUnassignedBooths(), pending);
+const cloud = connect(database, { cloudTransport: { pullSnapshot: () => assert.fail('unexpected pull'),
+  pushSnapshot: () => assert.fail('unexpected push') } });
+await rejected(cloud.pushLocalToCloud(), 'BOOTH_STALE', []);
+assert.equal((await store.getSyncMeta()).sync_version, 1);
+""")
+
+    def test_confirm_rolls_back_partial_update_and_serializes_retries(self):
+        self.run_node(r"""
+await store.init();
+database.exec(`INSERT INTO booths (id, updated_at) VALUES ('one', 'v1'), ('two', 'v2');
+  CREATE TRIGGER skip_row BEFORE UPDATE ON booths WHEN OLD.id = 'two' BEGIN SELECT RAISE(IGNORE); END`);
+const pending = await store.listUnassignedBooths();
+const payload = { event_code: base.event_code, versions: pending.map(row => [row.id, row.updated_at]) };
+await rejected(store.confirmBoothEvent(payload), 'BOOTH_STALE', []);
+assert.deepEqual(await store.listUnassignedBooths(), pending);
+assert.equal((await store.getSyncMeta()).sync_version, 0);
+database.exec('DROP TRIGGER skip_row');
+const second = new DatabaseSync(process.argv[1]);
+const results = await Promise.allSettled([store.confirmBoothEvent(payload), connect(second).confirmBoothEvent(payload)]);
+assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+assert.equal(results.find(result => result.reason).reason.code, 'BOOTH_STALE');
+assert.equal((await store.getSyncMeta()).sync_version, 1);
+assert.equal((await store.listBooths()).length, 2);
+second.close();
+""")
+
     def test_pending_correction_and_raw_history_round_trip(self):
         self.run_node(r"""
 const raw = '原始记录・待核对';

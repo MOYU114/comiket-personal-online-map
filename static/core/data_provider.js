@@ -427,6 +427,11 @@
         return req(`/api/booth-cells${qs}`);
       },
       async listBooths() { const d = await req("/api/booths"); return d.booths || []; },
+      async listBoothsWithStatus() { return req("/api/booths"); },
+      async listUnassignedBooths() { return (await req("/api/booths?scope=unassigned")).booths || []; },
+      async confirmBoothEvent(payload) {
+        return req("/api/booths/confirm-event", { method: "POST", body: JSON.stringify(payload) });
+      },
       async upsertBooth(payload, { forceNew = payload.force_new } = {}) {
         return req("/api/booths", { method: "POST", body: JSON.stringify({ ...payload, force_new: forceNew }) });
       },
@@ -731,6 +736,49 @@
       const event = identity.eventCode((await loadConfig()).event_code);
       if (!event) throw staleBooth();
       return eventRows(event);
+    }
+
+    async function unassignedCount() {
+      const [status] = await driver.query("SELECT COUNT(*) AS total FROM booths WHERE event_code = ''", []);
+      return Number(status.total);
+    }
+
+    async function listBoothsWithStatus() {
+      const booths = await listBooths();
+      return { booths: remember(booths), unassigned_count: await unassignedCount() };
+    }
+
+    async function listUnassignedBooths() {
+      await ensureInit();
+      return eventRows("");
+    }
+
+    async function confirmBoothEvent(payload) {
+      const event = identity.eventCode((await loadConfig()).event_code);
+      const versions = payload?.versions;
+      if (!event || payload?.event_code !== event || !Array.isArray(versions) || !versions.length) throw staleBooth();
+      const expected = new Map();
+      for (const pair of versions) {
+        if (!Array.isArray(pair) || pair.length !== 2) throw staleBooth();
+        const [id, version] = pair;
+        if (typeof id !== "string" || !id.trim() || typeof version !== "string" || !version.trim() || expected.has(id)) {
+          throw staleBooth();
+        }
+        expected.set(id, version);
+      }
+      const current = await driver.query("SELECT id FROM booths WHERE event_code = ? LIMIT 1", [event]);
+      if (current.length) throw staleBooth();
+      const pending = await driver.query("SELECT id, updated_at FROM booths WHERE event_code = ''", []);
+      if (pending.length !== expected.size) throw staleBooth();
+      for (const row of pending) {
+        if (expected.get(row.id) !== row.updated_at) throw staleBooth();
+        if (Date.parse(row.updated_at) >= Date.parse(mutationTime)) mutationTime = utcNowIso(row.updated_at);
+      }
+      await driver.run("UPDATE booths SET event_code = ?, updated_at = ? WHERE event_code = ''", [event, mutationTime]);
+      const booths = await eventRows(event);
+      if (booths.length !== expected.size || await unassignedCount()) throw staleBooth();
+      await _bumpSyncVersion();
+      return { booths, unassigned_count: 0 };
     }
 
     function applyChanges(existing, payload, cfg, catalog) {
@@ -1088,8 +1136,14 @@
       if (!cloudTransport || typeof cloudTransport.pushSnapshot !== "function") {
         throw new Error("未配置云端同步通道（离线模式下请使用本地 CSV/JSON 备份）");
       }
+      async function ensureReviewed() {
+        await ensureInit();
+        if (await unassignedCount()) throw boothError("BOOTH_STALE", "旧清单的届次尚未核对，已暂停云端推送");
+      }
+      if (cloudTransport.pullSnapshot) await enqueue(ensureReviewed);
       const remote = cloudTransport.pullSnapshot ? snapshotRows(await cloudTransport.pullSnapshot()) : [];
       const { booths, meta } = await enqueue(async () => {
+        await ensureReviewed();
         const booths = await listBooths();
         await checkReconnect(remote, booths);
         return { booths, meta: await getSyncMeta() };
@@ -1139,6 +1193,9 @@
       loadConfig,
       loadBoothCells: serialized(loadBoothCells),
       listBooths: serialized(async () => remember(await listBooths())),
+      listBoothsWithStatus: serialized(listBoothsWithStatus),
+      listUnassignedBooths: serialized(listUnassignedBooths),
+      confirmBoothEvent: write(confirmBoothEvent),
       upsertBooth,
       patchBooth,
       deleteBooth: write(deleteBooth),
