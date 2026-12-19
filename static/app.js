@@ -1027,9 +1027,7 @@ function renderTopAndKpis() {
 
   const effDay = ui.day === 0 ? 1 : ui.day;
   const entrySelect = document.getElementById("entrySelect");
-  const validEntries = window.ComiketRouter?.dayStartEntrances
-    ? window.ComiketRouter.dayStartEntrances(ui.config, effDay)
-    : Object.values(ui.config.entrances || {}).filter(e => (e.days || []).includes(effDay));
+  const validEntries = window.ComiketRouter?.dayStartEntrances?.(ui.config, effDay) || [];
   const selectedEntry = ui.entryByDay[effDay] ||
     window.ComiketRouter?.defaultEntryId?.(ui.config, effDay) || "";
   entrySelect.innerHTML = validEntries.map(e =>

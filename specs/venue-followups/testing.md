@@ -6,7 +6,7 @@
 
 | 层 | 命令 | 覆盖 |
 | --- | --- | --- |
-| Python 全量 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 317 项（含本单 12 项）；装 PyMuPDF 与未装两种环境各一次 |
+| Python 全量 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 按特性提交统计（Venue 专项 14 项）；装 PyMuPDF 与未装两种环境各一次 |
 | JS 语法 | `node --check static/core/*.js static/app.js ...` | 新增镜像函数与只读面板 |
 | 同构 parity | `node tests/test_js_router_parity.js` | M13 路网 11 对路径 / 9 站 |
 | 离线编辑器 | `node tests/test_m20_route_editor.js` | 入口/出口/锁/权重/改日 |
@@ -21,24 +21,13 @@
 - **通行规则**：合成 6 节点线性通道 + 绕行路；`one_way` 反向 102→119 m、`closed` 双向 119 m；`active_passage_rules` 的 `days`/`windows`/`status`/`event_code`/`map_id` 作用域；Python 与 JS 在 `activePassageRules`、`findCorridorPath`、`travelCost`、`planRoute` 完全一致；导出 Markdown 随规则变化；C109 空规则不改变结果。
 - **只读面板**：源码守卫断言 `.hall-rules`、「只读」、转义与无规则写入接口；`static/hall_entrances.css` 有对应样式。
 
-## 实测记录（2026-12-19，特性分支工作树）
+## R1/R2 复测（仅特性分支）
 
-提审前已 `git rebase origin/main` 到最新基线 `ba9b23d`（含 `phase-m17-p1`、`phase-chore-submit-check`、`phase-fix-perf-benchmark-ci-only`），无冲突；下表为 rebase 后最终提交（见评审单 `reviewed_commit`）的本地结果，`run-tests` 双环境通过记录按该提交记账。
+基线 `2c0cebc2a9`，本次特性提交以复审单 reviewed_commit 为准。`python3 -m unittest discover -s tests` 等价的 unittest discover，第二轮在解释器中禁用 fitz 和 pymupdf。总数含跳过。
 
-| 命令 | 结果 | 说明 |
-| --- | --- | --- |
-| `python3 -m unittest discover -s tests -p 'test_*.py'`（PyMuPDF 已装） | **317 项通过，跳过 1，0 失败** | `fitz`/PyMuPDF 相关 PDF 实测正常执行 |
-| `PYTHONPATH=/tmp/nofitz python3 -m unittest discover -s tests -p 'test_*.py'`（模拟未装 PyMuPDF） | **317 项通过，跳过 9，0 失败** | 用抛出 `ImportError` 的 `fitz.py` 影子模块模拟缺依赖；8 个 PDF 实测与 1 个环境项按 `skipUnless` 跳过 |
-| `python3 scripts/agent_guard.py run-tests`（双环境 + node 检查） | 通过 | 记录 `with-pymupdf` / `without-pymupdf` 双环境通过 |
-| `node --check`（7 个改动的 JS 核心 + `static/app.js`） | 通过 | 语法与 CSP 静态检查 |
-| `node tests/test_js_router_parity.js` | `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2159` | 11 对路网路径、9 站、2159 m |
-| `node tests/test_m20_route_editor.js`（带合成摊位样本） | 通过 | 离线编辑器入口/出口/锁/权重/改日 |
-| `python3 scripts/agent_guard.py check-branch` | `[agent_guard] OK (check-branch)` | 不在受保护主分支 |
-| `python3 scripts/agent_guard.py check-privacy` | `[agent_guard] OK (check-privacy)` | 无个人邮箱/密钥/线上地址 |
-| `python3 scripts/agent_guard.py check-spec specs/venue-followups` | `[agent_guard] OK (check-spec)` | 四件套齐全 |
-| `git diff --check` | 通过 | 无空白/冲突标记问题 |
-| 范围门禁模拟（`scopes.json`） | 31 个改动文件无越界；3 个跨范围文件登记 `scope_exempt` | `backend/route_plan.py`、`static/core/data_provider.js`、`static/core/route_plan.js` |
-| 公共文件 120 行门禁 | `backend/db.py` 51 行、`backend/server.py` 46 行、`static/app.js` 8 行 | 均远低于 120 行；逻辑均在 venue 模块内 |
+已安装 PyMuPDF：总数 329，通过 328，跳过 1，失败 0；模拟缺失：总数 329，通过 320，跳过 9，失败 0。
+
+Venue 14/14；新增两个 Provider 回归，真实 C109 配置，Web 网络失败后读取快照、Android 使用内存 SQLite。断言第 3 天默认、旧 ID、手选门位、无效门位及旧字段零读取。JS parity：11 对、9 站、2159 m。`agent_guard.py run-tests --jobs 2` 按提交记账。集成结果仅在集成工作树另列。
 
 ### 回归修复记录
 
