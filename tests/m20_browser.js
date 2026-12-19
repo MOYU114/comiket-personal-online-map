@@ -513,6 +513,53 @@ async function exercisePhase3(browser, data, mobile) {
     await page.waitForSelector(".route-step");
     assert(Math.abs(await page.evaluate(() => window.__COMIKET_UI__.mapOpacity) - 0.35) < 0.001, "opacity persists");
     assert.equal(await page.locator("#layerMapBase image").getAttribute("opacity"), "0.35");
+    // R4: after confirming a drawn leg, deleting its endpoint must not break the whole day.
+    if (!mobile) {
+      await page.click("#btnRouteEdit");
+      await page.waitForSelector("#routeEditorModal", { state: "visible" });
+      const r4Candidates = await page.locator("[data-path-pair]").evaluateAll(items => items.map(item => item.dataset.pathPair));
+      const r4Locks = await page.evaluate(async () => (await (await fetch("/api/route?day=1")).json()).edit.locks.map(pair => JSON.stringify(pair)));
+      let r4Pair = null;
+      for (const raw of r4Candidates) {
+        const pair = JSON.parse(raw);
+        if (r4Locks.includes(raw)) continue;
+        if (await visibleFraction(pair) !== null) { r4Pair = { raw, pair }; break; }
+      }
+      assert(r4Pair, "R4 needs a visible route segment");
+      await page.evaluate(raw => {
+        [...document.querySelectorAll("[data-path-pair]")].find(item => item.dataset.pathPair === raw).click();
+      }, r4Pair.raw);
+      await page.waitForSelector(".route-seg-group.is-route-selected");
+      await dragPathPoint(r4Pair.pair, 30, -22);
+      assert.equal(await page.evaluate(() => window.__COMIKET_UI__.routeDraft.manual_paths.length), 1, "R4 drag must create a manual path");
+      await page.locator('[data-edit-action="save"]').click();
+      await page.waitForSelector("#routeEditorModal", { state: "hidden" });
+      const confirmed = await page.evaluate(async () => {
+        const response = await fetch("/api/route?day=1");
+        return { status: response.status, body: await response.json() };
+      });
+      assert.equal(confirmed.status, 200);
+      assert.equal(confirmed.body.manual_paths.length, 1, "R4 needs a confirmed drawn leg");
+      const deleted = await page.evaluate(async id => {
+        const response = await fetch(`/api/booths/${encodeURIComponent(id)}`, { method: "DELETE" });
+        return response.status;
+      }, r4Pair.pair[1]);
+      assert.equal(deleted, 200, "endpoint booth should be deletable");
+      await page.reload();
+      await page.waitForSelector(".route-step", { timeout: 15000 });
+      const after = await page.evaluate(async () => {
+        const response = await fetch("/api/route?day=1");
+        return { status: response.status, body: await response.json() };
+      });
+      assert.equal(after.status, 200, "GET /api/route must not fail after removing a drawn leg endpoint");
+      assert.equal(after.body.manual_paths.length, 0, "stale drawn leg must be dropped");
+      assert(!after.body.steps.some(step => step.booth_id === r4Pair.pair[1]));
+      await page.click("#btnRouteEdit");
+      await page.waitForSelector("#routeEditorModal", { state: "visible" });
+      assert(await page.locator(".route-seg-group").count() > 0, "编辑动线必须能进入");
+      await page.locator('[data-edit-action="cancel"]').click();
+      await page.waitForSelector("#routeEditorModal", { state: "hidden" });
+    }
     assert.deepEqual(errors, []);
     console.log(mobile ? "375px phase3 modal/lanes/waypoint/opacity OK" : "1440px phase3 modal/lanes/waypoint/opacity OK");
   } catch (error) {

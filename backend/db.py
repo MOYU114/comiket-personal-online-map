@@ -868,6 +868,25 @@ def _write_booth(
         return _row_to_booth(saved, config), row is not None
 
 
+def _prune_route_paths(conn, user_id, event, booth_id, days=None):
+    """Drop saved hand-drawn legs that touch a booth leaving the route (delete / day change / NONE)."""
+    sql = "SELECT day, plan FROM route_plans WHERE user_id=? AND event=?"
+    params = [user_id, event]
+    if days:
+        sql += f" AND day IN ({','.join('?' for _ in days)})"
+        params.extend(days)
+    for row in conn.execute(sql, params):
+        plan = json.loads(row["plan"])
+        paths = plan.get("manual_paths") or []
+        kept = [path for path in paths if booth_id not in (path.get("pair") or [])]
+        if len(kept) == len(paths):
+            continue
+        plan["manual_paths"] = kept
+        plan["revision"] = int(plan.get("revision", 0)) + 1
+        conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
+                     (json.dumps(plan, allow_nan=False), user_id, event, row["day"]))
+
+
 def _update_route_membership(conn, before, after):
     old_day = before["day"] if before and before["priority"] != "NONE" else None
     new_day = after["day"] if after and after["priority"] != "NONE" else None
@@ -895,6 +914,8 @@ def _update_route_membership(conn, before, after):
             plan["revision"] += 1
             conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
                          (json.dumps(plan, allow_nan=False), user_id, event, row["day"]))
+    # After the membership rewrite, so its snapshot cannot restore the pruned legs.
+    _prune_route_paths(conn, user_id, event, booth_id, [day for day in (old_day, new_day) if day])
 
 
 def _protect_route(conn, user_id, event, ids, day=0, *, legacy=False):
@@ -956,6 +977,7 @@ def delete_user_booth(user_id: str, booth_id: str, db_path: Path | None = None) 
             return False
         _protect_route(conn, user_id, event_code, {booth_id})
         conn.execute("DELETE FROM booths WHERE id=? AND user_id=? AND event_code=?", scope)
+        _prune_route_paths(conn, user_id, event_code, booth_id)
         _update_route_membership(conn, row, None)
         return True
 
@@ -990,6 +1012,13 @@ def batch_update_user_booths(
             action == "set_priority" and str(priority).strip().upper() == "NONE"
         ):
             _protect_route(conn, user_id, event, set(clean_ids), 0 if clean_ids else day, legacy=action == "reset_order")
+        if action in ("clear_day", "remove_from_route") or (
+            action == "set_priority" and str(priority).strip().upper() == "NONE"
+        ):
+            affected = clean_ids or [row["id"] for row in conn.execute(
+                f"SELECT id FROM booths WHERE user_id = ?{scope_clause}", params[1:])]
+            for booth_id in affected:
+                _prune_route_paths(conn, user_id, event, booth_id)
         if action == "wall_to_s":
             conn.execute(f"UPDATE booths SET priority = 'S', updated_at = ? WHERE user_id = ? AND is_wall = 1{scope_clause}", params)
         elif action == "clear_day":

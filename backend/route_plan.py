@@ -122,55 +122,67 @@ def _path_meters(pts, graph):
     return round(total + 2.0)
 
 
-def _manual_paths(value, ids, targets, config):
-    """Validate user-drawn lane paths, then regenerate pts from waypoints on the M13 nav-mesh."""
+def _manual_path_item(item, ids, targets, config, adjacent, seen):
+    """One drawn leg: regenerate its pts from waypoints on the M13 nav-mesh, or raise ValueError."""
+    if not isinstance(item, dict) or set(item) - {"pair", "pts", "waypoints", "map_id"}:
+        raise ValueError("手动路径格式无效")
+    pair = item.get("pair")
+    if (not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(key, str) and key for key in pair)
+            or tuple(pair) not in adjacent or tuple(pair) in seen):
+        raise ValueError("手动路径必须对应当前顺序中的有向相邻站点")
+    first, second = (targets.get(key) for key in pair)
+    if not first or not second or first["map_id"] != second["map_id"]:
+        raise ValueError("手动路径不能跨地图或使用未知站点")
+    graph = router._get_map_nav_graph(first["map_id"], config)
+    if not graph:
+        raise ValueError("手动路径缺少可达馆内路网")
+    # The submitted polyline is checked for shape and cell intrusion, but never trusted as geometry.
+    submitted = _clean_coords(item.get("pts"), "手动路径")
+    _segments_clear(submitted, graph.get("obstacles") or [])
+    raw_waypoints = item.get("waypoints", [])
+    if not isinstance(raw_waypoints, list) or len(raw_waypoints) > 32:
+        raise ValueError("途经点必须是有限的列表")
+    waypoints = []
+    for point in raw_waypoints:
+        if not isinstance(point, dict) or set(point) - {"x", "y", "axis"}:
+            raise ValueError("途经点格式无效")
+        try:
+            x, y = float(point["x"]), float(point["y"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("途经点缺少坐标") from None
+        if not math.isfinite(x) or not math.isfinite(y) or not 0 <= x <= 100 or not 0 <= y <= 100:
+            raise ValueError("途经点超出底图")
+        axis = point.get("axis") if point.get("axis") in ("vertical", "horizontal") else None
+        waypoints.append({"x": round(x, 4), "y": round(y, 4), **({"axis": axis} if axis else {})})
+    if any(not _waypoint_on_lanes(point["x"], point["y"], graph) for point in waypoints):
+        raise ValueError("途经点必须落在可走泳道上，不能进入摊位格")
+    clean = _regenerate_path(graph, first, waypoints, second, config)
+    for point in waypoints:
+        if min((_point_segment_distance(point["x"], point["y"], a["x"], a["y"], b["x"], b["y"])
+                for a, b in zip(clean, clean[1:])), default=99) > 0.3:
+            raise ValueError("途经点必须落在手绘路径上")
+    return {"pair": list(pair), "map_id": first["map_id"], "pts": clean, "waypoints": waypoints}
+
+
+def _manual_paths(value, ids, targets, config, *, dropped=None):
+    """Validate drawn legs; `dropped` collects stale saved legs instead of failing the whole day."""
     if value is None:
         return []
     if not isinstance(value, list) or len(value) > 200:
         raise ValueError("手动画线必须是有限的路径列表")
     adjacent = set(zip(ids, ids[1:]))
-    result = []
-    seen = set()
+    result, seen = [], set()
     for item in value:
-        if not isinstance(item, dict) or set(item) - {"pair", "pts", "waypoints", "map_id"}:
-            raise ValueError("手动路径格式无效")
-        pair = item.get("pair")
-        if (not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(key, str) and key for key in pair)
-                or tuple(pair) not in adjacent or tuple(pair) in seen):
-            raise ValueError("手动路径必须对应当前顺序中的有向相邻站点")
-        first, second = (targets.get(key) for key in pair)
-        if not first or not second or first["map_id"] != second["map_id"]:
-            raise ValueError("手动路径不能跨地图或使用未知站点")
-        graph = router._get_map_nav_graph(first["map_id"], config)
-        if not graph:
-            raise ValueError("手动路径缺少可达馆内路网")
-        # The submitted polyline is checked for shape and cell intrusion, but never trusted as geometry.
-        submitted = _clean_coords(item.get("pts"), "手动路径")
-        _segments_clear(submitted, graph.get("obstacles") or [])
-        raw_waypoints = item.get("waypoints", [])
-        if not isinstance(raw_waypoints, list) or len(raw_waypoints) > 32:
-            raise ValueError("途经点必须是有限的列表")
-        waypoints = []
-        for point in raw_waypoints:
-            if not isinstance(point, dict) or set(point) - {"x", "y", "axis"}:
-                raise ValueError("途经点格式无效")
-            try:
-                x, y = float(point["x"]), float(point["y"])
-            except (KeyError, TypeError, ValueError):
-                raise ValueError("途经点缺少坐标") from None
-            if not math.isfinite(x) or not math.isfinite(y) or not 0 <= x <= 100 or not 0 <= y <= 100:
-                raise ValueError("途经点超出底图")
-            axis = point.get("axis") if point.get("axis") in ("vertical", "horizontal") else None
-            waypoints.append({"x": round(x, 4), "y": round(y, 4), **({"axis": axis} if axis else {})})
-        if any(not _waypoint_on_lanes(point["x"], point["y"], graph) for point in waypoints):
-            raise ValueError("途经点必须落在可走泳道上，不能进入摊位格")
-        clean = _regenerate_path(graph, first, waypoints, second, config)
-        for point in waypoints:
-            if min((_point_segment_distance(point["x"], point["y"], a["x"], a["y"], b["x"], b["y"])
-                    for a, b in zip(clean, clean[1:])), default=99) > 0.3:
-                raise ValueError("途经点必须落在手绘路径上")
-        seen.add(tuple(pair))
-        result.append({"pair": list(pair), "map_id": first["map_id"], "pts": clean, "waypoints": waypoints})
+        try:
+            path = _manual_path_item(item, ids, targets, config, adjacent, seen)
+        except Exception:  # a stale saved leg (mesh change, missing booth, corrupt pts) must not fail the day
+            if dropped is None:
+                raise
+            pair = item.get("pair") if isinstance(item, dict) else None
+            dropped.append(list(pair) if isinstance(pair, list) and len(pair) == 2 else [])
+            continue
+        seen.add(tuple(path["pair"]))
+        result.append(path)
     return result
 
 def _queue_factor(arrival, tier):
@@ -290,14 +302,22 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     mesh = _version(config.get("nav_graph") or router.load_nav_graph(event))
     heat = {step["booth_id"]: step["heat_score"] for step in route["steps"]}
     route["preferred_side"] = side
-    paths = _manual_paths(saved.get("manual_paths", []), ids, targets, config)
+    # A saved leg can go stale when a booth is removed/moved or the nav mesh changes.
+    # Drop just that leg (back to the automatic shortest path) instead of failing the whole day.
+    dropped = []
+    paths = _manual_paths(saved.get("manual_paths", []), ids, targets, config, dropped=dropped)
+    if dropped:
+        ordinals = sorted({ids.index(pair[0]) + 1 for pair in dropped if len(pair) == 2 and pair[0] in ids})
+        where = "第 " + "、".join(str(item) for item in ordinals) + " 段" if ordinals else "部分"
+        route["warnings"].append({"level": "warn", "code": "invalid_manual_path",
+                                 "message": f"{where}手绘路线已失效（站点或路网变动），已恢复为最短路径。"})
     route["edit"] = {
         "fixed": fixed, "legacy": legacy, "revision": saved.get("revision", 0),
         "context_changed": bool(saved) and (entry != saved["entry"] or ticket != saved["ticket"]),
         "version": _version(uid, event, day, saved, entry, ticket, targets, weights, heat, mesh),
         "side_version": _version(uid, pref[1] if pref else 0), "mesh": mesh,
         "locks": [leg["pair"] for leg in legs], "invalid_locks": invalid,
-        "manual_paths": paths,
+        "manual_paths": paths, "invalid_manual_paths": dropped,
     }
     _apply_manual_paths(route, paths, config)
     return booths, targets, options, route
@@ -392,7 +412,7 @@ def _draft(body, booths, targets, options, current):
     legs = [_trace(pair, targets, options["config"]) for pair in zip(ids, ids[1:]) if pair in pairs]
     if len(legs) != len(pairs) or not all(legs):
         raise ValueError("只能锁定有可达路网的同图相邻站")
-    route["edit"] = dict(edit, locks=[leg["pair"] for leg in legs], invalid_locks=[])
+    route["edit"] = dict(edit, locks=[leg["pair"] for leg in legs], invalid_locks=[], invalid_manual_paths=[])
     route["preferred_side"] = current["preferred_side"]
     _apply_manual_paths(route, paths, options["config"])
     plan = dict(ordered_ids=ids, locked_legs=legs, manual_paths=paths,

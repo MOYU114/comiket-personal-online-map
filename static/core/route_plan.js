@@ -148,49 +148,62 @@
     return Math.round(total);
   }
 
-  function manualPaths(value, ids, targets, config) {
+  function manualPathItem(item, targets, config, neighborKeys, seen) {
+    if (!item || typeof item !== "object" || Object.keys(item).some(key => !["pair", "pts", "waypoints", "map_id"].includes(key))) {
+      throw new Error("手动路径格式无效");
+    }
+    const pair = item.pair;
+    const key = encode(pair);
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(id => typeof id === "string" && id) ||
+        !neighborKeys.has(key) || seen.has(key)) throw new Error("手动路径必须对应当前顺序中的有向相邻站点");
+    const first = targets.get(pair[0]);
+    const second = targets.get(pair[1]);
+    if (!first || !second || first.map_id !== second.map_id) throw new Error("手动路径不能跨地图或使用未知站点");
+    const graph = mapGraph(first.map_id, config);
+    if (!graph) throw new Error("手动路径缺少可达馆内路网");
+    const submitted = cleanCoords(item.pts, "手动路径");
+    segmentsClear(submitted, graph.obstacles || []);
+    const rawWaypoints = item.waypoints === undefined ? [] : item.waypoints;
+    if (!Array.isArray(rawWaypoints) || rawWaypoints.length > 32) throw new Error("途经点必须是有限的列表");
+    const waypoints = rawWaypoints.map(point => {
+      if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y", "axis"].includes(name))) throw new Error("途经点格式无效");
+      const x = Number(point.x), y = Number(point.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error("途经点超出底图");
+      const axis = ["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {};
+      return { x: round4(x), y: round4(y), ...axis };
+    });
+    if (waypoints.some(point => !waypointOnLanes(point, graph))) {
+      throw new Error("途经点必须落在可走泳道上，不能进入摊位格");
+    }
+    const pts = regeneratePath(first, waypoints, second, config);
+    for (const point of waypoints) {
+      let min = Infinity;
+      for (let index = 1; index < pts.length; index++) {
+        min = Math.min(min, pointSegmentDistance(point.x, point.y, pts[index - 1].x, pts[index - 1].y, pts[index].x, pts[index].y));
+      }
+      if (min > 0.3) throw new Error("途经点必须落在手绘路径上");
+    }
+    return { pair: pair.slice(), map_id: first.map_id, pts, waypoints };
+  }
+
+  /** `dropped` is passed when reading a saved plan: stale legs are collected instead of failing the day. */
+  function manualPaths(value, ids, targets, config, dropped) {
     if (value === undefined || value === null) return [];
     if (!Array.isArray(value) || value.length > 200) throw new Error("手动画线必须是有限的路径列表");
     const neighborKeys = new Set(adjacent(ids).map(pair => encode(pair)));
     const seen = new Set();
-    return value.map(item => {
-      if (!item || typeof item !== "object" || Object.keys(item).some(key => !["pair", "pts", "waypoints", "map_id"].includes(key))) {
-        throw new Error("手动路径格式无效");
+    const result = [];
+    for (const item of value) {
+      try {
+        const path = manualPathItem(item, targets, config, neighborKeys, seen);
+        seen.add(encode(path.pair));
+        result.push(path);
+      } catch (error) {
+        if (!dropped) throw error;
+        dropped.push(item && Array.isArray(item.pair) && item.pair.length === 2 ? item.pair.slice() : []);
       }
-      const pair = item.pair;
-      const key = encode(pair);
-      if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(id => typeof id === "string" && id) ||
-          !neighborKeys.has(key) || seen.has(key)) throw new Error("手动路径必须对应当前顺序中的有向相邻站点");
-      const first = targets.get(pair[0]);
-      const second = targets.get(pair[1]);
-      if (!first || !second || first.map_id !== second.map_id) throw new Error("手动路径不能跨地图或使用未知站点");
-      if (!mapGraph(first.map_id, config)) throw new Error("手动路径缺少可达馆内路网");
-      const submitted = cleanCoords(item.pts, "手动路径");
-      segmentsClear(submitted, (mapGraph(first.map_id, config) || {}).obstacles || []);
-      const rawWaypoints = item.waypoints === undefined ? [] : item.waypoints;
-      if (!Array.isArray(rawWaypoints) || rawWaypoints.length > 32) throw new Error("途经点必须是有限的列表");
-      const waypoints = rawWaypoints.map(point => {
-        if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y", "axis"].includes(name))) throw new Error("途经点格式无效");
-        const x = Number(point.x), y = Number(point.y);
-        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error("途经点超出底图");
-        const axis = ["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {};
-        return { x: round4(x), y: round4(y), ...axis };
-      });
-      const graph = mapGraph(first.map_id, config);
-      if (waypoints.some(point => !waypointOnLanes(point, graph))) {
-        throw new Error("途经点必须落在可走泳道上，不能进入摊位格");
-      }
-      const pts = regeneratePath(first, waypoints, second, config);
-      for (const point of waypoints) {
-        let min = Infinity;
-        for (let index = 1; index < pts.length; index++) {
-          min = Math.min(min, pointSegmentDistance(point.x, point.y, pts[index - 1].x, pts[index - 1].y, pts[index].x, pts[index].y));
-        }
-        if (min > 0.3) throw new Error("途经点必须落在手绘路径上");
-      }
-      seen.add(key);
-      return { pair: pair.slice(), map_id: first.map_id, pts, waypoints };
-    });
+    }
+    return result;
   }
 
   function queueFactor(arrival, tier) {
@@ -293,7 +306,7 @@
     const paths = manualPaths(requestedPaths.filter(path => adjacentKeys.has(encode(path.pair))), result, targets, options.config);
     const legs = adjacent(result).filter(pair => links.has(encode(pair))).map(pair => trace(pair, targets, options.config));
     if (legs.length !== links.size || !legs.every(Boolean)) throw new Error("只能锁定有可达路网的同图相邻站");
-    route.edit = { ...edit, locks: legs.map(leg => leg.pair), invalid_locks: [] };
+    route.edit = { ...edit, locks: legs.map(leg => leg.pair), invalid_locks: [], invalid_manual_paths: [] };
     route.preferred_side = current.preferred_side;
     applyManualPaths(route, paths, options.config);
     const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, entry: options.entryId, ticket: options.ticketType,
@@ -364,14 +377,25 @@
       const heat = route.steps.map(step => [step.booth_id, step.heat_score])
         .sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0);
       route.preferred_side = pref.preferred_side === "right" ? "right" : "left";
-      const paths = manualPaths(saved.manual_paths || [], route.steps.map(step => step.booth_id), targets, config);
+      // A saved leg can go stale when a booth is removed/moved or the nav mesh changes.
+      // Drop just that leg (back to the automatic shortest path) instead of failing the whole day.
+      const ids = route.steps.map(step => step.booth_id);
+      const dropped = [];
+      const paths = manualPaths(saved.manual_paths || [], ids, targets, config, dropped);
+      if (dropped.length) {
+        const ordinals = [...new Set(dropped.filter(pair => pair.length === 2)
+          .map(pair => ids.indexOf(pair[0]) + 1).filter(value => value > 0))].sort((a, b) => a - b);
+        const where = ordinals.length ? `第 ${ordinals.join("、")} 段` : "部分";
+        route.warnings.push({ level: "warn", code: "invalid_manual_path",
+          message: `${where}手绘路线已失效（站点或路网变动），已恢复为最短路径。` });
+      }
       route.edit = {
         fixed, legacy, revision: saved.revision || 0, mesh,
         context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
         version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat,
           route.entry, config.hall_entrances),
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
-        manual_paths: paths,
+        manual_paths: paths, invalid_manual_paths: dropped,
       };
       applyManualPaths(route, paths, config);
       return { booths, targets, options, route, key, pref };
@@ -416,6 +440,16 @@
         if (legacy) throw new Error("已有确认动线，请在编辑动线中调整并确认");
         if (saved.locked_legs?.some(leg => !ids || leg.pair.some(id => ids.has(id)))) {
           throw new Error("该站属于已锁定路段，请在编辑动线中先解锁并确认");
+        }
+        // Membership changes (delete / day change / NONE) must also drop saved drawn legs
+        // touching that booth, so the route stays readable instead of failing validation.
+        if (ids && ids.size && saved.manual_paths?.length) {
+          const kept = saved.manual_paths.filter(path => !(path.pair || []).some(id => ids.has(id)));
+          if (kept.length !== saved.manual_paths.length) {
+            saved.manual_paths = kept;
+            saved.revision = (saved.revision || 0) + 1;
+            await setMeta(keyFor(config, item.day), encode(saved));
+          }
         }
       }
     }
