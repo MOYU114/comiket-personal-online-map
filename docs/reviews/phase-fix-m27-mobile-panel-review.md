@@ -11,12 +11,12 @@ status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: 仅场馆面板响应式挂载与点击，无接口变化。
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: workbuddy
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T23:30:00+08:00
+updated_at: 2026-12-19T23:40:37+08:00
 ---
 # M27 手机场馆面板回归
 #### 合入说明
@@ -40,5 +40,8 @@ updated_at: 2026-12-19T23:30:00+08:00
 - 截图：4 张都是登录后的真实页面（demoacct、地图摊位、清单都已加载）。mobile-375-map 在「地图」页能看到「入馆 · 起点 · 出馆」折叠行；mobile-375-door 在地图页展开后，「取消 / 用于本次入馆」可见，证明 M27 回归已修复。
 - 隐私：diff 中无部署地址、无密码。
 - 非阻塞小问题：1440px 下「🚪 入出馆：」标签在按钮内被挤成两行（desktop-1440-outside），属于外观问题，可以以后再调。
+
+### 主管终审 · 2026-12-19 23:40（看板按钮）
+jing 于 2026-12-19 23:40 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
