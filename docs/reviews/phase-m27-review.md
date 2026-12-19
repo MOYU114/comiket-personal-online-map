@@ -5,7 +5,7 @@ specs:
 branch: feat/m27-desktop-gate-fold
 integration_branch: test/integration
 scope: venue
-reviewed_commit: 02b8d03
+reviewed_commit: af70392
 round: 1
 status: READY_FOR_REVIEW
 spec_partial: false
@@ -37,9 +37,9 @@ updated_at: 2026-12-19T23:03:00+08:00
   - 手机：`specs/m27-desktop-gate-fold/design/mobile-375.png`（375×812）
 
 #### 功能截图
-![desktop-1440 收起态真实应用界面](../specs/m27-desktop-gate-fold/design/desktop-collapsed.png)
-![desktop-1440 展开态真实应用界面](../specs/m27-desktop-gate-fold/design/desktop-expanded.png)
-![mobile-375 M24 真实应用界面](../specs/m27-desktop-gate-fold/design/mobile-375.png)
+![desktop-1440 收起态真实应用界面](../../specs/m27-desktop-gate-fold/design/desktop-collapsed.png)
+![desktop-1440 展开态真实应用界面](../../specs/m27-desktop-gate-fold/design/desktop-expanded.png)
+![mobile-375 M24 真实应用界面](../../specs/m27-desktop-gate-fold/design/mobile-375.png)
 
 ## 审核重点
 1. 1440px 收起态检查 `#venueGateToggle[aria-expanded="false"]`、地图/清单 panel 上沿。
