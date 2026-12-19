@@ -10,6 +10,35 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   const orders = {};
   const visits = new Map();
   let context = null;
+  let hallSettingsOpen = false;
+
+  function mountHallSettings() {
+    // While placing a start or reviewing a door, keep confirm/cancel reachable.
+    if (picking || draft) return;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "hall-settings-toggle";
+    toggle.setAttribute("aria-controls", "hallSettingsBody");
+    const body = document.createElement("div");
+    body.id = "hallSettingsBody";
+    body.append(...panel.childNodes);
+    function sync() {
+      toggle.setAttribute("aria-expanded", String(hallSettingsOpen));
+      toggle.textContent = "入馆 · 起点 · 出馆";
+      const label = document.createElement("span");
+      label.textContent = hallSettingsOpen ? "收起 ↑" : "展开 ↓";
+      toggle.append(label);
+    }
+    toggle.addEventListener("click", event => {
+      event.stopPropagation();
+      hallSettingsOpen = !hallSettingsOpen;
+      sync();
+      panel.scrollTop = 0;
+    });
+    sync();
+    panel.append(toggle, body);
+  }
+
   let expanded = false;
   let expandedExit = false;
   let picking = false;
@@ -356,6 +385,7 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
       <span>${escapeHtml(exitSummary)}</span>${exitLegend}</div>
       <div class="hall-row"><span role="status">${exitDetails}</span>${exitActions.join("")}</div>
       ${expandedExit ? `<div class="hall-list">${exits.map(exitDoor => `<button type="button" class="btn" data-exit="${escapeHtml(exitDoor.id)}" aria-pressed="${escapeHtml(exitDoor.id === departure?.exit_id)}">${escapeHtml(exitDoor.label)}<small>${exitDoor.status === "unverified" ? "未核实 · " : ""}${escapeHtml(exitDoor.sign)} · ${escapeHtml(exitDoor.reason || exitDoor.landmark)}</small></button>`).join("")}</div>` : ""}`;
+    mountHallSettings();
     let layer = "";
     const previewPts = isExitDraft ? draft?.step?.exit_pts : draft?.step?.corridor_pts;
     if (ui.showRoute && previewPts?.length > 1) {

@@ -48,3 +48,5 @@
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
 - 评审协作协议与记录索引：[docs/reviews/README.md](../docs/reviews/README.md)
+
+- [M24 手机端入馆、起点和出馆设置折叠](m24-hall-fold/requirements.md) · venue
