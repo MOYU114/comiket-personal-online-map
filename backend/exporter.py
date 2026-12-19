@@ -7,8 +7,36 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_event_config
-from .db import get_conn, init_db
+from .db import get_conn, get_planner_weights, init_db, list_user_booths
 from .route_plan import export_routes
+from .router import plan_route
+
+
+def format_arrival(step: dict[str, Any]) -> str:
+    parts: list[str] = []
+    if step.get("cross_hall"):
+        meters = step.get("transfer_meters", step["leg_meters"])
+        minutes = step.get("transfer_mins", step["leg_mins"])
+        parts.append(f"跨馆移动：{step['via']}（约 {meters}m / {minutes}分）")
+    arrival = step.get("arrival")
+    if arrival:
+        if arrival["mode"] == "pending":
+            parts.append("本馆暂无已核实入口，请按现场指引入馆 · 首段待定")
+        else:
+            unverified = "（未核实）" if arrival.get("status") == "unverified" else ""
+            parts.append(f"{arrival['label']}{unverified} · 馆内首段 {step['approach_meters']}m / {step['approach_mins']}分")
+    return " ｜ ".join(parts)
+
+
+def format_departure(step: dict[str, Any]) -> str:
+    departure = step.get("departure")
+    if not departure:
+        return ""
+    if departure.get("mode") == "none":
+        return ""
+    unverified = "（未核实）" if departure.get("status") == "unverified" else ""
+    return (f"本次出馆：{departure.get('label', '')}{unverified} · 出馆步行 "
+            f"{step.get('exit_meters')}m / {step.get('exit_mins')}分")
 
 
 def generate_markdown(
@@ -19,11 +47,32 @@ def generate_markdown(
     config: dict[str, Any] | None = None,
     user_id: str | None = None,
     db_path: Path | None = None,
+    visit_starts_by_day: dict[int, dict] | None = None,
+    visit_ends_by_day: dict[int, dict] | None = None,
+    ordered_ids_by_day: dict[int, list[str]] | None = None,
 ) -> str:
     cfg = config or load_event_config()
     days = [int(item["day"]) for item in cfg["days"]]
-    items, routes = export_routes(cfg, days, entries_by_day, ticket_type, mode,
-                                  booths=booths, user_id=user_id, db_path=db_path)
+    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
+    if visit_starts_by_day or visit_ends_by_day or ordered_ids_by_day:
+        if booths is not None:
+            items = booths
+        elif user_id is not None:
+            items = list_user_booths(user_id, db_path=db_path)
+        else:
+            items = []
+        entries = entries_by_day or {int(key): value for key, value in cfg["default_entries"].items()}
+        routes = {
+            day: plan_route(items, day=day, entry_id=entries.get(day), mode=mode, ticket_type=ticket_type,
+                            config=cfg, planner_weights=weights,
+                            visit_starts=(visit_starts_by_day or {}).get(day),
+                            visit_ends=(visit_ends_by_day or {}).get(day),
+                            ordered_ids=(ordered_ids_by_day or {}).get(day))
+            for day in days
+        }
+    else:
+        items, routes = export_routes(cfg, days, entries_by_day, ticket_type, mode,
+                                      booths=booths, user_id=user_id, db_path=db_path)
 
     selected_all = [b for b in items if b["priority"] != "NONE"]
     total_budget = sum(b["budget"] for b in selected_all)
@@ -72,8 +121,13 @@ def generate_markdown(
             lines.append("### 推荐逛展顺序（热度感知 + 时间轴路径规划）")
             for s in r["steps"]:
                 b = s["booth"]
-                if s["cross_hall"]:
-                    lines.append(f"> 🚶 跨馆移动：{s['via']}（约 {s['leg_meters']}m / {s['leg_mins']}分）")
+                arrival = format_arrival(s)
+                if arrival:
+                    lines.append(f"> 🚶 {arrival}")
+                    lines.append("")
+                departure = format_departure(s)
+                if departure:
+                    lines.append(f"> 🚪 {departure}")
                     lines.append("")
                 chk = "x" if b["bought"] else " "
                 tier_tag = f"（{s.get('tier_icon', '')}{s.get('tier_label', '')}·热度{s.get('heat_score', 0)}）"

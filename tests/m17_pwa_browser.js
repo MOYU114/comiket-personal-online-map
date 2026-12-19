@@ -262,6 +262,21 @@ async function waitOfflineBoot(page, url, label) {
   assert(ready, label);
 }
 
+async function assertHallEntrancesLoaded(page) {
+  const info = await page.evaluate(`(() => {
+    const scripts = Array.from(document.querySelectorAll("script[src]")).map((s) => s.getAttribute("src") || "");
+    const styles = Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((l) => l.getAttribute("href") || "");
+    return {
+      scriptTag: scripts.some((src) => src.includes("hall_entrances.js")),
+      factory: typeof window.createHallEntrances === "function",
+      stylesheet: styles.some((href) => href.includes("hall_entrances.css")),
+    };
+  })()`);
+  assert(info.scriptTag, "hall_entrances.js script tag missing");
+  assert(info.factory, `hall_entrances.js not loaded on offline boot: ${JSON.stringify(info)}`);
+  assert(info.stylesheet, "hall_entrances.css stylesheet link missing");
+}
+
 async function assertMapRendered(page) {
   const info = await page.evaluate(`(() => {
     const svg = document.getElementById("mapSvg");
@@ -332,7 +347,8 @@ async function main() {
       const urls = new Set((await cache.keys()).map((req) => new URL(req.url).pathname));
       return urls.has("/maps/e123.svg") && urls.has("/maps/e7.svg") && urls.has("/maps/w12.svg") &&
         urls.has("/data/booth_cells_C109.json") && urls.has("/data/nav_graph_C109.json") &&
-        urls.has("/offline.css") && urls.has("/core/idb_store.js") && urls.has("/icon-180.png");
+        urls.has("/offline.css") && urls.has("/core/idb_store.js") && urls.has("/icon-180.png") &&
+        urls.has("/hall_entrances.css") && urls.has("/core/hall_entrances.js");
     })()`), "SW precache complete");
     const cacheAudit = await page.evaluate(`(async () => {
       const keys = await caches.keys();
@@ -359,6 +375,8 @@ async function main() {
     await page.reload();
     await waitOfflineBoot(page, base + "/", "offline reload boot");
     await assertMapRendered(page);
+    await assertHallEntrancesLoaded(page);
+    console.log("STEP2_HALL_ENTRANCES_LOADED_OK");
     const offlineRoute = await page.evaluate(`(() => {
       const ui = window.__COMIKET_UI__;
       const stText = document.getElementById("offlineStatusText")?.textContent || "";
@@ -438,6 +456,7 @@ async function main() {
     await reopened.navigate(base + "/");
     await waitOfflineBoot(reopened, base + "/", "reopened offline boot");
     await assertMapRendered(reopened);
+    await assertHallEntrancesLoaded(reopened);
     const reopenedState = await reopened.evaluate(`(async () => {
       const ui = window.__COMIKET_UI__;
       const booth = ui.booths.find((item) => item.id === "${boothId}");

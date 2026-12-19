@@ -636,8 +636,7 @@
 
     function isInteractiveMapTarget(target) {
       return !!(
-        target instanceof Element &&
-        (target.closest(".map-pin") || target.closest(".ov-zone"))
+        target instanceof Element && target.closest(".map-pin, .ov-zone, .hall-door, .hall-exit")
       );
     }
 
@@ -653,8 +652,10 @@
         }
 
         const appUi = getAppUi();
-        const isSelectMode = Boolean(appUi && appUi.mapMode === "select" && appUi.mapId !== "overview");
-        if (isSelectMode && engine.getActiveCount() === 0) {
+        const picking = stage.classList.contains("hall-picking");
+        const isSelectMode = appUi?.mapMode === "select" && appUi.mapId !== "overview" && !appUi.editingRoute && !picking;
+        if (!touchSelectState && engine.getActiveCount() === 0) suppressNextClickUntil = 0;
+        if (isSelectMode && !touchSelectState && !e.target.closest(".hall-door, .hall-exit") && engine.getActiveCount() === 0) {
           touchSelectState = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY };
           const box = document.getElementById("mapSelectBox");
           if (box) {
@@ -674,6 +675,8 @@
         }
         if (touchSelectState) {
           // Second finger arrived: cancel marquee select and switch to pinch zoom
+          const first = touchSelectState;
+          engine.onPointerDown(first.pointerId, first.startX, first.startY, Date.now(), true);
           touchSelectState = null;
           const box = document.getElementById("mapSelectBox");
           if (box) box.hidden = true;
@@ -681,12 +684,12 @@
 
         const interactive = isInteractiveMapTarget(e.target);
         if (!interactive && engine.getActiveCount() === 0) {
-          touchTapTrack = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false };
+          touchTapTrack = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false, picking };
           touchVel = { vx: 0, vy: 0, lastX: e.clientX, lastY: e.clientY, lastTs: performance.now() };
         } else {
           touchTapTrack = null;
         }
-        engine.onPointerDown(e.pointerId, e.clientX, e.clientY, Date.now(), interactive);
+        engine.onPointerDown(e.pointerId, e.clientX, e.clientY, Date.now(), interactive || picking);
 
         if (!interactive || engine.getActiveCount() >= 2) {
           e.stopPropagation();
@@ -775,14 +778,18 @@
 
       const rect = stage.getBoundingClientRect();
       const res = engine.onPointerUp(e.pointerId, e.clientX, e.clientY, Date.now(), rect, cancelled);
-      if (res.suppressClick) {
+      if (res.suppressClick || cancelled) {
         suppressNextClickUntil = Date.now() + 320;
         e.stopPropagation();
         e.stopImmediatePropagation();
       }
       if (!cancelled && tapInfo) {
-        if (!tapInfo.moved && !res.suppressClick && typeof window.handleMapTapAtClient === "function") {
-          window.handleMapTapAtClient(e.clientX, e.clientY);
+        if (!tapInfo.moved && !res.suppressClick && Math.hypot(e.clientX - tapInfo.startX, e.clientY - tapInfo.startY) <= 8) {
+          if (tapInfo.picking) {
+            stage.dispatchEvent(new CustomEvent("comiket:hall-pick", { detail: { clientX: e.clientX, clientY: e.clientY } }));
+          } else if (!stage.classList.contains("hall-picking")) {
+            window.handleMapTapAtClient?.(e.clientX, e.clientY);
+          }
         } else if (tapInfo.moved && engine.getActiveCount() === 0 && performance.now() - touchVel.lastTs < 90) {
           if (typeof window.startPanInertia === "function") {
             window.startPanInertia(touchVel.vx, touchVel.vy);

@@ -11,6 +11,7 @@ from typing import Any
 
 from .config import DATA_DIR, PRIO_META, load_event_config
 from .coords import resolve_booth_coords
+from .hall_entrances import _DAY_END, _HallRouting, _has_hall_rules, _validate_visit_ends, _validate_visits, available_entrances, available_exits
 
 NAV_CHECK_RECT_EPS = 0.05
 _EVENT_CODE_RE = re.compile(r"^[A-Z0-9_-]{1,32}$")
@@ -45,6 +46,9 @@ def _get_map_nav_graph(map_id: str, config: dict[str, Any]) -> dict[str, Any] | 
     if ng is None:
         ng = load_nav_graph(str(config.get("event_code") or "C109"))
     if not isinstance(ng, dict):
+        return None
+    graph_event = ng.get("event_code") or ng.get("event")
+    if graph_event and graph_event != (config.get("event_code") or "C109"):
         return None
     maps = ng.get("maps")
     if not isinstance(maps, dict):
@@ -214,7 +218,7 @@ def _attach_point_to_nav_graph(
     return None
 
 
-_BASE_ADJ_CACHE: dict[tuple[int, int, int], list[list[tuple[int, float]]]] = {}
+_BASE_ADJ_CACHE: dict[tuple[int, int, int], tuple[dict[str, Any], list[list[tuple[int, float]]]]] = {}
 
 
 def _build_base_adj(map_graph: dict[str, Any]) -> list[list[tuple[int, float]]]:
@@ -222,8 +226,8 @@ def _build_base_adj(map_graph: dict[str, Any]) -> list[list[tuple[int, float]]]:
     edges = map_graph["edges"]
     key = (id(map_graph), len(nodes), len(edges))
     cached = _BASE_ADJ_CACHE.get(key)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] is map_graph:
+        return cached[1]
     n = len(nodes)
     adj: list[list[tuple[int, float]]] = [[] for _ in range(n)]
     for edge in edges:
@@ -235,7 +239,7 @@ def _build_base_adj(map_graph: dict[str, Any]) -> list[list[tuple[int, float]]]:
         adj[v].append((u, w))
     if len(_BASE_ADJ_CACHE) >= 16:
         _BASE_ADJ_CACHE.clear()
-    _BASE_ADJ_CACHE[key] = adj
+    _BASE_ADJ_CACHE[key] = (map_graph, adj)
     return adj
 
 
@@ -273,10 +277,13 @@ def _find_nav_mesh_path(
     start_pt: dict[str, Any],
     end_pt: dict[str, Any],
     config: dict[str, Any],
-    *, trace: bool = False,
+    start_attachment: dict[str, Any] | None = None,
+    end_attachment: dict[str, Any] | None = None,
+    *,
+    trace: bool = False,
 ) -> dict[str, Any] | None:
-    att_s = _attach_point_to_nav_graph(start_pt, map_graph, config)
-    att_e = _attach_point_to_nav_graph(end_pt, map_graph, config)
+    att_s = start_attachment or _attach_point_to_nav_graph(start_pt, map_graph, config)
+    att_e = end_attachment or _attach_point_to_nav_graph(end_pt, map_graph, config)
     if att_s is None or att_e is None:
         return None
 
@@ -903,8 +910,14 @@ def travel_cost(
     config: dict[str, Any],
     t_min: float = 0.0,
     dist_cache: _DistanceCache | None = None,
+    halls: _HallRouting | None = None,
+    time_known: bool = True,
 ) -> dict[str, Any]:
     """Time-dependent walk / cross-hall travel cost (includes peak West->East congestion)."""
+    if halls is None and a["map_id"] != b["map_id"] and _has_hall_rules(config):
+        halls = _HallRouting(config, int(b.get("day", 1)))
+    if halls and (a is halls.entry or a["map_id"] != b["map_id"]):
+        return halls.leg(a, b, t_min, time_known)
     if a["map_id"] == b["map_id"]:
         mid = a["map_id"]
         cached_m: float | None = None
@@ -931,17 +944,21 @@ def travel_cost(
             "peak_west_to_east": False,
         }
 
-    key = f"{a['map_id']}->{b['map_id']}"
+    return _transfer_cost(a, b, config, t_min)
+
+
+def _transfer_cost(previous: dict[str, Any], booth: dict[str, Any], config: dict[str, Any], t_min: float) -> dict[str, Any]:
+    key = f"{previous['map_id']}->{booth['map_id']}"
     tr = config["zone_transfers"].get(key) or {
         "meters": 400,
         "mins": 10,
-        "via": f"跨馆移动 {a.get('hall', '')} → {b.get('hall', '')}",
+        "via": f"跨馆移动 {previous.get('hall', '')} → {booth.get('hall', '')}",
     }
     base_mins = float(tr["mins"])
     peak_w2e = False
     via = str(tr["via"])
     if 25.0 <= t_min < 105.0:
-        if a["map_id"] in ("w12", "w3") and b["map_id"] in ("e123", "e7"):
+        if previous["map_id"] in ("w12", "w3") and booth["map_id"] in ("e123", "e7"):
             mins = max(32.0, round(base_mins * 2.2, 1))
             peak_w2e = True
             via = f"{via}（高峰拥堵段）"
@@ -967,6 +984,8 @@ def _evaluate_route_cost(
     config: dict[str, Any],
     dist_cache: _DistanceCache | None = None,
     editor_clock: bool = False,
+    halls: _HallRouting | None = None,
+    time_known: bool = True,
 ) -> float:
     """Global objective J(route): walk/transfer time + urgency earliness + deadline lateness + backtrack penalty."""
     if not route:
@@ -984,32 +1003,10 @@ def _evaluate_route_cost(
     for b in route:
         b_id = b["id"]
         z = str(b.get("map_id") or "")
-        peak_w2e = False
-        if cur_zone == z:
-            meters: float | None = None
-            if dist_cache is not None and cur_id is not None:
-                meters = dist_cache.get((cur_id, b_id))
-            if meters is None:
-                tc = travel_cost(cur, b, config, t_min=t, dist_cache=dist_cache)
-                leg_mins = tc["mins"]
-            else:
-                speed = 55.0 if t < 25.0 else (28.0 if t < 90.0 else 42.0)
-                leg_mins = round(meters / speed, 1)
-                if leg_mins < 0.5:
-                    leg_mins = 0.5
-        else:
-            tr = zone_transfers.get(f"{cur_zone}->{z}")
-            base_mins = float(tr["mins"]) if tr is not None else 10.0
-            if 25.0 <= t < 105.0:
-                if (cur_zone == "w12" or cur_zone == "w3") and (z == "e123" or z == "e7"):
-                    leg_mins = round(base_mins * 2.2, 1)
-                    if leg_mins < 32.0:
-                        leg_mins = 32.0
-                    peak_w2e = True
-                else:
-                    leg_mins = round(base_mins * 1.45, 1)
-            else:
-                leg_mins = base_mins
+        tc = travel_cost(cur, b, config, t_min=t, dist_cache=dist_cache, halls=halls, time_known=time_known)
+        leg_mins = tc["mins"]
+        peak_w2e = bool(tc.get("peak_west_to_east"))
+        time_known = time_known and not tc.get("pending")
 
         if not math.isfinite(leg_mins):
             return math.inf
@@ -1054,7 +1051,7 @@ def _evaluate_route_cost(
         cur_id = b_id
         cur_zone = z
 
-    _ = corridor_grids
+    _ = (corridor_grids, zone_transfers)
     return total_cost
 
 
@@ -1063,6 +1060,9 @@ def _optimize_group_geometric(
     group: list[dict[str, Any]],
     config: dict[str, Any],
     dist_cache: _DistanceCache | None = None,
+    halls: _HallRouting | None = None,
+    heat_map: dict[str, dict[str, Any]] | None = None,
+    start_min: float = 0.0,
 ) -> list[dict[str, Any]]:
     """Pure geometric shortest path (used for 'shortest' mode)."""
     if len(group) <= 1:
@@ -1071,17 +1071,37 @@ def _optimize_group_geometric(
     remaining = list(group)
     route: list[dict[str, Any]] = []
     cur = start_node
+    elapsed = start_min
+    known = True
     while remaining:
-        best_idx = min(range(len(remaining)), key=lambda i: travel_cost(cur, remaining[i], config, t_min=0.0, dist_cache=dist_cache)["meters"])
+        costs = [travel_cost(cur, item, config, t_min=elapsed, dist_cache=dist_cache, halls=halls, time_known=known)
+                 for item in remaining]
+        best_idx = min(range(len(remaining)), key=lambda i: costs[i]["meters"])
         nxt = remaining.pop(best_idx)
+        if halls and heat_map:
+            elapsed += costs[best_idx]["mins"]
+            elapsed += _queue_mins_at(heat_map[nxt["id"]], elapsed)
+            known = known and not costs[best_idx].get("pending")
         route.append(nxt)
         cur = nxt
 
     if len(route) >= 3:
         def total_len(arr: list[dict[str, Any]]) -> float:
-            s = travel_cost(start_node, arr[0], config, t_min=0.0, dist_cache=dist_cache)["meters"]
+            clock = start_min
+            clock_known = True
+            first = travel_cost(start_node, arr[0], config, t_min=clock, dist_cache=dist_cache,
+                                halls=halls, time_known=clock_known)
+            s = first["meters"]
+            if halls and heat_map:
+                clock += first["mins"] + _queue_mins_at(heat_map[arr[0]["id"]], clock + first["mins"])
+                clock_known = clock_known and not first.get("pending")
             for i in range(len(arr) - 1):
-                s += travel_cost(arr[i], arr[i + 1], config, t_min=0.0, dist_cache=dist_cache)["meters"]
+                cost = travel_cost(arr[i], arr[i + 1], config, t_min=clock, dist_cache=dist_cache,
+                                   halls=halls, time_known=clock_known)
+                s += cost["meters"]
+                if halls and heat_map:
+                    clock += cost["mins"] + _queue_mins_at(heat_map[arr[i + 1]["id"]], clock + cost["mins"])
+                    clock_known = clock_known and not cost.get("pending")
             return s
 
         improved = True
@@ -1111,12 +1131,15 @@ def _local_search_time_aware(
     config: dict[str, Any],
     dist_cache: _DistanceCache | None = None,
     editor_clock: bool = False,
+    halls: _HallRouting | None = None,
+    time_known: bool = True,
 ) -> tuple[list[dict[str, Any]], float]:
     """Optimize route via Or-opt (single-node relocate) + 2-opt (segment reverse) under J(route)."""
     route = list(init_route)
 
     def cost(candidate):
-        return _evaluate_route_cost(start_node, candidate, heat_map, start_min, config, dist_cache, editor_clock)
+        return _evaluate_route_cost(start_node, candidate, heat_map, start_min, config, dist_cache, editor_clock,
+                                    halls, time_known)
 
     best_cost = cost(route)
     n = len(route)
@@ -1175,6 +1198,8 @@ def _optimize_time_aware(
     config: dict[str, Any],
     dist_cache: _DistanceCache | None = None,
     editor_clock: bool = False,
+    halls: _HallRouting | None = None,
+    time_known: bool = True,
 ) -> list[dict[str, Any]]:
     """Multi-start construction + Or-opt/2-opt local search."""
     if len(group) <= 1:
@@ -1186,7 +1211,8 @@ def _optimize_time_aware(
         key=lambda b: (
             -heat_map[b["id"]]["urgency"],
             heat_map[b["id"]]["soft_deadline_min"],
-            travel_cost(start_node, b, config, t_min=start_min, dist_cache=dist_cache)["mins"],
+            travel_cost(start_node, b, config, t_min=start_min, dist_cache=dist_cache,
+                        halls=halls, time_known=time_known)["mins"],
         ),
     )
 
@@ -1218,9 +1244,10 @@ def _optimize_time_aware(
     s3: list[dict[str, Any]] = []
     cur = start_node
     t_cur = start_min
+    known = time_known
     while rem:
         def step_score(b: dict[str, Any]) -> float:
-            tc = travel_cost(cur, b, config, t_min=t_cur, dist_cache=dist_cache)
+            tc = travel_cost(cur, b, config, t_min=t_cur, dist_cache=dist_cache, halls=halls, time_known=known)
             if not math.isfinite(tc["mins"]):
                 return math.inf
             h = heat_map[b["id"]]
@@ -1229,7 +1256,8 @@ def _optimize_time_aware(
 
         best_i = min(range(len(rem)), key=lambda i: step_score(rem[i]))
         nxt = rem.pop(best_i)
-        tc = travel_cost(cur, nxt, config, t_min=t_cur, dist_cache=dist_cache)
+        tc = travel_cost(cur, nxt, config, t_min=t_cur, dist_cache=dist_cache, halls=halls, time_known=known)
+        known = known and not tc.get("pending")
         t_cur = _after_stop(t_cur, tc["mins"], heat_map[nxt["id"]], editor_clock)
         s3.append(nxt)
         cur = nxt
@@ -1243,7 +1271,7 @@ def _optimize_time_aware(
             continue
         seen_orders.add(key)
         opt_route, opt_cost = _local_search_time_aware(
-            start_node, cand_init, heat_map, start_min, config, dist_cache, editor_clock
+            start_node, cand_init, heat_map, start_min, config, dist_cache, editor_clock, halls, time_known
         )
         if opt_cost < best_cost:
             best_cost = opt_cost
@@ -1299,7 +1327,7 @@ def _build_warnings(
 
     if ticket_type == "early":
         # Highlight the ~10:55 early-entry golden cutoff transition
-        cutoff_step = next((s for s in steps if 18.0 <= s["leave_min"] <= 36.0), None)
+        cutoff_step = next((s for s in steps if s["leave_min"] is not None and 18.0 <= s["leave_min"] <= 36.0), None)
         if cutoff_step and cutoff_step["order"] < len(steps):
             warnings.append({
                 "level": "info",
@@ -1313,6 +1341,17 @@ def _build_warnings(
 def event_booths(booths: list[dict[str, Any]], config: dict[str, Any]) -> list[dict[str, Any]]:
     event = config.get("event_code")
     return [booth for booth in booths if "event_code" not in booth or (event and booth["event_code"] == event)]
+
+
+def _validated_order(selected: list[dict[str, Any]], ordered_ids: Any, day: int) -> list[dict[str, Any]] | None:
+    if ordered_ids is None:
+        return None
+    by_id = {booth["id"]: booth for booth in selected}
+    if (day == 0 or not isinstance(ordered_ids, list) or len(ordered_ids) != len(selected)
+            or not all(isinstance(identifier, str) and identifier for identifier in ordered_ids)
+            or len(set(ordered_ids)) != len(selected) or set(ordered_ids) != by_id.keys()):
+        raise ValueError("ordered_ids 必须完整且不重复地包含本人当日所有已选摊位")
+    return [by_id[identifier] for identifier in ordered_ids]
 
 
 def plan_route(
@@ -1329,6 +1368,9 @@ def plan_route(
     reorder=None,
     keep_completed: bool = False,
     strict_mesh: bool = False,
+    visit_starts: dict[str, dict[str, Any]] | None = None,
+    visit_ends: dict[str, dict[str, Any]] | None = None,
+    ordered_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Plan an ordered Comiket route with HeatScore, timeline simulation, and risk warnings.
 
@@ -1341,10 +1383,29 @@ def plan_route(
     """
     weights = validate_planner_weights({} if planner_weights is None else planner_weights)
     cfg = config or load_event_config()
+    enabled = _has_hall_rules(cfg)
+    if enabled and (type(day) is not int or day not in (0, 1, 2, 3)):
+        raise ValueError("无效的规划日期")
+    starts = _validate_visits(visit_starts, day, enabled)
+    ends = _validate_visit_ends(visit_ends, day, enabled)
     booths = event_booths(booths, cfg)
     effective_day = 1 if day == 0 else day
     entrances = cfg["entrances"]
     default_entry_id = cfg["default_entries"].get(str(effective_day), "e1_galleria")
+    if enabled and entry_id is not None and not isinstance(entry_id, str):
+        raise ValueError("当天起点无效或当日不可用")
+    day_entry = entrances.get(entry_id or default_entry_id)
+    if enabled and (not day_entry
+                    or ("days" in day_entry and effective_day not in day_entry["days"])):
+        raise ValueError("当天起点无效或当日不可用")
+    if enabled and start_override is not None:
+        if not isinstance(start_override, dict) or not start_override.get("map_id"):
+            raise ValueError("无效的实时位置")
+        for axis in ("x", "y", "ax", "ay"):
+            if axis in start_override:
+                _check_number(start_override[axis], axis, 100)
+    if enabled and start_min_override is not None:
+        _check_number(start_min_override, "start_min_override", _DAY_END)
     if start_override and start_override.get("map_id"):
         sx = float(start_override.get("x", 50.0))
         sy = float(start_override.get("y", 50.0))
@@ -1359,7 +1420,10 @@ def plan_route(
             "ay": float(start_override.get("ay", sy)),
         }
     else:
-        entry = entrances.get(entry_id or default_entry_id) or entrances[default_entry_id]
+        entry = day_entry or entrances[default_entry_id]
+
+    gps = bool(start_override or entry.get("id") == "__dynamic_gps__")
+    halls = _HallRouting(cfg, effective_day, entry) if enabled else None
 
     t_type = ticket_type if ticket_type in TICKET_META else "early"
     ticket_info = TICKET_META[t_type]
@@ -1369,6 +1433,9 @@ def plan_route(
         b for b in booths
         if b["day"] == effective_day and b["priority"] != "NONE" and (not exclude_bought or not b.get("bought"))
     ]
+    fixed_order = _validated_order(selected, ordered_ids, day)
+    if len(starts) > len(selected) or len(ends) > len(selected):
+        raise ValueError("到访已失效，请按当前行程重新选择")
     if not selected:
         return {
             "day": effective_day,
@@ -1397,10 +1464,12 @@ def plan_route(
     }
     custom = mode == "custom" and any(booth.get("route_order", 0) > 0 for booth in selected)
     editor_clock = keep_completed or strict_mesh or reorder is not None
-    dist_cache = {} if custom and not reorder else _build_distance_cache([entry, *selected], cfg, strict_mesh)
+    dist_cache = {} if fixed_order is not None or (custom and not reorder) else _build_distance_cache([entry, *selected], cfg, strict_mesh)
 
     ordered: list[dict[str, Any]] = []
-    if mode == "custom":
+    if fixed_order is not None:
+        ordered = fixed_order
+    elif mode == "custom":
         has_custom = any(b.get("route_order", 0) > 0 for b in selected)
         if has_custom:
             ordered = sorted(
@@ -1414,9 +1483,10 @@ def plan_route(
                 ),
             )
         else:
-            ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache, editor_clock)
+            ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache, editor_clock, halls)
     elif mode == "shortest":
-        ordered = _optimize_group_geometric(entry, selected, cfg, dist_cache=dist_cache)
+        ordered = _optimize_group_geometric(entry, selected, cfg, dist_cache=dist_cache, halls=halls,
+                                            heat_map=heat_map, start_min=start_min)
     elif mode == "strict":
         # Strict S -> A -> B -> C tiers, each tier optimized by heat + time + corridor distance
         cur = entry
@@ -1424,15 +1494,15 @@ def plan_route(
         for pr in ("S", "A", "B", "C"):
             grp = [b for b in selected if b["priority"] == pr]
             if grp:
-                sub = _optimize_time_aware(cur, grp, heat_map, t_cur, cfg, dist_cache, editor_clock)
+                sub = _optimize_time_aware(cur, grp, heat_map, t_cur, cfg, dist_cache, editor_clock, halls)
                 ordered.extend(sub)
                 for b in sub:
-                    tc = travel_cost(cur, b, cfg, t_min=t_cur, dist_cache=dist_cache)
+                    tc = travel_cost(cur, b, cfg, t_min=t_cur, dist_cache=dist_cache, halls=halls)
                     t_cur = _after_stop(t_cur, tc["mins"], heat_map[b["id"]], editor_clock)
                     cur = b
     else:
         # Default 'smart': Comiket battle-tested heat + timeline + anti-backtrack optimization
-        ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache, editor_clock)
+        ordered = _optimize_time_aware(entry, selected, heat_map, start_min, cfg, dist_cache, editor_clock, halls)
 
     if reorder:
         ordered = reorder(ordered, entry, start_min, heat_map, cfg, dist_cache)
@@ -1445,13 +1515,43 @@ def plan_route(
     transfers = 0
     prev = entry
     cur_min = start_min
+    known = True
+    active_visit_key: str | None = None
 
     for idx, b in enumerate(ordered, start=1):
         h = heat_map[b["id"]]
         completed = keep_completed and b.get("bought")
+        visit: dict[str, Any] = {}
         if completed:
             corridor_pts, leg_meters, leg_mins = None, 0, 0
             cross_hall, via, peak_w2e = False, "", False
+        elif halls and (idx == 1 or prev["map_id"] != b["map_id"]):
+            visit_key = f"{cfg['event_code']}|{effective_day}|{prev['map_id']}|{b['map_id']}|{b['id']}"
+            active_visit_key = visit_key
+            choice = starts.pop(visit_key, None)
+            if gps and idx == 1 and prev["map_id"] == b["map_id"]:
+                starts.pop(f"{cfg['event_code']}|{effective_day}|{day_entry['map_id']}|{b['map_id']}|{b['id']}", None)
+                choice = None
+            if choice and "inside_point" in choice:
+                if choice["inside_point"]["map_id"] != b["map_id"]:
+                    raise ValueError("自选起点与本次到访地图不符")
+                if known and choice["start_min"] < round(cur_min, 8):
+                    raise ValueError("自选起步时间不能早于上一站离开时间或当天起步时间")
+                cur_min = choice["start_min"]
+                known = True
+                if idx == 1:
+                    start_min = cur_min
+            tc = halls.leg(prev, b, cur_min, known, choice, details=True)
+            visit = {"visit_key": visit_key, **tc["visit"]}
+            known = known and not tc.get("pending")
+            corridor_pts = tc.get("pts")
+            leg_meters = tc["meters"]
+            leg_mins = tc["mins"]
+            cross_hall = tc["cross_hall"]
+            via = tc["via"]
+            peak_w2e = bool(tc.get("peak_west_to_east"))
+            if cross_hall:
+                transfers += 1
         elif prev["map_id"] == b["map_id"] and (strict_mesh or b["map_id"] in cfg["corridor_grids"]):
             if strict_mesh:
                 graph = _get_map_nav_graph(b["map_id"], cfg)
@@ -1468,25 +1568,48 @@ def plan_route(
             via = ""
             peak_w2e = False
         else:
-            tc = travel_cost(prev, b, cfg, t_min=cur_min)
+            tc = travel_cost(prev, b, cfg, t_min=cur_min, halls=halls, time_known=known)
             corridor_pts = None
             leg_meters = tc["meters"]
             leg_mins = tc["mins"]
             cross_hall = tc["cross_hall"]
             via = tc["via"]
             peak_w2e = bool(tc.get("peak_west_to_east"))
+            known = known and not tc.get("pending")
             if cross_hall:
                 transfers += 1
 
         eta_min = _clock(cur_min + leg_mins, editor_clock)
         queue_mins = 0 if completed else _queue_mins_at(h, eta_min)
         leave_min = _clock(eta_min + queue_mins, editor_clock)
-        late_risk = not completed and eta_min > h["soft_deadline_min"]
+        late_risk = known and not completed and eta_min > h["soft_deadline_min"]
 
         total_meters += leg_meters
         total_walk_mins += leg_mins
         total_queue_mins += queue_mins
-        cur_min = leave_min
+
+        departure = None
+        exit_meters = exit_mins = exit_pts = None
+        if halls and not completed:
+            next_live = next((item for item in ordered[idx:] if not (keep_completed and item.get("bought"))), None)
+            if next_live is None or next_live["map_id"] != b["map_id"]:
+                end_choice = ends.pop(active_visit_key, None)
+                tc_exit = halls.departure(b, leave_min, known, end_choice, details=True)
+                departure = tc_exit["departure"]
+                departure["visit_key"] = active_visit_key
+                if tc_exit["has_path"]:
+                    exit_meters = tc_exit["meters"]
+                    exit_mins = tc_exit["mins"]
+                    exit_pts = tc_exit["pts"]
+                    total_meters += exit_meters
+                    total_walk_mins += exit_mins
+                    cur_min = _clock(leave_min + exit_mins, editor_clock)
+                else:
+                    cur_min = leave_min
+            else:
+                cur_min = leave_min
+        else:
+            cur_min = leave_min
 
         steps.append({
             "order": idx,
@@ -1495,10 +1618,10 @@ def plan_route(
             "leg_meters": leg_meters,
             "leg_mins": leg_mins,
             "queue_mins": round(queue_mins),
-            "eta_min": round(eta_min, 1),
-            "eta_str": format_clock(eta_min),
-            "leave_min": round(leave_min, 1),
-            "leave_str": format_clock(leave_min),
+            "eta_min": round(eta_min, 1) if known else None,
+            "eta_str": format_clock(eta_min) if known else "待定",
+            "leave_min": round(leave_min, 1) if known else None,
+            "leave_str": format_clock(leave_min) if known else "待定",
             "late_risk": late_risk,
             "effective_tier": h["effective_tier"],
             "tier_label": h["tier_label"],
@@ -1510,12 +1633,18 @@ def plan_route(
             "peak_west_to_east": peak_w2e,
             "via": via,
             "corridor_pts": corridor_pts,
+            **({"departure": departure, "exit_meters": exit_meters, "exit_mins": exit_mins, "exit_pts": exit_pts}
+               if departure is not None else {}),
+            **visit,
         })
         if not completed:
             prev = b
 
+    if starts or ends:
+        raise ValueError("到访已失效，请按当前行程重新选择")
     warnings = _build_warnings([step for step in steps if not keep_completed or not step["booth"].get("bought")], t_type)
-    total_mins = round(_clock(total_walk_mins + total_queue_mins, editor_clock))
+    duration = total_walk_mins + total_queue_mins
+    total_mins = round(round(duration, 8) if halls else _clock(duration, editor_clock))
 
     return {
         "day": effective_day,
@@ -1523,13 +1652,13 @@ def plan_route(
         "ticket_type": t_type,
         "ticket_label": ticket_info["label"],
         "start_clock": format_clock(start_min),
-        "finish_clock": format_clock(cur_min),
+        "finish_clock": format_clock(cur_min) if known else "待定",
         "entry": entry,
         "steps": steps,
         "warnings": warnings,
         "total_meters": round(total_meters),
         "total_mins": total_mins,
-        "total_walk_mins": round(_clock(total_walk_mins, editor_clock)),
-        "total_queue_mins": round(_clock(total_queue_mins, editor_clock)),
+        "total_walk_mins": round(total_walk_mins if halls else _clock(total_walk_mins, editor_clock)),
+        "total_queue_mins": round(sum(step["queue_mins"] for step in steps) if halls else _clock(total_queue_mins, editor_clock)),
         "transfers": transfers,
     }

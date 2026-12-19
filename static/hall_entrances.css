@@ -1,0 +1,39 @@
+/* 分馆入口/出口面板、门标与点选（venue scope） */
+#dayOrigin, #hallPanel { padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+#dayOrigin[hidden], #hallPanel[hidden] { display: none; }
+#dayOrigin select { min-width: 0; max-width: 100%; }
+#hallPanel { flex: none; font-size: 12px; line-height: 1.5; max-height: 32vh; overflow-y: auto; overscroll-behavior: contain; }
+#hallPanel summary { cursor: pointer; }
+#hallPanel input { font: inherit; border: 1px solid var(--border); padding: 4px; border-radius: 6px; }
+.hall-row, .hall-list { display: flex; align-items: center; gap: 5px 9px; flex-wrap: wrap; }
+.hall-row + .hall-row:has(button), .hall-list { margin-top: 5px; }
+.hall-row span { flex: 1 1 145px; min-width: 0; overflow-wrap: anywhere; }
+.hall-row span:empty { display: none; }
+.hall-row small, .hall-list small { color: var(--muted); font-size: 11px; }
+.hall-list button { display: grid; flex: 1 1 180px; text-align: left; justify-content: start; gap: 1px; white-space: normal; }
+.hall-list [aria-pressed="true"] { border-color: #059669; background: #ecfdf5; }
+.map-stage-wrap.hall-picking:not(.dragging) { cursor: crosshair; }
+.hall-preview { fill: none; stroke: #b45309; stroke-width: 3; stroke-dasharray: 7 5; stroke-linecap: round; pointer-events: none; }
+.hall-exit-preview { stroke: #2563eb; }
+.hall-anchor { transform: scale(var(--hall-scale, 1)); font-size: 11px; font-weight: 700; }
+.hall-door { cursor: pointer; fill: #475569; }
+.hall-ring { stroke: #64748b; stroke-width: 2; fill: #fff; }
+.hall-door.is-adopted { fill: #fff; }
+.hall-door.is-unverified .hall-ring { stroke: #d97706; stroke-dasharray: 3 2; }
+.hall-door.is-adopted .hall-ring { fill: #047857; stroke: #fff; }
+.hall-door:focus-visible .hall-ring { stroke: #1d4ed8; stroke-width: 3; }
+.hall-exit { cursor: pointer; fill: #475569; }
+.hall-exit .hall-ring { stroke: #64748b; stroke-width: 2; fill: #fff; }
+.hall-exit.is-adopted { fill: #fff; }
+.hall-exit.is-unverified .hall-ring { stroke: #d97706; stroke-dasharray: 3 2; }
+.hall-exit.is-adopted .hall-ring { fill: #047857; stroke: #fff; }
+.hall-exit:focus-visible .hall-ring { stroke: #1d4ed8; stroke-width: 3; }
+.hall-name { fill: #334155; stroke: #fff; stroke-width: 3; paint-order: stroke; pointer-events: none; }
+.is-adopted .hall-name { fill: #065f46; }
+@media (max-width: 768px) {
+  #dayOrigin, #hallPanel { padding: 5px 8px; }
+  #hallPanel :is(button, input, select), #dayOrigin select { min-height: 36px; }
+  .hall-row { gap: 4px 6px; }
+  .hall-list button { flex-basis: 145px; }
+  .hall-row small { font-size: 10px; }
+}

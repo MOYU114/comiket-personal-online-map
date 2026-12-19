@@ -12,6 +12,7 @@
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🧪 Phase 1（iOS PWA 离线增强）已实现待审；Phase 2 TestFlight 不做（`spec_partial: true`） | `docs/reviews/phase-m17-p1-review.md` |
 | **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | `docs/reviews/phase-m20-p1-p2-review.md` |
+| **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
@@ -40,6 +41,7 @@
 | **M19** | [archive/m19-skill-following-batch](./archive/m19-skill-following-batch/) | 已合入 `main`（`fe90dff`） | ✅ 已归档（合入时自动） | [phase-m19-review.md](../docs/reviews/phase-m19-review.md) |
 | **Hotfix #3** | [archive/fix-planner-dialog](./archive/fix-planner-dialog/) | 已合入 `main`（`d0a5f47`） | ✅ 已归档（合入时自动） | [phase-fix-planner-dialog-review.md](../docs/reviews/phase-fix-planner-dialog-review.md) |
 | **—** | [archive/m21-booth-selector](./archive/m21-booth-selector/) | 已合入 `main`（`3501686`） | ✅ 已归档（合入时自动） | [phase-m21-review.md](../docs/reviews/phase-m21-review.md) |
+| **—** | [archive/fix-hall-entrances](./archive/fix-hall-entrances/) | 已合入 `main`（`14468a6`） | ✅ 已归档（合入时自动） | [phase-fix-hall-entrances-review.md](../docs/reviews/phase-fix-hall-entrances-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)

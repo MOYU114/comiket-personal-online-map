@@ -10,7 +10,7 @@
  *     are stored only in IndexedDB by the app after verifying the logged-in user.
  *   - Old `cmk-static-v*` caches are deleted on activate.
  */
-const CACHE_VERSION = "2026-12-19-1";
+const CACHE_VERSION = "2026-12-19-2";
 const CACHE_PREFIX = "cmk-static-v";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
@@ -26,6 +26,7 @@ const PRECACHE_URLS = [
   "/gps_nav.css",
   "/realtime_reroute.css",
   "/offline.css",
+  "/hall_entrances.css",
   "/maps/e123.svg",
   "/maps/e7.svg",
   "/maps/w12.svg",
@@ -45,6 +46,7 @@ const PRECACHE_URLS = [
   "/core/coords.js",
   "/core/data_provider.js",
   "/core/geo_calibration.js",
+  "/core/hall_entrances.js",
   "/core/idb_offline_ui.js",
   "/core/idb_store.js",
   "/core/map_editor.js",

@@ -382,7 +382,8 @@
     };
   }
 
-  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null, routes = {} } = {}) {
+  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null,
+    visitStartsByDay = {}, visitEndsByDay = {}, orderedIdsByDay = {}, routes = {} } = {}) {
     const title = (config && config.event_name) || "Comiket Planner";
     const lines = [`# ${title} 参展清单（离线导出）`, ""];
     for (const day of [1, 2, 3]) {
@@ -395,12 +396,18 @@
         ticketType,
         config,
         plannerWeights,
+        visitStarts: visitStartsByDay[day],
+        visitEnds: visitEndsByDay[day],
+        orderedIds: orderedIdsByDay[day],
       });
-      lines.push(`## Day ${day}（${route.steps.length} 摊 · 预计 ${route.total_meters}m / ${route.total_mins} 分钟）`, "");
+      lines.push(`## Day ${day}（${route.steps.length} 摊 · 已知步行 ${route.total_meters}m · 预计结束 ${route.finish_clock}）`, "");
       if (route.preferred_side) lines.push(route.preferred_side === "right" ? "右行优先" : "左行优先");
       for (const s of route.steps) {
         const b = s.booth;
         const chk = b.bought ? "x" : " ";
+        if (s.cross_hall) lines.push(`> 跨馆移动：${s.via}（${s.transfer_meters ?? s.leg_meters}m / ${s.transfer_mins ?? s.leg_mins}分）`);
+        if (s.arrival) lines.push(s.arrival.mode === "pending" ? `> ${s.arrival.reason} · 首段待定` : `> ${s.arrival.label}${s.arrival.status === "unverified" ? "（未核实）" : ""} · 馆内首段 ${s.approach_meters}m / ${s.approach_mins}分`);
+        if (s.departure && s.departure.mode !== "none") lines.push(`> 本次出馆：${s.departure.label}${s.departure.status === "unverified" ? "（未核实）" : ""} · 出馆步行 ${s.exit_meters}m / ${s.exit_mins}分`);
         lines.push(`- [${chk}] #${s.order} [${b.priority}] **${b.artist}** (${b.booth}) · ETA ${s.eta_str}${b.budget ? ` · ¥${b.budget}` : ""}`);
       }
       lines.push("");
@@ -635,6 +642,9 @@
         ticketType,
         config,
         keepCompleted: true,
+        visitStarts: options.visitStarts || null,
+        visitEnds: options.visitEnds || null,
+        orderedIds: options.orderedIds || null,
       });
       route.offline = true;
       route.warnings = Array.isArray(route.warnings) ? route.warnings : [];
@@ -965,10 +975,10 @@
         if (store && uid && Array.isArray(d.booths)) await cacheBoothList(uid, d.booths);
         return d.booths || [];
       },
-      async saveRouteOrder(day, orderedIds, entry, ticket) {
+      async saveRouteOrder(day, orderedIds, entry, ticket, visitStarts, visitEnds) {
         return req("/api/route/order", {
           method: "POST",
-          body: JSON.stringify({ day, ordered_ids: orderedIds, entry, ticket }),
+          body: JSON.stringify({ day, ordered_ids: orderedIds, entry, ticket, visit_starts: visitStarts, visit_ends: visitEnds }),
         });
       },
       async previewRoute(body) {
@@ -977,14 +987,20 @@
       async confirmRoute(body) {
         return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
       },
-      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "" } = {}) {
+      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "", visitStarts, visitEnds, orderedIds } = {}) {
         try {
+          if (visitStarts || visitEnds || orderedIds) {
+            return await req("/api/route", {
+              method: "POST",
+              body: JSON.stringify({ day, entry: entryId, mode, ticket: ticketType, visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds }),
+            });
+          }
           const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType || "" });
           return await req(`/api/route?${qs.toString()}`);
         } catch (err) {
           if (store && isNetworkError(err)) {
             try {
-              return await offlinePlanRoute({ day, entryId, mode, ticketType });
+              return await offlinePlanRoute({ day, entryId, mode, ticketType, visitStarts, visitEnds, orderedIds });
             } catch (offlineErr) {
               if (offlineErr && offlineErr.message) throw offlineErr;
             }
@@ -998,10 +1014,10 @@
       async savePlannerWeights(weights) {
         return req("/api/settings/planner", { method: "POST", body: JSON.stringify({ weights }) });
       },
-      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType } = {}) {
+      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType, visitStarts, visitEnds } = {}) {
         return req("/api/settings/planner", {
           method: "POST",
-          body: JSON.stringify({ weights, preview: true, day, entry: entryId || "", mode, ticket: ticketType }),
+          body: JSON.stringify({ weights, preview: true, day, entry: entryId || "", mode, ticket: ticketType, visit_starts: visitStarts, visit_ends: visitEnds }),
         });
       },
       async importCsvText(csvText, { replace = false } = {}) {
@@ -1012,10 +1028,13 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
       },
-      async exportMarkdown({ mode = "smart", ticketType = "", entriesByDay = {} } = {}) {
+      async exportMarkdown({ mode = "smart", ticketType = "", entriesByDay = {}, visitStartsByDay, visitEndsByDay, orderedIdsByDay } = {}) {
         const qs = new URLSearchParams({ mode, ticket: ticketType });
         for (const d of [1, 2, 3]) if (entriesByDay[d]) qs.set(`entry_${d}`, entriesByDay[d]);
-        const res = await req(`/api/export/markdown?${qs.toString()}`);
+        const res = visitStartsByDay || visitEndsByDay || orderedIdsByDay ? await req("/api/export/markdown", {
+          method: "POST",
+          body: JSON.stringify({ ...Object.fromEntries(qs), visit_starts_by_day: visitStartsByDay, visit_ends_by_day: visitEndsByDay, ordered_ids_by_day: orderedIdsByDay }),
+        }) : await req(`/api/export/markdown?${qs.toString()}`);
         return res.markdown || "";
       },
       async replayPending() { return replayPending(); },
@@ -1586,19 +1605,23 @@
       }
     }
 
-    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early") {
+    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early", visitStarts, visitEnds) {
       await plans?.protect(day, null, true);
       await writeOrder(day, orderedIds);
       await _bumpSyncVersion();
       const booths = await listBooths();
-      const route = await planRoute({ day, entryId, mode: "custom", ticketType });
+      const route = await planRoute({ day, entryId, mode: "custom", ticketType, visitStarts, visitEnds, orderedIds });
       return { booths, route };
     }
 
-    async function planRoute({ day = 1, entryId = null, mode = "smart", ticketType } = {}, plannerWeights) {
+    async function planRoute(options = {}, plannerWeights) {
       await ensureInit();
+      const { day = 1, entryId = null, mode = "smart", ticketType, visitStarts, visitEnds, orderedIds } = options;
       if (plans) {
-        const { route } = await plans.read({ day: day || 1, entry: entryId, mode, ticket: ticketType }, plannerWeights);
+        const { route } = await plans.read({
+          day: day || 1, entry: entryId, mode, ticket: ticketType,
+          visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds,
+        }, plannerWeights);
         return route;
       }
       return routerMod.planRoute(await listBooths(), {
@@ -1700,8 +1723,9 @@
       if (!plans) return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: await _loadSavedPlannerWeights() });
       const routes = {};
       for (const { day } of cfg.days) {
-        routes[day] = await planRoute({ ...opts, day, entryId: opts.entriesByDay?.[day] });
-        if (routes[day].edit.invalid_locks.length) throw new Error("有失效的锁定路段，请修复后再导出");
+        routes[day] = await planRoute({ ...opts, day, entryId: opts.entriesByDay?.[day],
+          visitStarts: opts.visitStartsByDay?.[day], visitEnds: opts.visitEndsByDay?.[day], orderedIds: opts.orderedIdsByDay?.[day] });
+        if (routes[day].edit && routes[day].edit.invalid_locks.length) throw new Error("有失效的锁定路段，请修复后再导出");
       }
       return generateOfflineMarkdown(booths, cfg, { ...opts, routes });
     }
