@@ -4,6 +4,7 @@
  * Per-user namespace:
  *   - snapshots: `{ userId, booths, savedAt }` (last verified /api/booths response)
  *   - pending:   ordered PATCH ops `{ seq, userId, boothId, patch, createdAt }`
+ *   - sync_failures: permanent 4xx replay failures `{ seq, userId, boothId, patch, status, error, reason, failedAt }`
  *   - meta:      `config` / `auth_user` / `auth_me` (never tokens or secrets)
  *
  * Never stores session cookies, auth tokens or cross-user data. The browser
@@ -15,10 +16,11 @@
   "use strict";
 
   const DB_NAME = "comiket_offline_pwa";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_META = "meta";
   const STORE_SNAPSHOTS = "snapshots";
   const STORE_PENDING = "pending";
+  const STORE_FAILURES = "sync_failures";
 
   function clone(value) {
     if (value === undefined) return undefined;
@@ -94,6 +96,10 @@
           if (!db.objectStoreNames.contains(STORE_PENDING)) {
             const pending = db.createObjectStore(STORE_PENDING, { keyPath: "seq", autoIncrement: true });
             pending.createIndex("userId", "userId", { unique: false });
+          }
+          if (!db.objectStoreNames.contains(STORE_FAILURES)) {
+            const failures = db.createObjectStore(STORE_FAILURES, { keyPath: "seq", autoIncrement: true });
+            failures.createIndex("userId", "userId", { unique: false });
           }
         };
         request.onsuccess = () => resolve(request.result);
@@ -195,10 +201,59 @@
       return removed;
     }
 
+    async function recordFailure(userId, failure) {
+      if (!userId) throw new Error("recordFailure requires userId");
+      if (!failure || !failure.boothId) throw new Error("recordFailure requires boothId");
+      const record = {
+        userId: String(userId),
+        boothId: String(failure.boothId),
+        patch: sanitizePatch(failure.patch),
+        status: Number(failure.status) || 0,
+        code: String(failure.code || ""),
+        error: String(failure.error || ""),
+        reason: String(failure.reason || "请求被拒绝"),
+        failedAt: failure.failedAt || new Date().toISOString(),
+      };
+      const db = await openDb();
+      const tx = db.transaction(STORE_FAILURES, "readwrite");
+      const key = await requestPromise(tx.objectStore(STORE_FAILURES).add(record));
+      await transactionDone(tx);
+      return { ...record, seq: key };
+    }
+
+    async function listFailures(userId) {
+      if (!userId) return [];
+      const db = await openDb();
+      const tx = db.transaction(STORE_FAILURES, "readonly");
+      const rows = await requestPromise(tx.objectStore(STORE_FAILURES).getAll());
+      return (rows || [])
+        .filter((row) => row && String(row.userId) === String(userId))
+        .sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
+    }
+
+    async function clearFailures(userId) {
+      if (!userId) return 0;
+      const db = await openDb();
+      const tx = db.transaction(STORE_FAILURES, "readwrite");
+      const failureStore = tx.objectStore(STORE_FAILURES);
+      let removed = 0;
+      const allReq = failureStore.getAll();
+      allReq.onsuccess = () => {
+        for (const row of allReq.result || []) {
+          if (row && String(row.userId) === String(userId)) {
+            failureStore.delete(row.seq);
+            removed += 1;
+          }
+        }
+      };
+      await transactionDone(tx);
+      return removed;
+    }
+
     async function clearUser(userId) {
       if (!userId) return 0;
       const db = await openDb();
-      const tx = db.transaction([STORE_SNAPSHOTS, STORE_PENDING, STORE_META], "readwrite");
+      const tx = db.transaction([STORE_SNAPSHOTS, STORE_PENDING, STORE_FAILURES, STORE_META], "readwrite");
       let removed = 0;
       tx.objectStore(STORE_SNAPSHOTS).delete(String(userId));
       const pendingStore = tx.objectStore(STORE_PENDING);
@@ -207,6 +262,16 @@
         for (const row of allReq.result || []) {
           if (row && String(row.userId) === String(userId)) {
             pendingStore.delete(row.seq);
+            removed += 1;
+          }
+        }
+      };
+      const failureStore = tx.objectStore(STORE_FAILURES);
+      const failuresReq = failureStore.getAll();
+      failuresReq.onsuccess = () => {
+        for (const row of failuresReq.result || []) {
+          if (row && String(row.userId) === String(userId)) {
+            failureStore.delete(row.seq);
             removed += 1;
           }
         }
@@ -239,6 +304,9 @@
       listPending,
       appendPending,
       removePending,
+      recordFailure,
+      listFailures,
+      clearFailures,
       clearUser,
       close,
     };
@@ -248,7 +316,9 @@
     const meta = new Map();
     const snapshots = new Map();
     let pending = [];
+    let failures = [];
     let seq = 0;
+    let failureSeq = 0;
 
     return {
       mode: "memory",
@@ -290,13 +360,42 @@
         pending = pending.filter((row) => !(String(row.userId) === String(userId) && row.seq === seqValue));
         return pending.length !== before;
       },
+      async recordFailure(userId, failure) {
+        if (!userId) throw new Error("recordFailure requires userId");
+        if (!failure || !failure.boothId) throw new Error("recordFailure requires boothId");
+        const record = {
+          seq: ++failureSeq,
+          userId: String(userId),
+          boothId: String(failure.boothId),
+          patch: sanitizePatch(failure.patch),
+          status: Number(failure.status) || 0,
+          code: String(failure.code || ""),
+          error: String(failure.error || ""),
+          reason: String(failure.reason || "请求被拒绝"),
+          failedAt: failure.failedAt || new Date().toISOString(),
+        };
+        failures.push(record);
+        return clone(record);
+      },
+      async listFailures(userId) {
+        return failures
+          .filter((row) => row && String(row.userId) === String(userId))
+          .map(clone)
+          .sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
+      },
+      async clearFailures(userId) {
+        const before = failures.length;
+        failures = failures.filter((row) => String(row.userId) !== String(userId));
+        return before - failures.length;
+      },
       async clearUser(userId) {
         snapshots.delete(String(userId));
-        const before = pending.length;
+        const before = pending.length + failures.length;
         pending = pending.filter((row) => String(row.userId) !== String(userId));
+        failures = failures.filter((row) => String(row.userId) !== String(userId));
         meta.delete("auth_user");
         meta.delete("auth_me");
-        return before - pending.length;
+        return before - pending.length - failures.length;
       },
       async close() {},
     };
@@ -314,6 +413,7 @@
   const api = {
     DB_NAME,
     DB_VERSION,
+    STORE_FAILURES,
     sanitizePatch,
     applyPatchToBooths,
     applyPendingOps,

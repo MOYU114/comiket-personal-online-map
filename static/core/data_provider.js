@@ -415,6 +415,7 @@
     const offlineMod = root.ComiketIDBStore || null;
     const store = offlineStore || (offlineMod && typeof offlineMod.getStore === "function" ? offlineMod.getStore() : null);
     let replayPromise = null;
+    const RETRYABLE_4XX = new Set([401, 408, 429]);
 
     const req =
       apiFetch ||
@@ -426,7 +427,11 @@
           headers: { "Content-Type": "application/json", ...(headers || {}) },
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw boothError(data.code, data.error || `HTTP ${res.status}`, data.candidates);
+        if (!res.ok) {
+          const err = boothError(data.code, data.error || `HTTP ${res.status}`, data.candidates);
+          err.status = res.status;
+          throw err;
+        }
         return data;
       });
 
@@ -446,6 +451,29 @@
       const name = String(err.name || "");
       if (name === "TypeError" || name === "NetworkError") return true;
       return /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|network error/i.test(String(err.message || ""));
+    }
+
+    function errorStatus(err) {
+      const status = Number(err && err.status);
+      return Number.isFinite(status) ? status : 0;
+    }
+
+    function describeSyncFailure(status, code, message) {
+      const text = `${code || ""} ${message || ""}`;
+      if (status === 404 || /not found|不存在|已删除/i.test(text)) return "展位已删除";
+      if (status === 400 || status === 422 || /无效|校验|必须|invalid|不能/i.test(text)) return "校验失败";
+      if (status === 409) return "数据冲突";
+      return "请求被拒绝";
+    }
+
+    function isPermanentSyncError(err) {
+      const status = errorStatus(err);
+      // 401/408/429 can recover after re-login/timeout/rate-limit: keep the queue.
+      return status >= 400 && status < 500 && !RETRYABLE_4XX.has(status);
+    }
+
+    function uniqueFailureReasons(failures) {
+      return Array.from(new Set((failures || []).map((item) => item && item.reason).filter(Boolean)));
     }
 
     function emitStatus(detail) {
@@ -627,29 +655,54 @@
     }
 
     async function replayPending() {
-      if (!store) return { ok: true, replayed: 0, remaining: 0 };
+      const emptyResult = (extra = {}) => ({ ok: true, replayed: 0, failed: 0, remaining: 0, failureReasons: [], ...extra });
+      if (!store) return emptyResult();
       const uid = userId();
-      if (!uid) return { ok: true, replayed: 0, remaining: 0 };
+      if (!uid) return emptyResult();
       if (replayPromise) return replayPromise;
       if (isBrowserOffline()) {
         let remaining = 0;
+        let failures = [];
         try { remaining = (await store.listPending(uid)).length; } catch (_) {}
-        await emitStatus({ pendingCount: remaining, offline: true });
-        return { ok: false, replayed: 0, remaining, offline: true, error: "当前离线，保留待同步队列" };
+        try { failures = typeof store.listFailures === "function" ? await store.listFailures(uid) : []; } catch (_) {}
+        await emitStatus({
+          pendingCount: remaining,
+          failedCount: failures.length,
+          failureReasons: uniqueFailureReasons(failures),
+          offline: true,
+        });
+        return {
+          ok: false,
+          replayed: 0,
+          failed: 0,
+          remaining,
+          offline: true,
+          failureReasons: uniqueFailureReasons(failures),
+          error: "当前离线，保留待同步队列",
+        };
       }
       replayPromise = (async () => {
         let ops = [];
         try {
           ops = await store.listPending(uid);
         } catch (_) {
-          return { ok: false, replayed: 0, remaining: 0, error: "读取离线队列失败" };
+          return { ok: false, replayed: 0, failed: 0, remaining: 0, failureReasons: [], error: "读取离线队列失败" };
         }
         if (!ops.length) {
-          await emitStatus({ pendingCount: 0, offline: isBrowserOffline() });
-          return { ok: true, replayed: 0, remaining: 0 };
+          let failures = [];
+          try { failures = typeof store.listFailures === "function" ? await store.listFailures(uid) : []; } catch (_) {}
+          await emitStatus({
+            pendingCount: 0,
+            failedCount: failures.length,
+            failureReasons: uniqueFailureReasons(failures),
+            offline: isBrowserOffline(),
+          });
+          return emptyResult({ failureReasons: uniqueFailureReasons(failures) });
         }
         let replayed = 0;
+        let failed = 0;
         let lastSyncedAt = null;
+        const sessionFailures = [];
         for (const op of ops) {
           try {
             const res = await req(`/api/booths/${encodeURIComponent(op.boothId)}`, {
@@ -665,13 +718,59 @@
               } catch (_) {}
             }
           } catch (err) {
-            let remaining = ops.length - replayed;
+            if (isPermanentSyncError(err)) {
+              // Permanent 4xx (e.g. 404 deleted booth / 400 validation): record the
+              // failure, drop only this op, and keep replaying later modifications.
+              const status = errorStatus(err);
+              const code = String((err && err.code) || "");
+              const message = (err && err.message) || "请求被拒绝";
+              const reason = describeSyncFailure(status, code, message);
+              const failure = {
+                boothId: op.boothId,
+                patch: op.patch || {},
+                status,
+                code,
+                error: message,
+                reason,
+                failedAt: new Date().toISOString(),
+              };
+              let recorded = null;
+              try {
+                if (typeof store.recordFailure === "function") recorded = await store.recordFailure(uid, failure);
+              } catch (_) {}
+              await store.removePending(uid, op.seq);
+              failed += 1;
+              sessionFailures.push({ ...failure, seq: recorded && recorded.seq });
+              continue;
+            }
+            // Network errors / 5xx / session-expired (401) / rate-limit (429):
+            // keep this and remaining ops queued for a later retry.
+            let remaining = ops.length - replayed - failed;
             try {
               remaining = (await store.listPending(uid)).length;
             } catch (_) {}
             const message = (err && err.message) || "同步失败";
-            await emitStatus({ pendingCount: remaining, syncError: message, offline: isBrowserOffline() });
-            return { ok: false, replayed, remaining, error: message };
+            let persistedFailures = sessionFailures;
+            try {
+              if (typeof store.listFailures === "function") persistedFailures = await store.listFailures(uid);
+            } catch (_) {}
+            const reasons = uniqueFailureReasons(persistedFailures);
+            await emitStatus({
+              pendingCount: remaining,
+              failedCount: persistedFailures.length,
+              failureReasons: reasons,
+              syncError: message,
+              offline: isBrowserOffline(),
+            });
+            return {
+              ok: false,
+              replayed,
+              failed,
+              remaining,
+              failureReasons: reasons,
+              error: message,
+              lastSyncedAt,
+            };
           }
         }
         if (!lastSyncedAt) {
@@ -681,8 +780,32 @@
             await store.saveSnapshot(uid, { booths: latest.booths || [], savedAt: lastSyncedAt });
           } catch (_) {}
         }
-        await emitStatus({ pendingCount: 0, lastSyncedAt, offline: false, synced: true });
-        return { ok: true, replayed, remaining: 0, lastSyncedAt };
+        let allFailures = sessionFailures;
+        try {
+          if (typeof store.listFailures === "function") allFailures = await store.listFailures(uid);
+        } catch (_) {}
+        const allReasons = uniqueFailureReasons(allFailures);
+        const newReasons = uniqueFailureReasons(sessionFailures);
+        const failureError = failed > 0
+          ? `有 ${failed} 条修改未能同步：${newReasons.join("、") || "原因未知"}`
+          : "";
+        await emitStatus({
+          pendingCount: 0,
+          failedCount: allFailures.length,
+          failureReasons: allReasons,
+          lastSyncedAt,
+          offline: false,
+          synced: failed === 0,
+        });
+        return {
+          ok: failed === 0,
+          replayed,
+          failed,
+          remaining: 0,
+          failureReasons: newReasons,
+          error: failureError,
+          lastSyncedAt,
+        };
       })();
       try {
         return await replayPromise;
@@ -702,7 +825,7 @@
           }
         } catch (_) {}
       }
-      await emitStatus({ pendingCount: 0, lastSyncedAt: null, loggedOut: true });
+      await emitStatus({ pendingCount: 0, failedCount: 0, failureReasons: [], lastSyncedAt: null, loggedOut: true });
     }
 
     async function prewarm() {
@@ -903,6 +1026,8 @@
           hasStore: !!store,
           uid,
           pendingCount: 0,
+          failedCount: 0,
+          failureReasons: [],
           lastSyncedAt: null,
           hasSnapshot: false,
         };
@@ -910,9 +1035,13 @@
         try {
           const snap = await store.getSnapshot(uid);
           const pending = await store.listPending(uid);
+          let failures = [];
+          if (typeof store.listFailures === "function") failures = await store.listFailures(uid);
           out.lastSyncedAt = snap ? snap.savedAt : null;
           out.hasSnapshot = !!snap;
           out.pendingCount = pending.length;
+          out.failedCount = failures.length;
+          out.failureReasons = uniqueFailureReasons(failures);
         } catch (_) {}
         return out;
       },
