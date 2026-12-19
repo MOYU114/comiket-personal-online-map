@@ -7,14 +7,14 @@ reviewed_commit: 4449a7cd08ad2badd4e9d9acaa5b8601f8a5e724
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 spec_partial: false
 docs_exempt: ""
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T09:10:00+08:00
+updated_at: 2026-12-19T09:06:03+08:00
 ---
 
 # Phase M15 评审单（以地图为主的编辑：点地图添加、地图卡片、框选批量）
@@ -62,5 +62,8 @@ Antigravity 在 `98df70c` 实现 M15（未单独提交评审单）。jing 要求
 - **合入后要做的**：部署后在手机和电脑上各试一次：放大地图、点空格添加、框选几个摊位改优先级。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 09:06（看板按钮）
+jing 于 2026-12-19 09:06 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
