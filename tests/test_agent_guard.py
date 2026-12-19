@@ -516,7 +516,7 @@ class TestCheckSubmit(unittest.TestCase):
         _git(self.repo, "checkout", "-q", "feat/m1-demo")
         self.assertTrue(any("没有基于最新 origin/main" in e for e in self._check()))
 
-    def test_scope_gate_blocks_out_of_scope_and_honours_exempt(self) -> None:
+    def test_scope_gate_warns_out_of_scope_and_honours_exempt(self) -> None:
         (self.repo / "editor").mkdir()
         (self.repo / "editor" / "x.js").write_text("1\n", encoding="utf-8")
         _git(self.repo, "add", ".")
@@ -524,9 +524,14 @@ class TestCheckSubmit(unittest.TestCase):
         _git(self.repo, "push", "-q", "origin", "feat/m1-demo")
         self.rc = _git(self.repo, "rev-parse", "HEAD")
         self.review.write_text(_submit_review(self.rc), encoding="utf-8")
-        self.assertTrue(any("越界改动 editor/x.js" in e for e in self._check()))
+        for env in agent_guard.TEST_ENVS:
+            agent_guard.record_test_run(self.rc, env, "test", cwd=self.repo)
+        errors, notes = agent_guard.check_submit(self.review, cwd=self.repo, query_ci=False, scopes=SUBMIT_SCOPES)
+        self.assertEqual(errors, [])  # jing 2026-12-19: scope is a warning, never a blocker
+        self.assertTrue(any("越界改动 editor/x.js" in n for n in notes), notes)
         self.review.write_text(_submit_review(self.rc, scope_exempt="editor/x.js"), encoding="utf-8")
-        self.assertEqual(self._check(), [])
+        _, notes = agent_guard.check_submit(self.review, cwd=self.repo, query_ci=False, scopes=SUBMIT_SCOPES)
+        self.assertFalse(any("越界改动" in n for n in notes), notes)
 
     def test_run_tests_refuses_dirty_tree_and_records_per_commit(self) -> None:
         (self.repo / "app.py").write_text("print('dirty')\n", encoding="utf-8")
