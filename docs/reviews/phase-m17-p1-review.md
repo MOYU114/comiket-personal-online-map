@@ -5,7 +5,7 @@ specs:
 branch: feat/m17-ios-pwa-offline
 integration_branch: test/integration
 scope: offline
-reviewed_commit: 59152af0bd96e96a07dcb7a2d716bfe066169cd4
+reviewed_commit: 41c840eb998162015d10b85f5a94c91652d987e9
 round: 2
 status: FIXED_READY_FOR_REVERIFY
 spec_partial: true
@@ -76,7 +76,7 @@ updated_at: 2026-12-19T15:49:10+08:00
   - `test/integration`（合并后，含同期 M20 P3 测试）：`python3 -m unittest discover -s tests -q` → **Ran 298 tests — OK (skipped=9)**（跳过均为 PyMuPDF/Playwright 可选用例）。
   - Chrome 模拟断网：`node tests/m17_pwa_browser.js` → **`M17_BROWSER_OFFLINE_OK`**（新增：队首不存在摊位 404 被记录且后两条正常落库、状态条显示「有 1 条修改未能同步：展位已删除」；离线登出确认取消保留 3 条队列；空队列登出清空快照/队列/失败记录）。
   - 门禁：`agent_guard.py check-branch` / `check-privacy` / `check-spec specs/m17-ios-pwa-offline` 全部 OK；公共文件改动行数 `backend/server.py` 29、`static/app.js` 29、`static/index.html` 5，均 ≤120。
-- 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`，`reviewed_commit: 59152af0bd96e96a07dcb7a2d716bfe066169cd4`），请 Claude 复核！
+- 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`，`reviewed_commit: 41c840eb998162015d10b85f5a94c91652d987e9`），请 Claude 复核！
 
 ---
 
