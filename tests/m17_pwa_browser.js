@@ -370,6 +370,15 @@ async function main() {
     assert(offlineRoute.statusText.includes("离线模式") && offlineRoute.statusText.includes("上次同步"));
     assert(offlineRoute.entryId);
 
+    // Seed a PATCH for a booth that will 404 on replay, ahead of two normal ops (C1).
+    const seededMissing = await page.evaluate(`(async () => {
+      const store = window.ComiketIDBStore.getStore();
+      const op = await store.appendPending("${data.uid}", { boothId: "m17-missing-booth", patch: { memo: "已删除摊位" } });
+      await window.ComiketOffline.refreshStatus();
+      return op.seq;
+    })()`);
+    assert(seededMissing > 0, "missing-booth op not seeded");
+
     const clickedBought = await page.evaluate(`(() => {
       const box = document.querySelector('.chk-bought[data-id="${boothId}"]');
       if (!box) return false;
@@ -382,7 +391,7 @@ async function main() {
       const ui = window.__COMIKET_UI__;
       const booth = ui.booths.find((item) => item.id === "${boothId}");
       const step = ui.route && ui.route.steps.find((item) => item.booth_id === "${boothId}");
-      return !!(st.pendingCount === 1 && booth && booth.bought === true && step && step.booth.bought === true);
+      return !!(st.pendingCount === 2 && booth && booth.bought === true && step && step.booth.bought === true);
     })()`), "offline bought queued and route refreshed");
     const memoSet = await page.evaluate(`(() => {
       const input = document.querySelector('.memo-input[data-id="${boothId}"]');
@@ -397,8 +406,8 @@ async function main() {
       const ui = window.__COMIKET_UI__;
       const booth = ui.booths.find((item) => item.id === "${boothId}");
       const el = document.getElementById("offlineStatusText");
-      return !!(st.pendingCount === 2 && booth && booth.bought === true && booth.memo === "离线备注甲" &&
-        el && el.textContent.includes("待同步 2 条"));
+      return !!(st.pendingCount === 3 && booth && booth.bought === true && booth.memo === "离线备注甲" &&
+        el && el.textContent.includes("待同步 3 条"));
     })()`), "offline memo queued");
     const idbBeforeReopen = await page.evaluate(`(async () => {
       const store = window.ComiketIDBStore.getStore();
@@ -412,6 +421,7 @@ async function main() {
     })()`);
     assert.equal(idbBeforeReopen.hasSnapshot, true);
     assert.deepEqual(idbBeforeReopen.pending, [
+      { boothId: "m17-missing-booth", patch: { memo: "已删除摊位" } },
       { boothId, patch: { bought: true } },
       { boothId, patch: { memo: "离线备注甲" } },
     ]);
@@ -446,11 +456,42 @@ async function main() {
     assert.equal(reopenedState.bought, true);
     assert.equal(reopenedState.memo, "离线备注甲");
     assert.equal(reopenedState.routeOffline, true);
-    assert.equal(reopenedState.pendingCount, 2);
-    assert(reopenedState.statusText.includes("待同步 2 条"));
+    assert.equal(reopenedState.pendingCount, 3);
+    assert(reopenedState.statusText.includes("待同步 3 条"));
     assert(reopenedState.statusText.includes("上次同步"));
     assert(reopenedState.stepOrders.length === 2);
     console.log("STEP3_REOPEN_OFFLINE_OK");
+
+    // ---------- 3b. Logout while pending > 0: sync fails -> confirm; cancel keeps data ----------
+    await reopened.evaluate(`(() => {
+      window.__m17ConfirmMsg = null;
+      window.__m17OrigConfirm = window.confirm;
+      window.confirm = (msg) => { window.__m17ConfirmMsg = String(msg); return false; };
+      document.getElementById("btnLogout").click();
+    })()`);
+    await waitFor(() => reopened.evaluate(`!!window.__m17ConfirmMsg`), "offline logout confirmation shown");
+    await delay(200);
+    const cancelLogout = await reopened.evaluate(`(async () => {
+      const store = window.ComiketIDBStore.getStore();
+      const pending = await store.listPending("${data.uid}");
+      const snap = await store.getSnapshot("${data.uid}");
+      const ui = window.__COMIKET_UI__;
+      const result = {
+        confirmMsg: window.__m17ConfirmMsg,
+        pending: pending.length,
+        hasSnapshot: !!snap,
+        hasUser: !!(ui && ui.user),
+        authOpen: document.getElementById("authOverlay")?.classList.contains("open"),
+      };
+      window.confirm = window.__m17OrigConfirm;
+      return result;
+    })()`);
+    assert.equal(cancelLogout.confirmMsg, "还有 3 条离线修改未同步，退出会丢失，确定退出？");
+    assert.equal(cancelLogout.pending, 3);
+    assert.equal(cancelLogout.hasSnapshot, true);
+    assert.equal(cancelLogout.hasUser, true);
+    assert.equal(cancelLogout.authOpen, false);
+    console.log("STEP3B_LOGOUT_CONFIRM_CANCEL_OK");
 
     // ---------- 4. Back online: auto replay, no data loss ----------
     setOfflineKeeper(port, false);
@@ -459,8 +500,13 @@ async function main() {
     await reopened.evaluate(`window.dispatchEvent(new Event("online"))`);
     await waitFor(() => reopened.evaluate(`(async () => {
       const st = await window.ComiketOffline.getStatus();
-      return st.online === true && st.pendingCount === 0;
-    })()`), "online replay clears pending queue", 30000);
+      const store = window.ComiketIDBStore.getStore();
+      const failures = await store.listFailures("${data.uid}");
+      const text = document.getElementById("offlineStatusText")?.textContent || "";
+      return st.online === true && st.pendingCount === 0 && st.failedCount === 1 && failures.length === 1 &&
+        failures[0].boothId === "m17-missing-booth" && failures[0].status === 404 &&
+        failures[0].reason === "展位已删除" && text.includes("有 1 条修改未能同步：展位已删除");
+    })()`), "permanent 404 recorded while later ops synced", 30000);
     const serverState = await reopened.evaluate(`(async () => {
       const res = await fetch("/api/booths", { credentials: "same-origin" });
       const data = await res.json();
@@ -468,6 +514,7 @@ async function main() {
       return {
         booths: data.booths.map((b) => ({ id: b.id, bought: b.bought, memo: b.memo, artist: b.artist, budget: b.budget })),
         pending: (await store.listPending("${data.uid}")).length,
+        failedCount: (await store.listFailures("${data.uid}")).length,
         statusText: document.getElementById("offlineStatusText")?.textContent || "",
       };
     })()`);
@@ -476,10 +523,13 @@ async function main() {
     assert.equal(synced.memo, "离线备注甲", "memo not synced to server");
     assert.equal(synced.artist, data.booths[0].artist, "unrelated field was overwritten");
     assert.equal(serverState.pending, 0);
+    assert.equal(serverState.failedCount, 1);
+    assert(serverState.statusText.includes("有 1 条修改未能同步：展位已删除"));
     await waitFor(() => reopened.evaluate(`(async () => {
       const text = document.getElementById("offlineStatusText")?.textContent || "";
-      return text.includes("离线包已就绪") && !text.includes("待同步");
-    })()`), "status bar back online");
+      return text.includes("离线包已就绪") && !text.includes("待同步") &&
+        text.includes("有 1 条修改未能同步：展位已删除");
+    })()`), "status bar shows permanent failure record");
     const cacheAuditEnd = await reopened.evaluate(`(async () => {
       const keys = await caches.keys();
       const urls = [];
@@ -494,16 +544,23 @@ async function main() {
     }
     console.log("STEP4_SYNC_OK");
 
-    // ---------- 5. Logout clears this user's IndexedDB cache ----------
-    await reopened.evaluate(`document.getElementById("btnLogout").click()`);
+    // ---------- 5. Logout with empty pending queue: no confirm, clears cache + failure records ----------
+    await reopened.evaluate(`(() => {
+      window.__m17LogoutConfirmCalled = false;
+      window.confirm = () => { window.__m17LogoutConfirmCalled = true; return false; };
+      document.getElementById("btnLogout").click();
+    })()`);
     await waitFor(() => reopened.evaluate(`(async () => {
       const store = window.ComiketIDBStore.getStore();
       const snap = await store.getSnapshot("${data.uid}");
       const pending = await store.listPending("${data.uid}");
+      const failures = await store.listFailures("${data.uid}");
       const authMe = await store.getMeta("auth_me");
       const authUser = await store.getMeta("auth_user");
-      return snap === null && pending.length === 0 && authMe === null && authUser === null;
-    })()`), "logout clears IDB snapshot/pending/auth meta");
+      return snap === null && pending.length === 0 && failures.length === 0 && authMe === null && authUser === null;
+    })()`), "logout clears IDB snapshot/pending/failures/auth meta");
+    const logoutConfirmCalled = await reopened.evaluate(`window.__m17LogoutConfirmCalled === true`);
+    assert.equal(logoutConfirmCalled, false, "logout with empty pending queue must not confirm");
     console.log("STEP5_LOGOUT_CLEANUP_OK");
 
     // ---------- 6. iOS Safari non-standalone install hint (dismissible) ----------

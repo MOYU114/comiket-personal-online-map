@@ -4707,6 +4707,9 @@ document.getElementById("authForm").addEventListener("submit", async (e) => {
 
 document.getElementById("btnLogout").onclick = async () => {
   try {
+    if (await window.ComiketOffline?.prepareLogout?.() === false) return;
+  } catch {}
+  try {
     await api("/api/auth/logout", { method: "POST", skipAuthRedirect: true });
   } catch {}
   try {

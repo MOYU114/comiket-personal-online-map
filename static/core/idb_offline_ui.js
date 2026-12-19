@@ -176,6 +176,35 @@
     return root.fetch(`/data/booth_cells_${encodeURIComponent(code)}.json`, { credentials: "same-origin" });
   }
 
+  async function prepareLogout(confirmFn) {
+    const confirmAction =
+      typeof confirmFn === "function"
+        ? confirmFn
+        : root && typeof root.confirm === "function"
+          ? root.confirm.bind(root)
+          : null;
+    const before = await getStatus();
+    if (!before.pendingCount) return true;
+    if (!isBrowserOffline()) {
+      const provider = root.__COMIKET_WEB_PROVIDER__;
+      if (provider && typeof provider.replayPending === "function") {
+        busy = true;
+        await refreshStatus();
+        try {
+          await provider.replayPending();
+        } catch (_) {
+        } finally {
+          busy = false;
+          await refreshStatus();
+        }
+      }
+    }
+    const after = await refreshStatus();
+    if (!after.pendingCount) return true;
+    if (!confirmAction) return false;
+    return !!confirmAction(`还有 ${after.pendingCount} 条离线修改未同步，退出会丢失，确定退出？`);
+  }
+
   async function clearAfterLogout() {
     const uid = userId();
     const provider = root.__COMIKET_WEB_PROVIDER__;
@@ -211,6 +240,8 @@
       hasStore: !!store,
       uid,
       pendingCount: 0,
+      failedCount: 0,
+      failureReasons: [],
       lastSyncedAt: null,
       hasSnapshot: false,
     };
@@ -218,9 +249,13 @@
     try {
       const snap = await store.getSnapshot(uid);
       const pending = await store.listPending(uid);
+      let failures = [];
+      if (typeof store.listFailures === "function") failures = await store.listFailures(uid);
       out.lastSyncedAt = snap ? snap.savedAt : null;
       out.hasSnapshot = !!snap;
       out.pendingCount = pending.length;
+      out.failedCount = failures.length;
+      out.failureReasons = Array.from(new Set(failures.map((item) => item && item.reason).filter(Boolean)));
     } catch (_) {}
     return out;
   }
@@ -230,6 +265,10 @@
     const prefix = status.online ? "离线包已就绪" : "离线模式";
     let text = `${prefix}（上次同步：${timeText}）`;
     if (status.pendingCount > 0) text += ` · 待同步 ${status.pendingCount} 条`;
+    if (status.failedCount > 0) {
+      const reasons = (status.failureReasons || []).filter(Boolean).join("、") || "原因未知";
+      text += ` · 有 ${status.failedCount} 条修改未能同步：${reasons}`;
+    }
     if (status.syncError) text += ` · 同步失败：${status.syncError}`;
     return text;
   }
@@ -345,8 +384,16 @@
       await refreshStatus();
     }
     if (showMessage && res) {
-      if (res.ok) toast(res.replayed ? `✅ 已同步 ${res.replayed} 条离线修改` : "✅ 数据已同步");
-      else toast(`⚠️ 同步失败，已保留 ${res.remaining} 条待同步${res.error ? "：" + res.error : ""}`);
+      if (res.remaining > 0) {
+        toast(`⚠️ 同步失败，已保留 ${res.remaining} 条待同步${res.error ? "：" + res.error : ""}`);
+      } else if (res.failed > 0) {
+        const reasons = (res.failureReasons || []).filter(Boolean).join("、") || "原因未知";
+        toast(`⚠️ 有 ${res.failed} 条修改未能同步：${reasons}`);
+      } else if (res.ok) {
+        toast(res.replayed ? `✅ 已同步 ${res.replayed} 条离线修改` : "✅ 数据已同步");
+      } else {
+        toast(`⚠️ 同步失败${res.error ? "：" + res.error : ""}`);
+      }
     }
     return res;
   }
@@ -503,6 +550,7 @@
     rememberResponse,
     fallbackApi,
     fetchBoothCells,
+    prepareLogout,
     clearAfterLogout,
     getStatus,
     refreshStatus,
@@ -510,6 +558,7 @@
     syncNow,
     shouldShowIOSInstallHint,
     formatSyncTime,
+    statusText,
   };
 
   if (typeof module !== "undefined" && module.exports) {

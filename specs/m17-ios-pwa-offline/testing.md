@@ -25,3 +25,8 @@
     6. 点击「退出登录」后当前用户 IndexedDB 快照、pending 队列与缓存登录资料全部清空；
     7. iOS Safari UA（非独立模式）显示可关闭「添加到主屏幕」提示，关闭后不再重复弹出。
   - **门禁**：`python3 scripts/agent_guard.py check-branch` / `check-privacy` / `check-spec specs/m17-ios-pwa-offline` 全部 OK；公共文件改动行数（`scripts/agent_guard` scope 门禁统计）均 ≤120 行（`backend/server.py` 29、`static/app.js` 26、`static/index.html` 5）。
+  - **Claude R1 修复复测（C1/C2）**：
+    - 全量单测：`python3 -m unittest discover -s tests -q` → **Ran 269 tests — OK (skipped=8)**（新增 2 项：`test_tc_m17_05_replay_permanent_4xx_records_failure_and_continues`、`test_tc_m17_06_logout_syncs_first_and_confirms_unsynced_queue`；跳过仍为 PyMuPDF/Playwright 可选用例）。
+    - C1 覆盖：队首 404 + 后续正常 PATCH → 正常条目落库、队列清空、`sync_failures` 持久化记录（`status=404`、`reason=展位已删除`、原 patch 保留）、状态条显示「有 1 条修改未能同步：展位已删除」；400 校验失败记录 `校验失败` 且后续条目仍同步；500 保留队列且不记失败，重试成功后清空；失败记录按用户隔离且重开仍可见。
+    - C2 覆盖：有待同步时登出先尝试同步；同步失败弹确认「还有 N 条离线修改未同步，退出会丢失，确定退出？」，取消后保留登录态/快照/队列，确认后才允许登出并由 `clearAfterLogout()` 清库；同步成功时无需确认且直接清空队列。
+    - Chrome 模拟断网实测 `node tests/m17_pwa_browser.js` → `M17_BROWSER_OFFLINE_OK`（更新：待同步队列新增队首不存在摊位，联网重放 1 条 404 记入失败记录且后 2 条正常落库，状态条显示失败原因；离线登出弹确认取消后保留 3 条队列与登录态；空队列登出不再确认并清空快照/队列/失败记录；其余地图、离线打卡/备注、路线重算、iOS 提示步骤保持通过）。
