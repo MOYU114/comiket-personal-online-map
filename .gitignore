@@ -17,3 +17,5 @@ data/*.snapshot.db
 .pytest_cache/
 .idea/
 .vscode/
+
+/.m32-check/

@@ -755,12 +755,12 @@ def _extract_s12(page, event, grids):
             count = round((y1 - y0) / 12.2)
             step = (y1 - y0) / count
             for i in range(count):
-                rows.append((x0, y1 - (i + 1) * step, x1, y1 - i * step, i in (0, count - 1)))
-        for n, (x0, y0, x1, y1, end) in enumerate(rows, 1):
+                rows.append((x0, y1 - (i + 1) * step, x1, y1 - i * step, _island_row_kind(count - 1 - i, count)))
+        for n, (x0, y0, x1, y1, kind) in enumerate(rows, 1):
             mid = (x0 + x1) / 2
-            tier = "corner" if end else "island"
-            add(block, n, (mid, y0, x1, y1), "up", "right", tier)
-            add(block, 2 * len(rows) + 1 - n, (x0, y0, mid, y1), "down", "left", tier)
+            tier = "corner" if kind != "middle" else "island"
+            add(block, n, (mid, y0, x1, y1), island_half_cell_dir("right", kind), "right", tier)
+            add(block, 2 * len(rows) + 1 - n, (x0, y0, mid, y1), island_half_cell_dir("left", kind), "left", tier)
 
     # Perimeter a: measured strip bounds (PDF points) in printed number order.
     strips = [
@@ -856,6 +856,19 @@ def build_booth_cells(
                 all_cells[key] = c
             by_map_counts[map_id] = len(extracted)
             print(f"[{event}] Extracted {map_id}: {len(extracted)} booth cells")
+
+    # PDF geometry cannot reproduce calibrated aisle anchors. Retain them only
+    # for unchanged legacy cells, never for a different layout or South.
+    baseline = DATA_DIR / "booth_cells_C109.json"
+    if event == "C109" and baseline.is_file():
+        previous = json.loads(baseline.read_text(encoding="utf-8"))["cells"]
+        for key, cell in all_cells.items():
+            if cell["map_id"] == "s12" or key not in previous:
+                continue
+            old = previous[key]
+            if {**cell, "aisle_xy": old["aisle_xy"]} != old:
+                raise ValueError(f"C109 calibrated cell changed: {key}")
+            cell["aisle_xy"] = old["aisle_xy"]
 
     payload: dict[str, Any] = {
         "event": event,

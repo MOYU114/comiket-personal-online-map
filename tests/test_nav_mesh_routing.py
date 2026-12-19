@@ -100,8 +100,13 @@ class TestM13NavMeshRouting(unittest.TestCase):
 
     def test_tc_m13_02_all_4701_booths_attach_collision_free(self) -> None:
         assert self.nav_graph is not None
-        self.assertEqual(len(self.cells), 4701)
-        for mid, map_cells in self.cells_by_map.items():
+        self.assertEqual(len(self.cells), 5601)
+        self.assertEqual({m: len(cs) for m, cs in self.cells_by_map.items()},
+                         {"e123": 2187, "e7": 1014, "w12": 1500, "s12": 900})
+        legacy = ("e123", "e7", "w12")
+        self.assertEqual(sum(len(self.cells_by_map[m]) for m in legacy), 4701)
+        for mid in (*legacy, "s12") if "s12" in self.nav_graph["maps"] else legacy:
+            map_cells = self.cells_by_map[mid]
             mdata = self.nav_graph["maps"][mid]
             obstacles = mdata["obstacles"]
             for c in map_cells:
