@@ -121,13 +121,18 @@
       }
       const pts = pathPoints(route, pair);
       if (!pts) return;
-      const waypoints = waypointsOf(route, pair).map(point => ({ x: Number(point.x), y: Number(point.y), axis: point.axis }));
+      const leg = (route.manual_paths || []).find(p => samePair(p.pair, pair));
+      const visits = waypointsOf(route, pair);
+      const controls = leg?.controls || [];
+      const i = route.steps.findIndex(s => s.booth_id === pair[0]);
+      if (i < 0 || route.steps[i + 1]?.booth_id !== pair[1] || [route.steps[i], route.steps[i + 1]].some(s => s.booth.map_id !== mapIdOf())) return;
+      const grab = clientPointToMapPct(event.clientX, event.clientY);
+      if (!grab) return;
       drag.current = {
+        controls, visits, grab, route, opts: snapOptions(mapIdOf()),
         pointerId: event.pointerId, mode, pair: pair.slice(), index,
         startClient: { x: event.clientX, y: event.clientY },
-        start: { x: Number(pts[0].x), y: Number(pts[0].y) },
-        end: { x: Number(pts[pts.length - 1].x), y: Number(pts[pts.length - 1].y) },
-        waypoints, pts: pts.map(point => ({ x: Number(point.x), y: Number(point.y) })),
+        start: pts[0], end: pts.at(-1), pts,
         moved: false, mapId: mapIdOf(),
       };
       try { mapStageWrap.setPointerCapture?.(event.pointerId); } catch (_) {}
@@ -138,30 +143,43 @@
       if (!current || event.pointerId !== current.pointerId) return;
       const point = clientPointToMapPct(event.clientX, event.clientY);
       if (!point) return;
-      const opts = snapOptions(current.mapId);
-      if (current.mode === "add-pending") {
-        if (Math.hypot(event.clientX - current.startClient.x, event.clientY - current.startClient.y) < 5) return;
-        const result = manual.addWaypoint(current.start, current.waypoints, current.end, point, currentConfig(), current.mapId, opts);
-        if (!result?.pts) return;
-        current.mode = "add";
-        current.index = result.index;
-        current.waypoints = result.waypoints;
-        current.pts = result.pts;
-        current.moved = true;
-        current.snapped = result.snapped;
-      } else if (current.mode === "add" || current.mode === "move") {
-        const result = manual.moveWaypoint(current.start, current.waypoints, current.end, current.index, point, currentConfig(), current.mapId, opts);
-        if (result?.pts) {
-          current.waypoints = result.waypoints;
-          current.pts = result.pts;
-          current.snapped = result.snapped;
-          current.moved = true;
-        }
+      if (!current.moved && Math.hypot(event.clientX - current.startClient.x, event.clientY - current.startClient.y) < 5) return;
+      current.moved = true;
+      const snapped = manual.snapPoint(point, currentConfig(), current.mapId, current.opts);
+      const controls = current.controls.slice(), visits = current.visits.slice();
+      const { x, y, axis } = snapped;
+      if (current.mode === "move") {
+        visits[current.index] = { ...visits[current.index], x, y };
+      } else {
+        // Locate the grab on the original walk, not on the changing preview.
+        const rank = p => {
+          let best = Infinity, pos = 0;
+          current.pts.slice(1).forEach((b, i) => {
+            const q = manual.project(p, current.pts[i], b);
+            const d = Math.hypot(q.x - p.x, q.y - p.y);
+            if (d < best) { best = d; pos = i + q.t; }
+          });
+          return pos;
+        };
+        const at = rank(current.grab);
+        const slot = visits.filter(v => rank(v) < at).length;
+        const grabEdge = Math.floor(at);
+        const replace = controls.findIndex(c => c.slot === slot && (Math.floor(rank(c)) === grabEdge ||
+          Math.hypot(c.x - current.grab.x, c.y - current.grab.y) < 0.35 || Math.hypot(c.x - x, c.y - y) < 0.08));
+        const after = controls.findIndex(c => c.slot > slot || (c.slot === slot && rank(c) > at));
+        if (replace >= 0) controls[replace] = { x, y, axis, slot };
+        else controls.splice(after < 0 ? controls.length : after, 0, { x, y, axis, slot });
       }
-      if (current.moved) {
-        drag.preview = { pair: current.pair, pts: current.pts, snapped: current.snapped, index: current.index };
-        updatePreviewDom();
+      const chain = [];
+      for (let i = 0; i <= visits.length; i++) {
+        chain.push(...controls.filter(p => p.slot === i));
+        if (visits[i]) chain.push(visits[i]);
       }
+      const pts = snapped.snapped && manual.buildPath(current.start, chain, current.end, currentConfig(), current.mapId,
+        { ...current.opts, snap: false, strict: true });
+      drag.preview = pts ? { pair: current.pair, pts, controls, visits } : null;
+      if (pts) updatePreviewDom();
+      else clearPreviewDom();
       event.preventDefault();
       event.stopPropagation();
     }
@@ -169,21 +187,22 @@
     function finishDrag(event) {
       const current = drag.current;
       if (!current || event.pointerId !== current.pointerId) return;
+      const preview = drag.preview;
       drag.current = null;
       drag.preview = null;
       clearPreviewDom();
       try { mapStageWrap.releasePointerCapture?.(event.pointerId); } catch (_) {}
-      if (event.type === "pointercancel") return;
-      if (current.mode === "add-pending") {
-        selectLeg?.(current.pair);
-      } else if (current.moved) {
-        commitPath?.(current.pair, current.pts, current.waypoints);
-      }
+      if (event.type === "pointercancel" || getRoute() !== current.route || mapIdOf() !== current.mapId || !getState()) return;
+      if (!current.moved) {
+        if (current.mode === "move") options.editVisit(current.pair, current.index);
+        else selectLeg?.(current.pair);
+      } else if (preview) commitPath?.(preview);
+      else toast?.("此处没有可走通道，已保留原路线");
       event.stopPropagation();
     }
 
     function onPointerDown(event) {
-      if (!ui.editingRoute || !getState()) return;
+      if (!ui.editingRoute || !getState() || getState().previewing || getState().saving || getState().conflict || options.picking?.()) return;
       const target = event.target?.closest?.(".route-waypoint, .route-seg-hit, .route-seg-group");
       if (!target) return;
       if (event.button != null && event.button !== 0) return;
@@ -219,16 +238,17 @@
       }
     }
 
-    function onDoubleClick(event) {
-      if (!ui.editingRoute || !getState()) return;
-      const target = event.target?.closest?.(".route-waypoint");
-      if (!target) return;
-      let payload = null;
-      try { payload = JSON.parse(target.dataset.routeWaypoint || "null"); } catch (_) {}
-      if (!payload) return;
-      deleteWaypoint?.(payload.pair, Number(payload.index));
+    function pick(event) {
+      if (!options.picking?.() || !getState() || event.target?.closest?.("button,input,select")) return;
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
+      const mapId = mapIdOf();
+      const raw = clientPointToMapPct(event.clientX, event.clientY);
+      if (!raw) return;
+      const opts = snapOptions(mapId);
+      const point = manual.snapPoint(raw, currentConfig(), mapId, opts);
+      if (!point.snapped || !opts.navGraph?.maps?.[mapId]) return toast("请在可走的通道上重新选择位置");
+      options.picked({ x: point.x, y: point.y, map_id: mapId });
     }
 
     if (mapStageWrap && typeof mapStageWrap.addEventListener === "function") {
@@ -236,7 +256,7 @@
       mapStageWrap.addEventListener("pointermove", updateDrag, true);
       mapStageWrap.addEventListener("pointerup", finishDrag, true);
       mapStageWrap.addEventListener("pointercancel", finishDrag, true);
-      mapStageWrap.addEventListener("dblclick", onDoubleClick, true);
+      mapStageWrap.addEventListener("click", pick, true);
     }
 
     function previewMarkup() {
@@ -246,10 +266,7 @@
         const world = toWorld(point);
         return `${index === 0 ? "M" : "L"} ${world.x.toFixed(1)} ${world.y.toFixed(1)}`;
       }).join(" ");
-      const last = preview.snapped || preview.pts[Math.min(preview.index ?? preview.pts.length - 2, preview.pts.length - 1)];
-      const worldLast = last ? toWorld(last) : null;
-      return `<path class="editor-drag-path" d="${d}" fill="none" vector-effect="non-scaling-stroke" />` +
-        (worldLast ? `<circle class="editor-drag-point${preview.snapped?.snapped === false ? " is-free" : ""}" cx="${worldLast.x.toFixed(1)}" cy="${worldLast.y.toFixed(1)}" r="7" vector-effect="non-scaling-stroke" />` : "");
+      return `<path class="editor-drag-path" d="${d}" fill="none" vector-effect="non-scaling-stroke" />`;
     }
 
     function clearPreviewDom() {
@@ -401,16 +418,13 @@
       }
       if (editing && hitPaths.length) insertLayer(svg, "layerEditorRouteHits", hitPaths.join(""), null, null);
 
-      if (editing && selectedPair) {
-        const waypoints = waypointsOf(route, selectedPair);
-        if (waypoints.length) {
-          const markup = waypoints.map((point, index) => {
-            const world = toWorld(point);
-            return `<g class="route-waypoint-group"><circle class="route-waypoint" data-route-waypoint="${escapeAttr(JSON.stringify({ pair: selectedPair, index }))}" data-waypoint-index="${index}" cx="${world.x.toFixed(1)}" cy="${world.y.toFixed(1)}" r="7" vector-effect="non-scaling-stroke"><title>途经点 ${index + 1}：拖动移动，双击删除</title></circle><text class="route-waypoint-label" x="${(world.x + 11).toFixed(1)}" y="${(world.y - 10).toFixed(1)}">${index + 1}</text></g>`;
-          }).join("");
-          insertLayer(svg, "layerEditorHandles", markup, null, null);
-        }
-      }
+      const markers = (route?.manual_paths || []).filter(p => p.map_id === mapId).flatMap(path =>
+        (path.visits || []).map((point, index) => {
+          const world = toWorld(point);
+          const label = point.name || `途经点 ${index + 1}`;
+          return `<path class="route-waypoint" data-route-waypoint="${escapeAttr(JSON.stringify({ pair: path.pair, index }))}" transform="translate(${world.x},${world.y})" d="M0 -9 L8 0 L0 9 L-8 0 Z" vector-effect="non-scaling-stroke"><title>${escapeAttr([label, point.note, `${point.stay_mins} 分钟`].join("\n"))}</title></path>`;
+        }));
+      if (markers.length) insertLayer(svg, "layerEditorHandles", markers.join(""), null, null);
       if (drag.preview) {
         const layer = document.createElementNS(SVG_NS, "g");
         layer.setAttribute("id", "layerEditorDragPreview");

@@ -198,7 +198,7 @@
       const classes = [hit ? "route-step" : "booth-row", b.bought ? "bought" : "", hit ? controls.classes : "",
         ui.selectedBoothId === b.id ? "selected-row" : "", isSel ? "" : "dimmed",
         !hit ? "data-other-day" : ""].filter(Boolean).join(" ");
-      let transfer = "";
+      let transfer = (hit && m?.visits || []).map(v => `<tr class="visit-summary"><td colspan="9">◆ ${esc(v.name || `途经点 ${v.order}`)} · ${Number(v.stay_mins)} 分钟${v.note ? `<br>${esc(v.note)}` : ""}</td></tr>`).join("");
       if (hit && m?.cross_hall) {
         transfer = `<tr class="route-transfer"><td colspan="9">🚶 跨馆移动：${esc(m.via)}（约 ${Number(m.leg_meters)}m / ${Number(m.leg_mins)}分钟）</td></tr>`;
       }

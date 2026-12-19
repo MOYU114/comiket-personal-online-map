@@ -403,6 +403,10 @@
       lines.push(`## Day ${day}（${route.steps.length} 摊 · 已知步行 ${route.total_meters}m · 预计结束 ${route.finish_clock}）`, "");
       if (route.preferred_side) lines.push(route.preferred_side === "right" ? "右行优先" : "左行优先");
       for (const s of route.steps) {
+        for (const v of s.visits || []) {
+          const text = `◆ ${v.name || `途经点 ${v.order}`} · 停留 ${v.stay_mins} 分钟 · ${v.note}`;
+          lines.push("> " + text.replace(/[&<>\[\]*_`\\\r\n]/g, c => `&#${c.charCodeAt(0)};`));
+        }
         const b = s.booth;
         const chk = b.bought ? "x" : " ";
         if (s.cross_hall) lines.push(`> 跨馆移动：${s.via}（${s.transfer_meters ?? s.leg_meters}m / ${s.transfer_mins ?? s.leg_mins}分）`);

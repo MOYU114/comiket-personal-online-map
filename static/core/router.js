@@ -2039,7 +2039,7 @@
   }
 
   function planRoute(booths, { day = 1, entryId = null, mode = "smart", ticketType = "early", config = null, plannerWeights = null,
-    reorder = null, keepCompleted = false, strictMesh = false, visitStarts = null, visitEnds = null, orderedIds = null,
+    editorLegs = null, reorder = null, keepCompleted = false, strictMesh = false, visitStarts = null, visitEnds = null, orderedIds = null,
     startOverride = null, startMinOverride = null, excludeBought = false } = {}) {
     const weights = validatePlannerWeights(plannerWeights == null ? {} : plannerWeights);
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
@@ -2169,6 +2169,12 @@
     }
 
     if (reorder) ordered = reorder(ordered, entry, startMin, heatMap, cfg, distCache);
+    const legs = editorLegs ? editorLegs(ordered.map(b => b.id)) : new Map();
+    let totalStay = 0;
+    function displayTime(minutes) {
+      const days = legs.size ? Math.floor(pyRound(630 + minutes) / 1440) : 0;
+      return (days > 0 ? `第${days + 1}天 ` : "") + formatClock(minutes);
+    }
     const steps = [];
     let totalMeters = 0.0;
     let totalWalkMins = 0.0;
@@ -2187,7 +2193,18 @@
       let visit = {};
 
       const completed = keepCompleted && b.bought;
-      if (completed) {
+      const leg = idx > 1 && !completed && legs.size && legs.get(JSON.stringify([prev.id, b.id]));
+      let stay = 0;
+      if (leg) {
+        corridorPts = leg.path.pts;
+        legMeters = leg.meters;
+        legMins = Math.max(0.5, pyRound(legMeters / _walkSpeedAt(curMin), 1));
+        stay = leg.path.visits.reduce((sum, v) => sum + v.stay_mins, 0);
+        totalStay += stay;
+        visit = { manual_path: true, visits: leg.path.visits, stay_mins: stay };
+        crossHall = peakW2e = false;
+        via = "";
+      } else if (completed) {
         corridorPts = null;
         legMeters = legMins = 0;
         crossHall = peakW2e = false;
@@ -2247,7 +2264,7 @@
         if (crossHall) transfers += 1;
       }
 
-      const etaMin = _clock(curMin + legMins, editorClock);
+      const etaMin = _clock(curMin + legMins + stay, editorClock);
       const queueMins = completed ? 0 : _queueMinsAt(h, etaMin);
       const leaveMin = _clock(etaMin + queueMins, editorClock);
       const lateRisk = known && !completed && etaMin > h.soft_deadline_min;
@@ -2293,9 +2310,9 @@
         leg_mins: legMins,
         queue_mins: pyRound(queueMins),
         eta_min: known ? pyRound(etaMin, 1) : null,
-        eta_str: known ? formatClock(etaMin) : "待定",
+        eta_str: known ? displayTime(etaMin) : "待定",
         leave_min: known ? pyRound(leaveMin, 1) : null,
-        leave_str: known ? formatClock(leaveMin) : "待定",
+        leave_str: known ? displayTime(leaveMin) : "待定",
         late_risk: lateRisk,
         effective_tier: h.effective_tier,
         tier_label: h.tier_label,
@@ -2318,7 +2335,7 @@
 
     if (starts.size || ends.size) throw new Error("到访已失效，请按当前行程重新选择");
     const warnings = _buildWarnings(steps.filter(step => !keepCompleted || !step.booth.bought), tType);
-    const duration = totalWalkMins + totalQueueMins;
+    const duration = totalWalkMins + totalQueueMins + totalStay;
     const totalMins = pyRound(halls ? pyRound(duration, 8) : _clock(duration, editorClock));
 
     return {
@@ -2327,10 +2344,11 @@
       ticket_type: tType,
       ticket_label: ticketInfo.label,
       start_clock: formatClock(startMin),
-      finish_clock: known ? formatClock(curMin) : "待定",
+      finish_clock: known ? displayTime(curMin) : "待定",
       entry,
       steps,
       warnings,
+      ...(editorLegs ? { total_stay_mins: totalStay } : {}),
       total_meters: pyRound(totalMeters),
       total_mins: totalMins,
       total_walk_mins: pyRound(halls ? totalWalkMins : _clock(totalWalkMins, editorClock)),
