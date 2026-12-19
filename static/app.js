@@ -152,7 +152,7 @@ async function api(url, opts = {}) {
     if (fallback !== undefined) return fallback;
     throw err;
   }
-  if (owner !== ui.user) throw new Error("身份已变更");
+  if (owner !== ui.user && !(!owner && ["/api/config","/api/auth/me"].includes(url))) throw new Error("身份已变更");
   if (res.status === 401 && url === "/api/auth/me") {
     const expired = { authenticated: false, session_expired: true };
     await globalThis.ComiketOffline?.rememberResponse?.(url, expired);
@@ -4607,6 +4607,7 @@ function closeAllModalsAndPopovers() {
 }
 
 function clearSessionState() {
+  window.ComiketStartup?.revoke();
   routeRefresh++;
   ui.routeLoading = false;
   stopRouteSimulation(true);
@@ -4684,6 +4685,8 @@ function handleUnauthorized() {
 }
 
 async function onAuthSuccess(user) {
+  window.ComiketStartup?.announce();
+  window.ComiketStartup?.bind(user.id);
   ui.authState = "authenticated";
   ui.user = user;
   closeAuthOverlay();
@@ -4773,6 +4776,7 @@ document.getElementById("btnLogout").onclick = async () => {
   try {
     const result = await api("/api/auth/logout", { method: "POST", skipAuthRedirect: true });
     if (!result.ok) throw new Error();
+    window.ComiketStartup?.announce();
     ui.authState = "anonymous";
   } catch { return showToast("退出未确认，已保留本机数据"); }
   try {
@@ -5336,10 +5340,9 @@ async function boot() {
     window.ComiketStartupGuard?.markBooted();
     return;
   }
-  const [cfg, me] = await Promise.all([
-    api("/api/config", { skipAuthRedirect: true }),
-    api("/api/auth/me", { skipAuthRedirect: true }),
-  ]);
+  const startup = await window.ComiketStartup.begin(boothData, api);
+  if (!startup) return window.ComiketStartupGuard?.markBooted?.();
+  const [cfg, me] = startup;
   applyConfig(cfg);
   // Best-effort preload of M13 corridor nav-mesh for client-side realtime reroute parity
   if (window.ComiketRouter && typeof window.ComiketRouter.setNavGraph === "function") {
@@ -5359,6 +5362,7 @@ async function boot() {
 
   if (me && me.authenticated && me.user) {
     ui.authState = me.offline ? "offline" : "authenticated";
+    if (!me.offline) window.ComiketStartup?.bind(me.user.id);
     ui.user = me.user;
     closeAuthOverlay();
     renderUserArea();

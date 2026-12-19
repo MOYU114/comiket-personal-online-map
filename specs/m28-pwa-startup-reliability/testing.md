@@ -15,3 +15,8 @@ NODE_PATH 指向 playwright-core，node tests/m28_browser.js；同一持久配�
 真实 Chrome 持久上下文：在线标志为真、身份 GET 两次超时后仅可读取同账号快照与待同步内容；正文延后超过 15 秒且解析未结束须补显唯一恢复面板；配置 401 要有恢复入口且不可标记 ready。明确身份失效后断网不得还原身份。
 
 3c0796f 后预审修复：node tests/m28_browser.js 与 node tests/m17_pwa_browser.js 通过，Chrome 真实 SW，四类阻塞 GET 各两次；身份超时后可见清单；正文 16 秒后仍 loading 时补显；配置 401 不报 interactive。python3 -m unittest discover -s tests -p test_p0_session_restore.py 9 项通过。
+
+## 现场弱网补充（优先于原设计）
+使用 tests/m28_field.js 比较 e38896a 与本轮代码，真实 SW + 持久化 Chrome，本地虚拟用户。连续 20 次普通 reload，汇总最近秩 P50/P95/max；业务接口全挂起时检查实际缩放拖动、清单、起点、重连。
+
+2026-12-20：node tests/m28_field.js（20 次刷新、全业务接口挂起、无 online 事件恢复验证及跨窗口退出）、node tests/m28_browser.js、node tests/m17_pwa_browser.js、test_p0_session_restore.py 通过。基线 e38896a 的配置/清单和地图/手势 P50、P95、max 分别 157/232/265、269/316/386、452/669/697 ms；全挂起手势 15444ms（n=1）。保留操作中的本地视图，身份恢复不代表动线已同步。

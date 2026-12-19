@@ -623,10 +623,10 @@
       return graph;
     }
 
-    async function offlinePlanRoute(options = {}) {
+    async function offlinePlanRoute(options = {}, localId = null) {
       const router = localRouter();
       const config = await ensureConfigOffline();
-      const uid = userId();
+      const uid = localId || userId();
       if (!router || !config) throw new Error("离线缺少路线规划配置，请先联网预热离线包");
       const snap = uid ? await offlineSnapshotData(uid) : null;
       if (!snap) throw new Error("离线尚无可用清单快照，请先联网同步一次");
@@ -877,6 +877,7 @@
 
     const provider = {
       mode: "web",
+      localRoute: offlinePlanRoute,
       isOffline: false,
       async init() { return { mode: "web", offline: !!store }; },
       async loadConfig() {

@@ -143,6 +143,8 @@ async function main() {
     } else {
       await p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2 || !!document.querySelector("#startupRecovery"));
     }
+    await p.waitForFunction(()=>ComiketStartup.snapshot().some(e=>e.status==="retry"));
+    await p.waitForFunction(()=>ComiketStartup.snapshot().some(e=>e.status==="timeout"));
     assert.equal(hits,2);
     assert.ok(await p.evaluate(()=>ComiketStartup.snapshot().some(e=>e.status==='retry')));
     if (shots && width!==393) await p.screenshot({path:path.join(shots,`${width===375?'mobile':'desktop'}-${width}-${endpoint}.png`)});

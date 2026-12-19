@@ -25,9 +25,130 @@
     el.textContent = `正在加载：${description()}`;
     if (!el.isConnected) document.body.append(el);
   }
-  const timers = [setTimeout(()=>{ slow=true; progress(); },3000),setTimeout(()=>{
-    if (!finished) window.ComiketStartupGuard.showPanel(description());
-  },15000)];
+  const remaining = ms => Math.max(0,ms-performance.now());
+  const binding = "cmk.offline.owner";
+  let local = false, dirty = false, reconnecting = false;
+  let generation = 0;
+  let retryTimer;
+  const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("cmk-auth-change") : null;
+  function scheduleRecovery() {
+    clearTimeout(retryTimer);
+    if (!local || !navigator.onLine) return;
+    // One delayed check, including captive networks where online never fires.
+    retryTimer=setTimeout(reconnect, 2500);
+  }
+  function bind(id) {
+    try {
+      if (id) sessionStorage.setItem(binding, String(id));
+      else sessionStorage.removeItem(binding);
+    } catch (_) {}
+  }
+  function notice(text) {
+    const bar = document.getElementById("cmkConnection") || document.createElement("button");
+    bar.id = "cmkConnection";
+    bar.type = "button";
+    bar.style.cssText = "position:fixed;bottom:72px;left:12px;z-index:1600;padding:9px;background:white;color:#164598;border:1px solid #164598;border-radius:8px";
+    bar.textContent = text;
+    if (!bar.isConnected) { bar.addEventListener("click", reconnect); document.body.append(bar); }
+  }
+  async function reconnect() {
+    if (!local || reconnecting || !navigator.onLine) return;
+    reconnecting = true;
+    const owner = ui.user;
+    try {
+      const response = await fetch("/api/auth/me",{cache:"no-store", signal:AbortSignal.timeout(4500)});
+      if (owner !== ui.user || !local) return;
+      if (!response.ok && response.status !== 401) return;
+      const me = response.status === 401 ? {authenticated:false} : await response.json();
+      if (owner !== ui.user || !local) return;
+      if (me.authenticated === false || (me.user?.id && me.user.id !== owner.id)) {
+        revoke(); handleUnauthorized(); return;
+      }
+      if (me.authenticated !== true || me.user?.id !== owner.id) return;
+      ui.authState = "authenticated";
+      const pending = await ComiketIDBStore.getStore().listPending(owner.id);
+      if (owner !== ui.user) return;
+      if (pending.length || dirty || ui.routeDraft) {
+        notice("已联网 · 保留当前清单"); emit("identity","reverified"); return;
+      }
+      await loadUserData();
+      if (owner === ui.user) { local=false; document.getElementById("cmkConnection")?.remove(); }
+    } catch (_) { if (local) notice("离线清单 · 重新连接"); }
+    finally { reconnecting=false; }
+  }
+  function revoke() {
+    generation++;
+    clearTimeout(retryTimer);
+    dirty=false;
+    local=false; bind(null); document.getElementById("cmkConnection")?.remove();
+  }
+  function announce() { channel?.postMessage("invalidate"); }
+  if (channel) channel.onmessage = event => {
+    if (event.data !== "invalidate") return;
+    revoke();
+    if (window.__COMIKET_UI__?.user) {
+      clearSessionState();
+      openAuthOverlay("其他窗口已变更登录状态，请重新验证");
+    }
+  };
+  async function restore(provider, epoch) {
+    const store = ComiketIDBStore.getStore();
+    const id = sessionStorage.getItem(binding);
+    const cfg = await store.getMeta("config");
+    if (generation !== epoch || ui.user || finished || !cfg?.maps || !cfg.event_code) return;
+    applyConfig(cfg); buildDayTabs(); renderMap(); emit("map","public");
+    if (!id) return;
+    const [me,user,snapshot,ops] = await Promise.all([store.getMeta("auth_me"),store.getMeta("auth_user"),store.getSnapshot(id),store.listPending(id)]);
+    if (finished || ui.user || sessionStorage.getItem(binding)!==id || me?.authenticated!==true || String(me.user?.id)!==id || String(user?.id)!==id || String(snapshot?.userId)!==id || !Array.isArray(snapshot.booths)) return;
+    const route = await provider.localRoute({day:ui.day},id);
+    if (finished || ui.user || sessionStorage.getItem(binding)!==id || String((await store.getMeta("auth_user"))?.id)!==id) return;
+    if (generation !== epoch || finished || ui.user || !route) return;
+    local=true; ui.user=user; ui.authState="offline";
+    ui.booths=ComiketIDBStore.applyPendingOps(snapshot.booths,ops);
+    renderUserArea(); buildDayTabs(); displayConfirmedRoute(route);
+    emit("offline","restored");
+    document.getElementById("startupStage")?.remove();
+    notice("本地清单 · 正在验证");
+    for (const event of ["input","change","pointerdown"]) document.addEventListener(event,e=>{if(local && e.target.id!=="cmkConnection")dirty=true;},true);
+  }
+  async function begin(provider, read) {
+
+    const epoch=generation;
+    const identity=read("/api/auth/me",{skipAuthRedirect:true}).then(me=>{
+      if (generation===epoch && !me.offline && (me.authenticated===false || (local && me.user?.id!==ui.user?.id))) {
+        generation++; bind(null);
+        if (local) clearSessionState();
+        openAuthOverlay(me.session_expired ? "登录状态已过期，请重新登录" : "请登录");
+        ui.authState=me.session_expired ? "expired" : "anonymous";
+      }
+      return me;
+    });
+    const network=Promise.all([read("/api/config",{skipAuthRedirect:true}),identity]);
+    const cached=restore(provider,epoch).catch(()=>emit("offline","unavailable"));
+    try {
+      const [cfg,me]=await network;
+      if (generation!==epoch && me.authenticated!==false) return null;
+      if (!local && !me.offline) generation++;
+      if (me.offline) await Promise.race([cached,new Promise(resolve=>setTimeout(resolve,80))]);
+      if (local && me.offline) { scheduleRecovery(); return null; }
+      if (local && (!me.authenticated || me.user?.id!==ui.user?.id)) {revoke();clearSessionState();}
+      if (local && me.authenticated && me.user.id===ui.user?.id && (dirty || ui.routeDraft || (await ComiketIDBStore.getStore().listPending(me.user.id)).length)) {
+        ui.authState="authenticated";notice("已联网 · 保留当前清单");return null;
+      }
+      local=false; document.getElementById("cmkConnection")?.remove();
+      return [cfg,me];
+    } catch(err) {
+      if (!local || err.status===401) throw err;
+      notice("本地清单 · 重新连接"); scheduleRecovery(); return null;
+    }
+  }
+  window.addEventListener("online",reconnect);
+  window.addEventListener("focus",reconnect);
+  try {new PerformanceObserver(list=>{for(const e of list.getEntries()) if(e.name==="first-contentful-paint")emit("fcp","paint",0,e.startTime);}).observe({type:"paint",buffered:true});} catch (_) {}
+  const timers = [setTimeout(()=>{ slow=true; progress(); },remaining(3000)),setTimeout(()=>{if(local)notice("本地清单 · 重新连接");},remaining(8000)),setTimeout(()=>{
+    if (local) notice("本地清单 · 重新连接");
+    else if (!finished) window.ComiketStartupGuard.showPanel(description());
+  },remaining(15000))];
   function stop() {
     finished = true;
     timers.forEach(clearTimeout);
@@ -48,7 +169,7 @@
     try {
       for (let attempt=0; attempt<2; attempt++) {
         const ctl = new AbortController();
-        const timer = setTimeout(()=>ctl.abort(),attempt ? 7000:8000);
+        const timer = setTimeout(()=>ctl.abort(),finished ? (attempt ? 7000:8000) : remaining(attempt ? 15000 : 8000));
         try {
           const res = await fetch(url,{...options,signal:ctl.signal,cache:'no-store'});
           const data = await res.json().catch(err=>{ if (res.ok || ctl.signal.aborted) throw err; return {}; });
@@ -57,7 +178,7 @@
           emit(stage,res.ok ? 'ok' : `http_${res.status}`,start);
           return [res,data];
         } catch(err) {
-          if (!attempt && ctl.signal.aborted) { emit(stage,'retry',start); continue; }
+          if (!attempt && ctl.signal.aborted && (finished || remaining(15000)>0)) { emit(stage,'retry',start); continue; }
           emit(stage,ctl.signal.aborted ? 'timeout' : err instanceof SyntaxError ? 'invalid':'network',start);
           if (ctl.signal.aborted) {
             // Only our own expired GET budget may trigger offline reads.
@@ -89,5 +210,5 @@
       actions.append(btn);
     } catch (_) { emit('idb','unavailable'); }
   }
-  window.ComiketStartup = { request, emit, stop, offerOffline, description, snapshot:()=>events.slice() };
+  window.ComiketStartup = { begin, bind, revoke, announce, request, emit, stop, offerOffline, description, snapshot:()=>events.slice() };
 })();

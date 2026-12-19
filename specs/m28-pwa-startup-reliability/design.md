@@ -14,3 +14,6 @@ IDB 继续按 userId 隔离。网络失败只读快照和待同步队列，不�
 
 ## 5. 可观测性
 `performance` mark/measure 和内存 ring buffer 保存最多 32 条事件，事件字段为 `stage`, `status`, `durationMs`, `errorKind`, `build`; 通过 `CustomEvent('comiket:pwa-startup')` 供 DevOps 接入，不发送网络、不含 PII。
+
+## 现场弱网补充（优先于原设计）
+保留同代 SW 外壳；公开配置与会话绑定的 IDB 快照并行恢复，后台验证和拉取。按 navigationStart 共用 3/8/15 秒预算。离线标志不授予写权限，显式失效、登出或切换撤销本地展示，重连先核验，待同步或用户操作时不覆写视图。
