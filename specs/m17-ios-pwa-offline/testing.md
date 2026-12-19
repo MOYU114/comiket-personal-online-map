@@ -30,3 +30,12 @@
     - C1 覆盖：队首 404 + 后续正常 PATCH → 正常条目落库、队列清空、`sync_failures` 持久化记录（`status=404`、`reason=展位已删除`、原 patch 保留）、状态条显示「有 1 条修改未能同步：展位已删除」；400 校验失败记录 `校验失败` 且后续条目仍同步；500 保留队列且不记失败，重试成功后清空；失败记录按用户隔离且重开仍可见。
     - C2 覆盖：有待同步时登出先尝试同步；同步失败弹确认「还有 N 条离线修改未同步，退出会丢失，确定退出？」，取消后保留登录态/快照/队列，确认后才允许登出并由 `clearAfterLogout()` 清库；同步成功时无需确认且直接清空队列。
     - Chrome 模拟断网实测 `node tests/m17_pwa_browser.js` → `M17_BROWSER_OFFLINE_OK`（更新：待同步队列新增队首不存在摊位，联网重放 1 条 404 记入失败记录且后 2 条正常落库，状态条显示失败原因；离线登出弹确认取消后保留 3 条队列与登录态；空队列登出不再确认并清空快照/队列/失败记录；其余地图、离线打卡/备注、路线重算、iOS 提示步骤保持通过）。
+- **2026-12-19（Claude R2 复审修复 · C3/C4，分支提交 `66f78bb`）**：
+  - **C3**：评审单 `reviewed_commit` 由 `test/integration` 合并提交 `41c840e`（携带未审的 M20 第 3 期）改为特性分支提交 `66f78bb...`；按 AGENTS.md §2.3、§4.5，`reviewed_commit..HEAD` 仅含 `docs/reviews/` 变更，看板合入不再被未审内容拦下。
+  - **C4 同步 main 与冲突解决**：在 `feat/m17-ios-pwa-offline` 上普通合入最新 `origin/main`（`942e994`，含分馆入口修复 `602693b`），不强推；`static/core/data_provider.js` 的 `planRoute` 同时保留 main 的 `visitStarts/visitEnds/orderedIds`（POST `/api/route`）与离线 catch 回退，离线时把三个参数一并传给 `offlinePlanRoute`，再由同构 `router.planRoute` 消费；`static/index.html` 同时保留 `/offline.css` 与 `./hall_entrances.css` 两行样式表；`static/sw.js` 的 `PRECACHE_URLS` 补 `/hall_entrances.css`、`/core/hall_entrances.js`，`CACHE_VERSION` 递增为 `2026-12-19-2`（activate 自动清旧版缓存）。
+  - **新增断言**：`tests/m17_pwa_browser.js` 的 `assertHallEntrancesLoaded()` 在断网刷新与关页重开两处校验 `hall_entrances.js` 已加载（`window.createHallEntrances` 可用、脚本/样式标签均在），并断言 SW 预缓存含新 CSS/JS；日志新增 `STEP2_HALL_ENTRANCES_LOADED_OK`，缓存项由 43 增至 **45**，`Cache Storage` 仍零 `/api/*`。
+  - **全量单测（两种环境各一次，`test/integration` 合并提交 `a8bb628`）**：
+    - 不装 PyMuPDF：`python3 -m unittest discover -s tests -q` → **Ran 298 tests — OK (skipped=9)**（8 项 PyMuPDF 可选用例 + 1 项 Playwright 可选用例）。
+    - 装 PyMuPDF（`pip install PyMuPDF`，fitz 2.3/MuPDF 1.28.7）：→ **Ran 298 tests — OK (skipped=1)**（仅 Playwright 可选用例）。
+  - **Chrome 模拟断网实测**：`node tests/m17_pwa_browser.js` → **`M17_BROWSER_OFFLINE_OK`**（`STEP1_ONLINE_OK {"cacheEntries":45}`、`STEP2_HALL_ENTRANCES_LOADED_OK`，其余 R1 修复场景与地图/打卡/备注/路线重算/重开/同步/登出/iOS 提示全部保持通过）。
+  - **门禁**：`agent_guard.py check-branch` / `check-privacy` / `check-spec specs/m17-ios-pwa-offline` 全部 OK；公共文件改动行数 `backend/server.py` 29、`static/app.js` 29、`static/index.html` 5，均 ≤120；`node --check` 通过 `data_provider.js`、`sw.js`、`m17_pwa_browser.js`。
