@@ -13,7 +13,7 @@ implementer: antigravity
 spec_partial: true
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T08:55:00+08:00
+updated_at: 2026-12-19T09:05:00+08:00
 ---
 
 # Phase M18 评审单（本地粘贴识别与手动填写摊位 + PWA 分享入口）
@@ -105,6 +105,23 @@ updated_at: 2026-12-19T08:55:00+08:00
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
 
+### 同步 main · Claude 代为解决冲突（2026-12-19，jing 要求）
+
+审核基线: 116f523cc95e41f16ede98b22e10d77271a05699
+
+结论：**APPROVED_TERMINATE**。
+
+- jing 在项目对话中要求 Claude 直接解决依赖冲突，不再转给 Antigravity。M13 合入 main（`3243ec4`）后，Claude 把最新 main 合进 `feat/m18-manual-paste-import`（合并提交 `116f523`）。
+- 唯一冲突在 `backend/server.py`：M13 的 `GET /api/nav-graph` 与本单的 `GET /api/booth-cells` 加在同一位置。处理方式是两个接口原样都保留，未改动任何其他代码；`docs/api.md` 自动合并，两条都在。
+- 相对上一轮已通过的 `352299f`，本单自身代码零改动；合并后全量 134 个测试 OK（装 / 不装 PyMuPDF），M13 的前后端寻路一致性测试 OK，前端 JS 语法 OK，`check-privacy` OK。
+
+#### 合入说明（给 jing）
+- 内容与上一轮相同：**M18 粘贴识别**（添加摊位里粘贴告知文字自动识别；安卓分享、iPhone 快捷指令）。本次只是把已合入的 M13 同步进来，两个新接口都保留。
+- **影响范围**：**需要重新部署**（看板自动触发）。
+- **测试**：134 个测试全过。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -125,5 +142,7 @@ updated_at: 2026-12-19T08:55:00+08:00
 
 - `feat/m18-manual-paste-import` 常规合入最新 `origin/main`（`82a78a3`）得到 `352299fe0a9a2988e6f691a72fc123d0fa566b7e`（原 `49dc6bb`），`git merge-tree --write-tree origin/main HEAD` 零冲突。
 - 分支实测：**125 / 125 OK**，`node --check` OK，`check-privacy` / `check-spec specs/m18-manual-paste-import` OK；旧终止标记已移除，保留 `spec_partial: true`，请 Claude 复核后重新签发。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
