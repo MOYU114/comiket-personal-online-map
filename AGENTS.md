@@ -8,9 +8,9 @@
 
 ```mermaid
 flowchart TD
-    Req["1. 需求梳理与模块拆分\n用户提出需求 → 拆解为独立 Feature"] --> Spec["2. Spec Coding 四件套落盘\nspecs/<feature>/\nrequirements.md · design.md · roadmap.md · testing.md\n(+ design/ 设计稿与 docs/design/ 总架构)"]
-    Spec --> Branch["3. 独立特性分支开发\n从最新 main 切出 feat/<feature>\n(可由 Swarm 多 Worker 独立 workspace 并行开发)"]
-    Branch --> SyncTest["4. 合并至测试分支 & 测试同步\n合入 test/integration\n运行全量测试并同步更新 specs/<feature>/testing.md"]
+    Req["1. 需求梳理与模块拆分\n用户提出需求 → 拆解为独立 Feature"] --> Branch["2. 从最新 main 建立 feat/<feature>\n在该分支的 specs/<feature>/ 先写 Spec 四件套"]
+    Branch --> Dev["3. 在同一特性分支实现与自测\n同步更新 Spec 和测试记录"]
+    Dev --> SyncTest["4. 合并至测试分支 & 测试同步\n合入 test/integration\n运行全量测试并同步更新 specs/<feature>/testing.md"]
     SyncTest --> SubmitReview["5. 同次推送提审给 Claude 独立审核\n写入对应 docs/reviews/phase-*-review.md\nstatus: READY_FOR_REVIEW + reviewed_commit + tests_synced: true\n与合入改动同一次推送至 origin/test/integration\n（审核期间合新功能须另开新单，禁改旧单 reviewed_commit）"]
     SubmitReview --> ClaudeReview{"6. Claude 监听并审查\n对照代码 + Spec + testing.md"}
     ClaudeReview -->|"发现问题: status=CHANGES_REQUESTED"| AutoFix["7. Antigravity 监听并自主修复\n逐条修复 + 补测 + 更新 testing.md\n写入修复回复 + status=FIXED_READY_FOR_REVERIFY\n推送至 origin/test/integration"]
@@ -72,10 +72,11 @@ comiket-planner/
 ```
 
 - **强制要求**：
-  - 开发前完成 `requirements.md`、`design.md`、`roadmap.md`；
+  - **计划书随实现提审和合入。** 新功能直接在对应的 `feat/*` 分支维护 `specs/<feature>/` 四件套和总索引。写代码前完成 `requirements.md`、`design.md`、`roadmap.md`，并在 `testing.md` 记录测试计划。
+  - 仅做规划时，提交并推送到该特性分支即可。不开独立计划分支，不为计划书单独建评审单、合入 `test/integration` 或合入 `main`。实现和自测完成后，规格、实现和测试一起集成、提审和合入。分期交付时，每期规格随对应实现提审。
   - 每次向 `test/integration` 提审或修复后，必须同步更新对应模块的 `testing.md`（写明最新 commit、测试命令、通过项数与新增回归用例）；
   - **自动归档机制（看板合入触发）**：主管（jing）在看板点击「同意合入 main」时，合入脚本会**自动将评审单 frontmatter `specs:` 中列出的功能目录迁入 `specs/archive/<feature>/`** 并同步更新 `specs/README.md`，保持 `specs/` 根目录整洁。`scripts/agent_guard.py check-spec` 自动兼容 `specs/<feature>` 与 `specs/archive/<feature>`，确保历史评审单与 CI 校验持续通过。
-    - **例外 1（纯需求/设计单）**：仅新增或修改 Spec 文档、未合入实现代码的纯需求评审单**不会**自动归档；
+    - **例外 1（历史纯需求/设计单）**：仅新增或修改 Spec 文档、未合入实现代码的纯需求评审单**不会**自动归档；
     - **例外 2（分期未完功能）**：若某功能跨多个 Phase/评审单分期落地、本次合入时尚未完结，必须在评审单 frontmatter 中显式填写 `spec_partial: true`，告知合入脚本暂不归档该目录。
 
 ---

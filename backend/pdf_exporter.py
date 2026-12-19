@@ -36,8 +36,7 @@ from .cell_geometry import (
 )
 from .config import STATIC_DIR, load_event_config
 from .coords import load_booth_cells, resolve_booth_coords, to_half_width
-from .db import get_planner_weights, list_user_booths
-from .router import plan_route
+from .route_plan import export_routes
 
 # B4 landscape dimensions matching official Comiket SVG maps (1031.81 x 728.504 pt)
 PAGE_W = 1031.81
@@ -326,6 +325,8 @@ def _draw_map_header(
     shape.finish(color=None, fill=hex_to_rgb_unit("#2563eb"))
 
     title = _safe_text(f"[{event_code}] {day_label} · {map_label} 馆 规划动线图")
+    if "preferred_side" in route:
+        title += " · 右行优先" if route["preferred_side"] == "right" else " · 左行优先"
     shape.insert_text(
         fitz.Point(MARGIN_X + 12.0, MARGIN_Y + 15.5),
         title,
@@ -443,7 +444,20 @@ def _draw_route_polylines(
             if not pts or math.hypot(p.x - pts[-1].x, p.y - pts[-1].y) >= 0.25:
                 pts.append(p)
         if len(pts) >= 2:
-            legs.append(pts)
+            if "preferred_side" not in route:
+                legs.append(pts)
+                continue
+            shifted = [pts[0]]
+            for start, end in zip(pts, pts[1:]):
+                dx, dy = end.x - start.x, end.y - start.y
+                length = math.hypot(dx, dy)
+                offset = min(1.3, length / 8) * (-1 if route["preferred_side"] == "right" else 1)
+                inset = min(0.24, 2.4 / length)
+                for part in (inset, 1 - inset):
+                    shifted.append(fitz.Point(start.x + dx * part + dy * offset / length,
+                                              start.y + dy * part - dx * offset / length))
+                shifted.append(end)
+            legs.append(shifted)
 
     if not legs:
         return
@@ -1146,7 +1160,7 @@ def generate_route_pdf(
     day: int = 1,
     entries_by_day: dict[int, str] | None = None,
     mode: str = "smart",
-    ticket_type: str = "early",
+    ticket_type: str | None = None,
     config: dict[str, Any] | None = None,
     user_id: str | None = None,
     db_path: Path | None = None,
@@ -1172,18 +1186,6 @@ def generate_route_pdf(
     """
     fitz = _require_fitz()
     cfg = config or load_event_config()
-    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
-    if booths is not None:
-        items = booths
-    elif user_id is not None:
-        items = list_user_booths(user_id, db_path=db_path)
-    else:
-        items = []
-
-    entries = dict(entries_by_day or {})
-    for k, v in (cfg.get("default_entries") or {}).items():
-        entries.setdefault(int(k), v)
-
     event_code = str(cfg.get("event_code") or "C109")
     days_cfg = cfg.get("days") or []
     valid_days = [int(d["day"]) for d in days_cfg]
@@ -1197,17 +1199,11 @@ def generate_route_pdf(
     else:
         raise ValueError(f"无效的日程参数：day={day}")
 
+    _items, routes = export_routes(cfg, target_days, entries_by_day, ticket_type, mode,
+                                   booths=booths, user_id=user_id, db_path=db_path)
     day_plans: list[tuple[int, dict[str, Any], int]] = []
     for d in target_days:
-        route = plan_route(
-            items,
-            planner_weights=weights,
-            day=d,
-            entry_id=entries.get(d),
-            mode=mode,
-            ticket_type=ticket_type,
-            config=cfg,
-        )
+        route = routes[d]
         if not route["steps"]:
             continue
         day_budget = sum(int(s["booth"].get("budget") or 0) for s in route["steps"])

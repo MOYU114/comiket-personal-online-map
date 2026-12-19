@@ -92,14 +92,14 @@
     const W = Number.isFinite(options.width) ? options.width : BASE_W;
     const H = Number.isFinite(options.height) ? options.height : BASE_H;
     const dwellMs = Number.isFinite(options.dwellMs) && options.dwellMs >= 0 ? options.dwellMs : DEFAULT_DWELL_MS;
-    const rawSteps = (route && Array.isArray(route.steps)) ? route.steps : [];
+    const rawSteps = Array.isArray(route?.steps) && !route.edit?.invalid_locks?.length ? route.steps : [];
 
     const steps = [];
     let totalDistance = 0;
 
     for (let i = 0; i < rawSteps.length; i++) {
       const s = rawSteps[i];
-      if (!s || !s.booth) continue;
+      if (!s || !s.booth || (route.edit && s.booth.bought)) continue;
       const mapId = s.booth.map_id;
       if (!VALID_MAP_IDS.has(mapId)) continue;
 
@@ -109,6 +109,7 @@
           x: (Number(p.x) / 100) * W,
           y: (Number(p.y) / 100) * H,
         }));
+        if (route.preferred_side && root.ComiketRouteEditor) pts = root.ComiketRouteEditor.offsetPath(pts, route.preferred_side);
       } else if (Number.isFinite(Number(s.booth.x)) && Number.isFinite(Number(s.booth.y))) {
         const pt = {
           x: (Number(s.booth.x) / 100) * W,
@@ -420,9 +421,9 @@
   function classifyStepStates(steps, activeSimStepIdx, isSimActive) {
     if (!Array.isArray(steps)) return [];
     if (isSimActive && Number.isInteger(activeSimStepIdx)) {
-      return steps.map((_, idx) => {
-        if (idx < activeSimStepIdx) return "visited";
+      return steps.map((step, idx) => {
         if (idx === activeSimStepIdx) return "next";
+        if (idx < activeSimStepIdx || step?.booth?.bought) return "visited";
         return "upcoming";
       });
     }

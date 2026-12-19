@@ -1,0 +1,239 @@
+(function (root) {
+  "use strict";
+  const groups = typeof module !== "undefined" ? require("./route_groups.js") : root.ComiketRouteGroups;
+  const ids = route => route.steps.map(step => step.booth_id);
+  const same = (first, second) => JSON.stringify(first) === JSON.stringify(second);
+  const hasPair = (pairs, pair) => pairs.some(item => same(item, pair));
+  const sameEntry = (route, base) => route.entry?.id === base.entry.id && route.ticket_type === base.ticket_type;
+
+  function offsetPath(points, side) {
+    if (points.length < 2) return points;
+    const result = [points[0]];
+    for (let index = 1; index < points.length; index++) {
+      const start = points[index - 1];
+      const end = points[index];
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const length = Math.hypot(dx, dy);
+      if (length > 1) {
+        const offset = Math.min(3.8, length / 8) * (side === "right" ? -1 : 1);
+        const inset = Math.min(0.24, 7 / length);
+        for (const part of [inset, 1 - inset]) {
+          result.push({ x: start.x + dx * part + dy * offset / length, y: start.y + dy * part - dx * offset / length });
+        }
+      }
+      result.push(end);
+    }
+    return result;
+  }
+
+  function create({ provider, render, onSaved, onError, getIdentity, isBaseCurrent = () => true }) {
+    let session = null;
+    let sequence = 0;
+    const updating = () => session && !session.saving && !session.conflict && session.identity === getIdentity();
+    const isCurrent = token => session && session.identity === getIdentity() && token === sequence;
+
+    function checkBase() {
+      if (!session || session.conflict) return false;
+      if (isBaseCurrent(session.base, session.route)) return true;
+      sequence++;
+      Object.assign(session, { conflict: true, previewing: false, saving: false,
+        error: "清单、动线或入场信息已更新。草稿已保留，请载入最新计划后重新编辑。" });
+      return false;
+    }
+
+    function matches(result, body) {
+      return result?.request_id === body.request_id && result.route?.day === body.day &&
+        (!body.ordered_ids || sameEntry(result.route, session.base));
+    }
+
+    function begin(base, dynamic = false) {
+      if (session || !base?.edit) return;
+      session = { base, route: base, history: [], selected: null, dynamic, identity: getIdentity(),
+        previewing: false, saving: false, conflict: false, groups: [], error: "" };
+      render();
+    }
+
+    function reset() {
+      if (!session) return;
+      sequence++;
+      session = null;
+    }
+
+    function cancel() {
+      if (!session || session.saving) return;
+      reset();
+      render();
+    }
+
+    function change(route, reports = []) {
+      const previous = session.route;
+      if (!same(ids(previous), ids(route)) || !same(previous.edit.locks, route.edit.locks) || previous.preferred_side !== route.preferred_side) {
+        session.history.push({ route: previous, groups: session.groups });
+        if (session.history.length > 50) session.history.shift();
+      }
+      Object.assign(session, { route, groups: reports, error: "" });
+      render();
+    }
+
+    function undo() {
+      if (!updating()) return;
+      sequence++;
+      if (!session.previewing && session.history.length) Object.assign(session, session.history.pop());
+      Object.assign(session, { previewing: false, error: "" });
+      render();
+    }
+
+    function prefer(side) {
+      if (!updating() || session.previewing || !["left", "right"].includes(side)) return;
+      change({ ...session.route, preferred_side: side }, session.groups);
+    }
+
+    function select(selected) {
+      if (!updating()) return;
+      sequence++;
+      Object.assign(session, { selected, previewing: false, groups: [], error: "" });
+      render();
+    }
+
+    function selectRange(first, last) {
+      if (!updating() || !session.selected || session.previewing) return;
+      const keys = ids(session.route);
+      const start = keys.indexOf(first);
+      const end = keys.indexOf(last);
+      if (start < 0 || end < 0) return;
+      const selected = new Set(session.selected);
+      for (const step of session.route.steps.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+        if (!step.booth.bought) selected.add(step.booth_id);
+      }
+      select(selected);
+    }
+
+    function payload(ordered, locks) {
+      const { base } = session;
+      const body = { request_id: ++sequence, day: base.day };
+      if (ordered) {
+        Object.assign(body, { entry: base.entry.id, ticket: base.ticket_type, version: base.edit.version, ordered_ids: ordered, locks,
+          unlocked: base.edit.locks.filter(pair => !hasPair(locks, pair)) });
+      }
+      return body;
+    }
+
+    function fail(error) {
+      session.error = error.message;
+      session.conflict = error.code === "ROUTE_CONFLICT";
+      render();
+      onError(error.message);
+    }
+
+    async function preview({ order, locks, strategy, all = false } = {}) {
+      if (!updating()) return;
+      if (!checkBase()) return render();
+      const { route, selected } = session;
+      const invalid = route.edit.invalid_locks;
+      if (invalid.length && (strategy || order || !same(locks, route.edit.locks.filter(pair => !hasPair(invalid, pair))))) {
+        return fail(new Error("请先解锁失效段并重新预览"));
+      }
+      const body = payload(order || ids(route), locks || route.edit.locks);
+      if (strategy) {
+        body.strategy = strategy;
+        if (selected && !all) body.selected_ids = [...selected];
+      }
+      session.previewing = true;
+      session.error = "";
+      render();
+      try {
+        const result = await provider.previewRoute(body);
+        if (!isCurrent(body.request_id)) return;
+        if (!checkBase()) return render();
+        if (!matches(result, body) || result.route.edit?.version !== body.version) throw new Error("预览响应已失效，请重试");
+        session.previewing = false;
+        change({ ...result.route, preferred_side: route.preferred_side }, result.groups);
+      } catch (error) {
+        if (!isCurrent(body.request_id)) return;
+        session.previewing = false;
+        fail(error);
+      }
+    }
+
+    function move(from, to, arrow) {
+      if (!updating()) return;
+      const { route, selected } = session;
+      try {
+        const order = groups.move(route.steps.map(step => step.booth), route.edit.locks, selected, from, to, arrow);
+        return preview({ order });
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    function toggleLock(index) {
+      if (!updating()) return;
+      const { steps, edit } = session.route;
+      if (!steps[index] || !steps[index + 1]) return;
+      const pair = [steps[index].booth_id, steps[index + 1].booth_id];
+      const locks = hasPair(edit.locks, pair) ? edit.locks.filter(item => !same(item, pair)) : [...edit.locks, pair];
+      return preview({ locks });
+    }
+
+    function changes(includeDay = false) {
+      const { base, route } = session;
+      const side = base.preferred_side !== route.preferred_side;
+      const confirmDay = !base.edit.fixed || base.edit.legacy || base.edit.context_changed;
+      const order = !same(ids(base), ids(route)) || !same(base.edit.locks, route.edit.locks) ||
+        Boolean(confirmDay && (!side || includeDay === true) && route.steps.length && !route.edit.invalid_locks.length);
+      return { side, order };
+    }
+
+    async function save(includeDay = false) {
+      if (!updating() || session.previewing) return;
+      if (!checkBase()) return render();
+      const { side, order } = changes(includeDay);
+      if (!side && !order) return;
+      const { route, base } = session;
+      if (order && route.edit.invalid_locks.length) return fail(new Error("请先解锁失效段并重新预览"));
+      const body = payload(order ? ids(route) : null, route.edit.locks);
+      if (side) Object.assign(body, { preferred_side: route.preferred_side, side_version: base.edit.side_version });
+      session.saving = true;
+      render();
+      let result;
+      try {
+        result = await provider.confirmRoute(body);
+      } catch (error) {
+        if (isCurrent(body.request_id)) {
+          session.saving = false;
+          fail(error);
+        }
+        return;
+      }
+      if (!isCurrent(body.request_id)) return;
+      if (!checkBase()) return render();
+      if (!matches(result, body) || (side && result.route.preferred_side !== body.preferred_side)) {
+        session.saving = false;
+        return fail(Object.assign(new Error("确认响应与草稿不符，请载入最新计划核对"), { code: "ROUTE_CONFLICT" }));
+      }
+      let restoreFailed = false;
+      if (!order && !sameEntry(result.route, base)) {
+        try {
+          const view = await provider.planRoute({ day: base.day, entryId: base.entry.id, ticketType: base.ticket_type });
+          if (view?.day === base.day && sameEntry(view, base) && view.edit?.side_version === result.route.edit.side_version) {
+            result = { ...result, route: view };
+          } else restoreFailed = true;
+        } catch {
+          restoreFailed = true;
+        }
+        if (!isCurrent(body.request_id)) return;
+        if (!checkBase()) return render();
+      }
+      reset();
+      onSaved(result, order);
+      if (restoreFailed) onError("通行偏好已保存，未能恢复本次入口和票种预览");
+    }
+
+    return { get state() { return session; }, begin, cancel, reset, undo, prefer, select, selectRange, preview, move, toggleLock, save, changes, checkBase };
+  }
+
+  const api = { create, offsetPath, hasPair };
+  if (typeof module !== "undefined") module.exports = api;
+  root.ComiketRouteEditor = api;
+})(typeof window !== "undefined" ? window : globalThis);

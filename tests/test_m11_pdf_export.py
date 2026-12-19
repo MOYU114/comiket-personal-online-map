@@ -45,6 +45,27 @@ class TestRouteGeometry(unittest.TestCase):
             ])
         self.assertTrue(any(path["fill"] for path in drawings))
 
+    def test_confirmed_side_offsets_keep_both_strokes_open(self) -> None:
+        points = [(10, 10), (80, 10), (80, 70)]
+        for side, sign in (("left", 1), ("right", -1)):
+            with self.subTest(preferred_side=side), fitz.open() as document:
+                page = document.new_page(width=100, height=100)
+                route = {"preferred_side": side, "steps": [{"booth": {"map_id": "e123"}, "corridor_pts": points}]}
+                pdf_exporter._draw_route_polylines(page, route, "e123", page.rect)
+                strokes = [path for path in page.get_drawings() if path["type"] == "s"]
+                self.assertEqual(len(strokes), 2)
+                self.assertEqual(strokes[0]["items"], strokes[1]["items"])
+                for path in strokes:
+                    self.assertFalse(path["closePath"])
+                    lines = path["items"]
+                    self.assertEqual(lines[0][1], fitz.Point(points[0]))
+                    self.assertEqual(lines[-1][2], fitz.Point(points[-1]))
+                    self.assertGreater(sign * (10 - lines[0][2].y), 0)
+                    self.assertGreater(sign * (lines[-1][1].x - 80), 0)
+                    for kind, start, end in lines:
+                        self.assertEqual(kind, "l")
+                        self.assertLess(min(abs(end.x - start.x), abs(end.y - start.y)), 2)
+
 
 class TestM11PdfExport(unittest.TestCase):
     def setUp(self) -> None:
