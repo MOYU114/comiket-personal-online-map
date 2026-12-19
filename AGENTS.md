@@ -175,6 +175,27 @@ updated_at: 2026-12-18T20:20:00+08:00
 8. **场馆数据以官方场馆图为准**（Big Sight 官方总图 + 当届会场图），对照核实后直接标 `verified`，不要因为“未核实”过度防御、让功能不可用；场馆结构一般不会大变。
 9. **审核按 spec 分会话**：一个 spec（需求单）对应一个独立的审核会话，同一个 spec 的复审回到原来的会话继续；不要把所有审核压在同一个会话里。
 
+
+### 4.6 提审自检、测试分工与 CI（jing 2026-12-19 定）
+1. **提审前必须跑 `check-submit`**。开发方把评审单写成 `READY_FOR_REVIEW`（或 `FIXED_READY_FOR_REVERIFY`）并推到 `test/integration` 之前，在自己的特性分支 worktree 里运行：
+   ```bash
+   python3 scripts/agent_guard.py run-tests          # 装 / 不装 PyMuPDF 两种环境跑全量 + node 测试，通过后按提交记账
+   python3 scripts/agent_guard.py check-submit docs/reviews/phase-<id>-review.md
+   ```
+   `check-submit` 不通过就不要提审。它检查：
+   - 当前在 `feat/`、`fix/`、`chore/` 分支上，工作区干净，分支已推送且本地与 `origin/<分支>` 一致；
+   - 评审单存在，frontmatter 有 `phase`、`scope`、`status`、`reviewed_commit`、`specs`、`tests_synced: true`，`specs` 四件套齐全；
+   - `reviewed_commit` 在本特性分支上，并且就是分支最新的代码提交（之后只允许改 `docs/reviews/`）；不是 `test/integration` 上的合并提交，历史里也没有带进 `test/integration` 的合并提交；
+   - `reviewed_commit` 基于最新 `origin/main`（落后就先 `git rebase origin/main`，重跑测试，再推送并更新 `reviewed_commit`）；
+   - 范围门禁通过（与看板合入脚本同一套 `scopes.json` 规则）；
+   - 两种测试环境都有通过记录（`run-tests` 记录），或者 GitHub CI 对该提交已经是绿的。
+2. **测试由开发方和 CI 负责，审核方不跑全量**。
+   - 开发方：本地跑 `run-tests`，并在 `testing.md` 写明提交号和结果。
+   - GitHub CI：`feat/**`、`fix/**`、`chore/**` 一推送，就在 `with-pymupdf`、`without-pymupdf` 两套环境跑全量 unittest、JS 语法检查和独立 node 测试。
+   - 审核方（Claude）：以 CI 结果为准，只读代码、对照 Spec、做实机抽查；不在本地重复跑全量。CI 没绿的单子直接退回，不进入代码审查。
+3. **计时类断言只在 CI 上强校验**（环境变量 `CI` 或 `COMIKET_PERF_STRICT`）；本机负载高时只验证功能结果，不验证耗时。
+4. **整单做完再提审**（见 4.5 第 2 条），基于最新 `main`；提审时只需在对话里说一句“某某提审了”，审核方自己读评审单。
+
 ---
 
 ## 5. 安全与隐私红线
@@ -206,4 +227,10 @@ python3 scripts/agent_guard.py check-merge docs/reviews/phase-0-review.md
 
 # 6. 安装本地 Git 防误推 main 钩子
 python3 scripts/agent_guard.py install-hooks
+
+# 7. 开发方：两种环境跑全量测试并记账（提审前）
+python3 scripts/agent_guard.py run-tests
+
+# 8. 开发方：提审前自检（不通过不许提审，见 4.6）
+python3 scripts/agent_guard.py check-submit docs/reviews/phase-<id>-review.md
 ```
