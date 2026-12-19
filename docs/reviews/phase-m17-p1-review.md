@@ -7,7 +7,7 @@ integration_branch: test/integration
 scope: offline
 reviewed_commit: 41c840eb998162015d10b85f5a94c91652d987e9
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: CHANGES_REQUESTED
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -15,7 +15,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T15:49:10+08:00
+updated_at: 2026-12-19T16:20:00+08:00
 ---
 
 # Phase M17 Phase 1 评审单（iOS PWA 离线增强：图标、Service Worker 缓存、IndexedDB 队列与离线 UI）
@@ -106,3 +106,33 @@ updated_at: 2026-12-19T15:49:10+08:00
 - `CACHE_NAME` 版本号目前靠手改，建议在 docs/deployment.md 的发布步骤里写明“改前端静态文件时同步改 sw.js 版本号”，否则旧 JS 会多留一次刷新。
 
 修完后在同一分支提交，合进 test/integration，评审单状态改 FIXED_READY_FOR_REVERIFY 并更新 reviewed_commit。
+
+---
+
+## Claude 审核 R2（2026-12-19）
+
+审核基线: 59152af0bd96e96a07dcb7a2d716bfe066169cd4（特性分支修复提交；评审单所填 41c840e 为集成合并提交，见 C3）
+
+**结论：CHANGES_REQUESTED**（C1、C2 代码已修好；但审核版本不能按现状合入 main，需改基线并同步最新 main）
+
+### 已核对通过
+- **C1 已修复**：`replayPending` 对 404/400/422/409 等永久 4xx 移出该条、写入 `sync_failures` 并继续重放；网络错误、5xx、401、408、429 保留队列。浏览器端 `api()` 会带上 `err.status`，生产路径可正确分类。审核方独立脚本（真实 `data_provider.js` + 内存库）验证队列 `[正常, 404, 400, 500, 正常]`：第 1 条落库、404/400 记失败（展位已删除/校验失败）、停在 500 保留 2 条；再遇 401、断网仍保留；恢复后清空，失败记录按用户隔离。
+- **C2 已修复**：登出先 `prepareLogout()`；有待同步项先尝试同步，仍有剩余才弹确认；取消则中止登出、数据与登录态保留。
+- **Chrome 断网实测**：`node tests/m17_pwa_browser.js` → `M17_BROWSER_OFFLINE_OK`（404 记录、后两条落库、离线登出取消保留 3 条、空队列登出不弹确认并清库）。审核方另补「离线登出点确定」场景：弹出「还有 3 条离线修改未同步，退出会丢失，确定退出？」，确定后快照与队列清空、回到登录框。
+- **全量测试（59152af，git 检出）**：装 PyMuPDF：Ran 269 tests — OK (skipped=1)；不装 PyMuPDF：Ran 269 tests — OK (skipped=8)。`check-privacy`、`check-spec specs/m17-ios-pwa-offline` OK。
+- **范围门禁**：`main..59152af` 只改 offline 范围文件与公共文件，`server.py` 29 行、`app.js` 29 行、`index.html` 5 行，均 ≤120。
+
+### 必须修改
+
+**C3 `reviewed_commit` 不能填集成合并提交 41c840e**
+41c840e 是 `test/integration` 上的合并提交，它的历史里还带着 M20 第 3 期（`phase-m20-p3`，状态 READY_FOR_REVIEW，未审）以及分馆入口修复等内容。看板合入脚本会按 `reviewed_commit` 整体合入：现状下会被「审过的版本里包含另一项还没通过审核的内容（phase-m20-p3-review.md）」拦下；即便不拦，也会把 venue/editor 范围的文件一起带进 main，触发范围门禁。AGENTS.md §2.3、§4.5 第 4 条明确要求填特性分支提交。
+修改要求：`reviewed_commit` 改为 `feat/m17-ios-pwa-offline` 上的提交（见 C4，同步 main 后的新提交）。
+
+**C4 特性分支需同步最新 main 并解决冲突**
+审核期间 main 已合入分馆入口修复（`14468a6`/`59fbeb9`）。59152af 与最新 main 三方合并有冲突：
+- `static/core/data_provider.js` `planRoute`：main 新增 `visitStarts/visitEnds/orderedIds` 走 `POST /api/route`，本分支加了离线回退。需两者都保留，离线时把这三个参数传给 `offlinePlanRoute`（41c840e 里的解法可参考）。
+- `static/index.html`：两行样式表都保留（`hall_entrances.css` 与 `/offline.css`）。
+- 另外 `static/sw.js` 的 `PRECACHE_URLS` 需补 `/hall_entrances.css`、`/core/hall_entrances.js`，并递增 `CACHE_VERSION`，否则「预热离线包」后首次离线打开可能缺分馆入口脚本/样式。浏览器断网用例补一条断言：离线启动时 `hall_entrances.js` 已加载。
+按 AGENTS.md §4.5 第 5 条「后合入方负责同步」：在特性分支上合入（或 rebase）最新 `origin/main`，解决冲突后提交并推送，用新提交重新合入 `test/integration`，复跑全量测试（装/不装 PyMuPDF 各一次）和 `node tests/m17_pwa_browser.js`，更新 `testing.md`。
+
+修完后评审单 `reviewed_commit` 填该新特性分支提交，状态改 FIXED_READY_FOR_REVERIFY。
