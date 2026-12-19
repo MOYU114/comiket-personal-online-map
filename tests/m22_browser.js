@@ -69,6 +69,7 @@ async function exercise(browser, data, mobile) {
     if (resource.pathname === "/api/route/order") errors.push("legacy write");
     return route.continue();
   });
+  const tab = name => page.evaluate(n => document.querySelector(`[data-mobile-tab-target="${n}"]`)?.click(), name);
   const wait = () => page.waitForFunction(() => !document.querySelector("#routeDraftDiff").textContent.includes("正在预览"));
   const order = () => page.locator("#listContainer .route-step").evaluateAll(items => items.map(item => item.dataset.id));
   const capture = async (name, showTable = true) => {
@@ -78,7 +79,7 @@ async function exercise(browser, data, mobile) {
   };
   try {
     await page.goto(url);
-    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    if (mobile) await tab("route");
     await page.waitForSelector("#listContainer .route-step");
     const initial = await order();
     assert.equal(initial.length, 6, "day-1 route stations");
@@ -103,7 +104,7 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await rowSelect.locator("option").allTextContents(), options);
     await capture("merged-popover", false);
     await page.click("#popCloseBtn");
-    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    if (mobile) await tab("route");
 
     // Insert at position 2: everyone shifts, list / popover / badges stay in sync, confirmed route untouched.
     await rowSelect.selectOption("2");
@@ -120,7 +121,7 @@ async function exercise(browser, data, mobile) {
     assert.equal((await page.locator("#popMoveTo option").allTextContents())[0], "第 2 位（当前）");
     assert.match(await page.locator("#mapPopover .pop-eta-badge").textContent(), /#2/);
     await page.click("#popCloseBtn");
-    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    if (mobile) await tab("route");
     await capture("merged-draft");
 
     // Undo / cancel keeps the confirmed route; then number input + confirm.
@@ -136,7 +137,7 @@ async function exercise(browser, data, mobile) {
     await page.waitForSelector("#routeEditControls", { state: "hidden" });
     assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.route.steps.map(s => s.booth_id)), head);
     await page.reload();
-    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    if (mobile) await tab("route");
     await page.waitForSelector("#listContainer .route-step");
     assert.deepEqual(await order(), head, "confirmed order persists after reload");
 
@@ -150,7 +151,7 @@ async function exercise(browser, data, mobile) {
     await page.evaluate(id => window.openBoothPopover(id), bought);
     assert.equal(await page.locator("#popMoveTo option").count(), 0, "bought station offers no move");
     await page.click("#popCloseBtn");
-    if (mobile) await page.click('[data-mobile-tab-target="route"]');
+    if (mobile) await tab("route");
 
     // All-days view: other-day rows show their day but cannot be inserted into today's route.
     await page.click('.day-tab[data-day="0"]');
