@@ -6,7 +6,7 @@ branch: test/integration
 integration_branch: test/integration
 scope: venue
 scope_exempt: backend/route_plan.py, static/core/data_provider.js, static/core/route_plan.js  # 跨范围接线说明：backend/route_plan.py（editor）只在 _read 中用 normalize_entry_id / resolve_day_entry 迁移已保存的旧起点并 UPDATE route_plans，不改锁、版本与站序语义；static/core/data_provider.js（offline）只新增 loadVenueChoices / saveVenueChoices 两个 Provider 方法与 venue_choices:<event> 元数据键，不改离线同步/缓存/用户隔离；static/core/route_plan.js（editor）只在 read 中用 router.resolveDayEntry 校验入口并回写 saved.entry，不改锁对、草稿或版本冲突规则。
-reviewed_commit: 55de292c61d2ac276db21a25f2e0f95e4da6d413
+reviewed_commit: 760a84935eed6232c45af5e2c83f7b53086b0dd7
 round: 1
 status: READY_FOR_REVIEW
 spec_partial: false
@@ -17,15 +17,16 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:05:00+08:00
+updated_at: 2026-12-19T17:40:00+08:00
 ---
 
 # 评审单：Venue 后续三项（当天起点门位、账号级选择持久化、M20 第 4 期通行规则）
 
 ## 1. 提审范围与依赖
 
-- **功能分支基线**：`feat/venue-followups` 从 `origin/main`（`14468a6` 含入口/出口修复）切出，开发中快进同步到 `origin/main` 的 `942e994`（`phase-chore-agents-workflow`，仅 AGENTS.md 与评审单文档），本单审核提交 **`55de292c61d2ac276db21a25f2e0f95e4da6d413`**（特性分支提交，非 `test/integration` 合并提交）。
-- **集成**：已用 `git merge --no-ff feat/venue-followups` 合入 `test/integration`，无冲突；`test/integration` 原有 M22 清单合并、M20 P3 R2 等改动保持不动。
+- **功能分支基线**：`feat/venue-followups` 从 `origin/main` 切出，提审前已 `git rebase origin/main` 到最新基线 **`ba9b23d`**（含 `phase-m17-p1`、`phase-chore-submit-check`、`phase-fix-perf-benchmark-ci-only`），无冲突；本单审核提交 **`760a84935eed6232c45af5e2c83f7b53086b0dd7`**（特性分支提交，非 `test/integration` 合并提交）。
+- **集成**：已用 `git merge --no-ff feat/venue-followups` 合入 `test/integration`，无冲突；`test/integration` 原有 M22 清单合并、M20 P3 R2、M23 半格等改动保持不动。
+- **提审自检（AGENTS.md 4.6）**：`run-tests` 已按 `760a849` 记录 `with-pymupdf` / `without-pymupdf` 双环境通过；`check-submit` 对基线、范围与测试记账全部通过。
 - **scope**：`scope: venue`。`specs/`、`docs/`、`tests/` 为共享目录；3 个跨范围文件登记在 `scope_exempt`，理由见 frontmatter 与下文。
 - **规格与文档**：`specs/venue-followups/{requirements,design,roadmap,testing}.md` 四件套、`specs/README.md` 索引、`docs/api.md`（`/api/venue/choices`、`passage_rules`、新门位起点与迁移）、`docs/design/architecture.md`（第 3 节更新 + 第 4 节有向图）已同步。
 - **整单提审**：三项需求一次性完成，未分期，`spec_partial: false`。无外部阻塞项。
@@ -47,8 +48,8 @@ updated_at: 2026-12-19T17:05:00+08:00
 
 | 命令 | 特性分支 | `test/integration` |
 | --- | --- | --- |
-| `python3 -m unittest discover -s tests -p 'test_*.py'`（PyMuPDF 已装） | 297 项通过，跳过 1 | **317 项通过，跳过 1，0 失败** |
-| `PYTHONPATH=/tmp/nofitz python3 -m unittest discover -s tests -p 'test_*.py'`（模拟未装 PyMuPDF） | 297 项通过，跳过 9 | **317 项通过，跳过 9，0 失败** |
+| `python3 -m unittest discover -s tests -p 'test_*.py'`（PyMuPDF 已装） | 317 项通过，跳过 1 | **341 项通过，跳过 1，0 失败** |
+| `PYTHONPATH=/tmp/nofitz python3 -m unittest discover -s tests -p 'test_*.py'`（模拟未装 PyMuPDF） | 317 项通过，跳过 9 | **341 项通过，跳过 9，0 失败** |
 | `node tests/test_js_router_parity.js` | `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2159` | 同左，通过 |
 | `node tests/test_m20_route_editor.js` | 通过 | 通过 |
 | `node --check`（改动的 JS） | 通过 | 通过 |

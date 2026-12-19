@@ -6,11 +6,12 @@
 
 | 层 | 命令 | 覆盖 |
 | --- | --- | --- |
-| Python 全量 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 296 项（含本单 12 项）；装 PyMuPDF 与未装两种环境各一次 |
+| Python 全量 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 317 项（含本单 12 项）；装 PyMuPDF 与未装两种环境各一次 |
 | JS 语法 | `node --check static/core/*.js static/app.js ...` | 新增镜像函数与只读面板 |
 | 同构 parity | `node tests/test_js_router_parity.js` | M13 路网 11 对路径 / 9 站 |
 | 离线编辑器 | `node tests/test_m20_route_editor.js` | 入口/出口/锁/权重/改日 |
 | 门禁 | `python3 scripts/agent_guard.py check-branch / check-privacy / check-spec specs/venue-followups` | 分支、隐私、Spec 四件套 |
+| 提审自检 | `python3 scripts/agent_guard.py run-tests` + `check-submit docs/reviews/phase-venue-followups-review.md` | 双 PyMuPDF 环境记账、分支/基线/范围门禁（AGENTS.md 4.6） |
 | 范围 | `~/comiket-dashboard/scopes.json` + `merge_main.py` 模拟 | scope 越界与公共文件 120 行上限 |
 
 ## 新增回归用例（`tests/test_venue_followups.py`）
@@ -20,16 +21,17 @@
 - **通行规则**：合成 6 节点线性通道 + 绕行路；`one_way` 反向 102→119 m、`closed` 双向 119 m；`active_passage_rules` 的 `days`/`windows`/`status`/`event_code`/`map_id` 作用域；Python 与 JS 在 `activePassageRules`、`findCorridorPath`、`travelCost`、`planRoute` 完全一致；导出 Markdown 随规则变化；C109 空规则不改变结果。
 - **只读面板**：源码守卫断言 `.hall-rules`、「只读」、转义与无规则写入接口；`static/hall_entrances.css` 有对应样式。
 
-## 实测记录（2026-12-19，特性分支 + test/integration）
+## 实测记录（2026-12-19，特性分支 + `test/integration`）
 
-基线 `origin/main` 已前进到 `942e994`（含 `phase-chore-agents-workflow`），特性分支已快进同步到该基线后再实现。特性分支提交 **`55de292c61d2ac276db21a25f2e0f95e4da6d413`**（评审单 `reviewed_commit`）；合入 `test/integration` 无冲突。
+提审前已 `git rebase origin/main` 到最新基线 `ba9b23d`（含 `phase-m17-p1`、`phase-chore-submit-check`、`phase-fix-perf-benchmark-ci-only`），无冲突；特性分支最终提交 **`760a84935eed6232c45af5e2c83f7b53086b0dd7`**（评审单 `reviewed_commit`）。`run-tests` 双环境通过记录按该提交记账。
 
 | 命令 | 特性分支结果 | `test/integration` 结果 |
 | --- | --- | --- |
-| `python3 -m unittest discover -s tests -p 'test_*.py'`（PyMuPDF 已装） | **297 项通过，跳过 1，0 失败** | **317 项通过，跳过 1，0 失败** |
-| `PYTHONPATH=/tmp/nofitz python3 -m unittest discover -s tests -p 'test_*.py'`（模拟未装 PyMuPDF） | **297 项通过，跳过 9，0 失败** | **317 项通过，跳过 9，0 失败** |
+| `python3 -m unittest discover -s tests -p 'test_*.py'`（PyMuPDF 已装） | **317 项通过，跳过 1，0 失败** | **341 项通过，跳过 1，0 失败** |
+| `PYTHONPATH=/tmp/nofitz python3 -m unittest discover -s tests -p 'test_*.py'`（模拟未装 PyMuPDF） | **317 项通过，跳过 9，0 失败** | **341 项通过，跳过 9，0 失败** |
+| `python3 scripts/agent_guard.py run-tests`（双环境 + node 检查） | 通过 | — |
 
-未装 PyMuPDF 用抛出 `ImportError` 的 `fitz.py` 影子模块模拟；8 个 PDF 实测与 1 个环境项按 `skipUnless` 跳过。`test/integration` 的 317 项含 M22、M20 P3 等同期分支回归。以下检查在特性分支与 `test/integration` 均通过。
+未装 PyMuPDF 用抛出 `ImportError` 的 `fitz.py` 影子模块模拟；8 个 PDF 实测与 1 个环境项按 `skipUnless` 跳过。`test/integration` 的 341 项含 M22、M20 P3、M23、M17 等同期分支回归。以下检查在特性分支与 `test/integration` 均通过。
 
 | 命令 | 结果 | 说明 |
 | --- | --- | --- |
