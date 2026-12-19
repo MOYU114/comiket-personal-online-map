@@ -4,14 +4,7 @@
   const W = 1800;
   const H = 1270;
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const BLOCK_PALETTE = [
-    { fill: "#e11d48", stroke: "#be123c" },
-    { fill: "#d97706", stroke: "#b45309" },
-    { fill: "#0284c7", stroke: "#0369a1" },
-    { fill: "#7c3aed", stroke: "#6d28d9" },
-    { fill: "#059669", stroke: "#047857" },
-    { fill: "#db2777", stroke: "#9d174d" },
-  ];
+  const GRID_STYLE = { fill: "#cbd2dc", stroke: "#8492a5" };
   let active = null;
 
   function escapeAttr(value) {
@@ -308,19 +301,13 @@
         const y0 = Math.min(Number(cell.y0), Number(cell.y1));
         const y1 = Math.max(Number(cell.y0), Number(cell.y1));
         if (![x0, y0, x1, y1].every(Number.isFinite)) continue;
-        groups.get(key).rects.push([x0, y0, x1, y1]);
+        groups.get(key).rects.push(cell);
       }
       const keys = Array.from(groups.keys()).sort();
-      return keys.map((key, index) => {
+      return keys.map(key => {
         const group = groups.get(key);
-        const palette = BLOCK_PALETTE[index % BLOCK_PALETTE.length];
-        const d = group.rects.map(([x0, y0, x1, y1]) => {
-          const wx0 = (x0 / 100 * W).toFixed(1);
-          const wy0 = (y0 / 100 * H).toFixed(1);
-          const wx1 = (x1 / 100 * W).toFixed(1);
-          const wy1 = (y1 / 100 * H).toFixed(1);
-          return `M${wx0} ${wy0}H${wx1}V${wy1}H${wx0}Z`;
-        }).join("");
+        const palette = GRID_STYLE;
+        const d = group.rects.map(cell => root.ComiketRegionCells.shape(cell, root.ComiketCellGeometry)).join("");
         return `<path class="editor-cell-block" data-hall="${escapeAttr(group.hall)}" data-block="${escapeAttr(group.block)}" d="${d}" fill="${palette.fill}" stroke="${palette.stroke}" vector-effect="non-scaling-stroke" />`;
       }).join("");
     }

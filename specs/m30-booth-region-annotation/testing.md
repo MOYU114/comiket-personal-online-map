@@ -1,0 +1,12 @@
+# 实测记录 · 2026-12-20
+
+基线 deea372，代码提交 8f6ebabd17390434bc09e924ba968f49f59bcd3d。`python3 scripts/agent_guard.py run-tests`：with-pymupdf 45/45（26s），without-pymupdf 45/45（32s）。最终文档提交的 SHA、CI 与集成记录随评审单同步。
+
+`node tests/test_m30_regions.js` 与 `python3 -m unittest discover -s tests -p test_m30_regions.py` 通过。`python3 tests/m30_preview.py <截图目录>` 使用临时 SQLite、真实页面、Chrome 375×812 触屏模拟与 1440×900 桌面。两端カ、オ、エ 12→28→27 格，撤销重做后保存为一条；五站 ID 与路径点一致。双指打断不提交，调整属性、刷新、断网编辑、重连及删除通过。验证独立 a/b 填色及取消 a 后的透明度。修复底部导航遮挡、旧版 M12 独立渲染兼容和触屏入口；未改旧测试。截图不含真实用户数据。
+
+# 测试计划
+
+1. Node 真实格库与历史：中心/边缘、跨区岛、异形空洞、重复、单击、撤销重做；叠层、色值、删除恢复、账号届次地图与离线队列。
+2. Python 临时库：校验官方格、跨用户/跨图、增删改、原子失败；标注前后路线一致。回归 M12、15、20、23 和 26。
+3. 临时示例服务实测 375×812、1440×900：灰格、多框异形、属性、多优先级半格、查看再编辑各一图。验证缩放平移、双指中断、不透传、刷新、离线编辑与回网。
+4. 特性与集成运行 `python3 scripts/agent_guard.py run-tests`，最终特性 SHA 两项 CI verify 成功后执行 `python3 scripts/agent_guard.py check-submit docs/reviews/phase-m30-review.md`。全绿才推送一单。
