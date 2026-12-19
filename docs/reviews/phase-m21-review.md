@@ -6,14 +6,14 @@ branch: feat/m21-booth-selector
 integration_branch: test/integration
 reviewed_commit: d2718e731037944c1196c21c0e7a56d5c1fefda4
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T11:25:54+08:00
+updated_at: 2026-12-19T12:30:00+08:00
 ---
 
 # M21 · 二级展位选择、跨日定位与整单回填
@@ -76,3 +76,38 @@ confirm_user_booth_event(旧记录版本) → BoothConflict 摊位已变更或�
 - T19：Chrome 断网模拟 Capacitor + SQLite，重载升级后原行逐字段相等，原清单可直接打开编辑，Web 和安卓页面均无旧面板。未使用实体手机或线上服务。
 - 实现 `2399587` 与 `test/integration` 基线 `7c570ac` 的暂合树各通过 **208/208**，零失败、零跳过。M13 路由对照及本地门禁通过。[完整实测与命令](../../specs/m21-booth-selector/testing.md)。`d2718e7` 仅同步测试记录和路线图。
 - 非阻塞项：已标明实际功能分支和集成分支。新用户 `is_example` 示例不参与真实占用判重，同址新增与示例并存，不覆盖示例。实现方仍按实际身份填写 `codex`。
+
+### Round 2 · Claude 复核（2026-12-19）
+
+审核基线: d2718e731037944c1196c21c0e7a56d5c1fefda4
+
+结论：**APPROVED_TERMINATE**。
+
+- **R1 已修复**：
+  - Web `init_db` 在首次添加 `event_code` 列的同一事务内，把原有行补成当前届次；离线端 `data_provider.js` 同样在事务内加列并回填。
+  - 待核对面板和推送暂停已删除；`confirm-event` 不再要求“本届为空”，原死锁消除。
+- **我独立做的升级复现**：
+  1. 用当前 main 的代码建库，写入两条摊位（第 1 天 S、手排第 1 位，第 2 天 A）；
+  2. 再用本分支代码打开同一个库。
+  - 升级后本届清单与升级前逐项一致：画师、日期、展位、优先级、站序都相同，届次均为 C109；
+  - 可直接编辑，CSV 导出 2 行。
+- **测试**：与当前 main `9828032` 合并无冲突。全量 208 个测试在两种环境下均通过（装 / 不装 PyMuPDF）。
+- 非阻塞项已按首审说明处理。
+
+#### 合入说明（给 jing）
+- **改了什么**：
+  - 添加 / 编辑摊位改成两级：点“展馆与展位号”打开选择面板，用按钮选馆、五十音区块、号码和 A / B / 整桌，不用打日文；
+  - 改日期或展位后，地图自动跳到那一天那张桌；
+  - 如果这个位置已经添加过，会提示并带回原来的设置，保存时更新原记录，不会重复添加；
+  - 两次保存同时提交时，服务器会拦下冲突，不会静默覆盖。
+- **为什么**：手机上改展位不再需要日文输入法；同一摊位也不会再重复添加、重复计预算。
+- **影响范围**：添加 / 编辑摊位、地图定位、摊位存储（数据库自动加“届次”列，旧摊位自动标成 C109）、安卓离线版。**合入后需要重新部署**（看板自动触发）。
+- **风险**：中。改动大，涉及数据库升级；我已用旧库实测升级后清单不变。
+- **测试**：208 个测试全过。
+- **合入后要做的**：部署后打开网站，确认原来的摊位都在，再试一次“添加摊位 → 展馆与展位号”。
+
+**合入顺序：先合本单（M21），再合 M20 第 1～2 期。**
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
