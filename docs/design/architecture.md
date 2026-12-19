@@ -84,3 +84,7 @@ flowchart TB
 ## M28 浏览器启动
 
 服务端按静态内容签发 X-Cmk-Build，HTML 引用同代 JS/CSS。SW 仅处理静态白名单，完整安装后写 ready 标记；缓存读取上限 1.1 秒，同代网络补读上限 4 秒。首次未受控导航须结合浏览器 Navigation Timing 和入口日志诊断。core/pwa_startup.js 对配置、身份、清单、动线 GET 执行 8+7 秒预算。离线身份仅供本地视图，恢复在线先验证账号。
+
+## 个人表格绑定
+
+`backend/sync_settings.py` 在 SQLite 初始化时仅保留有本人授权标记的表格目标，不更改规划偏好或摊位。`backend/cloud_sync.py` 使用本人 `drive.file` 授权访问表格，数据库快照独立运行。切换表格时自动推送默认关闭。

@@ -476,12 +476,11 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
         node_script = (
             "const els = {\n"
             "  cloudAuthModeBadge: { className: 'cloud-badge ok', textContent: '✅ 本人 Google 授权（在线）' },\n"
-            "  cloudDriveTokenBadge: { className: 'cloud-badge ok', textContent: '✅ 本会话已授权' },\n"
             "};\n"
             "const document = { getElementById(id) { return els[id] || null; } };\n"
             "const ui = {\n"
             "  user: { google_linked: true },\n"
-            "  cloudStatus: { sheet_auth_mode: 'user_oauth' },\n"
+            "  cloudStatus: { sheet_auth_mode: 'user_oauth', google_sheet_id: 'user_file' },\n"
             "  googleDriveToken: 'live-tok-abc',\n"
             "  googleDriveTokenExp: Date.now() + 3600000,\n"
             "};\n"
@@ -506,7 +505,6 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
             "    caughtCode,\n"
             "    tokenAfter: ui.googleDriveToken,\n"
             "    expAfter: ui.googleDriveTokenExp,\n"
-            "    tokenBadge: els.cloudDriveTokenBadge,\n"
             "    modeBadge: els.cloudAuthModeBadge,\n"
             "  }));\n"
             "})().catch(err => { console.error(err); process.exit(1); });\n"
@@ -517,10 +515,8 @@ class TestM6Batch2DriveOAuthAndMerge(unittest.TestCase):
         self.assertEqual(out["caughtCode"], "DRIVE_AUTH_REQUIRED")
         self.assertIsNone(out["tokenAfter"])
         self.assertEqual(out["expAfter"], 0)
-        self.assertEqual(out["tokenBadge"]["className"], "cloud-badge local")
-        self.assertEqual(out["tokenBadge"]["textContent"], "未授权")
         self.assertEqual(out["modeBadge"]["className"], "cloud-badge local")
-        self.assertEqual(out["modeBadge"]["textContent"], "⏸ 本人 Google 授权（需重新授权）")
+        self.assertEqual(out["modeBadge"]["textContent"], "已绑定，需授权")
 
 
 if __name__ == "__main__":

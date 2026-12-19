@@ -6,7 +6,6 @@ import io
 import json
 import math
 import re
-import secrets
 import sqlite3
 import threading
 import uuid
@@ -19,6 +18,7 @@ from .booth_identity import BoothLocation, parse_location, validate_location
 from .cell_geometry import parse_space_half
 from .config import DB_PATH, EXAMPLE_CSV_PATH, load_event_config
 from .coords import resolve_booth_coords, to_half_width
+from .sync_settings import upgrade_sheet_settings
 
 CSV_FIELDS = [
     "id", "day", "priority", "bought", "route_order", "artist", "handle", "circle",
@@ -162,10 +162,6 @@ def unsanitize_csv_cell(val: Any) -> Any:
     return val
 
 
-def generate_sheet_verify_code() -> str:
-    return "CMK-" + secrets.token_hex(4).upper()
-
-
 def parse_links(raw: Any) -> list[dict[str, str]]:
     if isinstance(raw, list):
         out: list[dict[str, str]] = []
@@ -261,12 +257,9 @@ def init_db(db_path: Path | None = None) -> None:
 
                 CREATE TABLE IF NOT EXISTS user_settings (
                     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                    google_sheet_id TEXT NOT NULL DEFAULT '',
+                    personal_sheet_id TEXT NOT NULL DEFAULT '',
                     google_sheet_tab TEXT NOT NULL DEFAULT 'booths',
                     auto_sync_sheet INTEGER NOT NULL DEFAULT 0,
-                    sheet_verified INTEGER NOT NULL DEFAULT 0,
-                    sheet_verify_code TEXT NOT NULL DEFAULT '',
-                    sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa',
                     planner_weights TEXT NOT NULL DEFAULT '{}',
                     venue_choices TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
@@ -326,12 +319,7 @@ def init_db(db_path: Path | None = None) -> None:
             settings_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_settings)").fetchall()}
             if "catalog_color_map" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN catalog_color_map TEXT NOT NULL DEFAULT '{}'")
-            if "sheet_verified" not in settings_cols:
-                conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verified INTEGER NOT NULL DEFAULT 0")
-            if "sheet_verify_code" not in settings_cols:
-                conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_verify_code TEXT NOT NULL DEFAULT ''")
-            if "sheet_auth_mode" not in settings_cols:
-                conn.execute("ALTER TABLE user_settings ADD COLUMN sheet_auth_mode TEXT NOT NULL DEFAULT 'legacy_sa'")
+            upgrade_sheet_settings(conn, settings_cols)
             if "planner_weights" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN planner_weights TEXT NOT NULL DEFAULT '{}'")
             if "venue_choices" not in settings_cols:
@@ -1418,26 +1406,15 @@ def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, An
     with _DB_LOCK, get_conn(db_path) as conn:
         row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
         if not row:
-            code = generate_sheet_verify_code()
             conn.execute(
-                """
-                INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, sheet_verified, sheet_verify_code, updated_at)
-                VALUES (?, '', 'booths', 0, 0, ?, ?)
-                ON CONFLICT(user_id) DO NOTHING
-                """,
-                (user_id, code, _utcnow()),
+                "INSERT INTO user_settings (user_id, updated_at) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING",
+                (user_id, _utcnow()),
             )
             row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
-        code = (row["sheet_verify_code"] if row else "") or generate_sheet_verify_code()
-        if row and not row["sheet_verify_code"]:
-            conn.execute("UPDATE user_settings SET sheet_verify_code = ? WHERE user_id = ?", (code, user_id))
         return {
-            "google_sheet_id": row["google_sheet_id"] if row else "",
+            "google_sheet_id": row["personal_sheet_id"] if row else "",
             "google_sheet_tab": (row["google_sheet_tab"] if row else "") or "booths",
             "auto_sync_sheet": bool(row["auto_sync_sheet"]) if row else False,
-            "sheet_verified": bool(row["sheet_verified"]) if row else False,
-            "sheet_verify_code": code,
-            "sheet_auth_mode": (row["sheet_auth_mode"] if (row and "sheet_auth_mode" in row.keys() and row["sheet_auth_mode"]) else "legacy_sa"),
         }
 
 
@@ -1447,89 +1424,32 @@ def save_user_settings(user_id: str, settings: dict[str, Any], db_path: Path | N
     sheet_id = str(settings.get("google_sheet_id", cur["google_sheet_id"])).strip()
     sheet_tab = str(settings.get("google_sheet_tab", cur["google_sheet_tab"])).strip() or "booths"
     auto_sync = _parse_bool(settings.get("auto_sync_sheet", cur["auto_sync_sheet"]))
-    raw_mode = str(settings.get("sheet_auth_mode", cur.get("sheet_auth_mode", "legacy_sa"))).strip().lower()
-    sheet_auth_mode = raw_mode if raw_mode in ("legacy_sa", "user_oauth") else "legacy_sa"
+    if not sheet_id or (sheet_id != cur["google_sheet_id"] and "auto_sync_sheet" not in settings):
+        auto_sync = False
 
     if sheet_id and not _SHEET_ID_RE.match(sheet_id):
         raise ValueError("Google Sheet ID 格式无效")
     if len(sheet_tab) > 64 or _SHEET_TAB_FORBIDDEN_RE.search(sheet_tab):
         raise ValueError("Sheet Tab 工作表名包含非法字符或过长")
 
-    sheet_changed = sheet_id != cur["google_sheet_id"]
-    if sheet_id == "":
-        sheet_verified = False
-        verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
-    elif sheet_auth_mode == "user_oauth":
-        # User OAuth drive.file enforces per-user Google file isolation directly
-        sheet_verified = True
-        verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
-    elif sheet_changed:
-        # Changing to a new sheet ID under legacy_sa requires fresh ownership verification
-        sheet_verified = False
-        verify_code = generate_sheet_verify_code()
-    else:
-        sheet_verified = bool(cur["sheet_verified"])
-        verify_code = cur["sheet_verify_code"] or generate_sheet_verify_code()
-
     with _DB_LOCK, get_conn(db_path) as conn:
-        if sheet_id and sheet_auth_mode == "legacy_sa":
-            # Only block if another user has ALREADY verified ownership of this Sheet ID
-            # (prevents unverified squatting / DoS against the real sheet owner).
-            other = conn.execute(
-                "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 1 AND sheet_auth_mode = 'legacy_sa' LIMIT 1",
-                (sheet_id, user_id),
-            ).fetchone()
-            if other:
-                raise ValueError("该 Google Sheet 已被其他账号验证并绑定，无法重复绑定")
-
         conn.execute(
             """
-            INSERT INTO user_settings (user_id, google_sheet_id, google_sheet_tab, auto_sync_sheet, sheet_verified, sheet_verify_code, sheet_auth_mode, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO user_settings (user_id, personal_sheet_id, google_sheet_tab, auto_sync_sheet, updated_at)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
-                google_sheet_id=excluded.google_sheet_id,
+                personal_sheet_id=excluded.personal_sheet_id,
                 google_sheet_tab=excluded.google_sheet_tab,
                 auto_sync_sheet=excluded.auto_sync_sheet,
-                sheet_verified=excluded.sheet_verified,
-                sheet_verify_code=excluded.sheet_verify_code,
-                sheet_auth_mode=excluded.sheet_auth_mode,
                 updated_at=excluded.updated_at
             """,
-            (user_id, sheet_id, sheet_tab, int(auto_sync), int(sheet_verified), verify_code, sheet_auth_mode, _utcnow()),
+            (user_id, sheet_id, sheet_tab, int(auto_sync), _utcnow()),
         )
     return {
         "google_sheet_id": sheet_id,
         "google_sheet_tab": sheet_tab,
         "auto_sync_sheet": auto_sync,
-        "sheet_verified": sheet_verified,
-        "sheet_verify_code": verify_code,
-        "sheet_auth_mode": sheet_auth_mode,
     }
-
-
-def mark_user_sheet_verified(user_id: str, sheet_id: str, db_path: Path | None = None) -> None:
-    init_db(db_path)
-    now = _utcnow()
-    with _DB_LOCK, get_conn(db_path) as conn:
-        other = conn.execute(
-            "SELECT user_id FROM user_settings WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 1 LIMIT 1",
-            (sheet_id, user_id),
-        ).fetchone()
-        if other:
-            raise ValueError("该 Google Sheet 已被其他账号验证并绑定，无法重复绑定")
-        conn.execute(
-            "UPDATE user_settings SET sheet_verified = 1, updated_at = ? WHERE user_id = ? AND google_sheet_id = ?",
-            (now, user_id, sheet_id),
-        )
-        # Clear any unverified squatters who had entered this Sheet ID before the real owner verified it
-        conn.execute(
-            """
-            UPDATE user_settings
-            SET google_sheet_id = '', auto_sync_sheet = 0, sheet_verified = 0, updated_at = ?
-            WHERE google_sheet_id = ? AND user_id != ? AND sheet_verified = 0
-            """,
-            (now, sheet_id, user_id),
-        )
 
 
 def snapshot_sqlite_bytes(db_path: Path | None = None) -> bytes:

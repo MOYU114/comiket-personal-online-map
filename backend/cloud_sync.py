@@ -9,7 +9,6 @@ Two independent sync layers:
 2. Per-User Google Sheets Bidirectional Sync (User Incremental OAuth `drive.file` ONLY):
    - Every Sheets operation requires a verified `X-Drive-Access-Token` matching the logged-in
      user's `google_sub`, `GOOGLE_OAUTH_CLIENT_ID` (`aud`), and `drive.file` scope.
-   - Legacy shared Service Account Sheets sync has been completely retired (zero fallback).
 """
 from __future__ import annotations
 
@@ -166,7 +165,7 @@ def _safe_google_error(status_code: int) -> str:
     if status_code == 401:
         return "Google 云盘授权已过期或无效（HTTP 401），请重新授权"
     if status_code == 403:
-        return "无权访问该 Google Sheet（HTTP 403），请通过「一键新建表格」或「从云盘选择表格」重新授权该文件"
+        return "无权访问该 Google 表格（HTTP 403），请检查当前账号的文件权限"
     if status_code == 404:
         return "未找到该 Google Sheet 或工作表（HTTP 404），请检查表格是否存在或工作表名是否正确"
     if status_code == 429:
@@ -418,13 +417,16 @@ def _update_user_state(user_id: str, **kwargs: Any) -> None:
         st.update(kwargs)
 
 
+def reset_sheet_sync_status(user_id: str) -> None:
+    with _STATE_LOCK:
+        _USER_SYNC_STATE.pop(user_id, None)
+
+
 def get_user_cloud_status(user_id: str, db_path: Path | None = None) -> dict[str, Any]:
     settings = get_user_settings(user_id, db_path=db_path)
     sheet_id = settings["google_sheet_id"]
     sheet_tab = settings["google_sheet_tab"] or "booths"
     auto_sync = bool(settings["auto_sync_sheet"])
-    sheet_auth_mode = settings.get("sheet_auth_mode") or "legacy_sa"
-    needs_migration = bool(sheet_id and sheet_auth_mode != "user_oauth")
     st = _get_user_state(user_id)
     with _STATE_LOCK:
         gcs_st = dict(_GCS_STATE)
@@ -435,8 +437,7 @@ def get_user_cloud_status(user_id: str, db_path: Path | None = None) -> dict[str
         "google_sheet_id": sheet_id,
         "google_sheet_tab": sheet_tab,
         "auto_sync_sheet": auto_sync,
-        "sheet_auth_mode": sheet_auth_mode,
-        "needs_migration": needs_migration,
+        "sheet_auth_mode": "user_oauth" if sheet_id else None,
         "sheet_url": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id else None,
         "last_sync_at": st["last_sync_at"],
         "last_action": st["last_action"],
@@ -447,20 +448,9 @@ def get_user_cloud_status(user_id: str, db_path: Path | None = None) -> dict[str
 
 def _resolve_sheet_token(
     user_id: str,
-    settings: dict[str, Any],
     user_access_token: str | None = None,
     db_path: Path | None = None,
 ) -> str:
-    """Strictly require verified per-user Google OAuth `drive.file` token (zero SA fallback).
-
-    Legacy `legacy_sa` bindings are rejected with `DriveAuthRequiredError` instructing the user
-    to migrate via Google Picker or One-Click Create Sheet.
-    """
-    mode = settings.get("sheet_auth_mode") or "legacy_sa"
-    if mode != "user_oauth":
-        raise DriveAuthRequiredError(
-            "旧版共享服务账号云盘同步已下线，请通过「从云盘选择表格」或「一键新建我的 Comiket 表格」完成本人 Google 授权迁移"
-        )
     verify_user_drive_token(user_id, user_access_token, db_path=db_path)
     return str(user_access_token).strip()
 
@@ -511,7 +501,7 @@ def create_user_sheet(
 
         save_user_settings(
             user_id,
-            {"google_sheet_id": sheet_id, "google_sheet_tab": clean_tab, "sheet_auth_mode": "user_oauth"},
+            {"google_sheet_id": sheet_id, "google_sheet_tab": clean_tab, "auto_sync_sheet": False},
             db_path=db_path,
         )
         now = _utcnow()
@@ -539,12 +529,12 @@ def push_user_sheet(
     sheet_id = settings["google_sheet_id"]
     tab = settings["google_sheet_tab"] or "booths"
     if not sheet_id:
-        raise ValueError("请先在云盘同步设置中一键新建或选择您的 Google 表格")
+        raise ValueError("请先绑定个人 Google 表格")
 
     _update_user_state(user_id, in_progress=True)
     try:
         tok = _resolve_sheet_token(
-            user_id, settings, user_access_token=user_access_token, db_path=db_path
+            user_id, user_access_token=user_access_token, db_path=db_path
         )
         values = export_user_booths_rows(user_id, db_path=db_path)
         if not values:
@@ -614,10 +604,10 @@ def preview_pull_user_sheet(
     sheet_id = settings["google_sheet_id"]
     tab = settings["google_sheet_tab"] or "booths"
     if not sheet_id:
-        raise ValueError("请先在云盘同步设置中一键新建或选择您的 Google 表格")
+        raise ValueError("请先绑定个人 Google 表格")
 
     tok = _resolve_sheet_token(
-        user_id, settings, user_access_token=user_access_token, db_path=db_path
+        user_id, user_access_token=user_access_token, db_path=db_path
     )
     rows = _fetch_remote_sheet_rows(settings, tok)
     local_count = len(list_user_booths(user_id, db_path=db_path))
@@ -645,12 +635,12 @@ def pull_user_sheet(
     sheet_id = settings["google_sheet_id"]
     tab = settings["google_sheet_tab"] or "booths"
     if not sheet_id:
-        raise ValueError("请先在云盘同步设置中一键新建或选择您的 Google 表格")
+        raise ValueError("请先绑定个人 Google 表格")
 
     _update_user_state(user_id, in_progress=True)
     try:
         tok = _resolve_sheet_token(
-            user_id, settings, user_access_token=user_access_token, db_path=db_path
+            user_id, user_access_token=user_access_token, db_path=db_path
         )
         rows = _fetch_remote_sheet_rows(settings, tok)
         merge_stats: dict[str, int] = {}
