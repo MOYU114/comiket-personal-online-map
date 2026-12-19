@@ -36,6 +36,7 @@ pip install -r requirements-cloud.txt
 | :--- | :--- |
 | `PORT` | 监听端口（默认 `8780`） |
 | `DB_PATH` | 自定义 SQLite 路径（默认 `data/comiket.db`） |
+| `CMK_BUILD_ID` | 可选：覆盖前端缓存构建号（默认按 `static/` 与 `data/` 内容哈希自动计算，每次部署自动刷新手机端离线缓存） |
 | `ALLOW_REGISTRATION` | 是否允许新用户注册（`true` / `false`） |
 | `GOOGLE_OAUTH_CLIENT_ID` | Google OAuth 2.0 Web Client ID；填写后开启 Google 登录与本人云盘同步 |
 | `GOOGLE_PICKER_API_KEY` | 可选，限制 Referrer 的浏览器 API Key；填写后显示「📂 从云盘选择表格」，不填时用户仍可「一键新建表格」 |

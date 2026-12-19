@@ -28,14 +28,14 @@ flowchart TD
 
 1. **禁止直接操作 `main` / `master`（`main` 唯一合入通道）**：
    - Antigravity（AG）在**任何情况下都严禁推送 `main`（或 `master`）、严禁在主分支提交或强推（`git push --force`）、严禁修改 `supervisor_signoff`**。
-   - **`main` 只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单已审核通过的 `reviewed_commit`**（前提为测试全绿 + Claude `APPROVED_TERMINATE` + `scripts/agent_guard.py check-merge` 门禁通过）。唯一例外是 jing 本人的 owner override（见 4.7）：小需求由 jing 自审后可跳过 Claude 审核直接合入，其余门禁不变。
+   - **`main` 只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单已审核通过的 `reviewed_commit`**（正常路径：Claude `APPROVED_TERMINATE` + 测试通过）。**jing 是仓库 owner，优先级高于所有 Agent**：jing 本人用 git 手动合并，或在看板点「⚠ 强制合入（jing）」，都直接有效（见 4.7）。
 2. **一需求一分支**：
    - 必须从最新 `main` 拉出独立分支：
      - 功能分支：`feat/<module-id>-<short-name>`（例：`feat/m1-mobile-ui`、`feat/m2-vector-map`）
      - 缺陷修复：`fix/<short-name>`
      - 工程治理：`chore/<short-name>`（例：`chore/m0-agent-governance`）
 3. **集成测试分支（`test/integration`）与同次推送带评审单硬约束**：
-   - 所有特性/修复分支开发完成且本地自测通过后，统一合入 `test/integration` 做跨模块集成测试与回归，严禁跳过 `test/integration` 直接合并 `main`。
+   - 所有特性/修复分支开发完成且本地自测通过后，合入 `test/integration` 做跨模块集成预览与回归，冲突由各自分支在合入时解决。**`test/integration` 只是集成预览，不是进 `main` 的门槛**（jing 2026-12-19 定）：进 `main` 是按功能合入，即看板把评审单的 `reviewed_commit`（特性分支上的提交）合入最新 `main`；`reviewed_commit` 不要求已经在 `test/integration` 上，看板只做提示。不要把 `test/integration` 整体合进 `main`，那样会把没审完的单子一起带上线。
    - **合入必带评审单（同一次推送）**：往 `test/integration` 合入任何功能或修复，**必须在同一次 `git push` 中带上对应的 `docs/reviews/phase-*-review.md`**（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）；没有对应评审单的改动会被当作未审核，阻止其后的合入。
    - **一单对一基线（`reviewed_commit` 填功能/修复分支提交，禁改待审单）**：一张评审单只对应它的 `reviewed_commit`；**评审单的 `reviewed_commit` 必须填写该功能/修复分支（从最新 `main` 切出）的最新提交，严禁填写 `test/integration` 上的合并提交**；若功能依赖另一个未合入 `main` 的功能，应基于该依赖分支切出并在评审单中写明依赖，确保每张单子都能独立合入 `main`、互不阻塞。审核期间如果再往 `test/integration` 合入新功能或无关改动，**必须另开新的评审单，严禁修改已提审评审单的 `reviewed_commit`**（仅对同一评审单 `CHANGES_REQUESTED` 的定向修复才在原单更新为 `FIXED_READY_FOR_REVERIFY`）。
 4. **Swarm 并行隔离原则**：
@@ -163,7 +163,7 @@ updated_at: 2026-12-18T20:20:00+08:00
    | `offline` 离线与平台 | PWA、Service Worker、IndexedDB、安卓/iOS 打包 | `static/sw.js`、`static/manifest.json`、`static/core/data_provider.js`、`static/core/idb_*.js`、`mobile/` |
    | `import` 录入与识别 | 粘贴识别、展位选择器、CSV 导入、OCR、AI Skill | `backend/booth_*.py`、`backend/x_*.py`、`static/core/booth_*.js`、`static/core/x_parser.js` |
    | `governance` 流程与看板 | 门禁脚本、CI、评审模板与流程规范 | `scripts/agent_guard.py`、`.github/**`（`AGENTS.md` 属共享文件） |
-   - 评审单 frontmatter 必须写 `scope:`；改到其他范围的文件必须写进 `scope_exempt:` 并说明理由，由 Claude 审核，否则看板拒绝合入。
+   - 评审单 frontmatter 必须写 `scope:`；改到其他范围的文件应写进 `scope_exempt:` 并说明理由。越界只作提醒（`check-submit` 和看板合入都列出来），不拦提审也不拦合入。
    - 公共文件（`static/app.js`、`static/index.html`、`static/styles.css`、`static/mobile.*`、`backend/server.py`、`backend/db.py`、`backend/config.py`）每个文件单次改动不超过 **120 行**，只做接线，逻辑放进本范围的模块。
    - 各范围的样式写进自己的 css 文件（如 `static/route_editor.css`、`static/hall_entrances.css`、`static/offline.css`），不要堆进 `styles.css`。
    - `specs/`、`docs/`、`tests/` 为共享目录，任何范围都可以改。
@@ -197,12 +197,14 @@ updated_at: 2026-12-18T20:20:00+08:00
 3. **计时类断言只在 CI 上强校验**（环境变量 `CI` 或 `COMIKET_PERF_STRICT`）；本机负载高时只验证功能结果，不验证耗时。
 4. **整单做完再提审**（见 4.5 第 2 条），基于最新 `main`；提审时只需在对话里说一句“某某提审了”，审核方自己读评审单。
 
-### 4.7 主管 override：jing 自审后跳过 Claude 直接合入（jing 2026-12-19 定）
-1. **用途**：jing 自己能看懂、自己审过的小需求，不必等 Claude 审核。只有 jing 本人可以用，入口是看板「⏳ 审核中 / 待修复单子」里每张单子旁的黄色虚线按钮「⚠ 跳过 Claude 审核，我已自审直接合入」，点击后浏览器会弹一次确认框，确认后立即执行，不加等待。
-2. **适用范围**：状态为 `READY_FOR_REVIEW`、`FIXED_READY_FOR_REVERIFY` 或 `CHANGES_REQUESTED` 的单子（`CHANGES_REQUESTED` 时确认框会提醒 Claude 提过修改意见）。已取消的单子和规划单（`phase-plan-*`）不能 override；已经 `APPROVED_TERMINATE` 的单子照常点「同意合入 main」。
-3. **只跳过 Claude 审核这一项，其余门禁不变**：只合评审单里的 `reviewed_commit`；包含其他未审完单子的内容就拒绝；与最新 `main` 冲突就拒绝；防夹带校验、范围门禁（`scope` / `scope_exempt`）、文档门禁（`docs_exempt`）、隐私检查和全量单测、JS 语法检查照常执行，任何一项不过就不合入。没有「合入说明」也可以合，合并提交里会注明“无 Claude 合入说明”。
-4. **留痕**：合入脚本在评审单里写入 `status: APPROVED_TERMINATE`、`supervisor_signoff: APPROVED`、`review_override: "jing <时间> (owner override, no Claude approval; status was <原状态>)"`，并在正文追加「主管 override 合入」一节（谁、什么时候、原状态与轮次、合入的 `reviewed_commit`）和终止标记，保证 `check-review` / `check-merge` 与 `main` 上的记录一致。合并提交标题写 `(jing owner override via dashboard, no Claude review)`，`test/integration` 上的签字提交写 `jing owner override, merged without Claude review`。
-5. **AG / 开发方与 Claude 都不能使用或代写 override**，也不能自己往评审单里写 `review_override`；只能由看板合入脚本按 jing 的点击写入。
+### 4.7 owner 优先：jing 强制合入与冲突处理（jing 2026-12-19 定，取代原 override 规则）
+1. **jing 是 owner，决定谁合入、什么时候合入**。jing 本人用 git 命令手动合并，或在看板点「⚠ 强制合入（jing）」，都直接有效。冲突和遗留问题是合入之后再修的事，不是拒绝合入的理由。
+2. **看板强制合入按钮始终可点**（审核中、待修复、已通过但有冲突的单子都有），只有 jing 本人点。点了之后只有**隐私 / 密钥检查**仍会拦（公开仓库泄露无法撤回）；其余都变成提醒，列在合入结果里：
+   - 与最新 `main` 冲突：冲突文件按本分支版本合入，结果里列出需要之后检查的文件；
+   - 版本里带着其他未审完单子的内容、`reviewed_commit` 不在 `test/integration` 上、防夹带、范围、文档缺口、合并后测试没全过：都只提醒。
+   普通的「✅ 同意合入 main」（Claude 已 `APPROVED_TERMINATE`）照常检查冲突、文档和测试，不过就停下，jing 可以改点强制合入。
+3. **缺「合入说明」不拦**：合入脚本按特性分支的提交标题自动生成一段，并在结果里提醒。
+4. **留痕**：强制合入且 Claude 未审核通过时，合入脚本在评审单里记录 jing 强制合入（时间、原状态），合并提交标题写 `(jing owner override via dashboard, no Claude review)`。这些记录只由合入脚本按 jing 的点击写入，Agent 不手写。
 
 ---
 

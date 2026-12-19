@@ -5294,6 +5294,7 @@ async function boot() {
     document.getElementById("xFetchDetails").hidden = true;
     closeAuthOverlay();
     await loadUserData();
+    window.ComiketStartupGuard?.markBooted();
     return;
   }
   const [cfg, me] = await Promise.all([
@@ -5323,9 +5324,16 @@ async function boot() {
     renderUserArea();
     await loadUserData();
   } else {
+    // Only a definitive "not signed in" answer from the server reaches here; a
+    // failed/unreachable identity call throws instead (handled by the startup guard) so the
+    // signed-in UI and local list are never wiped because of a network/deploy blip.
     clearSessionState();
-    openAuthOverlay();
+    openAuthOverlay(me && me.authenticated === false && me.session_expired ? "登录状态已过期，请重新登录" : "");
   }
+  window.ComiketStartupGuard?.markBooted();
 }
 
-boot().catch(err => showToast("初始化失败：" + err.message));
+boot().catch((err) => {
+  showToast("初始化失败：" + (err && err.message));
+  window.ComiketStartupGuard?.fail(err);
+});

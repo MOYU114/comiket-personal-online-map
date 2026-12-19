@@ -22,7 +22,7 @@ Subcommands:
         Pre-submission self-check the implementer MUST run before asking for review:
         pushed branch, complete review frontmatter, reviewed_commit on the feature branch
         (not a test/integration merge), based on latest origin/main, clean worktree,
-        scope gate, and both test environments green (local record or GitHub CI).
+        scope (reported as a note only), and both test environments green (local record or GitHub CI).
     install-hooks
         Install local git pre-commit and pre-push hooks protecting `main` / `master`.
 """
@@ -637,7 +637,8 @@ def check_submit(
         if cfg is None:
             notes.append("未找到 scopes.json（~/comiket-dashboard/scopes.json 或 $COMIKET_SCOPES_FILE），跳过范围门禁")
         else:
-            errors.extend(scope_gate(meta, "origin/main", rc, cfg, cwd=cwd))
+            # jing 2026-12-19: scope never blocks; report it so the reviewer and jing can see it.
+            notes.extend(f"范围提醒（不拦提审）：{x}" for x in scope_gate(meta, "origin/main", rc, cfg, cwd=cwd))
 
     # 7. 两种测试环境都通过：本地记录或 GitHub CI 绿
     if rc:
