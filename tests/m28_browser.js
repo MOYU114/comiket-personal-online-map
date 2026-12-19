@@ -13,6 +13,13 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(),'cmk-pwa-'));
 function proxy(port) {
   return http.createServer((req,res) => {
     const key = req.url.split('?')[0];
+    if (fault === "late-body" && key === "/late-body") {
+      res.writeHead(200, {"Content-Type":"text/html;charset=utf-8"});
+      res.write(`<html><head><script src="/core/startup_guard.js"></script><script src="/core/pwa_startup.js"></script>`);
+      const timer=setTimeout(()=>res.write("</head><body><p>late</p>"),16000);
+      res.on("close",()=>clearTimeout(timer));
+      return;
+    }
     if (key === fault) {
       hits++;
       if (code === 'stall') return;
@@ -105,12 +112,37 @@ async function main() {
   await login();
   const shots=process.env.M28_SCREENSHOTS;
   if (shots) fs.mkdirSync(shots,{recursive:true});
+  fault="late-body";
+  await p.goto(url+fault,{waitUntil:"commit"});
+  await p.waitForSelector("#startupRecoveryRepair");
+  assert.equal(await p.locator("#startupRecovery").count(),1);
+  assert.equal(await p.evaluate(()=>document.readyState),"loading");
+  console.log("R2 late body OK");
+  fault="/api/config"; code=401;
+  await p.goto(url,{waitUntil:"domcontentloaded"});
+  await p.waitForSelector("#startupRecoveryRepair");
+  assert.equal(await p.evaluate(()=>ComiketStartupGuard.state.booted),false);
+  assert.equal(await p.evaluate(()=>ComiketStartup.snapshot().some(e=>e.stage==="interactive")),false);
+  console.log("R3 config 401 OK");
+  fault=null;
+  await verify(p,version);
   for (const [endpoint,width] of [['config',375],['auth/me',393],['booths',1440],['route',375]]) {
     await p.setViewportSize({width,height:900});
     fault='/api/'+endpoint; code='stall'; hits=0;
     await p.reload({waitUntil:'domcontentloaded'});
     await p.waitForSelector('#startupStage');
-    await p.waitForSelector('#startupRecovery');
+    if (endpoint === "config") {
+      await p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2);
+    } else if (endpoint === "auth/me") {
+      await p.waitForFunction(()=>window.__COMIKET_UI__?.authState==="offline" && window.__COMIKET_UI__?.booths?.length===2);
+      assert.ok(await p.evaluate(()=>navigator.onLine));
+      await p.waitForFunction(()=>document.querySelector("#listContainer").textContent.includes("架空") && !document.querySelector("#startupRecovery"));
+      console.log("R1 offline list OK");
+    } else if (endpoint === "booths") {
+      await p.waitForFunction(()=>window.__COMIKET_UI__?.booths?.length===2);
+    } else {
+      await p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2 || !!document.querySelector("#startupRecovery"));
+    }
     assert.equal(hits,2);
     assert.ok(await p.evaluate(()=>ComiketStartup.snapshot().some(e=>e.status==='retry')));
     if (shots && width!==393) await p.screenshot({path:path.join(shots,`${width===375?'mobile':'desktop'}-${width}-${endpoint}.png`)});
@@ -128,7 +160,7 @@ async function main() {
   assert.equal(await p.evaluate(()=>__COMIKET_UI__.user),null);
   console.log('M28_UPGRADE_EXPIRY_OK');
 }
-main().catch(e=>{console.error(e.message.slice(0,350));process.exitCode=1}).finally(async()=>{
+main().catch(e=>{console.error(e.stack.slice(0,350));process.exitCode=1}).finally(async()=>{
   if(ctx) await ctx.close();
   server?.close(); child.kill();
 });

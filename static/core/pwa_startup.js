@@ -59,6 +59,10 @@
         } catch(err) {
           if (!attempt && ctl.signal.aborted) { emit(stage,'retry',start); continue; }
           emit(stage,ctl.signal.aborted ? 'timeout' : err instanceof SyntaxError ? 'invalid':'network',start);
+          if (ctl.signal.aborted) {
+            // Only our own expired GET budget may trigger offline reads.
+            throw Object.assign(new Error("读取超时"), {name:"NetworkError", code:"CMK_READ_TIMEOUT"});
+          }
           throw err;
         } finally { clearTimeout(timer); }
       }

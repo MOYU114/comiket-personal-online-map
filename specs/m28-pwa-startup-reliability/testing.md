@@ -10,3 +10,8 @@
 
 ### 2026-12-19 本机 Chrome / f799a99 基线上的修复工作树
 NODE_PATH 指向 playwright-core，node tests/m28_browser.js；同一持久配置、真实 SW、虚拟账号。A/B/C 及坏包、重连共 9 次 DOM 就绪 311–1014ms，四次解除阻塞后重新导航 583/739/429/360ms。四类 GET 各两次；401 后离线身份不可用，保留快照两条及待同步一条。node tests/m17_pwa_browser.js、node tests/m22_browser.js 通过；node tests/m20_browser.js:256 等待 e1_wall 在基线与修复版均超时。原始生产故障未复现，未获得同条件修复前性能基线。
+
+### 预审 R1–R3 · 2026-12-20
+真实 Chrome 持久上下文：在线标志为真、身份 GET 两次超时后仅可读取同账号快照与待同步内容；正文延后超过 15 秒且解析未结束须补显唯一恢复面板；配置 401 要有恢复入口且不可标记 ready。明确身份失效后断网不得还原身份。
+
+3c0796f 后预审修复：node tests/m28_browser.js 与 node tests/m17_pwa_browser.js 通过，Chrome 真实 SW，四类阻塞 GET 各两次；身份超时后可见清单；正文 16 秒后仍 loading 时补显；配置 401 不报 interactive。python3 -m unittest discover -s tests -p test_p0_session_restore.py 9 项通过。

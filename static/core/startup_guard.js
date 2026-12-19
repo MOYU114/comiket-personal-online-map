@@ -69,8 +69,20 @@
     state.shown = false;
   }
 
+  let waitingForBody = null;
   function showPanel(reason) {
-    if (state.shown || !doc.body) return;
+    if (state.shown || state.booted) return;
+    if (!doc.body) {
+      if (!waitingForBody) {
+        waitingForBody = new root.MutationObserver(() => {
+          if (doc.body) showPanel(reason);
+        });
+        waitingForBody.observe(doc, { childList: true, subtree: true });
+      }
+      return;
+    }
+    waitingForBody?.disconnect();
+    waitingForBody = null;
     state.shown = true;
     const online = isOnline();
     const panel = doc.createElement("div");
@@ -126,6 +138,8 @@
 
   function markBooted() {
     if (state.booted) return;
+    waitingForBody?.disconnect();
+    waitingForBody = null;
     state.booted = true;
     root.ComiketStartup?.stop();
     root.removeEventListener("error", onError, true);

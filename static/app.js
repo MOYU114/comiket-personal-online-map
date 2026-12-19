@@ -118,6 +118,13 @@ async function api(url, opts = {}) {
   const { skipAuthRedirect, headers, ...fetchOpts } = opts;
   const owner = ui.user;
   if (owner && ui.authState === "offline" && !url.startsWith("/api/auth/")) {
+    // Offline startup must not pay another identity timeout for each local read.
+    if ((opts.method || "GET").toUpperCase() === "GET" && !window.ComiketStartupGuard?.state.booted) {
+      const offline = Object.assign(new Error("离线读取"), { name: "NetworkError" });
+      const cached = await globalThis.ComiketOffline?.fallbackApi?.(url, opts, offline);
+      if (cached !== undefined) return cached;
+      throw offline;
+    }
     if (navigator.onLine === false) throw new TypeError("Offline");
     const verified = await api("/api/auth/me", {skipAuthRedirect:true});
     if (verified.offline) throw new TypeError("Network unavailable");
@@ -5368,8 +5375,10 @@ async function boot() {
 }
 
 boot().catch((err) => {
-  if (err.status === 401) return window.ComiketStartupGuard?.markBooted?.();
-  ui.startupError = err.name === "TypeError" || err.name === "AbortError" ? "network" : "data";
+  if (err.status === 401 && document.getElementById("authOverlay")?.classList.contains("open")) {
+    return window.ComiketStartupGuard?.markBooted?.();
+  }
+  ui.startupError = err.name === "TypeError" || err.name === "AbortError" || err.name === "NetworkError" ? "network" : "data";
   showToast(ui.startupError === "network" ? "网络连接失败" : "数据加载失败");
   window.ComiketStartupGuard?.fail(err);
 });
