@@ -417,7 +417,7 @@ async function exercisePhase3(browser, data, mobile) {
       explore: document.querySelectorAll('[data-strategy="explore"]').length,
       laneSides: [...document.querySelectorAll(".lane-block-label")].map(el => ({ axis: el.dataset.axis, a: el.dataset.sideA, b: el.dataset.sideB })),
     }));
-    assert(counts.cells > 0 && counts.separators > 0 && counts.labels > 0, "cell overlay missing");
+    assert(counts.cells > 0 && counts.separators === 0 && counts.labels > 0, "cell overlay missing");
     assert(counts.laneLines >= 2 && counts.laneArrows > 0, "bidirectional lanes missing");
     assert.equal(counts.strategies, 3);
     assert.equal(counts.explore, 0);

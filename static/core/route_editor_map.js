@@ -51,8 +51,7 @@
         const cellsMap = (data && data.cells) || {};
         const list = Object.values(cellsMap).filter(cell => !cell.map_id || cell.map_id === mapId);
         const blocks = manual.computeBlocks(list);
-        const separators = manual.blockSeparators(blocks);
-        cache.cells.set(mapId, { cellsMap, list, blocks, separators });
+        cache.cells.set(mapId, { cellsMap, list, blocks });
         cache.loading.delete(mapId);
         if (ui.editingRoute || ui.showCellGrid) render();
       }).catch(() => {
@@ -309,20 +308,10 @@
       }).join("");
     }
 
-    function separatorsMarkup(info) {
-      return info.separators.map(cell => {
-        const x = cell.x0 / 100 * W;
-        const y = cell.y0 / 100 * H;
-        const width = (cell.x1 - cell.x0) / 100 * W;
-        const height = (cell.y1 - cell.y0) / 100 * H;
-        return `<rect class="block-separator" data-between="${escapeAttr(cell.between.join("|"))}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(0.8, width).toFixed(1)}" height="${Math.max(0.8, height).toFixed(1)}" />`;
-      }).join("");
-    }
-
     function lanesMarkup(mapId, side) {
       const lanes = lanesFor(mapId);
       const right = side === "right";
-      const offset = 4.2;
+      const offset = 1.25;
       const parts = [];
       for (const lane of lanes) {
         const vertical = lane.axis === "vertical";
@@ -380,7 +369,6 @@
       const info = cache.cells.get(mapId);
       const beforeCells = svg.querySelector("#layerBoothCells") || svg.querySelector("#layerRoute") || svg.querySelector("#layerOrderBadges");
       if (showCells && info) {
-        if (info.separators.length) insertLayer(svg, "layerBlockSeparators", separatorsMarkup(info), "#cellGrid", "#layerBoothCells");
         insertLayer(svg, "layerEditorCells", cellsMarkup(info, mapId), "#layerBoothCells", "#layerRoute");
       }
       if (editing) {

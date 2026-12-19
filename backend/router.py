@@ -122,6 +122,11 @@ def _project_point_to_segment(
 
 def _booth_face_point(pt: dict[str, Any], config: dict[str, Any]) -> tuple[float, float, float, float]:
     """Return (face_x, face_y, normal_x, normal_y) for a booth or entrance point."""
+    if pt.get("booth"):
+        official = resolve_booth_coords(str(pt["booth"]), config=config)
+        if (official and official.get("exact") and official.get("booth_tier") in ("island", "corner")
+                and official["map_id"] == pt.get("map_id")):
+            return official["ax"], official["ay"], 0.0, 0.0
     bbox = pt.get("cell_bbox")
     facing = str(pt.get("facing_aisle") or "")
     if (not isinstance(bbox, (list, tuple)) or len(bbox) != 4 or not facing) and pt.get("booth"):
