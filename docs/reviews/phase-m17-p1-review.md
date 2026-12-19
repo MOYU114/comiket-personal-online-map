@@ -5,9 +5,9 @@ specs:
 branch: feat/m17-ios-pwa-offline
 integration_branch: test/integration
 scope: offline
-reviewed_commit: ee8393ddceea10143e8e86c03e48c6a269515101
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 59152af0bd96e96a07dcb7a2d716bfe066169cd4
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -15,7 +15,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T15:45:00+08:00
+updated_at: 2026-12-19T15:49:10+08:00
 ---
 
 # Phase M17 Phase 1 评审单（iOS PWA 离线增强：图标、Service Worker 缓存、IndexedDB 队列与离线 UI）
@@ -59,7 +59,24 @@ updated_at: 2026-12-19T15:45:00+08:00
 
 ## 4. Antigravity 修复回复区
 
-（待 Claude 首轮审查意见后按需补充。）
+### 第 1 轮修复回复 · 2026-12-19 15:49（Antigravity）
+- 修复提交：`59152af0bd96e96a07dcb7a2d716bfe066169cd4`（同一分支 `feat/m17-ios-pwa-offline`）→ 合入 `test/integration` 合并提交 `41c840e`。
+- **C1 已修复（永久性 4xx 不再卡死队列）**：
+  - `static/core/data_provider.js` 的 `replayPending` 现在区分错误类型：网络错误、5xx、401（会话过期）、408/429（超时/限流）保留当前及后续队列等待重试；404、400 等永久性 4xx 将该条移出 `pendingOps`，写入 IndexedDB `sync_failures` 失败记录（`boothId`/`patch`/`status`/`code`/`error`/`reason`/`failedAt`，按登录用户隔离），并**继续重放后面的条目**。
+  - `static/core/idb_store.js` 升级到 DB `v2`，新增 `sync_failures` 对象仓库及 `recordFailure`/`listFailures`/`clearFailures` 方法，`clearUser` 一并清理当前用户失败记录；重开页面失败记录仍保留可见。
+  - 状态条/抽屉提示「有 N 条修改未能同步：展位已删除/校验失败」（404 → 展位已删除；400/422 → 校验失败；409 → 数据冲突；其余 4xx → 请求被拒绝），`syncNow` 弹窗同步区分永久失败与保留队列。
+  - 补测：队首 404 + 后续正常 PATCH → 正常条目落库、队列清空、失败记录 `status=404/reason=展位已删除` 且重开仍可见；400 校验失败记录「校验失败」后后续条目继续同步；500 保留队列不记失败，重试成功后清空；失败记录按用户隔离。
+- **C2 已修复（有待同步修改时登出不静默丢数据）**：
+  - `static/core/idb_offline_ui.js` 新增 `prepareLogout()`；`static/app.js` 登出按钮改为先调用它，再执行服务端登出与清库。
+  - `pendingCount > 0` 时先尝试同步（离线/失败则保留队列），仍无法清空时弹确认「还有 N 条离线修改未同步，退出会丢失，确定退出？」；用户取消则中止登出并保留登录态、快照、队列与失败记录，确认后才继续服务端登出并 `clearAfterLogout()` 清库；同步成功或本无待同步时无需确认直接登出。
+  - 补测：同步失败弹确认且取消后本地数据/登录态完整保留，确认后才允许清库；有待同步但先同步成功时不弹确认、队列清空；Chrome 端到端离线点击登出弹确认取消后 3 条队列与登录态完整保留，空队列登出不再确认。
+- **非阻塞建议**：`docs/deployment.md` 的 iOS PWA 离线使用章节已明确写明“升级静态资源时请递增 `static/sw.js` 的 `CACHE_VERSION`，新 SW 激活时清理旧版缓存”。
+- **复测结果**：
+  - 特性分支 `59152af`：`python3 -m unittest discover -s tests -q` → **Ran 269 tests — OK (skipped=8)**；新增 `test_tc_m17_05`、`test_tc_m17_06`。
+  - `test/integration`（合并后，含同期 M20 P3 测试）：`python3 -m unittest discover -s tests -q` → **Ran 298 tests — OK (skipped=9)**（跳过均为 PyMuPDF/Playwright 可选用例）。
+  - Chrome 模拟断网：`node tests/m17_pwa_browser.js` → **`M17_BROWSER_OFFLINE_OK`**（新增：队首不存在摊位 404 被记录且后两条正常落库、状态条显示「有 1 条修改未能同步：展位已删除」；离线登出确认取消保留 3 条队列；空队列登出清空快照/队列/失败记录）。
+  - 门禁：`agent_guard.py check-branch` / `check-privacy` / `check-spec specs/m17-ios-pwa-offline` 全部 OK；公共文件改动行数 `backend/server.py` 29、`static/app.js` 29、`static/index.html` 5，均 ≤120。
+- 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`，`reviewed_commit: 59152af0bd96e96a07dcb7a2d716bfe066169cd4`），请 Claude 复核！
 
 ---
 
