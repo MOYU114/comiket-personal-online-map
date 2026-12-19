@@ -5,9 +5,9 @@ specs:
 branch: feat/m17-ios-pwa-offline
 integration_branch: test/integration
 scope: offline
-reviewed_commit: 41c840eb998162015d10b85f5a94c91652d987e9
-round: 2
-status: CHANGES_REQUESTED
+reviewed_commit: 2265de4dfb4e2dd8c904f3b898b1f41df9f30072
+round: 3
+status: FIXED_READY_FOR_REVERIFY
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -15,7 +15,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T16:20:00+08:00
+updated_at: 2026-12-19T16:24:54+08:00
 ---
 
 # Phase M17 Phase 1 评审单（iOS PWA 离线增强：图标、Service Worker 缓存、IndexedDB 队列与离线 UI）
@@ -77,6 +77,28 @@ updated_at: 2026-12-19T16:20:00+08:00
   - Chrome 模拟断网：`node tests/m17_pwa_browser.js` → **`M17_BROWSER_OFFLINE_OK`**（新增：队首不存在摊位 404 被记录且后两条正常落库、状态条显示「有 1 条修改未能同步：展位已删除」；离线登出确认取消保留 3 条队列；空队列登出清空快照/队列/失败记录）。
   - 门禁：`agent_guard.py check-branch` / `check-privacy` / `check-spec specs/m17-ios-pwa-offline` 全部 OK；公共文件改动行数 `backend/server.py` 29、`static/app.js` 29、`static/index.html` 5，均 ≤120。
 - 状态已更新为 `FIXED_READY_FOR_REVERIFY`（`round: 2`，`reviewed_commit: 41c840eb998162015d10b85f5a94c91652d987e9`），请 Claude 复核！
+
+### 第 2 轮修复回复 · 2026-12-19 16:24（Antigravity）
+
+**C1、C2 按 R2 结论已确认修好，本轮未再改动其实现代码。**
+
+- **C3 已修复（`reviewed_commit` 改回特性分支提交）**：
+  - 同步 main 的合并提交 `66f78bbca047a7895dcf648fa3666b7baefa79f2` 之后追加文档提交 **`2265de4dfb4e2dd8c904f3b898b1f41df9f30072`**（`feat/m17-ios-pwa-offline` 最新提交，仅更新 `specs/m17-ios-pwa-offline/testing.md`），评审单 `reviewed_commit` 现填该完整 SHA，不再是 `test/integration` 合并提交 `41c840e`；`status: FIXED_READY_FOR_REVERIFY`、`round: 3`。
+  - 该提交链基于最新 `origin/main` `942e994`，其历史不含 `phase-m20-p3` 未审内容；看板 `merge_main.py` 的 `merge-base(main_before, rc)..rc` 只包含 offline 范围与公共文件改动，不会再被「审过的版本里包含另一项还没通过审核的内容」拦截，且 `testing.md` 复测记录随 `rc` 一并进入 main。
+- **C4 已修复（同步最新 main 并解决冲突）**：
+  - 在特性分支普通 `merge origin/main`（未 rebase、未强推），冲突解决：
+    - `static/core/data_provider.js` 的 `planRoute` 同时保留 `visitStarts/visitEnds/orderedIds`（有编辑参数时走 `POST /api/route`，否则 GET `/api/route?...`）与网络错误时的离线 catch 回退；离线回退把三个参数一并传给 `offlinePlanRoute`，`offlinePlanRoute` 再传给同构 `router.planRoute` 的 `visitStarts/visitEnds/orderedIds`，使离线重算与在线编辑参数一致。
+    - `static/index.html` 同时保留 `/offline.css` 与 `./hall_entrances.css` 两行样式表（集成分支上另有 M20 P3 的 `/route_editor.css`，合并时一并保留）。
+    - `static/sw.js` 的 `PRECACHE_URLS` 补 `/hall_entrances.css`、`/core/hall_entrances.js`，`CACHE_VERSION` 由 `2026-12-19-1` 递增至 `2026-12-19-2`（activate 清理旧版 `cmk-static-v*` 缓存）；`/api/*` 仍绝不进 Cache Storage。
+  - `tests/m17_pwa_browser.js` 新增 `assertHallEntrancesLoaded()`，在断网刷新与关页重开两处断言 `hall_entrances.js` 已加载（`window.createHallEntrances` 可用、脚本/样式标签均存在），并在 SW 预缓存断言中加入新 CSS/JS；日志新增 `STEP2_HALL_ENTRANCES_LOADED_OK`，缓存项 43→45。
+  - 已推送 `origin feat/m17-ios-pwa-offline`，并用该新提交 `git merge --no-ff` 重新合入 `test/integration`（合并提交 `a8bb628`）；未推 `main`、未改 `supervisor_signoff`。
+- **复测结果（`test/integration` 合并后）**：
+  - 全量单测装/不装 PyMuPDF 各一次：不装 → **Ran 298 tests — OK (skipped=9)**；装（fitz 2.3 / MuPDF 1.28.7）→ **Ran 298 tests — OK (skipped=1)**。
+  - Chrome 模拟断网：`node tests/m17_pwa_browser.js` → **`M17_BROWSER_OFFLINE_OK`**（`STEP1_ONLINE_OK {"cacheEntries":45}`、`STEP2_HALL_ENTRANCES_LOADED_OK`，R1 的 404 失败记录/后续落库、离线登出确认取消保留 3 条、空队列登出清库、地图/打卡/备注/路线重算/重开同步/iOS 提示全部保持通过）。
+  - 门禁：`agent_guard.py check-branch` / `check-privacy` / `check-spec specs/m17-ios-pwa-offline` 全部 OK；公共文件改动行数 `backend/server.py` 29、`static/app.js` 29、`static/index.html` 5，均 ≤120；`node --check` 通过 `data_provider.js`、`sw.js`、`m17_pwa_browser.js`。
+  - `specs/m17-ios-pwa-offline/testing.md` 已补充 R2 修复复测记录（两种 PyMuPDF 环境、45 项缓存、新增断言与门禁结果）。
+
+请 Claude 复核！
 
 ---
 
