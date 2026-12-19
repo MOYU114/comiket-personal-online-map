@@ -14,6 +14,8 @@
 
   const BOOTH_RE = /西\s*[34]\s*(?:企業(?:ブ-ス)?)?\s*No\.?\s*\d+(?![a-z0-9_]|\.\d)|(?:[東西]\s*\d*\s*-?\s*)?[ア-ンあ-んA-Z]\s*-?\s*\d+(?:\s*(?:a\s*b|a|b))?(?![a-z0-9_]|\.\d)/gi;
   const URL_RE = /https?:\/\/[^\s<>"'。、，！？「」【】()]+/gi;
+  const CATALOG_URL_RE = /https?:\/\/(?:classic-webcatalog\.)?circle\.ms\/[^\s<>"'。、，！？「」【】()]+/i;
+  const CATALOG_LABELS = new Set(["登録状況", "お気に入り登録", "頒布物"]);
   const X_LINK_RE = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([a-z0-9_]{1,15})(\/status\/\d+)?\/?(?:[?#].*)?$/i;
   const HANDLE_RE = /(?:^|[^a-z0-9_@.])@([a-z0-9_]{1,15})(?![a-z0-9_])/i;
   const EVENT_RE = /C\d{3}|冬コミ|夏コミ|コミケ|[123一二三]日目|DAY\s*[123]|[東西]\s*[1-7]/i;
@@ -119,11 +121,74 @@
     return [circle ? circle[1].trim() : null, name];
   }
 
+  function catalogBlocks(text) {
+    const lines = String(text || "").split(/\r\n?|\n/).map(line => line.trim());
+    const blocks = [], current = [];
+    let sawConfig = false;
+    const flush = () => {
+      if (current.some(line => line.includes("配置情報"))) blocks.push(current.splice(0));
+    };
+    for (const line of lines) {
+      if (!line) { if (current.length && sawConfig) { flush(); sawConfig = false; } continue; }
+      if (CATALOG_LABELS.has(line) || line.startsWith("*")) continue;
+      if (current.length && line.includes("サークルの詳細へ") && current.some(item => item.includes("配置情報"))) { flush(); sawConfig = false; }
+      current.push(line);
+      if (line.includes("配置情報")) sawConfig = true;
+      if (sawConfig && CATALOG_URL_RE.test(line)) { flush(); sawConfig = false; }
+    }
+    flush();
+    return blocks;
+  }
+
+  function parseCatalogBlock(lines, cfg, forSelector) {
+    const result = { day: null, hall: null, map_id: null, booth: null, circle: null, artist: null, handle: null, links: [], sources: {}, warnings: [] };
+    const nonempty = lines.filter(Boolean);
+    if (!nonempty.length) return result;
+    result.circle = nonempty[0]; result.sources.circle = 1;
+    const detail = nonempty.findIndex(line => line.includes("サークルの詳細へ"));
+    if (detail >= 0) {
+      for (let i = detail + 1; i < nonempty.length; i++) {
+        const match = nonempty[i].match(CATALOG_URL_RE);
+        if (match) { result.links = [match[0]]; result.sources.links = i + 1; break; }
+      }
+    }
+    for (let i = 0; i < nonempty.length; i++) {
+      if (nonempty[i].includes("配置情報")) {
+        for (let j = i + 1; j < nonempty.length; j++) {
+          if (CATALOG_LABELS.has(nonempty[j]) || nonempty[j].startsWith("*")) continue;
+          const parsedDay = _day(nonempty[j], cfg.days || []);
+          const [score, booth, hall, mapId] = _booth(nonempty[j], cfg, forSelector);
+          result.day = parsedDay; result.booth = booth; result.hall = hall; result.map_id = mapId;
+          if (parsedDay) result.sources.day = j + 1;
+          if (booth) { result.sources.booth = j + 1; result.sources.hall = j + 1; result.sources.map_id = j + 1; }
+          else result.warnings = ["请确认展馆或展位"];
+          break;
+        }
+      }
+      if (nonempty[i].includes("執筆者名")) {
+        for (let j = i + 1; j < nonempty.length; j++) {
+          if (!CATALOG_LABELS.has(nonempty[j]) && !nonempty[j].startsWith("*")) { result.artist = nonempty[j]; result.sources.artist = j + 1; break; }
+        }
+      }
+    }
+    if (!result.day && !result.booth) result.warnings = ["请确认日期和展位"];
+    return result;
+  }
+
+  function parseBoothTextMany(text, config, { forSelector = false } = {}) {
+    const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
+    if (!cfg) throw new Error("parseBoothText requires event config");
+    const blocks = catalogBlocks(text);
+    return blocks.length ? blocks.map(block => parseCatalogBlock(block, cfg, forSelector)) : [parseBoothText(text, cfg, { forSelector })];
+  }
+
   function parseBoothText(text, config, { forSelector = false } = {}) {
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
     if (!cfg) {
       throw new Error("parseBoothText requires event config");
     }
+    const catalog = catalogBlocks(text);
+    if (catalog.length) return parseCatalogBlock(catalog[0], cfg, forSelector);
     const result = {
       day: null,
       hall: null,
@@ -207,7 +272,7 @@
     return result;
   }
 
-  const api = { parseBoothText };
+  const api = { parseBoothText, parseBoothTextMany };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
   }

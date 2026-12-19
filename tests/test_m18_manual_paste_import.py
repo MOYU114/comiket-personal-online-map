@@ -36,6 +36,35 @@ console.log(JSON.stringify(out));
 
 
 class TestM18ManualPasteImport(unittest.TestCase):
+    def test_m25_web_catalog_ks_works_and_python_js_parity(self):
+        text = ("KS' Works\nサークルの詳細へ\n"
+                "https://classic-webcatalog.circle.ms/Circle/123\n"
+                "配置情報\n火曜日 東ケ30ab\n執筆者名\nKS\n"
+                "登録状況\nNEW告知画像\nお気に入り登録\n頒布物/告知画像 *")
+        cfg = load_event_config()
+        py = parse_booth_text(text, cfg)
+        js = _run_js_booth_parser([{"text": text}])[0]
+        self.assertEqual(py, js)
+        self.assertEqual(py["circle"], "KS' Works")
+        self.assertEqual(py["artist"], "KS")
+        self.assertEqual(py["day"], 1)
+        self.assertEqual(py["booth"], "東1 ケ-30ab")
+        self.assertEqual(py["links"], ["https://classic-webcatalog.circle.ms/Circle/123"])
+
+    def test_m25_catalog_many_and_missing_artist(self):
+        text = ("Alpha\nサークルの詳細へ\nhttps://classic-webcatalog.circle.ms/a\n"
+                "配置情報\n水曜日 西あ12a\n執筆者名\nA\n\n"
+                "Beta\nサークルの詳細へ\nhttps://classic-webcatalog.circle.ms/b\n"
+                "配置情報\n木曜日 南い03\n登録状況\nお気に入り登録")
+        from backend.booth_text_parser import parse_booth_text_many
+        rows = parse_booth_text_many(text, load_event_config(), for_selector=True)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["circle"], "Alpha")
+        self.assertIn(rows[0]["hall"], {"西1", "西2"})
+        self.assertEqual(rows[0]["artist"], "A")
+        self.assertEqual(rows[1]["circle"], "Beta")
+        self.assertIsNone(rows[1]["artist"])
+
     def test_golden_parity_python_and_js(self):
         cases = json.loads((ROOT / "tests/fixtures/booth_text_cases.json").read_text(encoding="utf-8"))
         js_results = _run_js_booth_parser([{"text": c["text"]} for c in cases])
