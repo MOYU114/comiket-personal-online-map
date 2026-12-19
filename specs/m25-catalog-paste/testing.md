@@ -6,7 +6,7 @@
 - 执行 `python scripts/agent_guard.py run-tests` 与 `python scripts/agent_guard.py check-submit`。
 
 ## 记录
-- Round 2 reviewed_commit：`f85387634d361df8ee4af0820acd9e82eca66e4c`
+- Round 2 reviewed_commit：`5279440`
 - Round 1 修复提交：`f60470dc98`
 - `PYTHONPATH=. python tests/test_m18_manual_paste_import.py`：11/11 通过。
 - `python scripts/agent_guard.py run-tests`：with/without pymupdf 两套均通过，40 个测试模块。
