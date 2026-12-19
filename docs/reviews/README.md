@@ -15,7 +15,7 @@
    - `READY_FOR_REVIEW`（Antigravity）：代码、Spec、`testing.md` 已同步，并与对应新评审单在**同一次推送**中推至 `origin/test/integration`；
    - `CHANGES_REQUESTED`（Claude）：提出带编号问题（`R1`、`R2`...）；
    - `FIXED_READY_FOR_REVERIFY`（Antigravity）：修复并同步更新对应 `specs/<feature>/testing.md` 后推送复审；
-   - `APPROVED_TERMINATE`（**仅限 Claude**）：审查全部通过，正文**独占一行**写入终止标记（标记文本为 `TERMINATE_REVIEW_LOOP: APPROVED` 包裹于 HTML 注释中；模板说明文字禁止写出完整标记以免误匹配）；
+   - `APPROVED_TERMINATE`（**仅限 Claude**；唯一例外是 jing 在看板上 override 合入时由合入脚本写入并记 `review_override`，见 `AGENTS.md` 4.7）：审查全部通过，正文**独占一行**写入终止标记（标记文本为 `TERMINATE_REVIEW_LOOP: APPROVED` 包裹于 HTML 注释中；模板说明文字禁止写出完整标记以免误匹配）；
    - `supervisor_signoff: APPROVED`：**AG 任何情况下都严禁修改 `supervisor_signoff`**；仅在主管（jing）于看板点击「同意合入 main」后由合入流程记录。
 4. **代码一致性门禁（排除 `docs/reviews/`，防绕过）**：
    - `python3 scripts/agent_guard.py check-review docs/reviews/phase-<N>-review.md --target-ref HEAD`：
