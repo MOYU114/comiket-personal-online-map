@@ -92,6 +92,10 @@ CATALOG_URL = re.compile(r"https?://(?:classic-webcatalog\.)?circle\.ms/[^\s<>\"
 CATALOG_LABELS = {"登録状況", "お気に入り登録", "頒布物"}
 
 
+def _is_catalog_page_item(line: str) -> bool:
+    return line in CATALOG_LABELS or line.startswith("NEW") or line.startswith("頒布物") or line.startswith("*")
+
+
 def _catalog_blocks(text: str) -> list[str]:
     lines = [line.strip() for line in re.split(r"\r\n?|\n", text or "")]
     blocks: list[list[str]] = []
@@ -108,8 +112,9 @@ def _catalog_blocks(text: str) -> list[str]:
             continue
         is_marker = "サークルの詳細へ" in line
         if current and is_marker and any("配置情報" in item for item in current):
+            previous_name = current.pop() if current else ""
             blocks.append(current)
-            current = []
+            current = [previous_name]
             saw_config = False
         current.append(line)
         if "配置情報" in line:
@@ -142,8 +147,8 @@ def _parse_catalog_block(lines: list[str], cfg: dict[str, Any], *, for_selector:
     for i, line in enumerate(nonempty):
         if "配置情報" in line:
             for j in range(i + 1, len(nonempty)):
-                candidate = nonempty[j]
-                if candidate in CATALOG_LABELS or candidate.startswith("*"):
+                candidate = normalize_booth_text(nonempty[j])
+                if _is_catalog_page_item(candidate):
                     continue
                 score, booth, hall, map_id = _booth(candidate, cfg, for_selector)
                 result["day"] = _day(candidate, cfg.get("days", []))
@@ -157,10 +162,11 @@ def _parse_catalog_block(lines: list[str], cfg: dict[str, Any], *, for_selector:
         if "執筆者名" in line:
             for j in range(i + 1, len(nonempty)):
                 candidate = nonempty[j]
-                if candidate not in CATALOG_LABELS and not candidate.startswith("*"):
-                    result["artist"] = candidate
-                    result["sources"]["artist"] = j + 1
+                if _is_catalog_page_item(candidate):
                     break
+                result["artist"] = candidate
+                result["sources"]["artist"] = j + 1
+                break
     if not result["day"] and not result["booth"]:
         result["warnings"] = ["请确认日期和展位"]
     return result

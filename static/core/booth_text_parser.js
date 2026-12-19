@@ -12,10 +12,13 @@
     throw new Error("ComiketBoothTextParser requires ComiketCoords");
   }
 
-  const BOOTH_RE = /西\s*[34]\s*(?:企業(?:ブ-ス)?)?\s*No\.?\s*\d+(?![a-z0-9_]|\.\d)|(?:[東西]\s*\d*\s*-?\s*)?[ア-ンあ-んA-Z]\s*-?\s*\d+(?:\s*(?:a\s*b|a|b))?(?![a-z0-9_]|\.\d)/gi;
+  const BOOTH_RE = /西\s*[34]\s*(?:企業(?:ブ-ス)?)?\s*No\.?\s*\d+(?![a-z0-9_]|\.\d)|(?:[東西南]\s*\d*\s*-?\s*)?[ア-ンあ-んA-Z]\s*-?\s*\d+(?:\s*(?:a\s*b|a|b))?(?![a-z0-9_]|\.\d)/gi;
   const URL_RE = /https?:\/\/[^\s<>"'。、，！？「」【】()]+/gi;
   const CATALOG_URL_RE = /https?:\/\/(?:classic-webcatalog\.)?circle\.ms\/[^\s<>"'。、，！？「」【】()]+/i;
   const CATALOG_LABELS = new Set(["登録状況", "お気に入り登録", "頒布物"]);
+  function isCatalogPageItem(line) {
+    return CATALOG_LABELS.has(line) || line.startsWith("NEW") || line.startsWith("頒布物") || line.startsWith("*");
+  }
   const X_LINK_RE = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([a-z0-9_]{1,15})(\/status\/\d+)?\/?(?:[?#].*)?$/i;
   const HANDLE_RE = /(?:^|[^a-z0-9_@.])@([a-z0-9_]{1,15})(?![a-z0-9_])/i;
   const EVENT_RE = /C\d{3}|冬コミ|夏コミ|コミケ|[123一二三]日目|DAY\s*[123]|[東西]\s*[1-7]/i;
@@ -131,7 +134,12 @@
     for (const line of lines) {
       if (!line) { if (current.length && sawConfig) { flush(); sawConfig = false; } continue; }
       if (CATALOG_LABELS.has(line) || line.startsWith("*")) continue;
-      if (current.length && line.includes("サークルの詳細へ") && current.some(item => item.includes("配置情報"))) { flush(); sawConfig = false; }
+      if (current.length && line.includes("サークルの詳細へ") && current.some(item => item.includes("配置情報"))) {
+        const previousName = current.pop();
+        flush();
+        current.push(previousName);
+        sawConfig = false;
+      }
       current.push(line);
       if (line.includes("配置情報")) sawConfig = true;
       if (sawConfig && CATALOG_URL_RE.test(line)) { flush(); sawConfig = false; }
@@ -155,9 +163,10 @@
     for (let i = 0; i < nonempty.length; i++) {
       if (nonempty[i].includes("配置情報")) {
         for (let j = i + 1; j < nonempty.length; j++) {
-          if (CATALOG_LABELS.has(nonempty[j]) || nonempty[j].startsWith("*")) continue;
-          const parsedDay = _day(nonempty[j], cfg.days || []);
-          const [score, booth, hall, mapId] = _booth(nonempty[j], cfg, forSelector);
+          const candidate = coords.normalizeBoothText(nonempty[j]);
+          if (isCatalogPageItem(candidate)) continue;
+          const parsedDay = _day(candidate, cfg.days || []);
+          const [score, booth, hall, mapId] = _booth(candidate, cfg, forSelector);
           result.day = parsedDay; result.booth = booth; result.hall = hall; result.map_id = mapId;
           if (parsedDay) result.sources.day = j + 1;
           if (booth) { result.sources.booth = j + 1; result.sources.hall = j + 1; result.sources.map_id = j + 1; }
@@ -167,7 +176,8 @@
       }
       if (nonempty[i].includes("執筆者名")) {
         for (let j = i + 1; j < nonempty.length; j++) {
-          if (!CATALOG_LABELS.has(nonempty[j]) && !nonempty[j].startsWith("*")) { result.artist = nonempty[j]; result.sources.artist = j + 1; break; }
+          if (isCatalogPageItem(nonempty[j])) break;
+          result.artist = nonempty[j]; result.sources.artist = j + 1; break;
         }
       }
     }

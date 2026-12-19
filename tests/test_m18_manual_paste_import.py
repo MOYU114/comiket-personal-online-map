@@ -23,7 +23,9 @@ def _run_js_booth_parser(items):
 const parser = require('./static/core/booth_text_parser.js');
 const defaultConfig = require('./data/event_config.json');
 const inputs = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const out = inputs.map((item) => parser.parseBoothText(item.text, item.config || defaultConfig));
+const out = inputs.map((item) => item.many
+  ? parser.parseBoothTextMany(item.text, item.config || defaultConfig, { forSelector: Boolean(item.forSelector) })
+  : parser.parseBoothText(item.text, item.config || defaultConfig));
 console.log(JSON.stringify(out));
 """
     raw = subprocess.check_output(
@@ -57,13 +59,29 @@ class TestM18ManualPasteImport(unittest.TestCase):
                 "Beta\nサークルの詳細へ\nhttps://classic-webcatalog.circle.ms/b\n"
                 "配置情報\n木曜日 南い03\n登録状況\nお気に入り登録")
         from backend.booth_text_parser import parse_booth_text_many
-        rows = parse_booth_text_many(text, load_event_config(), for_selector=True)
+        cfg = load_event_config()
+        rows = parse_booth_text_many(text, cfg, for_selector=True)
+        js_rows = _run_js_booth_parser([{"text": text, "config": cfg, "many": True, "forSelector": True}])[0]
+        self.assertEqual(rows, js_rows)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["circle"], "Alpha")
         self.assertIn(rows[0]["hall"], {"西1", "西2"})
         self.assertEqual(rows[0]["artist"], "A")
         self.assertEqual(rows[1]["circle"], "Beta")
+        self.assertIsNone(rows[1]["booth"])
+        self.assertIsNone(rows[1]["hall"])
         self.assertIsNone(rows[1]["artist"])
+
+    def test_m25_catalog_fullwidth_config_and_artist_page_item(self):
+        text = ("Gamma\nサークルの詳細へ\n配置情報\n水曜日 東ケ３０ａｂ\n"
+                "執筆者名\n登録状況\nNEW告知画像\n頒布物/告知画像")
+        cfg = load_event_config()
+        py = parse_booth_text(text, cfg, for_selector=True)
+        js = _run_js_booth_parser([{"text": text, "config": cfg}])[0]
+        self.assertEqual(py, js)
+        self.assertEqual(py["circle"], "Gamma")
+        self.assertEqual(py["booth"], "東1 ケ-30ab")
+        self.assertIsNone(py["artist"])
 
     def test_golden_parity_python_and_js(self):
         cases = json.loads((ROOT / "tests/fixtures/booth_text_cases.json").read_text(encoding="utf-8"))
