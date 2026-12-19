@@ -305,6 +305,10 @@ const ui = {{
   selectedBoothId: "b_a",
 }};
 const simState = {{ ctrl: null, active: false }};
+const boothSession = null;
+const pickingForForm = false;
+const mapModeCtrl = {{ consumeExternalPick: () => false }};
+function openCellRecords(hit) {{ openBoothPopover(hit.id); }}
 function escapeHtml(s) {{
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }}

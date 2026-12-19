@@ -6,14 +6,15 @@
   function parseComiketMetadata(text, authorName = "", bio = "", config) {
     const original = [text || "", authorName || "", bio || ""].join("\n");
     const parsed = boothParser.parseBoothText(original, config);
-    const resolved = parsed.booth ? coords.resolveBoothCoords(parsed.booth, config) : null;
+    const position = parsed.booth ? coords.resolveBoothCoords(parsed.booth, config) : null;
+    const resolved = position && parsed.hall !== position.hall ? null : position;
     return {
       day: parsed.day || 1,
       circle: parsed.circle || "",
       resolved,
       booth: parsed.booth || "",
-      hall: resolved ? resolved.hall : "",
-      map_id: resolved ? resolved.map_id : "",
+      hall: parsed.hall || "",
+      map_id: parsed.map_id || "",
     };
   }
 

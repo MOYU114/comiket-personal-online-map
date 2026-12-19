@@ -83,7 +83,7 @@ CATALOG_COLORS: dict[str, dict[str, Any]] = {
     },
 }
 
-_SPACE_HALF_RE = re.compile(r"(ab|a|b)\s*$", re.IGNORECASE)
+_SPACE_HALF_RE = re.compile(r"[ア-ンあ-んA-Zｦ-ﾝ][-−ー―‐–—ｰ]?[0-9]+(ab|a|b)[】」』\])]?$", re.IGNORECASE | re.ASCII)
 
 
 def hex_to_rgb_unit(hex_color: str) -> tuple[float, float, float]:
@@ -134,13 +134,13 @@ def normalize_cell_dir(cell_dir: str | None) -> str:
     return "up"
 
 
-def parse_space_half(booth_code: str | None, is_double_space: bool = False) -> str:
-    """Extract `'a'`, `'b'`, or `'ab'` half-cell specifier from a booth code string."""
+def parse_space_half(booth_code: str | None, is_double_space: bool = False, fallback: str = "ab") -> str:
+    """Extract the seat suffix, defaulting to full geometry unless the caller requests an unmarked seat."""
     if is_double_space:
         return "ab"
     s = str(booth_code or "").strip()
     if not s:
-        return "ab"
+        return fallback
     # Normalize full-width ASCII letters
     norm_chars = []
     for ch in s:
@@ -149,12 +149,9 @@ def parse_space_half(booth_code: str | None, is_double_space: bool = False) -> s
             norm_chars.append(chr(code - 0xFEE0))
         else:
             norm_chars.append(ch)
-    norm = "".join(norm_chars).strip()
-    m = _SPACE_HALF_RE.search(norm)
-    if not m:
-        return "ab"
-    val = m.group(1).lower()
-    return val if val in ("a", "b", "ab") else "ab"
+    norm = "".join(norm_chars)
+    suffix = _SPACE_HALF_RE.search("".join(norm.split()))
+    return suffix[1].lower() if suffix else fallback
 
 
 def normalize_space_half(space_half: str | None) -> str:

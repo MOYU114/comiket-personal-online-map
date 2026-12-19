@@ -6,13 +6,13 @@ from datetime import date
 from typing import Any
 
 from .config import load_event_config
-from .coords import load_booth_cells, resolve_booth_coords, to_half_width
+from .coords import cells_for_config, format_booth, normalize_booth_text, split_booth, to_half_width, valid_booth_number
 
 
 BOOTH = re.compile(
-    r"西\s*[34]\s*No\.?\s*\d{3,4}(?!\d)|"
-    r"(?:(東\s*[1237]?|西\s*[12]?)\s*-?\s*)?"
-    r"([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})(?!\d)(?:\s*(ab|a|b)(?![a-z]))?", re.I
+    r"西\s*[34]\s*(?:企業(?:ブ-ス)?)?\s*No\.?\s*\d+(?![a-z0-9_]|\.\d)|"
+    r"(?:[東西]\s*\d*\s*-?\s*)?[ア-ンあ-んA-Z]\s*-?\s*\d+(?:\s*(?:a\s*b|a|b))?(?![a-z0-9_]|\.\d)",
+    re.I | re.ASCII,
 )
 URL = re.compile(r"https?://[^\s<>\"'。、，！？「」【】()]+", re.I)
 X_LINK = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/([a-z0-9_]{1,15})(/status/\d+)?/?(?:[?#].*)?", re.I)
@@ -36,44 +36,40 @@ def _day(line: str, days: list[dict[str, Any]]) -> int | None:
     return None
 
 
-def _booth(line: str, config: dict[str, Any]) -> tuple[int, str | None, str | None, str | None]:
+def _booth(line: str, config: dict[str, Any], for_selector: bool) -> tuple[int, str | None, str | None, str | None]:
     clean = re.sub(r"[【】「」『』\[\]()]", " ", line)
     clean = re.sub(r"[東西]\s*地区", " ", clean)
-    clean = re.sub(r"([1-7])\s*(?:ホ-ル|館)", r"\1 ", clean)
+    clean = re.sub(r"([0-9])\s*(?:ホ-ル|館)", r"\1 ", clean)
     clean = " ".join(clean.split())
-    custom_cells = config.get("booth_cells")
-    cells = custom_cells if isinstance(custom_cells, dict) else load_booth_cells(config.get("event_code") or "C109")
+    cells = cells_for_config(config)
     best = (-1, None, None, None)
     for match in BOOTH.finditer(clean):
-        hall, block, number, half = match.groups()
         raw = match[0].strip()
-        if not block:
-            if best[0] < 2:
-                best = (2, raw, re.sub(r"\s", "", raw)[:2], "w3")
+        draft = split_booth(raw)
+        hall, block, number, seat = draft["hall"], draft["block"], draft["number"], draft["seat"]
+        explicit = len(hall) > 1
+        if not valid_booth_number(number, not block) and not (for_selector and explicit):
             continue
-        hall = (hall or "").strip()
         if not hall:
             if match.start() and re.match(r"[A-Za-z0-9_@ァ-ンぁ-ん]", clean[match.start() - 1]):
                 continue
-            if block.isascii() and not half and ("-" not in raw or raw.upper() == "R-18"):
+            if block.isascii() and not seat and ("-" not in raw or raw.upper() == "R-18"):
                 continue
-        explicit = len(hall) > 1
-        score = 2 * int(explicit) + int(bool(half))
+        score = 2 * int(explicit) + int(bool(seat))
         if score <= best[0]:
             continue
-        if not explicit:
-            key = f":{block.upper()}:{int(number)}"
-            matches = [cells[map_id + key] for map_id in config.get("maps", ("e123", "e7", "w12"))
-                       if map_id + key in cells and cells[map_id + key]["hall"].startswith(hall)]
-            if len(matches) > 1:
-                best = (score, None, None, None)
-                continue
-            if not matches:
-                continue
-            raw = f"{matches[0]['hall']} {block}-{number}{half or ''}"
-        resolved = resolve_booth_coords(raw, config)
-        if resolved:
-            best = (score, resolved["booth"], resolved["hall"], resolved["map_id"])
+        if explicit:
+            group = next((entry for entry in config.get("booth_halls", ()) if hall in entry["halls"]), {})
+            best = (score, format_booth(draft), hall, group.get("map_id"))
+            continue
+        key = f":{block}:{number.lstrip('0')}"
+        matches = [cells[map_id + key] for map_id in config.get("maps", ("e123", "e7", "w12"))
+                   if map_id + key in cells and cells[map_id + key]["hall"].startswith(hall)]
+        if len(matches) > 1:
+            best = (score, None, None, None)
+        elif matches:
+            cell = matches[0]
+            best = (score, format_booth({**draft, "hall": cell["hall"]}), cell["hall"], cell["map_id"])
     return best
 
 
@@ -92,13 +88,13 @@ def _names(line: str) -> tuple[str | None, str | None]:
     return (circle[1].strip() if circle else None), name
 
 
-def parse_booth_text(text: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+def parse_booth_text(text: str, config: dict[str, Any] | None = None, *, for_selector: bool = False) -> dict[str, Any]:
     cfg = config or load_event_config()
     result = dict.fromkeys(("day", "hall", "map_id", "booth", "circle", "artist", "handle"))
     result.update(links=[], sources={}, warnings=[])
     scores = {}
     for line_no, original in enumerate(re.split(r"\r\n?|\n", text or ""), 1):
-        line = to_half_width(original.strip())
+        line = normalize_booth_text(original.strip())
         if not line:
             continue
         for url in URL.findall(line):
@@ -111,7 +107,7 @@ def parse_booth_text(text: str, config: dict[str, Any] | None = None) -> dict[st
                 result["sources"].setdefault("links", line_no)
         line = URL.sub(" ", line)
         handle = HANDLE.search(line)
-        score, booth, hall, map_id = _booth(line, cfg)
+        score, booth, hall, map_id = _booth(line, cfg, for_selector)
         circle, artist = _names(original.strip())
         fields = {"day": _day(line, cfg["days"]), "circle": circle, "artist": artist,
                   "handle": f"@{handle[1]}" if handle and not EVENT.fullmatch(handle[1]) else None}
