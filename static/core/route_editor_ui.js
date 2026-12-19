@@ -155,7 +155,7 @@
       byId("btnRouteEdit").textContent = state ? "查看动线草稿" : "编辑动线";
       byId("btnResetOrder").hidden = !route?.steps.length || !!state?.selected || !ui.day;
       byId("btnResetOrder").disabled = !!state?.saving || !!state?.previewing || !!state?.conflict || !!route?.edit?.invalid_locks.length;
-      byId("btnAnimate").disabled = !!state || !!route?.edit?.invalid_locks.length;
+      byId("btnAnimate").disabled = !!state || !!ui.routeLoading || !route || !!route.edit?.invalid_locks.length;
       for (const button of all('[data-map-mode="add"], [data-map-mode="select"], #btnRerouteAccept, #btnRerouteRestore')) button.disabled = !!state;
       if (!state) return;
       const { base, selected, previewing, saving, groups, conflict } = state;
