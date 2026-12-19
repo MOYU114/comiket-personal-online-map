@@ -142,3 +142,33 @@
 | P3-AC6 | 左行优先时竖直通道左线 ↑、右线 ↓，横向通道上线 →、下线 ←；切右行优先成对交换；不改变里程与站点顺序。 |
 
 执行命令：`python3 -B -m unittest discover -s tests`（含不装 PyMuPDF 环境）、`node tests/m20_browser.js`（1440px 与 375px 实测）、`python3 scripts/agent_guard.py check-branch`、`check-spec specs/m20-route-editor`、`check-privacy`、`git diff --cached --check`。实测结果在实现完成后补记。
+
+## 2026-12-19 · 第 3 期独立实测
+
+实现提交 `e262652`（`feat/m20-editor-ui`，基于 `origin/main` `51145e7`；venue `fix/hall-entrances` 合入后 rebase 复测）。使用虚构清单、临时账号与临时 SQLite；未使用真实数据。环境：Python 3.13.12、Node 22.22.2、Playwright 1.62.1（本机 Chrome，`playwright` 安装在临时目录并通过 `NODE_PATH` 指定）。
+
+| 命令 | 结果 |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests`（不装 PyMuPDF） | **264 项通过，0 失败，8 跳过**（PDF 依赖测试按设计跳过） |
+| `PYTHONPATH=/tmp/pymupdf python3 -B -m unittest discover -s tests`（装 PyMuPDF） | **264 项通过，0 失败，1 跳过** |
+| `NODE_PATH=… node tests/m20_browser.js` | `1440px HTTP + SQLite OK`、`375px Capacitor bridge + SQLite OK`、`1440px phase3 modal/lanes/waypoint/opacity OK`、`375px phase3 modal/lanes/waypoint/opacity OK`；离线端无 `/api/` 请求 |
+| `node --check` 检查 `static/app.js`、`static/core/manual_route_editor.js`、`static/core/route_editor_map.js`、`static/core/route_editor_ui.js`、`static/core/route_editor.js`、`static/core/route_plan.js`、`tests/m20_browser.js`、`tests/test_m20_phase3.js` | 全部通过 |
+| `python3 -B scripts/agent_guard.py check-branch` / `check-spec specs/m20-route-editor` / `check-privacy` | 全部 OK |
+| 公共文件改动行数（相对 `origin/main`） | `static/app.js` 8 行、`static/index.html` 31 行、`static/styles.css` 0 行（均 ≤120）；样式全部位于新文件 `static/route_editor.css` |
+| scope 核对 | 未修改 `data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/map_viewport.js`、`static/core/data_provider.js`；新增/修改均在 editor scope 与共享 docs/tests/specs |
+
+### 新增回归覆盖
+
+- **P3-AC1**：桌面 1440px 全屏弹窗地图在左（1050px）、草稿栏在右（390px）；375px 地图在上、草稿栏为 46dvh 底部抽屉并可折叠；主页面占位恢复；取消、保存、关闭按钮与 Esc 均关闭弹窗并恢复地图。
+- **P3-AC2**：地图与列表均可单选 A → B；从选中线段拖出途经点实时预览、松手写入草稿；自动补直角拐弯；拖动圆点移动；逐点删除与恢复本段最短；手绘确认后重开保留（离线与在线）；锁定段拦截改线；三策略只点击时生成初稿。
+- **P3-AC3**：弹窗与主地图勾选「显示摊位格」时按区块渲染 Catalog 风格着色格（`editor-cell-block`），插入在摊位半格层与动线层下方；吸附拒绝落进摊位格内部；用户摊位仍由 Catalog 半格色与序号覆盖。
+- **P3-AC4**：`manual_route_editor.js` 以格子级邻接为每条泳道两侧各生成一次区块假名（侧道含 `ユ` 等），同区块不重复；地图叠加 `.lane-block-label` 左右/上下区块与 `.block-separator` 灰色隔断格带。
+- **P3-AC5**：底图默认 `opacity=0.55`；「规划设置」滑块调整后实时生效并写入 `localStorage`，刷新保持；主地图与弹窗地图共用。
+- **P3-AC6**：编辑模式先画双向分线：左行优先竖直通道左线 ↑、右线 ↓，横向通道上线 →、下线 ←；切右行优先后成对交换，站点顺序不变；单行/封路/隔离带未在本期实现。
+- **后端/离线一致性**：`tests/test_m20_phase3.py` 与 `tests/test_m20_phase3.js` 校验 `manual_paths`/`waypoints` 预览、确认、重开保留、清空恢复、直角折线与途经点校验，Python 与离线 Provider 同构。
+
+### 截图
+
+[桌面编辑弹窗](design/phase3-modal-1440.png) · [手机底部抽屉](design/phase3-modal-375.png) · [手机分组](design/groups-375.png) · [桌面锁链](design/locked-1440.png)
+
+**边界**：venue 的入口/出口与馆间连接尚未合入 `main` 前，本记录基于 `51145e7`；合入后需 rebase、复跑并更新本段与评审单。单行、封路、隔离带、局部靠侧与探索优先仍不在本期范围。
