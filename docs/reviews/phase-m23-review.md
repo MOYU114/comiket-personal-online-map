@@ -70,3 +70,28 @@ updated_at: 2026-12-19T17:27:45+08:00
 3. 壁摊（`wall`）与门摊（`shutter`）是否满足沿墙面逆时针先 a 后 b（`test_wall_and_door_booths_ccw_first_a_then_b`）。
 4. 四个消费方是否都取新半格位置（`TestM23Consumers` 4 项 + 既有 M11/M12/M21/路由测试同步）。
 5. `reviewed_commit` 是否指向特性分支提交 `04ade1d`，`tests_synced: true`，且本单与合入改动同次推送至 `origin/test/integration`。
+
+## 6. 首轮协审（Codex，04ade1d；待 Claude 签发）
+
+建议 CHANGES_REQUESTED。以下为独立技术意见，不代签 Claude 状态。
+
+### R1 · 离线存量摊位读取时，新方向和旧坐标混用（AC5）
+
+`static/core/data_provider.js:685–720` 的 `_rowToBooth` 解析了新格表的方向与边框，却从旧行直接取 `x/y/ax/ay`（713–716）。778、1067 行将这样的记录交给离线路由；`static/core/router.js:148–151` 对左右通道使用传入的 `pt.y`。例如東1 ウ-01a 从横切改为竖切，旧 y=64.08，新 y=63.8。涂色已变，旧行的靠摊点仍可能落在原位置。`tests/test_m23_ab_half_cells.py:351–372` 用新解析值构造路线输入，未覆盖旧行。对照 `backend/db.py:487–492` 的动态解析。
+
+复现（在 04ade1d 下，先查看两版原始 a 点及读取路径）：
+
+```sh
+for ref in 942e994 04ade1d; do
+  git show "$ref:data/booth_cells_C109.json" | python3 -c 'import json,sys; c=json.load(sys.stdin)["cells"]["e123:ウ:1"]; print(c["dir"],c["a"])'
+done
+git show 04ade1d:static/core/data_provider.js | nl -ba | sed -n '685,721p;778p;1067p'
+```
+
+在离线测试库用旧版添加東1 ウ-01a，保留数据库、换新格表重启，不编辑记录，比较 `listBooths()` 与 `resolveBoothCoords` 的四坐标，再与同版新建记录比较路线靠摊点。此处为代码路径核对，未做真机升级。请补旧行回归；精确命中时按新格表动态取值，保留手动、未解析和非适用展位的回退，不要求写库迁移。若涉及共享文件按 scope 规则说明。
+
+### 实测依据
+
+- `942e994..04ade1d` 共 21 文件；参考图 14 格、279 岛顶底竖切与中间横切、左右列编号符合规则。4701 格仅 1116 格的 `dir/a/b` 变化（e123 576、e7 164、w12 376），壁摊、门摊及其他字段无漂移。生成脚本调用共享方向表。未独立重抽官方 PDF。
+- `python3 -B -m unittest discover -s tests -p test_m23_ab_half_cells.py -v` 9/9，含地图、选位、路线、PDF；`python3 -B -Wignore -m unittest discover -s tests -q` 退出 0。`python3 -B scripts/verify_booth_cells.py` 零错误。`scripts/agent_guard.py` 的 check-branch、check-spec specs/m23-ab-half-cells、check-privacy 均通过。
+- `build_golden_vectors()` 重建结果与夹具相等，legacy 配置与 `tests/test_m3_android_offline.py:42` 一致，未见无关路由配置漂移。
