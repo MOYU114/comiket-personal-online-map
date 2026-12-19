@@ -76,7 +76,7 @@ Cloud Run 容器缩容后文件系统会重置。配置 `GCS_BUCKET` 后，容�
 3. 配置 OAuth 同意屏幕，申请的范围是 `openid` 与 `https://www.googleapis.com/auth/drive.file`（只能访问本应用创建或用户亲自选择的文件）。
 4. 设置 `GOOGLE_OAUTH_CLIENT_ID`，需要 Picker 时再设置 `GOOGLE_PICKER_API_KEY`。
 
-云盘同步的完整设计（Token 校验、拉取合并规则、旧版服务账号迁移等）见 [specs/archive/m6-google-auth-cloud-sync](../specs/archive/m6-google-auth-cloud-sync/)。
+云盘同步仅使用本人单文件授权。未配置 Picker 时可直接新建并写入个人表格，详见 [接口说明](api.md)。
 
 ## 6. Android 离线 App
 

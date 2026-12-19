@@ -32,6 +32,7 @@ from .auth import (
 )
 from .booth_identity import BoothHallError, validate_location
 from .cloud_sync import (
+    reset_sheet_sync_status,
     CloudAPIError,
     DriveAuthRequiredError,
     DrivePermissionError,
@@ -1137,16 +1138,22 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     settings_in["google_sheet_tab"] = str(body.get("google_sheet_tab", "")).strip() or "booths"
                 if "auto_sync_sheet" in body:
                     settings_in["auto_sync_sheet"] = body.get("auto_sync_sheet")
-                if "sheet_auth_mode" in body:
-                    req_mode = str(body.get("sheet_auth_mode", "")).strip().lower()
-                    if req_mode == "user_oauth":
-                        verify_user_drive_token(uid, self._read_drive_access_token())
-                        settings_in["sheet_auth_mode"] = "user_oauth"
-                    elif req_mode == "legacy_sa":
-                        raise ValueError("旧版共享服务账号模式已下线，请使用本人 Google 云盘授权")
-                    elif req_mode:
-                        raise ValueError("无效的云盘授权模式")
-                save_user_settings(uid, settings_in)
+                if body.get("sheet_auth_mode", "user_oauth") != "user_oauth":
+                    raise ValueError("仅支持本人 Google 云盘授权")
+                binding = "google_sheet_id" in settings_in
+                if binding or "sheet_auth_mode" in body:
+                    verify_user_drive_token(uid, self._read_drive_access_token())
+                current = get_user_cloud_status(uid)
+                if binding and not settings_in["google_sheet_id"]:
+                    raise ValueError("请先绑定个人 Google 表格")
+                if not binding and not current["sheets_configured"]:
+                    raise ValueError("请先绑定个人 Google 表格")
+                changed = binding and settings_in["google_sheet_id"] != current["google_sheet_id"]
+                if changed:
+                    settings_in["auto_sync_sheet"] = False
+                saved = save_user_settings(uid, settings_in)
+                if changed or saved["google_sheet_tab"] != current["google_sheet_tab"]:
+                    reset_sheet_sync_status(uid)
                 schedule_gcs_backup()
                 self._send_json(get_user_cloud_status(uid))
                 return

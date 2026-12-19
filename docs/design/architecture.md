@@ -80,3 +80,7 @@ flowchart TB
 **双端同构**　`backend/router.py` 与 `static/core/router.js` 一一对应实现 `active_passage_rules` / `activePassageRules`、`_filtered_base_adj`、`_has_passage_rules`、`_rule_window_active` / `_ruleWindowActive`、`_match_rule_edge` / `_matchRuleEdge`：按届次、地图、状态、日期、时段、规则 ID 去重及坐标容差 0.75 匹配 M13 nav 边，生成有向邻接表（`one_way` 禁反向，`closed` 双向禁行）。启用规则时禁用「同 corridor edge 直连」快捷路径与 `_build_distance_cache` 的预计算距离，所有距离由 Dijkstra 实时计算。`plan_route` 把 `effective_day` 与已知 `cur_min`（未知传 `null`）沿 `find_corridor_path` → `travel_cost` → strict mesh 分支透传，保证评分、时间轴与 `corridor_pts` 一致；Markdown/PDF 直接复用 `route["steps"]`，因此导出自动遵守规则。`static/core/coords.js` 的 `pyRound` 在 `ndigits=0` 时按精确二进制平局判断，避免 Python/JS 总步行分钟数差 1。
 
 **只读展示**　`static/core/hall_entrances.js` 的 `passageInfo()` 在分馆面板追加 `<details class="hall-rules">`（样式在 `static/hall_entrances.css`），列出规则条数、类型、地图、日期、时段、状态与依据并注明「只读、编辑入口归动线编辑器」；动态文本一律经 `escapeHtml`。不提供任何写入接口或编辑控件。
+
+## 个人表格绑定
+
+`backend/sync_settings.py` 在 SQLite 初始化时仅保留有本人授权标记的表格目标，不更改规划偏好或摊位。`backend/cloud_sync.py` 使用本人 `drive.file` 授权访问表格，数据库快照独立运行。切换表格时自动推送默认关闭。
