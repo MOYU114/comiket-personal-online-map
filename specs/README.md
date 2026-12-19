@@ -58,6 +58,7 @@
 | **M29** | [archive/m29-path-edit-waypoints](./archive/m29-path-edit-waypoints/) | 已合入 `main`（`d39c384`） | ✅ 已归档（合入时自动） | [phase-m29-review.md](../docs/reviews/phase-m29-review.md) |
 | **M30** | [archive/m30-booth-region-annotation](./archive/m30-booth-region-annotation/) | 已合入 `main`（`5a385d2`） | ✅ 已归档（合入时自动） | [phase-m30-review.md](../docs/reviews/phase-m30-review.md) |
 | **Sheets** | [archive/fix-sheets-personal-only](./archive/fix-sheets-personal-only/) | 已合入 `main`（`170b3d2`） | ✅ 已归档（合入时自动） | [phase-sheets-personal-only-review.md](../docs/reviews/phase-sheets-personal-only-review.md) |
+| **M32** | [m32-hall-registry](./m32-hall-registry/) | C109 四图与摊格 | 开发中 | venue |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
