@@ -59,28 +59,12 @@
     if (routerImpl && typeof routerImpl.planRoute === "function" && config && config.entrances) {
       const effectiveMode = mode && mode !== "custom" ? mode : "smart";
       const effectiveTicket = ticketType || "early";
-      const tmpConfig = {
-        ...config,
-        entrances: {
-          ...config.entrances,
-          __dynamic_gps__: {
-            id: "__dynamic_gps__",
-            label: "当前实时位置",
-            map_id: startPt.map_id,
-            hall: startPt.hall || startPt.map_id,
-            x: startPt.x,
-            y: startPt.y,
-            ax: startPt.ax ?? startPt.x,
-            ay: startPt.ay ?? startPt.y,
-          },
-        },
-      };
       const planned = routerImpl.planRoute(remainingBooths, {
         day: remainingBooths[0].day || 1,
-        entryId: "__dynamic_gps__",
+        entryId: startPt.id,
         mode: effectiveMode,
         ticketType: effectiveTicket,
-        config: tmpConfig,
+        config,
       });
       if (planned && Array.isArray(planned.steps) && planned.steps.length) {
         return planned.steps.map((s) => s.booth);
@@ -129,9 +113,10 @@
     return ordered;
   }
 
-  function buildCandidateRoute(currentRoute, boughtSteps, candidateOrder, config, routerImpl, { ticketType = "early", savedMeters = 0, savedMins = 0 } = {}) {
-    const boughtBooths = boughtSteps.map((s) => s.booth);
-    const orderedBooths = [...boughtBooths, ...candidateOrder];
+  function buildCandidateRoute(currentRoute, startPt, candidateOrder, config, routerImpl, { ticketType = "early", savedMeters = 0, savedMins = 0 } = {}) {
+    let pendingIndex = 0;
+    const orderedBooths = currentRoute.steps.filter(step => step?.booth)
+      .map(step => step.booth.bought ? step.booth : candidateOrder[pendingIndex++]);
 
     if (routerImpl && typeof routerImpl.planRoute === "function" && config && config.entrances && config.corridor_grids) {
       const day = currentRoute.day || (orderedBooths[0] && orderedBooths[0].day) || 1;
@@ -143,13 +128,9 @@
         clone.route_order = idx + 1;
         return clone;
       });
-      const entryId =
-        currentRoute.entry && currentRoute.entry.id && config.entrances[currentRoute.entry.id]
-          ? currentRoute.entry.id
-          : (config.default_entries && config.default_entries[String(day)]) || Object.keys(config.entrances)[0];
       const replanned = routerImpl.planRoute(tempClones, {
         day,
-        entryId,
+        entryId: startPt.id,
         mode: "custom",
         ticketType: ticketType || currentRoute.ticket_type || "early",
         keepCompleted: !!currentRoute.edit,
@@ -173,14 +154,14 @@
     }
 
     // Fallback when ComiketRouter is unavailable: rebuild step metadata without stale corridor_pts
-    const byId = new Map(currentRoute.steps.map((s) => [s.booth.id, s]));
-    const reorderedSteps = [
-      ...boughtSteps.map((s) => deepClone(s)),
-      ...candidateOrder.map((b) => deepClone(byId.get(b.id))),
-    ].map((s, idx) => ({ ...s, order: idx + 1, corridor_pts: null }));
+    const byId = new Map(currentRoute.steps.filter(step => step?.booth).map(step => [step.booth.id, step]));
+    const reorderedSteps = orderedBooths.map((booth, index) => ({
+      ...deepClone(byId.get(booth.id)), order: index + 1, corridor_pts: null,
+    }));
 
     return {
       ...deepClone(currentRoute),
+      entry: startPt,
       steps: reorderedSteps,
       total_meters: Math.max(0, (currentRoute.total_meters || 0) - savedMeters),
       total_mins: Math.max(0, Math.round((currentRoute.total_mins || 0) - savedMins)),
@@ -224,7 +205,12 @@
 
     function evaluate({ pos, currentRoute, config, routeMode, ticketType, nowMs = Date.now(), reason = "gps" } = {}) {
       if (!state.enabled) return { triggered: false, reason: "disabled" };
+      if (currentRoute?.edit?.invalid_locks?.length) {
+        state.pendingSuggestion = null;
+        return { triggered: false, reason: "protected_leg" };
+      }
       if (!pos || !pos.map_id || !currentRoute || !Array.isArray(currentRoute.steps)) {
+        state.pendingSuggestion = null;
         return { triggered: false, reason: "invalid_input" };
       }
 
@@ -249,6 +235,8 @@
       }
 
       const startPt = {
+        id: "__dynamic_gps__",
+        label: "当前实时位置",
         map_id: pos.map_id,
         hall: pos.hall || pos.map_id,
         x: Number(pos.x),
@@ -257,15 +245,22 @@
         ay: Number(pos.ay ?? pos.y),
       };
 
+      const gpsConfig = config?.entrances
+        ? { ...config, entrances: { ...config.entrances, [startPt.id]: startPt } }
+        : config;
       const activeRouter = routerImpl || root.ComiketRouter || null;
       const effectiveMode = routeMode || currentRoute.mode || "smart";
       const effectiveTicket = ticketType || currentRoute.ticket_type || "early";
 
       const baselineCost = evaluateSequence(startPt, remaining, config);
-      const candidateOrder = computeCandidateOrder(startPt, remaining, config, activeRouter, {
+      const candidateOrder = computeCandidateOrder(startPt, remaining, gpsConfig, activeRouter, {
         mode: effectiveMode,
         ticketType: effectiveTicket,
       });
+      if (candidateOrder.length !== remaining.length) {
+        state.pendingSuggestion = null;
+        return { triggered: false, reason: "invalid_input" };
+      }
       const candidateCost = evaluateSequence(startPt, candidateOrder, config);
 
       const orderChanged = candidateOrder.some((b, idx) => b.id !== remaining[idx].id);
@@ -283,20 +278,19 @@
       }
 
       // Build non-destructive candidate route via full router (contiguous corridors & fresh leg_meters)
-      const boughtSteps = currentRoute.steps.filter((s) => s && s.booth && s.booth.bought);
-      const candidateRoute = buildCandidateRoute(currentRoute, boughtSteps, candidateOrder, config, activeRouter, {
+      const candidateRoute = buildCandidateRoute(currentRoute, startPt, candidateOrder, gpsConfig, activeRouter, {
         ticketType: effectiveTicket,
         savedMeters,
         savedMins,
       });
-      if (currentRoute.edit) {
+      if (currentRoute.edit?.locks?.length) {
         const breaksLock = currentRoute.edit.locks.some(([from, to]) => {
           const index = candidateRoute.steps.findIndex(step => step.booth.id === from);
           const next = candidateRoute.steps[index + 1];
           const prior = currentRoute.steps.find(step => step.booth.id === to);
           return index < 0 || next?.booth.id !== to || !prior || JSON.stringify(next.corridor_pts) !== JSON.stringify(prior.corridor_pts);
         });
-        if (breaksLock || currentRoute.edit.invalid_locks.length) {
+        if (breaksLock) {
           state.pendingSuggestion = null;
           return { triggered: false, reason: "protected_leg" };
         }
@@ -314,6 +308,11 @@
     }
 
     function syncExternalRoute(newRoute) {
+      if (!newRoute || newRoute.day !== state.originalRouteSnapshot?.day) {
+        state.lastEvalAtMs = -Infinity;
+        state.lastBoughtEvalAtMs = -Infinity;
+        state.evalCount = 0;
+      }
       state.pendingSuggestion = null;
       state.usingDynamicRoute = false;
       state.activeRoute = newRoute ? deepClone(newRoute) : null;

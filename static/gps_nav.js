@@ -14,6 +14,7 @@
   const H = 1270;
 
   function createGpsController() {
+    let generation = 0;
     const state = {
       enabled: false,
       simulating: false,
@@ -43,8 +44,15 @@
     }
 
     function clearGpsLayer() {
-      const layer = ensureGpsLayer();
+      const layer = typeof document !== "undefined" && document.getElementById("mapSvg")?.querySelector("#gpsLayer");
       if (layer) layer.innerHTML = "";
+    }
+
+    function redraw() {
+      const pos = state.lastPos;
+      const mapId = getUi()?.mapId;
+      if (!pos?.in_venue || (mapId && mapId !== pos.map_id)) return clearGpsLayer();
+      renderBlueDot(pos);
     }
 
     function renderBlueDot(pos) {
@@ -89,54 +97,62 @@
       layer.appendChild(dot);
     }
 
+    function pauseReason(appUi) {
+      if (appUi?.routeLoading) return "动线加载中，暂停引导";
+      if (!appUi?.route) return "暂无可用动线，暂停引导";
+      if (appUi.route.edit?.invalid_locks?.length) return "锁定路段失效，暂停引导，请先解锁修复";
+      return "";
+    }
+
     function updateFollowBar(pos, statusOverride) {
       if (typeof document === "undefined") return;
       const bar = document.getElementById("gpsFollowBar");
       const textEl = document.getElementById("gpsFollowText");
       const buyBtn = document.getElementById("btnGpsQuickBought");
+      if (buyBtn) {
+        buyBtn.style.display = "none";
+        delete buyBtn.dataset.boothId;
+      }
       if (!bar || !textEl) return;
 
       if (!state.enabled && !state.simulating) {
         bar.classList.remove("show");
+        textEl.textContent = "";
         return;
       }
       bar.classList.add("show");
 
-      if (statusOverride) {
-        textEl.textContent = statusOverride;
-        if (buyBtn) buyBtn.style.display = "none";
+      const appUi = getUi();
+      const status = pauseReason(appUi) || statusOverride;
+      if (status) {
+        textEl.textContent = status;
         return;
       }
       if (!pos || !pos.in_venue) {
         textEl.textContent = "📍 定位中 / 当前不在东京国际展示场内（可点击「🧪 模拟走馆」体验蓝点跟随）";
-        if (buyBtn) buyBtn.style.display = "none";
         return;
       }
 
-      const appUi = getUi();
-      if (appUi?.route?.edit?.invalid_locks.length) {
-        textEl.textContent = "锁定路段失效，暂停引导，请先解锁修复";
-        if (buyBtn) buyBtn.style.display = "none";
-        return;
-      }
-      const next =
-        root.ComiketGeo && appUi && appUi.route
-          ? root.ComiketGeo.findNextUnboughtStop(pos, appUi.route, appUi.config)
-          : null;
-
+      const next = root.ComiketGeo?.findNextUnboughtStop(pos, appUi.route, appUi.config);
       if (!next) {
         textEl.textContent = `📍 ${state.simulating ? "[模拟] " : ""}今日规划摊位已全部打卡完成！`;
-        if (buyBtn) buyBtn.style.display = "none";
         return;
       }
 
       const distLabel = next.dist_meters != null ? `约 ${next.dist_meters}m` : "跨馆";
-      textEl.textContent = `📍 ${state.simulating ? "[模拟] " : ""}原路线保底跟随 · 下一站 #${next.step.order} ${next.booth.artist} (${next.booth.booth}) · ${distLabel}`;
+      const source = appUi.route.is_dynamic_preview ? "临时 GPS 建议" : "原路线保底跟随";
+      textEl.textContent = `📍 ${state.simulating ? "[模拟] " : ""}${source} · 下一站 #${next.step.order} ${next.booth.artist} (${next.booth.booth}) · ${distLabel}`;
       textEl.textContent += appUi.route.preferred_side === "right" ? " · 右行优先" : " · 左行优先";
       if (buyBtn) {
         buyBtn.style.display = "inline-flex";
         buyBtn.dataset.boothId = next.booth.id;
       }
+      return next.booth.id;
+    }
+
+    function refreshRoute() {
+      if (state.simulating) return stopGps();
+      updateFollowBar(state.lastPos);
     }
 
     function handleRawCoords(lat, lng, accuracy, heading) {
@@ -169,16 +185,18 @@
     }
 
     function stopSimulation() {
-      if (state.simTimer) {
+      if (state.simTimer !== null) {
         clearInterval(state.simTimer);
         state.simTimer = null;
       }
       state.simulating = false;
+      state.simIndex = 0;
       const simBtn = typeof document !== "undefined" ? document.getElementById("btnGpsSimulate") : null;
       if (simBtn) simBtn.classList.remove("active");
     }
 
     function stopGps() {
+      generation++;
       stopSimulation();
       if (state.watchId !== null) {
         if (typeof navigator !== "undefined" && navigator.geolocation) {
@@ -200,9 +218,9 @@
     }
 
     function startGps() {
-      stopSimulation();
+      stopGps();
+      const current = generation;
       state.enabled = true;
-      if (state.filter) state.filter.reset();
       const btn = typeof document !== "undefined" ? document.getElementById("btnGpsToggle") : null;
       if (btn) {
         btn.classList.add("active");
@@ -217,6 +235,7 @@
       }
       state.watchId = navigator.geolocation.watchPosition(
         (gp) => {
+          if (current !== generation) return;
           handleRawCoords(
             gp.coords.latitude,
             gp.coords.longitude,
@@ -225,6 +244,9 @@
           );
         },
         (err) => {
+          if (current !== generation) return;
+          state.lastPos = null;
+          clearGpsLayer();
           updateFollowBar(null, `⚠️ 定位不可用（${err && err.message ? err.message : "权限未授予"}），可点击「🧪 模拟走馆」`);
         },
         { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
@@ -236,26 +258,28 @@
         stopGps();
         return;
       }
-      stopGps();
       const appUi = getUi();
-      const mapId = (appUi && appUi.mapId) || "e123";
+      const reason = pauseReason(appUi);
+      if (reason) return root.showToast?.(reason);
+      const route = appUi.route;
+      const mapId = appUi.mapId || "e123";
       const pts = [];
-      if (appUi && appUi.route && Array.isArray(appUi.route.steps)) {
-        for (const s of appUi.route.steps) {
-          if (s.booth && s.booth.map_id === mapId && Array.isArray(s.corridor_pts)) {
-            for (const p of s.corridor_pts) pts.push(p);
-          }
+      for (const step of route.steps || []) {
+        if (step.booth?.map_id === mapId && !step.booth.bought && Array.isArray(step.corridor_pts)) {
+          pts.push(...step.corridor_pts);
         }
       }
-      if (!pts.length) {
-        pts.push({ x: 85.1, y: 65.5 }, { x: 85.1, y: 45.2 }, { x: 67.6, y: 45.2 }, { x: 67.6, y: 24.5 });
-      }
+      if (!pts.length) return root.showToast?.("当前地图没有可模拟的馆内路线");
+      stopGps();
+      const current = generation;
       state.simulating = true;
-      state.simIndex = 0;
       const simBtn = typeof document !== "undefined" ? document.getElementById("btnGpsSimulate") : null;
       if (simBtn) simBtn.classList.add("active");
 
       const stepFn = () => {
+        if (current !== generation) return;
+        const live = getUi();
+        if (pauseReason(live) || live.route !== route || (live.mapId || "e123") !== mapId) return stopGps();
         const cur = pts[state.simIndex % pts.length];
         const next = pts[(state.simIndex + 1) % pts.length];
         const heading = ((Math.atan2(next.y - cur.y, next.x - cur.x) * 180) / Math.PI + 90 + 360) % 360;
@@ -276,8 +300,8 @@
         }
         state.simIndex += 1;
       };
-      stepFn();
       state.simTimer = setInterval(stepFn, 1600);
+      stepFn();
     }
 
     function bindUi() {
@@ -297,7 +321,7 @@
       if (buyBtn) {
         buyBtn.addEventListener("click", async () => {
           const bid = buyBtn.dataset.boothId;
-          if (!bid || typeof root.patchBooth !== "function") return;
+          if (!bid || updateFollowBar(state.lastPos) !== bid || typeof root.patchBooth !== "function") return;
           buyBtn.disabled = true;
           try {
             await root.patchBooth(bid, { bought: true });
@@ -319,6 +343,8 @@
       stopGps,
       toggleSimulation,
       handleRawCoords,
+      refreshRoute,
+      redraw,
       renderBlueDot,
       updateFollowBar,
       bindUi,
