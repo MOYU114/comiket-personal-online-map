@@ -127,3 +127,18 @@
 - **截图**：功能树以 `M20_SCREENSHOTS=specs/m20-route-editor/design node tests/m20_browser.js` 留证。[手机分组](design/groups-375.png) · [桌面分组](design/groups-1440.png) · [手机锁链](design/locked-375.png) · [桌面锁链](design/locked-1440.png) · [手机地图草稿栏](design/map-draft-375.png)。
 
 **未覆盖**：离线验证为 Chrome 移动视口、模拟 Capacitor 插件与真实 `node:sqlite`，另有同库双连接测试，未测 Android 真机、APK、iPhone Safari、真实 GPS 或云同步。第 3～4 期的手绘、泳道、单行与局部规则、探索和实走记录尚未实现，本单 `spec_partial: true`，不代表完整 AC1～AC7 验收。
+
+## 2026-12-19 · 第 3 期验收计划（P3-AC1～P3-AC6）
+
+本期在 `feat/m20-editor-ui` 上实现，先补规格再写代码；`data/event_config.json` 不保留 `default_exits`、`exits`、`venue_connections`，出口与馆间连接归 `fix/hall-entrances`，待其合入 `main` 后 rebase 并调用其接口。只修改 scope=editor 文件与共享文档/测试；公共文件 `static/app.js`、`static/index.html`、`static/styles.css` 各不超过 120 行改动，编辑器逻辑放在 `static/core/manual_route_editor.js`、`static/core/route_editor_map.js`、`static/core/route_editor.js`、`static/core/route_editor_ui.js`、`static/core/route_plan.js`，样式放在新文件 `static/route_editor.css`。
+
+| 编号 | 实测内容 |
+| --- | --- |
+| P3-AC1 | 点击「编辑动线」打开全屏弹窗，桌面左地图右侧栏、375px 手机地图在上侧栏为底部抽屉；主页面无编辑面板；保存、取消、关闭后地图与列表回原位且无报错。 |
+| P3-AC2 | 地图与列表均可单选 A → B；从线段拖出途经点实时吸附并自动补直角拐弯；拖动已有途经点、删除单个途经点、恢复本段最短；手绘确认后重开仍保留；锁定段拦截修改；三策略只点击时生成初稿，切换左右行不重排站点。 |
+| P3-AC3 | 勾选显示摊位格与编辑模式均渲染 Catalog 风格着色格并叠加动线；吸附点不落在摊位格内；用户摊位半格仍使用 Catalog 优先级配色。 |
+| P3-AC4 | 每条过道只生成一次相邻区块假名（含侧道）；泳道标注左右（或上下）两侧区块；相邻区块间有灰色隔断格带。 |
+| P3-AC5 | 底图默认透明度不遮路线与序号；规划设置滑块可调并写入本机，重开后保持，主地图与弹窗地图一致。 |
+| P3-AC6 | 左行优先时竖直通道左线 ↑、右线 ↓，横向通道上线 →、下线 ←；切右行优先成对交换；不改变里程与站点顺序。 |
+
+执行命令：`python3 -B -m unittest discover -s tests`（含不装 PyMuPDF 环境）、`node tests/m20_browser.js`（1440px 与 375px 实测）、`python3 scripts/agent_guard.py check-branch`、`check-spec specs/m20-route-editor`、`check-privacy`、`git diff --cached --check`。实测结果在实现完成后补记。
