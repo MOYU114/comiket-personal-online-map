@@ -35,7 +35,22 @@
       return manual.lanesFromConfig(currentConfig(), mapId);
     }
 
+    let pendingGraph;
+    function ensureGraph() {
+      if (navGraph() || pendingGraph || !root.fetch || !root.document || options.provider?.isOffline) return;
+      const event = currentConfig()?.event_code;
+      if (!event) return;
+      pendingGraph = root.fetch(`/api/nav-graph?event=${encodeURIComponent(event)}`)
+        .then(response => response.ok ? response.json() : null)
+        .then(graph => {
+          if (navGraph() || !graph?.maps || currentConfig()?.event_code !== event) return;
+          root.ComiketRouter?.setNavGraph?.(graph,event);
+          root.__COMIKET_NAV_GRAPH__ = graph;
+        }).catch(() => {}).finally(() => { pendingGraph = null; });
+    }
+
     function ensureCells(mapId) {
+      ensureGraph();
       if (!mapId || mapId === "overview") return null;
       if (cache.cells.has(mapId)) return cache.cells.get(mapId);
       if (cache.loading.has(mapId) || typeof provider?.loadBoothCells !== "function") return null;
@@ -238,6 +253,8 @@
       const mapId = mapIdOf();
       const raw = clientPointToMapPct(event.clientX, event.clientY);
       if (!raw) return;
+      // Endpoint previews snap against the planner's graph, including on empty days.
+      if (getState().pick?.endpoint) return options.picked({ x:raw.x, y:raw.y, map_id:mapId });
       const opts = snapOptions(mapId);
       const point = manual.snapPoint(raw, currentConfig(), mapId, opts);
       if (!point.snapped || !opts.navGraph?.maps?.[mapId]) return toast("请在可走的通道上重新选择位置");

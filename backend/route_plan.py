@@ -264,7 +264,7 @@ def _endpoint(raw, targets, nav):
     raise ValueError('请选择可达通道')
 
 
-def _plan(booths, *, endpoints=None, **opts):
+def _plan(booths, *, endpoints=None, allow_empty=False, **opts):
     if endpoints is None:
         return router.plan_route(booths, **opts)
     from . import route_groups
@@ -282,7 +282,15 @@ def _plan(booths, *, endpoints=None, **opts):
     start, end = (_endpoint(endpoints.get(k), targets, nav) for k in ('start', 'end'))
     ids = sorted(targets, key=lambda k: targets[k].get('route_order') or float('inf'))
     if not ids and not (start or end):
-        raise ValueError('请先选择摊位或端点')
+        if not allow_empty:
+            raise ValueError('请先选择摊位或端点')
+        ticket = router.TICKET_META[opts['ticket_type']]
+        clock = router.format_clock(ticket['start_min'])
+        return dict(day=day, mode=opts['mode'], ticket_type=opts['ticket_type'], ticket_label=ticket['label'],
+                    start_clock=clock, finish_clock=clock, entry=dict(id='__route__', label='待选'), exit=None,
+                    start=None, end=None, ordered_ids=[], segments=[], transfers=[], steps=[], warnings=[],
+                    graph_version=(nav or {}).get('graph_version'), total_meters=0, total_walk_mins=0,
+                    total_mins=0, total_queue_mins=0, total_stay_mins=0)
     if start == end and start and start['kind'] == 'booth' and len(ids) > 1:
         raise ValueError('首尾不能重复使用同一摊位')
     def pin():
@@ -374,8 +382,15 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     if weights is None:
         weights = db.read_planner_weights(conn, uid)
     targets = {booth["id"]: booth for booth in booths if booth["day"] == day and booth["priority"] != "NONE"}
+    stale = []
     if endpoints is None and ('start' in saved or 'end' in saved):
         endpoints = {k: saved.get(k) for k in ('start', 'end')}
+        for side, point in endpoints.items():
+            if point and point.get('kind') == 'booth':
+                b = targets.get(point.get('booth_id'))
+                if not b or b['bought'] or b['map_id'] != point['map_id']:
+                    endpoints[side] = None
+                    stale.append(side)
     saved_entry = saved.get("entry")
     if endpoints is None and entry == '__route__':
         endpoints = {}
@@ -405,7 +420,9 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
         return _walk_legs(paths, config)
 
     options['endpoints'] = endpoints
-    route = _plan(booths, mode="custom" if fixed else mode, editor_legs=saved_legs, **options)
+    route = _plan(booths, mode="custom" if fixed else mode, editor_legs=saved_legs, allow_empty=True, **options)
+    if stale:
+        route['warnings'].append(dict(level='warn', code='inactive_endpoint', message='已购或失效的摊位端点已恢复自动选择'))
     ids = [step["booth_id"] for step in route["steps"]]
     first_pending = next((key for key in ids if not targets[key]["bought"]), None)
     adjacent = {(start, end) for start, end in zip(ids, ids[1:])
@@ -494,7 +511,7 @@ def _draft(body, booths, targets, options, current):
     if body.get("version") != edit["version"]:
         raise RouteConflict("清单、动线或路网已变更，请对照最新计划重新编辑")
     ids = body.get("ordered_ids")
-    if (not isinstance(ids, list) or (not ids and not edit["invalid_locks"]) or len(ids) != len(targets)
+    if (not isinstance(ids, list) or (not ids and not edit["invalid_locks"] and not (body.get("start") or body.get("end"))) or len(ids) != len(targets)
             or not all(isinstance(key, str) for key in ids) or set(ids) != set(targets)):
         raise ValueError("当天已选站点须完整且不重复")
     for index, step in enumerate(current["steps"]):
@@ -526,6 +543,8 @@ def _draft(body, booths, targets, options, current):
     route = _plan(_order(booths, ids), mode="custom", reorder=reorder, strict_mesh=True,
                               editor_legs=lambda _: _walk_legs(requested_paths, options["config"]), **options)
     ids = [step["booth_id"] for step in route["steps"]]
+    if any(step['booth']['bought'] and ids[i] != step['booth_id'] for i, step in enumerate(current['steps'])):
+        raise ValueError('已买站不能移动')
     adjacent = set(zip(ids, ids[1:]))
     paths = [path for path in requested_paths if tuple(path["pair"]) in adjacent]
     if any(path["visits"] and tuple(path["pair"]) not in adjacent for path in requested_paths):
@@ -575,7 +594,7 @@ def edit_route(uid, body, *, confirm=False, db_path=None):
             route, plan, reports = _draft(body, booths, targets, options, current)
             if not confirm:
                 return {"route": route, "groups": reports, "request_id": body.get("request_id")}
-            if plan["ordered_ids"]:
+            if plan["ordered_ids"] or plan.get("start") or plan.get("end"):
                 conn.execute("INSERT OR REPLACE INTO route_plans VALUES (?, ?, ?, ?)",
                              (uid, config["event_code"], day, json.dumps(plan, allow_nan=False)))
             else:

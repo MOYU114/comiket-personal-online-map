@@ -924,7 +924,7 @@ async function refreshRouteAndRender() {
   ui.routeLoading = true;
   document.getElementById("btnAnimate").disabled = true;
   try {
-    const route = await boothData.planRoute({ day, entryId: ui.entryByDay[day] || (ui.booths?.some(b => b.day === day && b.priority !== 'NONE') ? '__route__' : undefined), ticketType: ui.ticketByDay[day] });
+    const route = await boothData.planRoute({ day, entryId: '__route__', ticketType: ui.ticketByDay[day] });
     if (token !== routeRefresh || day !== (ui.day || 1)) return false;
     displayConfirmedRoute(route);
     return true;
@@ -1105,13 +1105,6 @@ function renderTopAndKpis() {
   });
 
   const effDay = ui.day === 0 ? 1 : ui.day;
-  const entrySelect = document.getElementById("entrySelect");
-  const validEntries = window.ComiketRouter?.dayStartEntrances?.(ui.config, effDay) || [];
-  const selectedEntry = ui.entryByDay[effDay] ||
-    window.ComiketRouter?.defaultEntryId?.(ui.config, effDay) || "";
-  entrySelect.innerHTML = validEntries.map(e =>
-    `<option value="${escapeHtml(e.id)}" ${selectedEntry === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`
-  ).join("");
   const ticketEl = document.getElementById("ticketSelect");
   if (ticketEl) ticketEl.value = ui.ticketByDay[effDay] || "early";
   document.getElementById("chkShowRoute").checked = ui.showRoute;
@@ -1248,7 +1241,8 @@ function renderMap() {
 
   let animPathPts = [];
   const routeLayers = { visited: [], upcoming: [], next: [] };
-  for (const s of mapSteps) {
+  const tails = route?.segments?.filter(seg => seg.map_id === ui.mapId && !seg.ordered_ids.length && seg.exit_pts) || [];
+  for (const s of [...mapSteps, ...tails.map(seg => ({ ...seg, order:0 }))]) {
     if (s.corridor_pts && s.corridor_pts.length >= 2) {
       const centers = s.corridor_pts.map(point => ({ x: point.x / 100 * W, y: point.y / 100 * H }));
       const worldPts = window.ComiketRouteEditor?.offsetPath(centers, route.preferred_side) || centers;
@@ -1290,6 +1284,9 @@ function renderMap() {
     html += `<g id="layerRoute">${routeLayers.visited.join("") + routeLayers.upcoming.join("") + routeLayers.next.join("")}</g>`;
   }
 
+  if (route?.end?.kind === 'lane' && route.end.map_id === ui.mapId) {
+    html += `<g pointer-events="none" transform="translate(${Number(route.end.x)*W/100},${Number(route.end.y)*H/100})"><circle r="8" fill="#c2410c"/><text y="24" text-anchor="middle">终点</text></g>`;
+  }
   if (route?.entry && route.entry.map_id === ui.mapId) {
     const ex = route.entry.x / 100 * W;
     const ey = route.entry.y / 100 * H;
@@ -1297,7 +1294,7 @@ function renderMap() {
       <g id="layerEntryMarker" transform="translate(${ex.toFixed(1)}, ${ey.toFixed(1)})" filter="url(#pinShadow)">
         <g class="pin-anchor-scale">
           <rect x="-50" y="-15" width="100" height="30" rx="15" fill="#059669" stroke="#fff" stroke-width="2.5" />
-          <text x="0" y="5" text-anchor="middle" fill="#fff" font-size="14" font-weight="800">🚪 入口起点</text>
+          <text x="0" y="5" text-anchor="middle" fill="#fff" font-size="14" font-weight="800">路线起点</text>
         </g>
       </g>
     `;
@@ -1621,7 +1618,7 @@ function renderItinerary() {
     }).join("");
   }
 
-  let html = `<div class="route-start">🚪 ${escapeHtml(route.start_clock || "10:30")} 入场起点：${escapeHtml(route.entry.label)}（${escapeHtml(route.ticket_label || "")}）</div>`;
+  let html = `<div class="route-start">${escapeHtml(route.start_clock || "10:30")} 起点：${escapeHtml(route.entry.label)}（${escapeHtml(route.ticket_label || "")}）</div>`;
   const totalSteps = route.steps.length;
   for (let i = 0; i < totalSteps; i++) {
     const s = route.steps[i];
@@ -3224,13 +3221,6 @@ document.querySelectorAll(".map-tab").forEach(btn => {
   });
 });
 
-document.getElementById("entrySelect").addEventListener("change", (e) => {
-  const choice = e.target.value;
-  if (!routeEditor.leave()) return renderTopAndKpis();
-  const effDay = ui.day === 0 ? 1 : ui.day;
-  ui.entryByDay[effDay] = choice;
-  refreshRouteAndRender();
-});
 
 document.getElementById("ticketSelect").addEventListener("change", (e) => {
   const choice = e.target.value;

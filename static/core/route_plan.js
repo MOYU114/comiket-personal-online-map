@@ -286,7 +286,14 @@
     }
     const start = endpoint(endpoints.start, targets, nav), end = endpoint(endpoints.end, targets, nav);
     let ids = [...targets.keys()].sort((a,b) => (targets.get(a).route_order || Infinity)-(targets.get(b).route_order || Infinity));
-    if (!ids.length && !start && !end) throw new Error('请先选择摊位或端点');
+    if (!ids.length && !start && !end) {
+      if (!options.allowEmpty) throw new Error('请先选择摊位或端点');
+      const ticket = router.TICKET_META[ticketType], clock = router.formatClock(ticket.start_min);
+      return { day, mode:options.mode, ticket_type:ticketType, ticket_label:ticket.label, start_clock:clock,
+        finish_clock:clock, entry:{ id:'__route__', label:'待选' }, exit:null, start:null, end:null,
+        ordered_ids:[], segments:[], transfers:[], steps:[], warnings:[], graph_version:nav?.graph_version ?? null,
+        total_meters:0, total_mins:0, total_walk_mins:0, total_queue_mins:0, total_stay_mins:0 };
+    }
     if (start?.kind === 'booth' && start.booth_id === end?.booth_id && ids.length > 1) throw new Error('首尾不能重复使用同一摊位');
     function pin() {
       for (const [point, first] of [[start,true],[end,false]]) {
@@ -359,7 +366,7 @@
     const edit = current.edit;
     if (body.version !== edit.version) conflict("清单、动线或路网已变更");
     const ids = body.ordered_ids;
-    if (!Array.isArray(ids) || (!ids.length && !edit.invalid_locks.length) || ids.length !== targets.size || new Set(ids).size !== ids.length ||
+    if (!Array.isArray(ids) || (!ids.length && !edit.invalid_locks.length && !body.start && !body.end) || ids.length !== targets.size || new Set(ids).size !== ids.length ||
       !ids.every(key => targets.has(key))) throw new Error("当天已选站点须完整且不重复");
     current.steps.forEach(({ booth }, index) => {
       if (booth.bought && booth.id !== ids[index]) throw new Error("已买站不能移动");
@@ -388,7 +395,7 @@
       reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
     }
     const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets, options.config);
-    const endpoints = 'start' in body || 'end' in body ? { start:body.start, end:body.end } : options.endpoints;
+    const endpoints = 'start' in body || 'end' in body ? { start:'start' in body ? body.start : current.start, end:'end' in body ? body.end : current.end } : options.endpoints;
     const route = planEndpoints(ordered(booths, ids), { ...options, endpoints, mode: "custom", strictMesh: true, reorder,
       editorLegs: () => walkLegs(requestedPaths, options.config) });
     const result = route.steps.map(step => step.booth_id);
@@ -445,6 +452,16 @@
       const ticketType = ticket || saved.ticket || "early";
       const auto = entry === '__route__';
       const endpoints = 'start' in saved || 'end' in saved ? { start:saved.start, end:saved.end } : auto ? {} : null;
+      let stale = false;
+      for (const side of ['start','end']) {
+        const point = endpoints?.[side];
+        if (point?.kind !== 'booth') continue;
+        const b = targets.get(point.booth_id);
+        if (!b || b.bought || b.map_id !== point.map_id) {
+          endpoints[side] = null;
+          stale = true;
+        }
+      }
       let entryId;
       try {
         entryId = endpoints ? '__route__' : router.resolveDayEntry(config, rawEntryId, day).id;
@@ -477,7 +494,8 @@
         return walkLegs(paths, config);
       };
       options.endpoints = endpoints;
-      const route = planEndpoints(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs });
+      const route = planEndpoints(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs, allowEmpty:true });
+      if (stale) route.warnings.push({ level:'warn', code:'inactive_endpoint', message:'已购或失效的摊位端点已恢复自动选择' });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
         end === firstPending || targets.get(start).bought === targets.get(end).bought));
@@ -534,7 +552,7 @@
       if (changing) {
         const { route, groups, plan } = draft(body, context);
         if (!confirm) return { route, groups, request_id: body.request_id };
-        if (plan.ordered_ids.length) await setMeta(context.key, encode(plan));
+        if (plan.ordered_ids.length || plan.start || plan.end) await setMeta(context.key, encode(plan));
         else await driver.run("DELETE FROM sync_meta WHERE key=?", [context.key]);
         await writeOrder(body.day, plan.ordered_ids);
       }

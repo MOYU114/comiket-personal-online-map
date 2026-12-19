@@ -94,8 +94,7 @@
         <button type="button" class="btn venue-gate-toggle" id="venueGateToggle" aria-expanded="false" aria-controls="venueGatePanel">🚪 入出馆：<span id="venueGateSummary">未设置</span><span class="venue-gate-chevron" aria-hidden="true">▾</span></button>
         <div class="venue-gate-panel" id="venueGatePanel" hidden>
           <div class="ctrl-group" id="dayOrigin">
-            <label for="entrySelect">当天起点</label>
-            <select id="entrySelect"></select>
+            <select hidden aria-hidden="true"></select>在编辑动线中选择起终点
           </div>
           <section id="hallPanel" aria-label="入馆、出馆与验票" hidden></section>
         </div>
@@ -217,7 +216,7 @@
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-A)"></span>A 优先</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-B)"></span>B 顺路</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-C)"></span>C 备选</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#059669"></span>入口起点</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#059669"></span>路线起点</span>
         <span style="color:var(--muted);">滚轮缩放（半格精准贴合）· 拖拽平移 · 点击半格色块或序号查看画师</span>
       </div>
     </div>
