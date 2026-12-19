@@ -8,12 +8,12 @@ round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
 spec_partial: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T10:20:00+08:00
+updated_at: 2026-12-19T12:13:39+08:00
 ---
 
 # M21 · 展位填写、切日定位和历史配置回填的规划评审
@@ -63,5 +63,8 @@ updated_at: 2026-12-19T10:20:00+08:00
 - **合入后要做的**：让 Astra 按计划开始实现，建议先交第 1～3 步。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 12:13（看板按钮）
+jing 于 2026-12-19 12:13 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
