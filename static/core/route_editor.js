@@ -46,7 +46,7 @@
 
     function matches(result, body) {
       return result?.request_id === body.request_id && result.route?.day === body.day &&
-        (!body.ordered_ids || sameEntry(result.route, session.base));
+        (!body.ordered_ids || ('start' in body ? result.route.entry?.id === '__route__' && result.route.ticket_type === body.ticket : sameEntry(result.route, session.base)));
     }
 
     function begin(base, dynamic = false) {
@@ -181,6 +181,7 @@
       if (ordered) {
         Object.assign(body, { entry: base.entry.id, ticket: base.ticket_type, version: base.edit.version, ordered_ids: ordered, locks,
           unlocked: base.edit.locks.filter(pair => !hasPair(locks, pair)) });
+        if ('start' in session.route) Object.assign(body,{ start:session.route.start, end:session.route.end });
         const hasManual = paths !== undefined || pathsOf(base).length || pathsOf(session.route).length ||
           "manual_paths" in (base.edit || {}) || "manual_paths" in (session.route.edit || {});
         if (hasManual) body.manual_paths = paths === undefined ? pathsOf(session.route) : paths;
@@ -195,7 +196,7 @@
       onError(error.message);
     }
 
-    async function preview({ order, locks, paths, strategy, all = false } = {}) {
+    async function preview({ order, locks, paths, strategy, all = false, endpoints } = {}) {
       if (!updating()) return;
       if (!checkBase()) return render();
       const { route, selected } = session;
@@ -204,6 +205,7 @@
         return fail(new Error("请先解锁失效段并重新预览"));
       }
       const body = payload(order || ids(route), locks || route.edit.locks, paths);
+      if (endpoints) Object.assign(body, endpoints);
       if (strategy) {
         body.strategy = strategy;
         if (selected && !all) body.selected_ids = [...selected];
@@ -251,7 +253,7 @@
       const paths = !same(pathsOf(base), pathsOf(route));
       const confirmDay = !base.edit.fixed || base.edit.legacy || base.edit.context_changed;
       const order = !same(ids(base), ids(route)) || !same(base.edit.locks, route.edit.locks) ||
-        paths ||
+        paths || !same(base.start, route.start) || !same(base.end, route.end) ||
         Boolean(confirmDay && (!side || includeDay === true) && route.steps.length && !route.edit.invalid_locks.length);
       return { side, order };
     }

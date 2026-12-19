@@ -251,6 +251,28 @@
       if (path?.visits[index]) commitManualPath(withoutVisit(path, index));
     }
 
+    function chooseEndpoint(side, point) {
+      const route = visible();
+      return editor.preview({ endpoints:{ start:route.start ?? null, end:route.end ?? null, [side]:point } });
+    }
+    function renderEndpoints(route,state) {
+      for (const side of ['start','end']) {
+        const name = side === 'start' ? 'Start' : 'End';
+        const select = byId('route'+name), pick = byId('pick'+name);
+        if (!select || !pick || !select.replaceChildren) continue;
+        const p = route[side];
+        const choices = route.steps.map(s => s.booth).filter(b => !b.bought);
+        select.replaceChildren(new Option(side === 'start' ? '自动 · 首站' : '自动 · 末站',''));
+        choices.forEach((b,i) => select.add(new Option(`${b.booth} ${b.artist || ''}`,String(i),false,p?.booth_id === b.id)));
+        if (p?.kind === 'lane') select.add(new Option(`${p.map_id} 通道 ${p.x.toFixed(1)}, ${p.y.toFixed(1)}`,'lane',false,true));
+        select.disabled = pick.disabled = !!(state.previewing || state.saving || state.conflict);
+        select.onchange = () => {
+          const b = choices[select.value];
+          chooseEndpoint(side,b ? { kind:'booth', map_id:b.map_id, booth_id:b.id } : null);
+        };
+        pick.onclick = () => { stopPick(); beginPick({ endpoint:side }); };
+      }
+    }
     function stopPick() {
       if (editor.state) editor.state.pick = null;
       byId("visitPick")?.remove?.();
@@ -261,6 +283,9 @@
       if (s && !available(s)) return toast(sameMap(s) ? "请先解锁路段" : crossHint);
       if (s && s.from.booth.map_id !== ui.mapId) return toast("请先切换到所选路段的地图");
       if (!routeSegments(visible()).some(t => available(t) && t.from.booth.map_id === ui.mapId)) return toast(crossHint);
+      beginPick(draft);
+    }
+    function beginPick(draft) {
       editor.state.pick = draft;
       const bar = document.createElement("div");
       bar.id = "visitPick";
@@ -273,6 +298,10 @@
     function showVisit(draft) {
       if (!draft || !editor.state) return;
       const { x, y, map_id } = draft;
+      if (draft.endpoint) {
+        stopPick();
+        return chooseEndpoint(draft.endpoint,{ kind:'lane',map_id,x,y });
+      }
       const origin = draft.id && editor.paths.find(p => p.visits.some(v => v.id === draft.id));
       if (origin && origin.map_id !== map_id) return toast(crossHint);
       const choices = routeSegments(visible()).filter(s => available(s) && s.from.booth.map_id === map_id);
@@ -482,6 +511,7 @@
       for (const button of all('[data-map-mode="add"], [data-map-mode="select"], #btnRerouteAccept, #btnRerouteRestore')) button.disabled = !!state;
       if (!state) return;
       const { base, selected, previewing, saving, groups, conflict } = state;
+      renderEndpoints(route, state);
       renderPathEditor(route, state);
       const changes = editor.changes();
       const optionalDay = changes.side && !changes.order && editor.changes(true).order;

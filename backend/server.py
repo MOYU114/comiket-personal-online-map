@@ -556,6 +556,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("无效的规划模式或票种")
         transient = (params.get("visit_starts") is not None or params.get("visit_ends") is not None
                      or params.get("ordered_ids") is not None)
+        if 'start' in params or 'end' in params:
+            return read_route(uid, day, ticket=params.get('ticket'), mode=mode, weights=weights,
+                              endpoints={k: params.get(k) for k in ('start', 'end')})
         if not transient and day in (1, 2, 3):
             return read_route(
                 uid, day, params.get("entry"), params.get("ticket"), mode=mode, weights=weights,

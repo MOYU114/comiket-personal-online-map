@@ -242,6 +242,119 @@
     }]));
   }
 
+  function endpoint(raw, targets, nav) {
+    if (raw == null) return null;
+    const { kind, map_id, booth_id, x, y } = raw;
+    if (typeof map_id !== 'string') throw new Error('无效端点');
+    if (kind === 'booth') {
+      const booth = targets.get(booth_id);
+      if (!booth || booth.map_id !== map_id || booth.bought) throw new Error('请选择当天可访问摊位');
+      return { kind, map_id, booth_id };
+    }
+    if (kind !== 'lane' || ![x,y].every(n => Number.isFinite(n) && n >= 0 && n <= 100)) throw new Error('通道坐标无效');
+    if (router.snapLanePoint) {
+      const p = router.snapLanePoint(nav, map_id, x, y);
+      if (p?.map_id === map_id) return { kind, map_id, x: p.x, y: p.y };
+    } else {
+      const { nodes, edges, obstacles = [], wall_obstacles = [] } = nav.maps[map_id];
+      const blocks = obstacles.concat(wall_obstacles);
+      let best, distance = Infinity;
+      for (const [a,b] of edges) {
+        const [ax,ay] = nodes[a], dx = nodes[b][0]-ax, dy = nodes[b][1]-ay;
+        const t = Math.min(1, Math.max(0, ((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy || 1)));
+        const px = ax+t*dx, py = ay+t*dy, d = Math.hypot(x-px, y-py);
+        if (d < distance && !blocks.some(rect => segmentIntersectsRect(x,y,px,py,rect))) {
+          distance = d;
+          best = { kind, map_id, x:px, y:py };
+        }
+      }
+      if (best) return best;
+    }
+    throw new Error('请选择可达通道');
+  }
+
+  function planEndpoints(booths, options) {
+    const { endpoints, day, config, ticketType, editorLegs } = options;
+    if (!endpoints) return router.planRoute(booths, options);
+    const targets = new Map(booths.filter(b => b.day === day && b.priority !== 'NONE').map(b => [b.id,b]));
+    const nav = config.nav_graph || router.loadNavGraph(config.event_code);
+    const maps = new Set([...targets.values(), endpoints.start, endpoints.end].filter(Boolean).map(p => p.map_id));
+    for (const mid of maps) {
+      if (!nav?.maps?.[mid]?.edges?.length || (router.graphStatus && router.graphStatus(nav,mid,null).state !== 'ready')) {
+        throw new Error('路网未就绪，请重试');
+      }
+    }
+    const start = endpoint(endpoints.start, targets, nav), end = endpoint(endpoints.end, targets, nav);
+    let ids = [...targets.keys()].sort((a,b) => (targets.get(a).route_order || Infinity)-(targets.get(b).route_order || Infinity));
+    if (!ids.length && !start && !end) throw new Error('请先选择摊位或端点');
+    if (start?.kind === 'booth' && start.booth_id === end?.booth_id && ids.length > 1) throw new Error('首尾不能重复使用同一摊位');
+    function pin() {
+      for (const [point, first] of [[start,true],[end,false]]) {
+        if (point?.kind !== 'booth') continue;
+        ids.splice(ids.indexOf(point.booth_id),1);
+        ids.splice(first ? 0 : ids.length,0,point.booth_id);
+      }
+    }
+    pin();
+    const anchor = (p,b) => p?.kind === 'lane' ? { ...p, ax:p.x, ay:p.y, label:'自选通道', hall:p.map_id } : { ...b, label:b.booth };
+    const local = origin => ({ ...config, nav_graph:nav, hall_entrances:null, entrances:{ __route__:{ ...origin,id:'__route__' } } });
+    if (options.reorder && ids.length) {
+      const ranked = router.planRoute(booths, { ...options, config:local(anchor(start,targets.get(ids[0]))), entryId:'__route__', editorLegs:null });
+      ids = ranked.steps.map(s => s.booth_id);
+      pin();
+    }
+    const request = { day, start, end, ordered_ids:ids };
+    let parts;
+    if (groups.planDay) parts = groups.planDay(request,[...targets.values()],config);
+    else if (maps.size === 1) parts = { segments:[{ map_id:[...maps][0], ordered_ids:ids }], transfers:[] };
+    else throw new Error('跨图行程模块尚未就绪，请稍后重试');
+    const legs = editorLegs?.(ids) || new Map();
+    const initial = router.TICKET_META[ticketType].start_min, steps = [], warnings = [];
+    let clock = initial, meters = 0, walk = 0, stay = 0, queue = 0, entry, exit, part;
+    parts.segments.forEach((seg,i) => {
+      const keys = seg.ordered_ids, first = i === 0 ? start : null, last = i === parts.segments.length-1 ? end : null;
+      const origin = anchor(first || (!keys.length && last),targets.get(keys[0]));
+      exit = anchor(last || (!keys.length && first),targets.get(keys.at(-1)));
+      if (!i) entry = { ...origin,id:'__route__' };
+      if (keys.some(k => targets.get(k).map_id !== seg.map_id) || origin.map_id !== exit.map_id || exit.map_id !== seg.map_id) throw new Error('跨图段无效');
+      const zero = keys.length && origin.id === keys[0] && !origin.bought;
+      part = router.planRoute(keys.map(k => targets.get(k)), { ...options, config:local(origin), entryId:'__route__',
+        orderedIds:keys, reorder:null, strictMesh:true, editorLegs:() => legs, startMinOverride:clock-(zero ? 0.5 : 0) });
+      warnings.push(...part.warnings);
+      part.steps.forEach((s,j) => {
+        if (!j && zero) Object.assign(s,{ leg_mins:0, leg_meters:0, corridor_pts:null });
+        s.order = steps.length+1;
+        steps.push(s);
+        walk += s.leg_mins;
+        meters += s.leg_meters;
+        stay += s.stay_mins || 0;
+        queue += s.queue_mins;
+        clock = s.leave_min;
+      });
+      const prev = targets.get(keys.at(-1)) || origin;
+      if (last?.kind === 'lane' && (prev.ax !== exit.x || prev.ay !== exit.y)) {
+        const path = router.traceLeg(prev,exit,config);
+        if (!path) throw new Error('终点无可达通道');
+        const speed = clock < 25 ? 55 : clock < 90 ? 28 : 42;
+        const mins = Math.max(.5,Math.round(path.meters/speed*10)/10);
+        const tail = { exit_pts:path.pts, exit_meters:path.meters, exit_mins:mins };
+        Object.assign(seg,tail);
+        if (keys.length) Object.assign(steps.at(-1),tail);
+        meters += path.meters;
+        walk += mins;
+        clock += mins;
+      }
+      if (parts.transfers[i]) {
+        const sec = parts.transfers[i].duration_sec;
+        if (sec == null) warnings.push({ level:'warn', code:'unknown_transfer', message:'转场时间未知，预计时间未计入该段' });
+        else clock += sec/60;
+      }
+    });
+    return { ...part, ...request, ...parts, steps, warnings, entry, exit, graph_version:nav.graph_version ?? null,
+      start_clock:router.formatClock(initial), finish_clock:router.formatClock(clock), total_meters:Math.round(meters),
+      total_walk_mins:Math.round(walk), total_queue_mins:queue, total_stay_mins:stay, total_mins:Math.round(clock-initial) };
+  }
+
   function draft(body, { booths, targets, options, route: current }) {
     const edit = current.edit;
     if (body.version !== edit.version) conflict("清单、动线或路网已变更");
@@ -275,7 +388,8 @@
       reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
     }
     const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets, options.config);
-    const route = router.planRoute(ordered(booths, ids), { ...options, mode: "custom", strictMesh: true, reorder,
+    const endpoints = 'start' in body || 'end' in body ? { start:body.start, end:body.end } : options.endpoints;
+    const route = planEndpoints(ordered(booths, ids), { ...options, endpoints, mode: "custom", strictMesh: true, reorder,
       editorLegs: () => walkLegs(requestedPaths, options.config) });
     const result = route.steps.map(step => step.booth_id);
     const adjacentKeys = new Set(adjacent(result).map(pair => encode(pair)));
@@ -297,6 +411,7 @@
     route.manual_paths = route.edit.manual_paths = paths;
     const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, entry: options.entryId, ticket: options.ticketType,
       revision: edit.revision + 1, mesh: edit.mesh };
+    if (endpoints) Object.assign(plan,{ start:route.start, end:route.end, entry:'__route__' });
     return { route, groups: reports, plan };
   }
 
@@ -328,9 +443,11 @@
       const targets = new Map(booths.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => [booth.id, booth]));
       const rawEntryId = entry || saved.entry || null;
       const ticketType = ticket || saved.ticket || "early";
+      const auto = entry === '__route__';
+      const endpoints = 'start' in saved || 'end' in saved ? { start:saved.start, end:saved.end } : auto ? {} : null;
       let entryId;
       try {
-        entryId = router.resolveDayEntry(config, rawEntryId, day).id;
+        entryId = endpoints ? '__route__' : router.resolveDayEntry(config, rawEntryId, day).id;
       } catch (_) {
         throw new Error("该日入口或票种无效");
       }
@@ -359,7 +476,8 @@
         paths = manualPaths(saved.manual_paths || [], order, targets, config, dropped);
         return walkLegs(paths, config);
       };
-      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs });
+      options.endpoints = endpoints;
+      const route = planEndpoints(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
         end === firstPending || targets.get(start).bought === targets.get(end).bought));
@@ -399,7 +517,7 @@
     }
 
     async function edit(body, confirm) {
-      const fields = ["day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "manual_paths", "request_id",
+      const fields = ["start", "end", "day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "manual_paths", "request_id",
         ...(confirm ? ["preferred_side", "side_version"] : ["strategy", "selected_ids"])];
       if (!body || Object.keys(body).some(key => !fields.includes(key)) ||
           ("request_id" in body && !Number.isInteger(body.request_id))) throw new Error("无效的动线编辑字段");
@@ -463,7 +581,7 @@
     return { read, preview: body => edit(body, false), confirm: body => edit(body, true), protect, checkEndpoint, project };
   }
 
-  const api = { create };
+  const api = { create, planEndpoints };
   if (typeof module !== "undefined") module.exports = api;
   root.ComiketRoutePlan = api;
 })(typeof window !== "undefined" ? window : globalThis);

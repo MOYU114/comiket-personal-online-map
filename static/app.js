@@ -924,7 +924,7 @@ async function refreshRouteAndRender() {
   ui.routeLoading = true;
   document.getElementById("btnAnimate").disabled = true;
   try {
-    const route = await boothData.planRoute({ day, entryId: ui.entryByDay[day], ticketType: ui.ticketByDay[day] });
+    const route = await boothData.planRoute({ day, entryId: ui.entryByDay[day] || (ui.booths?.some(b => b.day === day && b.priority !== 'NONE') ? '__route__' : undefined), ticketType: ui.ticketByDay[day] });
     if (token !== routeRefresh || day !== (ui.day || 1)) return false;
     displayConfirmedRoute(route);
     return true;
