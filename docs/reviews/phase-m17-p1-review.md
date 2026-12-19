@@ -91,7 +91,7 @@ updated_at: 2026-12-19T16:24:54+08:00
     - `static/index.html` 同时保留 `/offline.css` 与 `./hall_entrances.css` 两行样式表（集成分支上另有 M20 P3 的 `/route_editor.css`，合并时一并保留）。
     - `static/sw.js` 的 `PRECACHE_URLS` 补 `/hall_entrances.css`、`/core/hall_entrances.js`，`CACHE_VERSION` 由 `2026-12-19-1` 递增至 `2026-12-19-2`（activate 清理旧版 `cmk-static-v*` 缓存）；`/api/*` 仍绝不进 Cache Storage。
   - `tests/m17_pwa_browser.js` 新增 `assertHallEntrancesLoaded()`，在断网刷新与关页重开两处断言 `hall_entrances.js` 已加载（`window.createHallEntrances` 可用、脚本/样式标签均存在），并在 SW 预缓存断言中加入新 CSS/JS；日志新增 `STEP2_HALL_ENTRANCES_LOADED_OK`，缓存项 43→45。
-  - 已推送 `origin feat/m17-ios-pwa-offline`，并用该新提交 `git merge --no-ff` 重新合入 `test/integration`（合并提交 `a8bb628`）；未推 `main`、未改 `supervisor_signoff`。
+  - 已推送 `origin feat/m17-ios-pwa-offline`，并用 `66f78bb` 与最终提交 `2265de4` 依次 `git merge --no-ff` 重新合入 `test/integration`（合并提交 `a8bb628`、`2962ca8`）；未推 `main`、未改 `supervisor_signoff`。
 - **复测结果（`test/integration` 合并后）**：
   - 全量单测装/不装 PyMuPDF 各一次：不装 → **Ran 298 tests — OK (skipped=9)**；装（fitz 2.3 / MuPDF 1.28.7）→ **Ran 298 tests — OK (skipped=1)**。
   - Chrome 模拟断网：`node tests/m17_pwa_browser.js` → **`M17_BROWSER_OFFLINE_OK`**（`STEP1_ONLINE_OK {"cacheEntries":45}`、`STEP2_HALL_ENTRANCES_LOADED_OK`，R1 的 404 失败记录/后续落库、离线登出确认取消保留 3 条、空队列登出清库、地图/打卡/备注/路线重算/重开同步/iOS 提示全部保持通过）。
