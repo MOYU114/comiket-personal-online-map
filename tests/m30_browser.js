@@ -63,7 +63,21 @@ async function run(browser,width) {
   await p.waitForSelector('#regionLayer path[id^="region-"]');
   await p.waitForFunction(()=>!document.querySelector('#regionPending').textContent);
   assert.deepEqual(await route(),before);
-  await shot('04-saved');await act('list');
+  await shot('04-saved');
+  await p.evaluate(()=>{
+    const a=ui.booths.find(b=>b.day==1 && /カ.*12a$/i.test(b.booth));
+    if (!a?.cell_bbox) throw Error('missing real half-cell fixture');
+    const original=ui.booths;
+    const half=seat=>document.querySelector(`#layerBoothCells [data-id="${seat}"] .booth-cell-poly`);
+    try {
+      const pair=['a','b'].map((seat,i)=>({...a,id:seat,booth:a.booth.slice(0,-1)+seat,priority:i?'B':'A',bought:false}));
+      ui.booths=pair; renderMap();
+      if(half('a').getAttribute('points')===half('b').getAttribute('points') || half('a').getAttribute('fill')===half('b').getAttribute('fill')) throw Error('half geometry/style collapsed');
+      pair[0].priority='NONE';renderMap();
+      if(Number(getComputedStyle(half('a')).fillOpacity)!==0 || !Number(getComputedStyle(half('b')).fillOpacity) || !document.querySelector('#regionLayer path')) throw Error('priority restoration');
+    } finally {ui.booths=original;renderMap()}
+  });
+  await act('list');
   assert.equal(await p.locator('#regionPanel article').count(),1);
   await shot('05-manage');await act('edit');await shot('06-reedit');
   await act('cancel');

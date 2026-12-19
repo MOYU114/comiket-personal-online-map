@@ -1174,7 +1174,7 @@ function renderMap() {
     cellLayerHtml += `
       <g class="map-pin map-cell-hit${isSelected ? " is-selected" : " is-unselected"}${isFocused ? " is-focused" : ""}${isBatchSel ? " is-batch-selected" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" data-cell-key="${escapeHtml(cellKey)}" style="cursor:pointer;">
         ${isFocused ? `<polygon class="booth-cell-focus" points="${ptsAttr}" />` : ""}
-        <polygon class="booth-cell-poly booth-cell-poly--${escapeHtml(style.key.toLowerCase())}${isFocused ? " is-focused" : ""}" points="${ptsAttr}" fill="${spaceHalf ? escapeHtml(style.fill) : "none"}" fill-opacity="${style.fill_opacity}" stroke="${escapeHtml(strokeColor)}" stroke-dasharray="${spaceHalf ? "none" : "3 2"}" vector-effect="non-scaling-stroke" />
+        <polygon class="booth-cell-poly booth-cell-poly--${escapeHtml(style.key.toLowerCase())}${isFocused ? " is-focused" : ""}" points="${ptsAttr}" fill="${spaceHalf ? escapeHtml(style.fill) : "none"}" fill-opacity="${ui.showCellGrid && !isSelected ? 0 : style.fill_opacity}" stroke="${escapeHtml(strokeColor)}" stroke-dasharray="${spaceHalf ? "none" : "3 2"}" vector-effect="non-scaling-stroke" />
         ${spaceHalf && isSelected && b.bought ? `<polygon points="${ptsAttr}" fill="url(#boughtCellHatch)" style="pointer-events:none;" />` : ""}
         ${!isSelected && !isDual ? `<g transform="translate(${cxW.toFixed(1)}, ${cyW.toFixed(1)})"><g class="pin-anchor-scale"><circle r="9" fill="transparent" /></g></g>` : ""}
         <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)})${escapeHtml(titleSuffix)}</title>
