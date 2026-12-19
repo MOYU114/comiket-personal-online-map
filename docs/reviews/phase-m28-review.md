@@ -5,16 +5,33 @@ scope_exempt: "static/core/pwa_startup.js、static/core/startup_guard.js 为 PWA
 specs:
   - specs/m28-pwa-startup-reliability
 branch: test/integration
-reviewed_commit: 598a003ff6331ab48d5f385545cdfd108d89d8d9
-round: 2
+reviewed_commit: b65e73f27bf3e345eda4087b3e9c0f126b72b6cd
+round: 3
 status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 reviewer: workbuddy-review
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T00:52:37+08:00
+updated_at: 2026-12-20T01:27:21+08:00
 ---
+## 独立代审 · Round 2 · WorkBuddy（受委托接手）
+
+**结论：R1–R4 已通过本轮定向复核；新增 R5 阻塞，修复后请从原单再次提审。** 本轮基线 `598a003ff6331ab48d5f385545cdfd108d89d8d9`，集成快照 `3995a47`。
+
+### R5（P0，阻塞）离线恢复必须统一遵守当前标签页的授权条件
+
+`requirements.md` 的现场弱网补充要求无本地授权时不展示私人数据。独立 Node 模拟使用合成数据：同一标签页已绑定时能在接口超时前恢复本地视图；未绑定时，快速恢复不展示清单，但请求超时或断网后的回退仍向启动调用方返回带用户的离线身份。`static/core/pwa_startup.js:96` 与 `:134`、`static/core/idb_offline_ui.js:147` 两条路径的判断不一致，`static/app.js:5363` 会把该返回值当作可加载用户数据的结果。模拟验证到启动返回值；未实测真实浏览器页面展示或生产账号。
+
+请让所有离线恢复入口共用同一项当前标签页授权与数据归属检查，恢复完成前再次确认授权仍有效。缺失、不一致或已撤销时只保留公共界面和重新验证入口，不载入私人清单、路线或待同步内容，不清除合法快照和队列。请补独立标签页、账号切换、其他窗口退出及延迟响应回归，覆盖断网与在线超时，保留已授权同标签页可用的正例，并同步 testing.md 和新 SHA 双环境 CI。
+
+### 已验证的范围
+
+- R1：已绑定的虚拟用户在弱网下先恢复本地视图，配置与身份 GET 各两次。R2：正文晚于 15 秒出现时补显恢复入口，启动完成后移除。R3：配置 401 异常响应路径显示恢复入口，未误报就绪。
+- R4：[待审提交](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50513390306)、[原提交第 3 次](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/attempts/3)与集成提交均双绿。[主线](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50509847836)同一用例 510.30 ms，路由、图数据、性能用例及 CI 配置无差异，保留 500 ms 阈值，波动单独跟踪。
+- 本地队列模拟：验证后两条依序回放；首条 503 时两条保留，重试成功后清空；仅有离线身份时不发送写入。SW 模拟：坏包拒绝安装，A→B→C 后旧版本资源仍返回 A，当前导航返回 C，不可用版本返回 503，API 不入缓存。
+- `p0_startup_guard_node.js` 5 场景、`test_p0_session_restore.py` 9 项、`test_pwa_offline.py` 9 项均通过。`check-spec`、`git diff --check` 通过。本机缺少 Playwright，本轮未独立重跑 Chrome 多标签、真机及生产旧包升级；上述定向模拟不替代实机验收。
+
 ## 独立代审 · Round 1 · WorkBuddy（受委托接手）
 
 **R4（阻塞，续预审 R1–R3 编号）：待审提交 `1f7827e` 的 CI 两次未过。** [首次](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/job/155853348384)与[同 SHA 重跑](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/job/155857056286)的 with-pymupdf 均仅报 `tests/test_nav_mesh_routing.py:325`，`test_tc_m13_08_performance_benchmark` 的 40 摊 shortest 分别为 568.55、572.57 ms，要求 < 500 ms。without-pymupdf 两次均通过。
@@ -35,3 +52,6 @@ updated_at: 2026-12-20T00:52:37+08:00
 本机两版 git archive，CI=true 各开独立进程交替运行 test_tc_m13_08_performance_benchmark；每格 6 次，中位/最大 ms：含 PyMuPDF 主线 174.68/284.13，M28 173.21/176.54；python -S 不含 PyMuPDF 主线 170.13/172.20，M28 173.96/192.32。本机不能替代 CI 或确定波动原因。
 https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/attempts/3：verify (without-pymupdf)=success；verify (with-pymupdf)=success；android-apk=skipped；main-merge-gate=skipped。
 仅补测试记录后的待审 SHA 598a003ff6331ab48d5f385545cdfd108d89d8d9 双环境通过：https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50513390306。请独立复核 R1–R3、队列和跨标签隔离。
+
+### R5 开发方回复
+快速恢复、网络回退、手动查看和数据提供方共用标签页授权校验，异步后复核。真实 Chrome 独立窗口断网与超时、错配绑定、第二账号、跨窗口退出后延迟读取、合法原页恢复和三条队列回放通过。修复与集成双环境通过，CI https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50516986556 。请独立复核。
