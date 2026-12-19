@@ -14,7 +14,7 @@
 - `python3 -m unittest discover -s tests -p 'test_m26_lane_snap_fix.py' -q`：3/3 OK。
 - 浏览器截图命令已尝试，但当前 worktree Node 环境缺少 `playwright` 模块，未能生成 375/1440 截图；因此不可提审，待依赖环境恢复后补采集。
 
-## 待执行
-- Python 全量 `run-tests`
-- `check-submit`
-- 手机 375 / 桌面 1440 截图
+## 门禁阻塞
+- 当前 `run-tests --env current --no-record` 未通过：既有 `test_hall_api.py`、`test_hall_routing.py`、`test_m3_android_offline.py` 的距离期望因 nav mesh 新增中间泳道发生变化；`test_m20_phase3.py` 的横向边标签断言也需适配新增 h:65.2 线。
+- 因全量测试未绿且缺少 Node `playwright`，尚未创建 READY_FOR_REVIEW 评审单，也未提交 test/integration；不合 main。
+
