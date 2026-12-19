@@ -10,12 +10,12 @@ status: APPROVED_TERMINATE
 spec_partial: false
 docs_exempt: 流程治理改动，规则已写入 AGENTS.md 4.6，无新模块、无接口、无依赖变化
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: claude
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:05:00+08:00
+updated_at: 2026-12-19T17:20:17+08:00
 ---
 
 # 评审单：提审自检 check-submit、测试交给开发方和 CI
@@ -60,5 +60,8 @@ updated_at: 2026-12-19T17:05:00+08:00
 - CI 对 feat/**、fix/**、chore/** 推送触发；旧分支需 rebase 到本单合入后的 main 才会触发。
 - AGENTS.md 4.6 与 4.5 不冲突；44bf788 补了 4.5 的 governance 行；PDF 测试仅放宽连接超时 15s→60s，不削弱功能校验。
 - 非阻塞建议：run_node_checks 用 vm.Script 检查语法，将来引入 ES module 前端文件会误报；check-submit 优先读磁盘上的评审单，特性分支里留有旧副本时可能读错版本。
+
+### 主管终审 · 2026-12-19 17:20（看板按钮）
+jing 于 2026-12-19 17:20 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
