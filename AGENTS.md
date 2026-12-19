@@ -28,7 +28,7 @@ flowchart TD
 
 1. **禁止直接操作 `main` / `master`（`main` 唯一合入通道）**：
    - Antigravity（AG）在**任何情况下都严禁推送 `main`（或 `master`）、严禁在主分支提交或强推（`git push --force`）、严禁修改 `supervisor_signoff`**。
-   - **`main` 只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单已审核通过的 `reviewed_commit`**（前提为测试全绿 + Claude `APPROVED_TERMINATE` + `scripts/agent_guard.py check-merge` 门禁通过）。
+   - **`main` 只由主管（jing）在看板上点击「同意合入 main」后，由合入脚本精确合入该评审单已审核通过的 `reviewed_commit`**（前提为测试全绿 + Claude `APPROVED_TERMINATE` + `scripts/agent_guard.py check-merge` 门禁通过）。唯一例外是 jing 本人的 owner override（见 4.7）：小需求由 jing 自审后可跳过 Claude 审核直接合入，其余门禁不变。
 2. **一需求一分支**：
    - 必须从最新 `main` 拉出独立分支：
      - 功能分支：`feat/<module-id>-<short-name>`（例：`feat/m1-mobile-ui`、`feat/m2-vector-map`）
@@ -196,6 +196,13 @@ updated_at: 2026-12-18T20:20:00+08:00
    - 审核方（Claude）：以 CI 结果为准，只读代码、对照 Spec、做实机抽查；不在本地重复跑全量。CI 没绿的单子直接退回，不进入代码审查。
 3. **计时类断言只在 CI 上强校验**（环境变量 `CI` 或 `COMIKET_PERF_STRICT`）；本机负载高时只验证功能结果，不验证耗时。
 4. **整单做完再提审**（见 4.5 第 2 条），基于最新 `main`；提审时只需在对话里说一句“某某提审了”，审核方自己读评审单。
+
+### 4.7 主管 override：jing 自审后跳过 Claude 直接合入（jing 2026-12-19 定）
+1. **用途**：jing 自己能看懂、自己审过的小需求，不必等 Claude 审核。只有 jing 本人可以用，入口是看板「⏳ 审核中 / 待修复单子」里每张单子旁的黄色虚线按钮「⚠ 跳过 Claude 审核，我已自审直接合入」，点击后浏览器会弹一次确认框，确认后立即执行，不加等待。
+2. **适用范围**：状态为 `READY_FOR_REVIEW`、`FIXED_READY_FOR_REVERIFY` 或 `CHANGES_REQUESTED` 的单子（`CHANGES_REQUESTED` 时确认框会提醒 Claude 提过修改意见）。已取消的单子和规划单（`phase-plan-*`）不能 override；已经 `APPROVED_TERMINATE` 的单子照常点「同意合入 main」。
+3. **只跳过 Claude 审核这一项，其余门禁不变**：只合评审单里的 `reviewed_commit`；包含其他未审完单子的内容就拒绝；与最新 `main` 冲突就拒绝；防夹带校验、范围门禁（`scope` / `scope_exempt`）、文档门禁（`docs_exempt`）、隐私检查和全量单测、JS 语法检查照常执行，任何一项不过就不合入。没有「合入说明」也可以合，合并提交里会注明“无 Claude 合入说明”。
+4. **留痕**：合入脚本在评审单里写入 `status: APPROVED_TERMINATE`、`supervisor_signoff: APPROVED`、`review_override: "jing <时间> (owner override, no Claude approval; status was <原状态>)"`，并在正文追加「主管 override 合入」一节（谁、什么时候、原状态与轮次、合入的 `reviewed_commit`）和终止标记，保证 `check-review` / `check-merge` 与 `main` 上的记录一致。合并提交标题写 `(jing owner override via dashboard, no Claude review)`，`test/integration` 上的签字提交写 `jing owner override, merged without Claude review`。
+5. **AG / 开发方与 Claude 都不能使用或代写 override**，也不能自己往评审单里写 `review_override`；只能由看板合入脚本按 jing 的点击写入。
 
 ---
 
