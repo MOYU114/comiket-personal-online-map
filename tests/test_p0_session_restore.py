@@ -127,15 +127,17 @@ class TestP0SessionRestore(unittest.TestCase):
         with mock.patch.dict("os.environ", {"CMK_BUILD_ID": "rev-00037/<x>"}):
             self.assertEqual(srv.get_build_id(), "rev-00037x")
 
-    def test_sw_is_network_first_for_app_shell_and_precaches_every_index_asset(self) -> None:
+    def test_sw_is_build_pinned_for_app_shell_and_precaches_every_index_asset(self) -> None:
         sw_text = (STATIC_DIR / "sw.js").read_text(encoding="utf-8")
         self.assertIn('const BUILD_ID = "__CMK_BUILD__";', sw_text)
         self.assertIn("${BUILD_ID}", sw_text.split("const CACHE_VERSION", 1)[1].split(";", 1)[0])
         self.assertNotIn("staleWhileRevalidate", sw_text)
-        self.assertIn('event.respondWith(networkFirst(event, "/index.html"));', sw_text)
-        self.assertIn("event.respondWith(networkFirst(event, request));", sw_text)
-        self.assertIn('cache: "reload"', sw_text.split('addEventListener("install"', 1)[1].split("});", 1)[0])
-
+        self.assertIn("event.respondWith(serve(", sw_text)
+        self.assertIn("X-Cmk-Build", sw_text)
+        self.assertIn("limit(15000, populate)", sw_text)
+        status, headers, html = self._get("/")
+        self.assertIn(f"/app.js?cmk={headers['x-cmk-build']}", html.decode())
+        self.assertEqual(self._get("/app.js?cmk=other")[0], 409)
         precache = _precache_urls(sw_text)
         index_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         assets = _index_assets(index_html)

@@ -1,27 +1,8 @@
-/**
- * Comiket Planner — M17 iOS PWA Service Worker.
- *
- * Cache policy:
- *   - CACHE_VERSION carries the server's content hash of every static/data file
- *     (`__CMK_BUILD__`, replaced when /sw.js is served). Each deploy therefore ships
- *     new sw.js bytes, which installs a fresh, coherent precache and drops the old one.
- *   - Navigations and app shell (HTML/CSS/JS/manifest): Network-First with a short
- *     timeout, falling back to the cache only when offline/slow. Online loads always
- *     match the deployed API (P0 2026-12-19: stale-while-revalidate served old
- *     index/app.js against a new API and left a blank screen).
- *   - Immutable map assets (/maps/*.svg, /data/booth_cells_*.json,
- *     /data/nav_graph_*.json, icons): Cache-First.
- *   - /api/*: NEVER cached here. `/api/auth/*` and `/api/cloud/*` are strictly
- *     Network-Only (credentials / cross-user data); `/api/booths` raw responses
- *     are stored only in IndexedDB by the app after verifying the logged-in user.
- *   - Old `cmk-static-v*` caches are deleted on activate.
- */
+// M28: active workers serve only their own complete shell; versioned requests pin older tabs.
 const BUILD_ID = "__CMK_BUILD__";
-const CACHE_VERSION = `2026-12-19-3-${BUILD_ID}`;
-const NETWORK_TIMEOUT_MS = 4000;
+const CACHE_VERSION = `shell-${BUILD_ID}`;
 const CACHE_PREFIX = "cmk-static-v";
-const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
-
+const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const PRECACHE_URLS = [
   "/index.html",
   "/manifest.json",
@@ -47,6 +28,7 @@ const PRECACHE_URLS = [
   "/gps_nav.js",
   "/realtime_reroute_ui.js",
   "/core/startup_guard.js",
+  "/core/pwa_startup.js",
   "/core/booth_form.js",
   "/core/booth_identity.js",
   "/core/booth_selector.js",
@@ -99,157 +81,71 @@ function canCacheUrl(url) {
   );
 }
 
-function isImmutableAsset(pathname) {
-  return (
-    pathname.startsWith("/maps/") ||
-    pathname.startsWith("/data/") ||
-    pathname === "/icon.svg" ||
-    /^\/icon-(180|192|512)\.png$/.test(pathname)
-  );
-}
-
-function offlineFallback() {
-  return new Response("Offline cache miss", {
-    status: 503,
-    statusText: "Offline",
-    headers: { "Content-Type": "text/plain; charset=utf-8" },
-  });
-}
-
-async function cacheFirst(request) {
-  const cache = await caches.open(CACHE_NAME);
-  const cached = await cache.match(request);
-  if (cached) return cached;
+async function limit(ms, work) {
+  const controller = new AbortController();
+  let timer;
   try {
-    const response = await fetch(request);
-    if (response && response.ok && canCacheUrl(new URL(request.url))) {
-      await cache.put(request, response.clone());
-    }
-    return response;
-  } catch (_) {
-    return offlineFallback();
-  }
+    return await Promise.race([work(controller.signal), new Promise((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error("timeout")); }, ms);
+    })]);
+  } finally { clearTimeout(timer); }
 }
 
-async function networkFirst(event, cacheKey) {
+async function readAsset(path, build, signal) {
+  const url = new URL(path, self.location.origin);
+  if (!canCacheUrl(url) || !PRECACHE_URLS.includes(path)) throw new Error("unexpected asset");
+  url.searchParams.set("cmk", build);
+  const response = await fetch(url, { cache: "reload", credentials: "omit", redirect: "error", signal });
+  if (response.status !== 200 || response.headers.get("X-Cmk-Build") !== build) throw new Error("asset mismatch");
+  await response.clone().arrayBuffer();
+  return response;
+}
+
+async function populate(signal) {
   const cache = await caches.open(CACHE_NAME);
-  const networkPromise = fetch(event.request).then(async (response) => {
-    if (response && response.ok && canCacheUrl(new URL(event.request.url))) {
-      await cache.put(cacheKey, response.clone());
-    }
-    return response;
-  });
-  try {
-    const response = await Promise.race([
-      networkPromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), NETWORK_TIMEOUT_MS)),
-    ]);
-    // A 404/500 from the live server is still the truth for this deploy; only fall
-    // back to the cache when the network is unreachable or too slow.
-    return response;
-  } catch (_) {
-    // Keep refreshing the cache in the background if the slow request finishes later.
-    event.waitUntil(networkPromise.catch(() => null));
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
-    try {
-      return await networkPromise;
-    } catch (__) {
-      return offlineFallback();
-    }
-  }
+  const assets = await Promise.all(PRECACHE_URLS.map(path => readAsset(path, BUILD_ID, signal)));
+  await Promise.all(assets.map((response, i) => cache.put(PRECACHE_URLS[i], response)));
+  await cache.put("/.cmk-ready", new Response(BUILD_ID));
+  return { type: "PREWARM_DONE", ok: true, updated: assets.length, failed: [], version: CACHE_VERSION };
 }
-
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    (async () => {
-      const cache = await caches.open(CACHE_NAME);
-      // Bypass the HTTP cache so the precache is exactly this deploy's files.
-      await cache.addAll(PRECACHE_URLS.map((url) => new Request(url, { cache: "reload", credentials: "same-origin" })));
-      await self.skipWaiting();
-    })()
-  );
+self.addEventListener("install", event => {
+  event.waitUntil(limit(15000, populate).then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", event => {
+  event.waitUntil(limit(3000, async () => {
+    await self.clients.claim();
+    if ((await self.clients.matchAll({includeUncontrolled:true})).length) return;
+    const keys = (await caches.keys()).filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME);
+    await Promise.all(keys.slice(0,-1).map(key => caches.delete(key)));
+  }).catch(() => {}));
 });
 
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    (async () => {
-      const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
-      );
-      await self.clients.claim();
-    })()
-  );
-});
-
-self.addEventListener("fetch", (event) => {
+async function serve(path, build) {
+  const name = CACHE_PREFIX + "shell-" + build;
+  try {
+    const cached = await limit(1100, async () => {
+      if (!await caches.match("/.cmk-ready", {cacheName:name})) return null;
+      return caches.match(path, {cacheName:name});
+    });
+    if (cached && cached.headers.get("X-Cmk-Build") === build) return cached;
+  } catch (_) { /* storage unavailable */ }
+  try { return await limit(4000, signal => readAsset(path, build, signal)); }
+  catch (_) {
+    return new Response("<!doctype html><meta charset=utf-8><title>连接中断</title>无法加载完整版本，请联网后<a href=/>重新连接</a>",
+      { status:503, headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"} });
+  }
+}
+self.addEventListener("fetch", event => {
   const request = event.request;
-  if (request.method !== "GET") return;
-  if (request.headers.get("Range")) return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-  if (isNeverCachedPath(url.pathname)) {
-    // Network-only: never read from or write to Cache Storage.
-    if (url.pathname.startsWith("/api/") || url.pathname === "/sw.js") {
-      event.respondWith(fetch(request));
-    }
-    return;
-  }
-
-  if (request.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {
-    event.respondWith(networkFirst(event, "/index.html"));
-    return;
-  }
-  if (isImmutableAsset(url.pathname)) {
-    event.respondWith(cacheFirst(request));
-    return;
-  }
-  event.respondWith(networkFirst(event, request));
+  if (request.method !== "GET" || request.headers.has("Range") || !canCacheUrl(url)) return;
+  const path = url.pathname === "/" ? "/index.html" : url.pathname;
+  if (!PRECACHE_URLS.includes(path)) return;
+  const pinned = url.searchParams.get("cmk");
+  event.respondWith(serve(path, path !== "/index.html" && /^[a-zA-Z0-9._-]{1,40}$/.test(pinned || "") ? pinned : BUILD_ID));
 });
-
-async function prewarmCache(extraUrls) {
-  const cache = await caches.open(CACHE_NAME);
-  const requested = Array.isArray(extraUrls) ? extraUrls.filter((item) => typeof item === "string" && item.startsWith("/") && !item.startsWith("//")) : [];
-  const urls = Array.from(new Set([...PRECACHE_URLS, ...requested])).filter((item) => {
-    try {
-      return canCacheUrl(new URL(item, self.location.origin));
-    } catch (_) {
-      return false;
-    }
-  });
-  let updated = 0;
-  const failed = [];
-  await Promise.all(
-    urls.map(async (item) => {
-      try {
-        const response = await fetch(new Request(item, { cache: "reload", credentials: "same-origin" }));
-        if (!response || !response.ok) throw new Error(`HTTP ${response ? response.status : 0}`);
-        await cache.put(item, response.clone());
-        updated += 1;
-      } catch (_) {
-        failed.push(item);
-      }
-    })
-  );
-  return { type: "PREWARM_DONE", ok: failed.length === 0, updated, failed, version: CACHE_VERSION };
-}
-
-self.addEventListener("message", (event) => {
-  const data = event.data || {};
-  if (data.type === "SKIP_WAITING") {
-    self.skipWaiting();
-    return;
-  }
-  if (data.type === "PREWARM") {
-    event.waitUntil(
-      (async () => {
-        const result = await prewarmCache(data.urls);
-        if (event.ports && event.ports[0]) event.ports[0].postMessage(result);
-        else if (event.source && typeof event.source.postMessage === "function") event.source.postMessage(result);
-      })()
-    );
-  }
+self.addEventListener("message", event => {
+  if (event.data?.type !== "PREWARM") return;
+  event.waitUntil(limit(15000, populate).catch(() => ({type:"PREWARM_DONE",ok:false}))
+    .then(result => (event.ports[0] || event.source)?.postMessage(result)));
 });

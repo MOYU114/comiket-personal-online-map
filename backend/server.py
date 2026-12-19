@@ -414,6 +414,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if user is None:
             self._send_json({"error": "Authentication required"}, HTTPStatus.UNAUTHORIZED)
             return None
+        elif self.headers.get("X-Cmk-Owner") not in (None, str(user["id"])):
+            self._send_json({"error": "Account changed"}, HTTPStatus.UNAUTHORIZED)
+            return None
         return user
 
     def _send_json(
@@ -522,6 +525,14 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if templated:
             raw = _apply_build_template(raw)
         extra_headers: list[tuple[str, str]] = []
+        build = get_build_id()
+        extra_headers.append(("X-Cmk-Build", build))
+        if target.name == "index.html":
+            raw = re.sub(rb'((?:src|href)="\.?/[^"?]+\.(?:js|css))"',
+                         lambda m: m[1] + b'?cmk=' + build.encode() + b'"', raw)
+        elif re.search(r"[?&]cmk=", self.path) and not re.search(r"[?&]cmk=" + re.escape(build) + r"(?:&|$)", self.path):
+            self._send_json({"error": "Build changed"}, HTTPStatus.CONFLICT)
+            return
         accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
         if base_ctype in _COMPRESSIBLE_TYPES and len(raw) >= 1024 and "gzip" in accept_enc:
             raw = gzip.compress(raw, compresslevel=6) if templated else _get_gzipped_static(target, raw)

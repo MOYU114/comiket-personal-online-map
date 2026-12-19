@@ -1,13 +1,4 @@
-/**
- * Startup guard (P0 2026-12-19).
- *
- * Loaded first, before any stylesheet or app script. If the app fails to start
- * (a script throws or fails to load before boot finishes, or boot() rejects), the
- * page used to stay blank: no identity, empty map, zero booths. This guard shows a
- * clear recovery panel instead and, when online, repairs once automatically by
- * dropping the Service Worker + its Cache Storage (never IndexedDB, so offline
- * edits and the cached list are kept) and reloading.
- */
+// M28: never discard offline assets on startup failure.
 (function (root) {
   "use strict";
   if (!root || !root.document) return;
@@ -42,11 +33,11 @@
     const target = event.target;
     if (target && target !== root && (target.tagName === "SCRIPT" || target.tagName === "LINK")) {
       const url = target.src || target.href;
-      if (target.tagName === "SCRIPT" && sameOrigin(url)) record("脚本加载失败：" + new URL(url, root.location.href).pathname);
+      if (target.tagName === "SCRIPT" && sameOrigin(url)) record("script");
       return;
     }
     if (event.filename && !sameOrigin(event.filename)) return;
-    record(event.message || (event.error && event.error.message));
+    record("script");
   }
 
   root.addEventListener("error", onError, true);
@@ -70,27 +61,7 @@
     } catch (_) {}
   }
 
-  async function clearAppCaches() {
-    const nav = root.navigator;
-    try {
-      if (nav && nav.serviceWorker && typeof nav.serviceWorker.getRegistrations === "function") {
-        const regs = await nav.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
-      }
-    } catch (_) {}
-    try {
-      if (root.caches && typeof root.caches.keys === "function") {
-        const keys = await root.caches.keys();
-        await Promise.all(keys.filter((key) => key.indexOf(CACHE_PREFIX) === 0).map((key) => root.caches.delete(key)));
-      }
-    } catch (_) {}
-  }
-
-  async function repairAndReload() {
-    writeRepairMarker(build);
-    await clearAppCaches();
-    root.location.reload();
-  }
+  function repairAndReload() { root.location.reload(); }
 
   function hidePanel() {
     const panel = doc.getElementById("startupRecovery");
@@ -98,8 +69,20 @@
     state.shown = false;
   }
 
+  let waitingForBody = null;
   function showPanel(reason) {
-    if (state.shown || !doc.body) return;
+    if (state.shown || state.booted) return;
+    if (!doc.body) {
+      if (!waitingForBody) {
+        waitingForBody = new root.MutationObserver(() => {
+          if (doc.body) showPanel(reason);
+        });
+        waitingForBody.observe(doc, { childList: true, subtree: true });
+      }
+      return;
+    }
+    waitingForBody?.disconnect();
+    waitingForBody = null;
     state.shown = true;
     const online = isOnline();
     const panel = doc.createElement("div");
@@ -117,9 +100,7 @@
     title.style.cssText = "margin:0 0 8px;font-size:18px;";
     const body = doc.createElement("p");
     body.style.cssText = "margin:0 0 6px;";
-    body.textContent = online
-      ? "可能是刚更新版本，手机里还留着旧的页面缓存。你的账号和清单都还在服务器上，本机未同步的离线修改也会保留。"
-      : "当前离线，且本机的离线页面缓存不完整。你的账号和清单都还在，联网后点「修复并重新加载」即可。";
+    body.textContent = "请重新连接。已保存的离线修改不会因重试而清除。";
     const detail = doc.createElement("p");
     detail.style.cssText = "margin:0 0 14px;font-size:12px;color:#64748b;word-break:break-all;";
     detail.textContent = reason ? "错误：" + reason : "";
@@ -128,7 +109,7 @@
     const repair = doc.createElement("button");
     repair.type = "button";
     repair.id = "startupRecoveryRepair";
-    repair.textContent = "修复并重新加载";
+    repair.textContent = "重新连接";
     repair.disabled = !online;
     repair.style.cssText =
       "flex:1;min-height:44px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:15px;font-weight:600;";
@@ -144,6 +125,7 @@
       "flex:1;min-height:44px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;font-size:15px;";
     reload.addEventListener("click", () => root.location.reload());
     actions.append(repair, reload);
+    root.ComiketStartup?.offerOffline(actions);
     card.append(title, body, detail, actions);
     panel.append(card);
     doc.body.append(panel);
@@ -151,18 +133,15 @@
 
   function recover(reason) {
     if (state.booted) return;
-    // Repair automatically once per build and tab session when online; a second
-    // failure shows the panel so the user is never stuck in a reload loop.
-    if (isOnline() && readRepairMarker() !== build) {
-      repairAndReload();
-      return;
-    }
-    showPanel(reason);
+    showPanel(root.ComiketStartup?.description() || "核心资源未就绪");
   }
 
   function markBooted() {
     if (state.booted) return;
+    waitingForBody?.disconnect();
+    waitingForBody = null;
     state.booted = true;
+    root.ComiketStartup?.stop();
     root.removeEventListener("error", onError, true);
     hidePanel();
     if (readRepairMarker()) writeRepairMarker("");
@@ -172,7 +151,7 @@
     if (state.booted) return;
     state.failed = true;
     const msg = (err && err.message) || String(err || "初始化失败");
-    record(msg);
+    record("boot");
     recover(msg);
   }
 
@@ -188,7 +167,7 @@
     fail,
     showPanel,
     repairAndReload,
-    clearAppCaches,
+
     get state() {
       return { booted: state.booted, errors: state.errors.slice(), shown: state.shown, failed: state.failed };
     },
