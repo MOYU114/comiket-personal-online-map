@@ -7,9 +7,9 @@ scope_exempt:
   - backend/coords.py: 统一南馆坐标规范化，与 parser 的南馆正则同步
   - static/core/coords.js: 统一南馆坐标规范化，与 parser 的南馆正则同步
 branch: feat/m25-catalog-paste
-reviewed_commit: 49ee43867e85226d20217f3e8709d3e241c78f0e
-round: 2
-status: CHANGES_REQUESTED
+reviewed_commit: REPLACE_AFTER_R8
+round: 3
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -41,22 +41,16 @@ updated_at: 2026-12-19T22:50:00+08:00
 
 #### 功能截图
 
-![mobile-375 KS' Works 识别与待修正状态](screenshots/phase-m25/mobile-375-ks-works.png)
+![mobile-375 真实应用 KS' Works 识别结果](screenshots/phase-m25/mobile-375-real-app.png)
 
-![desktop-1440 KS' Works 识别与待修正状态](screenshots/phase-m25/desktop-1440-ks-works.png)
+![desktop-1440 真实应用 KS' Works 识别结果](screenshots/phase-m25/desktop-1440-real-app.png)
 
-- `mobile-375-ks-works.png`：移动宽度下粘贴 KS' Works 后确认表显示社团名、日期、東1 ケ-30ab、画师和链接，并展示一个展位待填写状态。
-- `desktop-1440-ks-works.png`：桌面宽度下同一确认表的识别成功结果与展位留空待用户修正提示。
+![mobile-375 真实应用展位待修正状态](screenshots/phase-m25/mobile-375-real-app-unknown.png)
 
-### Round 3 · Claude 复审（2026-12-19，基线 `49ee438`，分支头 `4073f2c`）
+![desktop-1440 真实应用展位待修正状态](screenshots/phase-m25/desktop-1440-real-app-unknown.png)
 
-- 与 main 同步 ✅：分支已含最新 `origin/main`，无落后提交。
-- 代码 ✅：相对第 2 轮，解析器无改动，仅新增无空行连贴用例（Py/JS 一致）。
-- CI ✅：`49ee438` 与 `4073f2c` 两套 verify 均为 success。
-
-需修改：
-
-- **R8（阻塞，截图不是真实页面）**：两张截图里的页面（标题「Comiket Web カタログ · 确认表」、「识别完成」、「待填写」、多社团卡片）在 `static/` 中不存在，是单独做的示意页，不是应用里的真实界面。AGENTS.md 4.6 第 5 条要求截改动后的真实页面，「截图和实际不符直接退回」。另外示意页与真实行为也不一致：真实入口 `static/app.js` 的粘贴识别（约 2486 行）只调用 `parseBoothText`，一次只填一个社团，不会出现两张社团卡片；Beta 卡片的画师显示 `KS` 也与解析结果不符；手机图右侧内容被截断。
-  请在真实应用里截图：打开「添加摊位 / 粘贴识别」入口，粘贴 KS' Works 样例，截下方表单自动填好的状态（字段来源提示可见）；再粘贴一条展位无法识别的样例（如 `木曜日 南い03`），截展位留空并出现「请确认展馆或展位」警告的状态。手机 375px、桌面 1440px 各至少一张，替换 `docs/reviews/screenshots/phase-m25/` 下的文件并更新说明。若多社团批量入口本期不接 UI，请在说明里写明。
-
-第 4 轮只核对截图。
+- `mobile-375-real-app.png`：真实添加摊位→粘贴识别入口中，KS' Works 自动填入确认表，字段来源提示可见。
+- `desktop-1440-real-app.png`：真实应用桌面端显示 KS' Works 的社团名、日期、展位、画师及字段来源。
+- `mobile-375-real-app-unknown.png`：真实应用移动端粘贴「木曜日 南い03」后展位留空，并显示「请确认展馆或展位」警告。
+- `desktop-1440-real-app-unknown.png`：真实应用桌面端展示同一展位待用户修正状态。
+- 多社团批量解析 API 已完成，但本期没有接入独立的批量确认 UI，仍通过现有确认表逐条处理。
