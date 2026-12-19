@@ -41,6 +41,7 @@ const PRECACHE_URLS = [
   "/core/hall_entrances.js",
   "/core/idb_offline_ui.js",
   "/core/idb_store.js",
+  "/core/idb_drafts.js",
   "/core/map_editor.js",
   "/core/map_viewport.js",
   "/core/realtime_reroute.js",

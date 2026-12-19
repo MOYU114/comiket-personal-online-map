@@ -201,7 +201,7 @@ function showToast(msg) {
 }
 
 let routeRefresh = 0;
-const routeEditor = window.ComiketRouteEditorUI.create({
+const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.ComiketRouteEditorUI.create({
   ui, provider: boothData, render: renderAll, toast: showToast, escapeHtml, reload: loadUserData, focus: focusBooth,
   prepare() {
     if (regionEditor.active()) { showToast("请先完成或取消区域标记"); return false; }
@@ -242,7 +242,7 @@ const routeEditor = window.ComiketRouteEditorUI.create({
     displayConfirmedRoute(result.route);
     finish();
   },
-});
+}));
 
 // M22: one merged checklist table + one shared "移到第 N 位" logic (editor scope module).
 const mergedList = window.ComiketRouteEditorList.create({
