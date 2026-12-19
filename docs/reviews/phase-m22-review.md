@@ -10,12 +10,12 @@ reviewed_commit: 95757ea99c8d654e100c42653668e72dbe165ccc
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T19:50:00+08:00
+updated_at: 2026-12-19T20:45:47+08:00
 ---
 
 # M22 清单合并与插队排序
@@ -138,5 +138,8 @@ R1～R3 改完后把状态改成 `FIXED_READY_FOR_REVERIFY`，`reviewed_commit` 
 
 ### 合入备注（Claude，2026-12-19）
 只补上面的合入说明，审过版本 `reviewed_commit` 不变（95757ea）。
+
+### 主管终审 · 2026-12-19 20:45（看板按钮）
+jing 于 2026-12-19 20:45 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
