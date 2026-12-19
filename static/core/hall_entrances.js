@@ -11,6 +11,25 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
   const visits = new Map();
   let context = null;
   let hallSettingsOpen = false;
+  const gatePanel = document.getElementById("venueGatePanel");
+  const gateToggle = document.getElementById("venueGateToggle");
+  const gateSummary = document.getElementById("venueGateSummary");
+  let gateOpen = false;
+
+  function syncGateShell(summary = "未设置") {
+    if (gateSummary) gateSummary.textContent = summary;
+    if (gateToggle) {
+      gateToggle.setAttribute("aria-expanded", String(gateOpen));
+      gateToggle.querySelector(".venue-gate-chevron")?.replaceChildren(document.createTextNode(gateOpen ? "▴" : "▾"));
+    }
+    if (gatePanel) gatePanel.hidden = !gateOpen;
+  }
+
+  gateToggle?.addEventListener("click", event => {
+    event.stopPropagation();
+    gateOpen = !gateOpen;
+    syncGateShell(gateSummary?.textContent || "未设置");
+  });
 
   function mountHallSettings() {
     // While placing a start or reviewing a door, keep confirm/cancel reachable.
@@ -410,6 +429,7 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
       const open = panel.querySelector("details")?.open;
       panel.innerHTML = ticketInfo() + passageInfo();
       if (open) panel.querySelector("details").open = true;
+      syncGateShell("当天起点 · " + (ui.entryByDay[ui.day] || "未设置"));
       return "";
     }
     const { current, steps, doors, departure, exits } = visit();
@@ -471,6 +491,12 @@ window.createHallEntrances = function ({ ui, api, provider, escapeHtml, showToas
       ${expandedExit ? `<div class="hall-list">${exits.map(exitDoor => `<button type="button" class="btn" data-exit="${escapeHtml(exitDoor.id)}" aria-pressed="${escapeHtml(exitDoor.id === departure?.exit_id)}">${escapeHtml(exitDoor.label)}<small>${exitDoor.status === "unverified" ? "未核实 · " : ""}${escapeHtml(exitDoor.sign)} · ${escapeHtml(exitDoor.reason || exitDoor.landmark)}</small></button>`).join("")}</div>` : ""}
       ${passageInfo()}`;
     mountHallSettings();
+    const gateText = [summary, departure ? `出馆：${departure.label || departure.reason || "自动"}` : ""].filter(Boolean).join(" → ");
+    syncGateShell(gateText || "未设置");
+    if ((draft || picking) && gatePanel && !gateOpen) {
+      gateOpen = true;
+      syncGateShell(gateText || "选门中");
+    }
     let layer = "";
     const previewPts = isExitDraft ? draft?.step?.exit_pts : draft?.step?.corridor_pts;
     if (ui.showRoute && previewPts?.length > 1) {
