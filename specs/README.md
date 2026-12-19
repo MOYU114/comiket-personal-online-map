@@ -9,7 +9,6 @@
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
-| **M19** | [m19-skill-following-batch](./m19-skill-following-batch/) | `feat/m19-skill-following-batch` | 📋 Spec 定稿，待实现（M18 之后：AI 调研 Skill 改版，关注列表低成本批量导入，慢速限量） | `docs/reviews/phase-m19-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
@@ -36,6 +35,7 @@
 | **M13** | [archive/m13-corridor-nav-mesh](./archive/m13-corridor-nav-mesh/) | 已合入 `main`（`5f67d4f`） | ✅ 已归档（合入时自动） | [phase-m13-review.md](../docs/reviews/phase-m13-review.md) |
 | **M16** | [archive/m16-heat-weight-settings](./archive/m16-heat-weight-settings/) | 已合入 `main`（`5a5f806`） | ✅ 已归档（合入时自动） | [phase-m16-review.md](../docs/reviews/phase-m16-review.md) |
 | **M15** | [archive/m15-map-first-editing](./archive/m15-map-first-editing/) | 已合入 `main`（`6432938`） | ✅ 已归档（合入时自动） | [phase-m15-review.md](../docs/reviews/phase-m15-review.md) |
+| **M19** | [archive/m19-skill-following-batch](./archive/m19-skill-following-batch/) | 已合入 `main`（`fe90dff`） | ✅ 已归档（合入时自动） | [phase-m19-review.md](../docs/reviews/phase-m19-review.md) |
 
 ## 跨模块架构与设计稿
 - 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
