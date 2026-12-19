@@ -1,6 +1,6 @@
 # 接口文档（REST API）
 
-后端是零依赖的 Python HTTP 服务（`backend/server.py`）。写接口要求 `Content-Type: application/json`，登录态通过 HttpOnly Session Cookie 传递。
+后端是基于 Python 标准库的 HTTP 服务（`backend/server.py`；仅 PDF 矢量导出需要可选依赖 PyMuPDF）。写接口要求 `Content-Type: application/json`，登录态通过 HttpOnly Session Cookie 传递。
 
 ## 公开接口（无需登录）
 
@@ -9,6 +9,7 @@
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
 | `GET` | `/api/config` | 届次配置、入口列表、优先级定义与登录能力配置 |
 | `GET` | `/api/booth-cells` | 当前届公开摊位格库，支持 gzip。返回 `event` 和按 `map_id:block:number` 索引的 `cells`，未校准时为空对象。无请求参数，不接收粘贴原文。 |
+| `GET` | `/api/skills/comiket-x-research` | 获取标准 AI 参展调研 Skill（默认返回 JSON `{ok, name, filename, content}`；`?download=1` 下载 `comiket-x-research-SKILL.md`；`?format=text\|md\|markdown\|raw` 返回纯 Markdown；文件缺失时返回 `404`） |
 | `GET` | `/api/auth/me` | 当前登录态与用户信息 |
 | `POST` | `/api/auth/register` | 邮箱注册并下发 Session Cookie |
 | `POST` | `/api/auth/login` | 邮箱密码登录 |
@@ -32,8 +33,9 @@
 | `GET` | `/api/route` | 计算路线（参数：`day`、`entry`、`mode`、`ticket`） |
 | `POST` | `/api/route/order` | 保存自定义路线顺序并返回重算后的路线 |
 | `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与地图坐标 |
-| `POST` | `/api/x/parse` | 抓取 X 链接或从文本中提取摊位信息 |
+| `POST` | `/api/x/parse` | 抓取 X 链接或从粘贴文本中提取摊位信息（仅传 `url` 时若抓取失败返回 `422` `X_NOT_VISIBLE` 表示锁推/私密/看不到账号，或 `504` `X_NETWORK` 表示上游抓取服务超时/连不上；传 `raw_text` 时走本地正则提取） |
 | `GET` | `/api/export/markdown` | 导出 Obsidian Markdown 清单 |
+| `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`entry` 或 `entry_1`–`entry_3`；`mode` 默认 `smart`；`ticket` 默认 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
 | `GET` | `/api/export/csv` | 下载 CSV |
 
 ### CSV 预览与确认
