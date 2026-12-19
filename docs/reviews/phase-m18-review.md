@@ -3,9 +3,9 @@ phase: phase-m18
 specs:
   - specs/m18-manual-paste-import
 branch: test/integration
-reviewed_commit: 49dc6bbd677e76e90fde412619a84b2baea08a1c
-round: 2
-status: APPROVED_TERMINATE
+reviewed_commit: 352299fe0a9a2988e6f691a72fc123d0fa566b7e
+round: 3
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -13,7 +13,7 @@ implementer: antigravity
 spec_partial: true
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T03:35:00+08:00
+updated_at: 2026-12-19T08:48:00+08:00
 ---
 
 # Phase M18 评审单（本地粘贴识别与手动填写摊位 + PWA 分享入口）
@@ -102,4 +102,9 @@ updated_at: 2026-12-19T03:35:00+08:00
 - **R3（`spec_partial: true`）**：因 M18 规划中的 P2 本地 OCR 暂未在本期实施（分期落地），已在评审单 frontmatter 显式设置 `spec_partial: true`，防止合入脚本过早归档 `specs/m18-manual-paste-import/`。
 - **实测与门禁**：分支 `49dc6bb` 全量单测 **125 / 125 OK**（独立 Verifier 已复核）；合入 `test/integration` 后全量单测 **136 / 136 OK**，`node --check static/app.js static/core/booth_text_parser.js static/core/x_parser.js` OK，`agent_guard.py check-privacy && check-spec specs/m18-manual-paste-import` OK。
 
-<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
+### Round 3 回复 · 同步 main（integrator，2026-12-19）
+
+仅同步 main（82a78a3），解决 docs/api.md 与 docs/design/architecture.md 冲突，无其他改动。
+
+- `feat/m18-manual-paste-import` 常规合入最新 `origin/main`（`82a78a3`）得到 `352299fe0a9a2988e6f691a72fc123d0fa566b7e`（原 `49dc6bb`），`git merge-tree --write-tree origin/main HEAD` 零冲突。
+- 分支实测：**125 / 125 OK**，`node --check` OK，`check-privacy` / `check-spec specs/m18-manual-paste-import` OK；旧终止标记已移除，保留 `spec_partial: true`，请 Claude 复核后重新签发。

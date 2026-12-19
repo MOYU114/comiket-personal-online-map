@@ -3,16 +3,16 @@ phase: phase-m13
 specs:
   - specs/m13-corridor-nav-mesh
 branch: test/integration
-reviewed_commit: 1b086282813ca48563e52bed734724539bbe2dcb
-round: 1
-status: APPROVED_TERMINATE
+reviewed_commit: b668dba5a5b409ee7deb5b9b50019446484abae7
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T03:50:00+08:00
+updated_at: 2026-12-19T08:48:00+08:00
 ---
 
 # Phase M13 评审单（官方通道导航图与零穿墙路径规划，Python ↔ JS 双端同构）
@@ -70,4 +70,9 @@ updated_at: 2026-12-19T03:50:00+08:00
 
 （待 Claude 首轮审查意见后按需补充。）
 
-<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
+### Round 2 回复 · 同步 main（integrator，2026-12-19）
+
+仅同步 main（82a78a3），解决 docs/api.md 冲突，无其他改动。
+
+- `feat/m13-corridor-nav-mesh` 常规合入最新 `origin/main`（`82a78a3`）得到 `b668dba5a5b409ee7deb5b9b50019446484abae7`（原 `1b08628`），`git merge-tree --write-tree origin/main HEAD` 零冲突。
+- 分支实测：**126 / 126 OK**，`node tests/test_js_router_parity.js` (`M13_JS_PARITY_OK:pairs=11:steps=9:meters=2019`)，`node --check` / `check-privacy` / `check-spec specs/m13-corridor-nav-mesh` OK；旧终止标记已移除，请 Claude 复核后重新签发。
