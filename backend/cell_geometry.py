@@ -83,7 +83,7 @@ CATALOG_COLORS: dict[str, dict[str, Any]] = {
     },
 }
 
-_SPACE_HALF_RE = re.compile(r"(ab|a|b)\s*$", re.IGNORECASE)
+_SPACE_HALF_RE = re.compile(r"[ア-ンあ-んA-Zｦ-ﾝ][-−ー―‐–—ｰ]?[0-9]+(ab|a|b)[】」』\])]?$", re.IGNORECASE | re.ASCII)
 
 
 def hex_to_rgb_unit(hex_color: str) -> tuple[float, float, float]:
@@ -149,9 +149,9 @@ def parse_space_half(booth_code: str | None, is_double_space: bool = False, fall
             norm_chars.append(chr(code - 0xFEE0))
         else:
             norm_chars.append(ch)
-    norm = "".join(norm_chars).strip()
-    m = _SPACE_HALF_RE.search(norm)
-    return m.group(1).lower() if m else fallback
+    norm = "".join(norm_chars)
+    suffix = _SPACE_HALF_RE.search("".join(norm.split()))
+    return suffix[1].lower() if suffix else fallback
 
 
 def normalize_space_half(space_half: str | None) -> str:

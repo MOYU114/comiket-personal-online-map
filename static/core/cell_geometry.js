@@ -143,8 +143,8 @@
       const code = s.charCodeAt(i);
       norm += code >= 0xff01 && code <= 0xff5e ? String.fromCharCode(code - 0xfee0) : s[i];
     }
-    const m = norm.trim().match(/(ab|a|b)\s*$/i);
-    return m ? m[1].toLowerCase() : fallback;
+    const suffix = norm.replace(/\s+/g, "").match(/[ア-ンあ-んA-Zｦ-ﾝ][-−ー―‐–—ｰ]?\d+(ab|a|b)[】」』\])]?$/i);
+    return suffix ? suffix[1].toLowerCase() : fallback;
   }
 
   function normalizeSpaceHalf(spaceHalf) {

@@ -20,8 +20,10 @@
 
   function setBoothCells(cellsObj, eventCode) {
     if (cellsObj && typeof cellsObj === "object") {
+      const sourceEvent = cellsObj.event_code || cellsObj.event;
+      if (eventCode && sourceEvent && String(sourceEvent).trim().toUpperCase() !== String(eventCode).trim().toUpperCase()) return;
       _customCells = cellsObj.cells && typeof cellsObj.cells === "object" ? cellsObj.cells : cellsObj;
-      const inferred = eventCode || cellsObj.event_code || cellsObj.event || null;
+      const inferred = eventCode || sourceEvent;
       _customCellsEvent = inferred ? String(inferred).trim().toUpperCase() : null;
     } else {
       _customCells = null;
@@ -62,6 +64,14 @@
       } catch (_) {}
     }
     return {};
+  }
+
+  function cellsForConfig(config) {
+    const supplied = config.booth_cells;
+    if (!supplied || typeof supplied !== "object") return loadBoothCells(config.event_code);
+    const source = supplied.event_code || supplied.event;
+    if (source && String(source).trim().toUpperCase() !== String(config.event_code || "C109").trim().toUpperCase()) return {};
+    return supplied.cells || supplied;
   }
 
   function pyRound(val, ndigits = 0) {
@@ -114,6 +124,31 @@
       }
     }
     return out;
+  }
+
+  function normalizeBoothText(value) {
+    return toHalfWidth(String(value ?? "").replace(/[ｦ-ﾟ]+/g, kana => kana.normalize("NFKC")));
+  }
+
+  function splitBooth(value, fallbackHall = "") {
+    const text = normalizeBoothText(value).replace(/\s+/g, "")
+      .replace(/^([東西]\d+)(?:ホ-ル|館)/, "$1")
+      .replace(/^([東西]\d+)?[【「『\[(](.+)[】」』\])]$/, "$1$2");
+    const fallback = toHalfWidth(String(fallbackHall || "")).replace(/\s+/g, "");
+    const corporate = text.match(/^(西[34])?(?:企業(?:ブ-ス)?)?No\.?(\d+)$/i);
+    if (corporate) return { hall: corporate[1] || fallback, block: "", number: corporate[2], seat: "" };
+    const match = text.match(/^(?:([東西]\d*)-?)?([ア-ンあ-んA-Z])-?(\d+)(ab|a|b)?$/i);
+    if (!match || /^西[34]$/.test(match[1] || fallback)) return { hall: "", block: "", number: "", seat: "" };
+    return { hall: match[1] || fallback, block: match[2].toUpperCase(), number: match[3], seat: (match[4] || "").toLowerCase() };
+  }
+
+  function validBoothNumber(number, corporate = false) {
+    return corporate ? /^(?!0+$)\d{3,4}$/.test(number) : /^0*[1-9]\d?$/.test(number);
+  }
+
+  function formatBooth({ hall, block, number, seat = "" }) {
+    if (!block) return `${hall} No.${number}`;
+    return `${hall} ${block}-${number.replace(/^0+/, "").padStart(2, "0")}${seat}`;
   }
 
   function _nearest(val, candidates) {
@@ -179,16 +214,16 @@
   }
 
   function legacyEstimateBoothCoords(rawBooth, cfg) {
-    const s = toHalfWidth(String(rawBooth || "")).trim();
-    if (!s) return null;
+    const { hall: written, block: blk, number, seat: ab } = splitBooth(rawBooth);
+    if (!validBoothNumber(number, !blk)) return null;
 
     const grids = cfg.corridor_grids;
     const shutterCfg = cfg.shutter_ranges || DEFAULT_SHUTTER_RANGES;
 
     // Corporate West 3/4
-    if (/西\s*[34]|企業|No\.\d+/i.test(s)) {
+    if (!blk && /^西[34]$/.test(written)) {
       return {
-        hall: /西\s*4/.test(s) ? "西4" : "西3",
+        hall: written,
         map_id: "w3",
         booth: String(rawBooth || "").trim(),
         is_wall: false,
@@ -204,12 +239,9 @@
     }
 
     // East 7
-    let m = s.match(/東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
-    if (m) {
-      const blk = m[1].toUpperCase();
-      const rawNum = parseInt(m[2], 10);
+    const rawNum = Number(number);
+    if (written === "東7" && /[A-Z]/.test(blk)) {
       const num = Math.max(1, Math.min(48, rawNum));
-      const ab = (m[3] || "").toLowerCase();
       const formatted = `東7 ${blk}-${pad2(rawNum)}${ab}`;
       const isWall = blk === "A";
       const isDouble = ab === "ab";
@@ -294,13 +326,9 @@
     }
 
     // East 1-3
-    m = s.match(/東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
-    if (m) {
-      let hallNum = m[1] || "";
-      const blk = m[2];
-      const rawNum = parseInt(m[3], 10);
+    if (/^東[123]?$/.test(written) && /[ア-ン]/.test(blk)) {
+      let hallNum = written.slice(1);
       const num = Math.max(1, Math.min(95, rawNum));
-      const ab = (m[4] || "").toLowerCase();
       const isWall = blk === "ア";
       const isDouble = ab === "ab";
       const g = grids.e123;
@@ -407,13 +435,9 @@
     }
 
     // West 1-2
-    m = s.match(/西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
-    if (m) {
-      let hallNum = m[1] || "";
-      const blk = m[2];
-      const rawNum = parseInt(m[3], 10);
+    if (/^西[12]?$/.test(written) && /[あ-ん]/.test(blk)) {
+      let hallNum = written.slice(1);
       const num = Math.max(1, Math.min(73, rawNum));
-      const ab = (m[4] || "").toLowerCase();
       const isWall = blk === "あ" || blk === "め";
       const isDouble = ab === "ab";
       const g = grids.w12;
@@ -537,67 +561,37 @@
   }
 
   function resolveBoothCoords(rawBooth, config) {
-    const s = toHalfWidth(String(rawBooth || "")).trim();
-    if (!s) return null;
+    const { hall, block, number, seat } = splitBooth(rawBooth);
+    if (!validBoothNumber(number, !block)) return null;
 
     const cfg = config || (root && root.__COMIKET_CONFIG__) || null;
     if (!cfg || !cfg.corridor_grids) {
       throw new Error("resolveBoothCoords requires event config with corridor_grids");
     }
 
-    // Corporate West 3/4
-    if (/西\s*[34]|企業|No\.\d+/i.test(s)) {
-      return legacyEstimateBoothCoords(rawBooth, cfg);
+    const group = cfg.booth_halls?.find(entry => entry.halls.includes(hall));
+    if (hall.length > 1 && cfg.booth_halls && !group) return null;
+    if (!block) return legacyEstimateBoothCoords(rawBooth, cfg);
+    const mapId = /[A-Z]/.test(block) ? "e7" : /[ア-ン]/.test(block) ? "e123" : "w12";
+    if (group && group.map_id !== mapId) return null;
+    const cell = cellsForConfig(cfg)[`${mapId}:${block}:${Number(number)}`];
+    if (cell?.ab && (!hall || cell.hall.startsWith(hall[0]))) {
+      const resolved = _resolveFromCell(cell, seat);
+      if (hall.length === 2 && hall !== cell.hall) resolved.note = `官方格表显示该格在${cell.hall}，请核对展馆或摊号`;
+      return resolved;
     }
-
-    const cells = loadBoothCells(cfg.event_code || "C109");
-    const bare = s.match(/^([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})\s*(ab|a|b)?$/i);
-    if (bare) {
-      for (const mapId of ["e123", "e7", "w12"]) {
-        const cell = cells[`${mapId}:${bare[1].toUpperCase()}:${Number(bare[2])}`];
-        if (cell) return _resolveFromCell(cell, (bare[3] || "").toLowerCase());
-      }
-      return null;
-    }
-
-    // 1. East 7
-    let m = s.match(/東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
-    if (m) {
-      const blk = m[1].toUpperCase();
-      const num = parseInt(m[2], 10);
-      const ab = (m[3] || "").toLowerCase();
-      const cell = cells[`e7:${blk}:${num}`];
-      if (cell) return _resolveFromCell(cell, ab);
-      return legacyEstimateBoothCoords(rawBooth, cfg);
-    }
-
-    // 2. East 1-3
-    m = s.match(/東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
-    if (m) {
-      const blk = m[2];
-      const num = parseInt(m[3], 10);
-      const ab = (m[4] || "").toLowerCase();
-      const cell = cells[`e123:${blk}:${num}`];
-      if (cell) return _resolveFromCell(cell, ab);
-      return legacyEstimateBoothCoords(rawBooth, cfg);
-    }
-
-    // 3. West 1-2
-    m = s.match(/西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})/i);
-    if (m) {
-      const blk = m[2];
-      const num = parseInt(m[3], 10);
-      const ab = (m[4] || "").toLowerCase();
-      const cell = cells[`w12:${blk}:${num}`];
-      if (cell) return _resolveFromCell(cell, ab);
-      return legacyEstimateBoothCoords(rawBooth, cfg);
-    }
-
-    return null;
+    const allowed = group?.fallback_blocks?.[hall];
+    if (!hall || (allowed && !allowed.includes(block))) return null;
+    return legacyEstimateBoothCoords(rawBooth, cfg);
   }
 
   const api = {
     toHalfWidth,
+    normalizeBoothText,
+    splitBooth,
+    validBoothNumber,
+    formatBooth,
+    cellsForConfig,
     pyRound,
     setBoothCells,
     loadBoothCells,

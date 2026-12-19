@@ -20,9 +20,18 @@
     "w12":  { "id": "w12",  "label": "西1・2",    "image": "/maps/w12.svg",  "width": 1800, "height": 1270 }
   },
   "booth_halls": [
-    { "map_id": "e123", "halls": ["東1", "東2", "東3"], "keyboard": "katakana" },
-    { "map_id": "e7", "halls": ["東7"], "keyboard": "latin" },
-    { "map_id": "w12", "halls": ["西1", "西2"], "keyboard": "hiragana" },
+    {
+      "map_id": "e123", "halls": ["東1", "東2", "東3"], "keyboard": "katakana",
+      "fallback_blocks": { "東1": "アイウエオカキクケコサシ", "東2": "アスセソタチツテトナニヌネノハ", "東3": "アヒフヘホマミムメモヤユ" }
+    },
+    {
+      "map_id": "e7", "halls": ["東7"], "keyboard": "latin",
+      "fallback_blocks": { "東7": "ABCDEFGHIJKLMNOPQRSTUVW" }
+    },
+    {
+      "map_id": "w12", "halls": ["西1", "西2"], "keyboard": "hiragana",
+      "fallback_blocks": { "西1": "つてとなにぬねのはひふへほまみむめ", "西2": "あいうえおかきくけこさしすせそたち" }
+    },
     { "map_id": "w3", "halls": ["西3", "西4"], "keyboard": "corporate" }
   ],
   "entrances": {
