@@ -7,7 +7,7 @@ integration_branch: test/integration
 scope: venue
 reviewed_commit: eccfe7b250347ff7bea3b6a6fba724e5cddeb72c
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: 仅场馆面板响应式挂载与点击，无接口变化。
@@ -16,7 +16,7 @@ reviewer: claude
 implementer: workbuddy
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T23:19:04+08:00
+updated_at: 2026-12-19T23:30:00+08:00
 ---
 # M27 手机场馆面板回归
 #### 合入说明
@@ -32,3 +32,13 @@ updated_at: 2026-12-19T23:19:04+08:00
 ![desktop-1440 浮层内展开入口清单](screenshots/phase-fix-m27-mobile-panel/desktop-1440-open.png)
 
 ![desktop-1440 点击右侧清单标题后收起](screenshots/phase-fix-m27-mobile-panel/desktop-1440-outside.png)
+
+## Claude 审核 · Round 1 · 2026-12-19 23:30 → APPROVED
+
+- CI：eccfe7b / 7599fad 的 GitHub「CI & Multi-Platform Gate」均为 success。
+- 代码逻辑（`static/core/hall_entrances.js`）：≤768px 时用 `bar.before(origin, panel)` 把原节点移回 `.route-bar` 之前（与 M24 原位置一致），手机地图页隐藏 `.route-bar` 不再连带隐藏面板；移动而非重建，监听和未确认选择都保留。`change` 监听处理横竖屏和断点切换，桌面端 `gateOpen` 只在选门/点选时自动展开。外部点击用捕获阶段，`draft || picking` 时不收起，点按钮和面板内部用 `composedPath()` 排除，逻辑正确。`placeHallControls` 首次调用在 `draft`/`picking` 声明之后，无 TDZ 问题。
+- 截图：4 张都是登录后的真实页面（demoacct、地图摊位、清单都已加载）。mobile-375-map 在「地图」页能看到「入馆 · 起点 · 出馆」折叠行；mobile-375-door 在地图页展开后，「取消 / 用于本次入馆」可见，证明 M27 回归已修复。
+- 隐私：diff 中无部署地址、无密码。
+- 非阻塞小问题：1440px 下「🚪 入出馆：」标签在按钮内被挤成两行（desktop-1440-outside），属于外观问题，可以以后再调。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
