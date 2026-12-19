@@ -4,7 +4,7 @@ scope: import
 specs:
   - specs/m25-catalog-paste
 branch: feat/m25-catalog-paste
-reviewed_commit: REPLACE_AFTER_COMMIT
+reviewed_commit: c8c3509ad561005e34a2ccd71677c763777dd490
 round: 2
 status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
