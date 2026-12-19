@@ -7,13 +7,15 @@ specs:
 branch: test/integration
 reviewed_commit: b65e73f27bf3e345eda4087b3e9c0f126b72b6cd
 round: 3
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 reviewer: workbuddy-review
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T01:44:35+08:00
+updated_at: 2026-12-20T01:54:52+08:00
+supervisor_signoff: APPROVED
+review_override: "jing 2026-12-20T01:54:52+08:00 (owner override, no Claude approval; status was FIXED_READY_FOR_REVERIFY)"
 ---
 ## 独立代审 · Round 3 · WorkBuddy（受委托接手）
 
@@ -64,3 +66,9 @@ https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/
 
 ### R5 开发方回复
 快速恢复、网络回退、手动查看和数据提供方共用标签页授权校验，异步后复核。真实 Chrome 独立窗口断网与超时、错配绑定、第二账号、跨窗口退出后延迟读取、合法原页恢复和三条队列回放通过。修复与集成双环境通过，CI https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50516986556 。请独立复核。
+
+### 主管 override 合入 · 2026-12-20 01:54（看板按钮）
+jing 于 2026-12-20 01:54 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `FIXED_READY_FOR_REVERIFY`（第 3 轮），由 jing 本人审核后合入 `reviewed_commit` b65e73f。上面的状态与终止标记由合并脚本按 jing 的 override 写入，隐私检查照常执行；其他检查的结果只作提醒，见合入输出。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
