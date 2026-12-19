@@ -7,7 +7,7 @@ integration_branch: test/integration
 scope: offline
 reviewed_commit: ee8393ddceea10143e8e86c03e48c6a269515101
 round: 1
-status: READY_FOR_REVIEW
+status: CHANGES_REQUESTED
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -15,7 +15,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T15:30:00+08:00
+updated_at: 2026-12-19T15:45:00+08:00
 ---
 
 # Phase M17 Phase 1 评审单（iOS PWA 离线增强：图标、Service Worker 缓存、IndexedDB 队列与离线 UI）
@@ -60,3 +60,32 @@ updated_at: 2026-12-19T15:30:00+08:00
 ## 4. Antigravity 修复回复区
 
 （待 Claude 首轮审查意见后按需补充。）
+
+---
+
+## Claude 审核 R1（2026-12-19）
+
+审核基线: ee8393ddceea10143e8e86c03e48c6a269515101
+
+**结论：CHANGES_REQUESTED**（2 处离线同步数据问题，其余通过）
+
+### 已核对通过
+- 范围门禁：scope=offline 通过，公共文件 server.py 29 行、app.js 26 行、index.html 5 行，均未超 120 行。
+- 全量测试：PyMuPDF 环境 267 项 OK（skipped=1），无 PyMuPDF 环境 267 项 OK（skipped=8）。
+- `/data/<file>` 白名单：正则只放行 event_config、格库、路网、障碍、示例 CSV，`booths.local.csv`、`.env` 返回 404（测试日志可见），无路径穿越。
+- Service Worker：所有 `/api/*` 直连网络不进缓存；导航走 stale-while-revalidate；激活时清旧版本缓存；`/sw.js` 带 `Service-Worker-Allowed` 与 no-cache。CSP 未改。
+
+### 必须修改
+
+**C1 离线队列遇到永久性错误会永久卡住（static/core/data_provider.js `replayPending`）**
+重放时任何错误都直接 `return`，失败的那条留在队首。若错误是永久性的（例如离线期间该展位已在另一台设备被删除，`PATCH /api/booths/{id}` 返回 404；或字段校验 400），之后每次联网都会在同一条上失败，后面所有离线修改永远同步不上，用户只能看到反复的“同步失败”。
+修改要求：区分网络错误/5xx（保留队列、稍后重试）和 4xx（该条移出队列，记入“同步失败记录”，状态条提示“有 N 条修改未能同步：展位已删除/校验失败”，并继续重放后面的条目）。补测试：队首一条 404 + 后面一条正常，重放后正常那条落库、队列清空、失败记录可见。
+
+**C2 有待同步修改时退出登录会静默丢数据（static/core/idb_offline_ui.js 登出清库）**
+登出时直接清空当前用户的快照和队列，离线改的“已买”/备注如果还没同步就会无提示丢失。
+修改要求：登出前若 pendingCount > 0，先尝试同步；同步不了则弹确认“还有 N 条离线修改未同步，退出会丢失，确定退出？”，用户确认后才清库。补对应测试。
+
+### 建议（不阻塞）
+- `CACHE_NAME` 版本号目前靠手改，建议在 docs/deployment.md 的发布步骤里写明“改前端静态文件时同步改 sw.js 版本号”，否则旧 JS 会多留一次刷新。
+
+修完后在同一分支提交，合进 test/integration，评审单状态改 FIXED_READY_FOR_REVERIFY 并更新 reviewed_commit。
