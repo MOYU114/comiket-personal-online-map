@@ -12,12 +12,12 @@ status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T19:45:00+08:00
+updated_at: 2026-12-19T20:40:48+08:00
 ---
 
 # M23 评审单 · 修正摊位格 a/b 半格划分方向（scope: venue）
@@ -126,5 +126,8 @@ git show 04ade1d:static/core/data_provider.js | nl -ba | sed -n '685,721p;778p;1
 - **影响范围**：格表数据、格表生成脚本、离线读取坐标一处；不动数据库，无需迁移。
 - **风险**：低。壁摊、门摊和其他字段未变。
 - **合入后要做**：无。
+
+### 主管终审 · 2026-12-19 20:40（看板按钮）
+jing 于 2026-12-19 20:40 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
