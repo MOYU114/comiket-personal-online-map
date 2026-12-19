@@ -64,3 +64,8 @@
 - 隐私与泄露自查：`git diff origin/main` 零线上 `*.run.app` URL、零服务名/GCP 项目编号/个人隐私信息。
 - `python3 -m unittest discover -s tests -v` → **Ran 117 tests in 39.437s — OK**。
 - `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**（含 6 份活跃 Spec 与 `m14` 归档回退校验全绿）。
+
+### 2026-12-19 · `chore/owner-override`（jing 自审 override 合入规则）
+- `AGENTS.md` 新增 4.7「主管 override」，第 2 节红线补一句例外；`docs/reviews/README.md` 注明 `APPROVED_TERMINATE` 的 override 例外。
+- 看板侧（本机 `~/comiket-dashboard`，不在仓库内）：`merge_main.py --override`、看板按钮与确认框。用本地假远端对 `phase-m23` 试合：普通合入被拒（未审核）；override 合入时范围门禁照常拦下越界文件；跳过范围/文档门禁后能完成合入，评审单写入 `review_override`、override 小节与终止标记，签字提交与合并提交标题均注明 override。
+- 纯文档改动，无代码与测试变更。
