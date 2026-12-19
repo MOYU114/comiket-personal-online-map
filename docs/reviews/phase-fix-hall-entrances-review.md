@@ -8,7 +8,7 @@ scope: venue
 scope_exempt: static/core/data_provider.js, static/core/route_plan.js  # 跨范围共享文件说明：data_provider.js 仅增量透传 visit_starts / visit_ends / visit_starts_by_day / visit_ends_by_day 及离线导出参数，保证分馆入口出口在 Web/Android/Markdown 同构；route_plan.js 仅在路线计划读取中透传 visit_starts / visit_ends，让 M20 重读与确认后保留分馆选择并继续校验失效键，不改变锁、版本或同步语义。
 reviewed_commit: 602693b9f08510957fc4ca6730b539dc189a5128
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
@@ -17,7 +17,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T15:42:00+08:00
+updated_at: 2026-12-19T15:55:00+08:00
 ---
 
 # Phase Fix Hall Entrances 评审单（分馆入口/出口选择、正式门位与未核实规则）
@@ -55,3 +55,37 @@ updated_at: 2026-12-19T15:42:00+08:00
 ## 4. Claude 评审意见区
 
 （待 Claude 独立审查；如需修改请标注 `CHANGES_REQUESTED` 并编号列明。）
+
+---
+
+## Claude 审核 R1（2026-12-19）
+
+审核基线: 602693b9f08510957fc4ca6730b539dc189a5128
+
+**结论：APPROVED**
+
+### 核对记录
+- 范围门禁：scope=venue 通过；`scope_exempt` 的 data_provider.js（+36/-15）、route_plan.js（+10/-5）只做 visit_starts / visit_ends 透传，理由成立。公共文件 server.py 85 行、app.js 52 行、mobile.js 25 行、index.html 11 行，均未超 120 行。
+- 门位数据：11 个门与 Big Sight 官方总图、C109 会场图一致（東1–3 中廊 6 个、東7 连廊 1 个、西1/2 中庭 4 个），全部 direction both、verified；未加入外墙卷帘门。
+- 全量测试：PyMuPDF 环境 292 项 OK（skipped=1）；无 PyMuPDF 环境 292 项中 1 项失败，为 `test_tc_m13_08_performance_benchmark` 计时（全量并发时 517–811ms > 500ms），单独跑主线与本提交各 3 次均通过，判定为机器负载导致的计时抖动，与本改动无关。`test_js_router_parity.js` 通过（11 对、9 站、2152 m）。
+- 浏览器实测（本地测试账号，東1–3 当天 3 站）：
+  - 「本次出馆」列出 6 个東1–3 候选门；自动推荐 東1 中廊 · 近救护室（110 m）。
+  - 手选 東3 中廊 · 近洗手间：预览“出馆 196m / 7分”，确认后显示「手选」，地图画出到東3 的出馆折线与门标，可「恢复自动出口」。
+  - API：手选 E3b 返回 manual、exit 217 m / 7.8 分、10 点折线，总步行 344→451 m、结束 11:11→11:15；跨图出口 W1a、伪造 ID、过期到访键均返回 400 且提示清楚。
+  - 导出：PDF 第 1 页画出「出口 #3」与出馆折线，页眉步行 451 m；Markdown 每次到访输出「🚪 本次出馆」行（含第 3 天西1 自动出口）。
+
+### 非阻塞（后续跟进）
+1. 当天起点仍用旧的 `entrances` 列表（显示「東1 ガレリア入口（东馆常规入口）」），与新的 `hall_entrances.doors`（東1 中廊 · 近贩卖处等）是两套命名。建议后续把当天起点也改用新门位，统一成一套。
+2. 手选出口目前只存在浏览器本地；换设备或清缓存后回到自动推荐。与 M20 确认动线一起存服务端可作为后续项。
+
+#### 合入说明（给 jing）
+- **改了什么**：每个分馆可以选“本次入馆门”和“本次出馆门”，A 馆出口接 B 馆哪个入口由用户自己选；11 个门位按官方场馆图核实，进出共用。路线、地图、PDF 和 Markdown 导出都带上出馆这一段。
+- **为什么**：Issue #1 入口不对，以及 jing 要求能选出口、馆间连接由用户决定。
+- **影响范围**：后端寻路与导出、前端分馆面板与地图；Web 与安卓离线同构。M20 的确认动线不受影响，确认后会重新套用入口/出口选择。
+- **风险**：出口步行计入总里程和结束时间，老用户会看到总步行比以前多几十到两百米，这是正确的。手选只存在本机浏览器。
+- **测试**：两套环境全量 292 项（1 项计时抖动，单独复跑通过），JS 同构测试通过，浏览器实测选入口出口、PDF/Markdown 导出正常。
+- **合入后要做的**：无需额外操作；合入后 M20 编辑器若晚合，需要 rebase 一次（重叠 route_plan.js、app.js、index.html）。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
