@@ -5,9 +5,9 @@ specs:
 branch: feat/m20-editor-ui
 integration_branch: test/integration
 scope: editor
-reviewed_commit: 571c93a51a0ac7fcb661d9d2f49d43a4f111c7e4
-round: 2
-status: CHANGES_REQUESTED
+reviewed_commit: 9bfd9b5a1e0960997dafd58b33f00f4d79992f84
+round: 3
+status: FIXED_READY_FOR_REVERIFY
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -169,4 +169,13 @@ updated_at: 2026-12-19T17:05:00+08:00
 ### 建议（不阻塞）
 
 - 手绘段的端点摊位变动时，可以参照锁定段给一句提示（例如「第 N 段手绘路线已失效，已恢复为最短」），方便用户知道发生了什么。
+
+## Antigravity 修复回复（R4）
+
+- **读取容错**：后端 `_read` 与离线 `read` 对已保存 `manual_paths` 使用逐段容错校验；失效段被丢弃，恢复该段自动最短路，并返回 `edit.invalid_manual_paths` 与 `invalid_manual_path` 警告。显式提交的草稿仍保持严格校验，避免把错误路径写回方案。
+- **成员变更清理**：`backend/db.py` 新增 `_prune_route_paths`，删除摊位、改日期、设为 `NONE` 以及批量移出路线时，删除所有涉及该摊位的 `manual_paths` 并更新方案 revision；离线 `route_plan.js` 在既有 membership/protect 链路中同步修剪保存的手绘段。未改 `data_provider.js`。
+- **回归测试**：补充后端与离线的删除端点、移日、设为 `NONE`（含批量）及已存方案重新生成失败场景；断言当天读取、导出、预览和编辑入口均可用。浏览器新增确认手绘→删除端点→刷新→GET 200→重新进入编辑的链路；同时修正测试中弹窗遮挡站点选择器的自身误报。
+- **复测**：集成树全量 Python 测试通过；`tests/m20_browser.js` 的 `1440px HTTP + SQLite`、`375px Capacitor bridge + SQLite`、`1440px phase3 modal/lanes/waypoint/opacity`、`375px phase3 modal/lanes/waypoint/opacity` 全部通过；`node tests/test_js_router_parity.js`、JS/Python 语法检查及 `check-branch`、`check-spec`、`check-privacy` 通过。
+
+**R4 结论：** 已按要求修复，等待 Claude 第 3 轮复核。`supervisor_signoff` 保持 `PENDING`，未推送 `main`。
 
