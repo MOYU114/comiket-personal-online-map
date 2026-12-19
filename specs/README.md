@@ -6,6 +6,8 @@
 
 ## 进行中 / 待评审合入 `main`（`specs/`）
 
+- [C109 刷新与路网恢复](fix-c109-startup/requirements.md) · `fix/c109-startup` · offline · phase-fix-c109-startup
+
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
