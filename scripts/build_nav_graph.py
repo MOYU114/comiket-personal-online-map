@@ -747,9 +747,120 @@ def verify_nav_graph(
     return errors
 
 
-def build_nav_graph(event: str = "C109", verify: bool = True) -> dict[str, Any]:
+def reviewed_lanes(mid, cells, obs, cfg):
+    """C109 review rows, with columns centred in the actual booth gaps."""
+    grid = cfg['corridor_grids'].get(mid, {})
+    sx, sy = grid.get('scale_x', 1.4), grid.get('scale_y', .99)
+    nodes, edges = {}, {}
+    walls = [w['rect'] for w in obs.get('walls', [])]
+    blocked = [w['rect'] for w in obs.get('blocked_zones', [])]
+    islands = aggregate_island_obstacles(cells)
+
+    def line(points):
+        last = None
+        for point in points:
+            xy = tuple(round(v, 5) for v in point)
+            idx = nodes.setdefault(xy, len(nodes))
+            if last is not None and last != xy:
+                key = tuple(sorted((nodes[last], idx)))
+                edges[key] = round(math.hypot((xy[0]-last[0])*sx, (xy[1]-last[1])*sy), 6)
+            last = xy
+
+    def columns(blocks, left, right):
+        rects = []
+        for block in blocks:
+            group = [c for c in cells if c['block'] == block]
+            rects.append((min(c['x0'] for c in group), max(c['x1'] for c in group)))
+        proposed = [left] + [round((a[1]+b[0])/2, 4) for a,b in zip(rects,rects[1:])] + [right]
+        fronts = sorted({c['aisle_xy'][0] for c in cells if c['tier'] in ('island','corner')})
+        return [min(fronts,key=lambda v: abs(v-x)) for x in proposed]
+
+    def mesh(xs, ys):
+        for x in xs:
+            line((x,y) for y in ys)
+        for y in ys:
+            line((x,y) for x in xs)
+
+    if mid == 's12':
+        mesh(columns('tsrqponmlkjihgfedcb',8.8,91.8), [18.85,32.9,48.3,67.2])
+    elif mid == 'w12':
+        for blocks,lo,hi,ax in [('ふひはのねぬになとてつ',9.8,46.7,39.1),('ちたそせすしさこけくき',54,91.2,61.6)]:
+            xs = columns(blocks,lo,hi)
+            side = xs[:6] if lo < 50 else xs[-6:]
+            inner = xs[5:] if lo < 50 else xs[:7]
+            mesh(side,[13.9,26,36.4,51.5,62,70.7,80.9,90.6])
+            mesh(inner,[13.9,26,35.3])
+            line([(ax,35.3),(ax,51.5),(ax,80.9)])
+            line((x,35.3) for x in sorted([*inner,ax]))
+            line([(side[-1] if lo < 50 else side[0],35.3),(side[-1] if lo < 50 else side[0],36.4)])
+            for y in (51.5,80.9):
+                line([(side[-1] if lo < 50 else side[0],y),(ax,y)])
+        for y in (51.5,80.9):
+            line([(39.1,y),(61.6,y)])
+    elif mid == 'e123':
+        xs = columns('ユヤモメムミマホヘフヒハノネヌニナトテツチタソセスシサコケクキカオエウイ',6.8,94.6)
+        for i,x in enumerate(xs):
+            if i in (11,25):
+                continue
+            line((x,y) for y in [25.2,34.6,45.25,56.3,65.2])
+        for y in (25.2,34.6,45.25,56.3,65.2):
+            for a,b in [(0,11),(12,25),(26,len(xs))] if y in (34.6,56.3) else [(0,len(xs))]:
+                line((x,y) for x in xs[a:b] if x not in (xs[11],xs[25]))
+    else:
+        xs = columns('MLKJIHGFEDCB',11.4,50.6)
+        mesh(xs,[16,33.8,51])
+        mesh(xs[:8],[51,69,85.6])
+        # N/O/P terminate on the sloped aisle; split every junction.
+        slope = lambda y: 49.9 - (y-51)*.45
+        diagonal = [(slope(y),y) for y in (51,61.8,69,85.6)]
+        for x in xs[7:12]:
+            y = 51 + (49.9-x)/.45
+            if y > 85.6:
+                continue
+            line((x,t) for t in [51,61.8,69,y] if t <= y)
+            diagonal.append((x,y))
+        for y in (51,61.8,69,85.6):
+            line((x,y) for x in [v for v in xs if (v>=xs[9] if y==61.8 else True) and v<slope(y)]+[slope(y)])
+        line(sorted(diagonal,key=lambda p:p[1]))
+    # Keep the M26 seat-front coordinates as lanes. Split at every junction
+    # so a shortest path cannot skip a turn or a passage restriction.
+    anchors = defaultdict(list)
+    for c in cells:
+        if c['tier'] in ('island', 'corner'):
+            anchors[c['aisle_xy'][0]].extend([c['y0'],c['y1']])
+    segments = []
+    original = list(nodes)
+    for a,b in edges:
+        segments.append((original[a],original[b]))
+    for x, values in anchors.items():
+        lo,hi = min(values),max(values)
+        rows = sorted({a[1] for a,b in segments if a[1]==b[1] and min(a[0],b[0])<=x<=max(a[0],b[0])})
+        if not rows:
+            continue
+        lo = max([y for y in rows if y<=lo],default=lo)
+        hi = min([y for y in rows if y>=hi],default=hi)
+        if not any(segment_intersects_rect(x,lo,x,hi,r) for r in islands+walls+blocked):
+            segments.append(((x,lo),(x,hi)))
+    turns = {p for s in segments for p in s}
+    for (x,y),(xx,yy) in segments:
+        if x==xx:
+            for (l,t),(r,b) in segments:
+                if t==b and min(l,r)<=x<=max(l,r) and min(y,yy)<=t<=max(y,yy):
+                    turns.add((x,t))
+    nodes.clear()
+    edges.clear()
+    for a,b in segments:
+        line(sorted(p for p in turns if _point_on_segment(*p,*a,*b)))
+    return dict(scale_x=sx,scale_y=sy,directed=False,walkable_bounds=obs['walkable_bounds'],
+                nodes=list(map(list,nodes)),edges=[[a,b,d,1.] for (a,b),d in edges.items()],
+                obstacles=islands+walls+blocked,wall_obstacles=walls,blocked_zones=blocked,
+                doorways=obs.get('doorways',[]),stats=dict(node_count=len(nodes),edge_count=len(edges),
+                island_obstacle_count=len(islands),wall_count=len(walls),blocked_zone_count=len(blocked),discarded_components=0))
+
+
+def build_nav_graph(event: str = "C109", verify: bool = True, cells_input=None) -> dict[str, Any]:
     event = event.strip().upper()
-    cells_path = DATA_DIR / f"booth_cells_{event}.json"
+    cells_path = Path(cells_input) if cells_input else DATA_DIR / f"booth_cells_{event}.json"
     obs_path = DATA_DIR / f"nav_obstacles_{event}.json"
     cfg_path = DATA_DIR / "event_config.json"
 
@@ -762,17 +873,16 @@ def build_nav_graph(event: str = "C109", verify: bool = True) -> dict[str, Any]:
         cells_by_map[c["map_id"]].append(c)
 
     maps_out: dict[str, Any] = {}
-    for map_id in ("e123", "e7", "w12"):
-        maps_out[map_id] = build_map_nav_graph(
-            map_id,
-            cells_by_map[map_id],
-            obs_payload["maps"][map_id],
-            event_cfg,
-        )
+    for map_id in obs_payload['maps']:
+        if not cells_by_map[map_id]:
+            raise ValueError(f'Missing {map_id} booth cells; supply --cells with M32 data')
+        maps_out[map_id] = reviewed_lanes(map_id, cells_by_map[map_id], obs_payload['maps'][map_id], event_cfg)
 
+    import hashlib
     nav_graph = {
         "event": event,
-        "schema_version": 1,
+        "graph_version": hashlib.sha256(json.dumps(maps_out, sort_keys=True).encode()).hexdigest()[:16],
+        "schema_version": 2,
         "generated_from": {
             "booth_cells": f"data/booth_cells_{event}.json",
             "obstacles": f"data/nav_obstacles_{event}.json",
@@ -818,10 +928,12 @@ def main() -> int:
     parser.add_argument("--verify", action="store_true", help="Run strict connectivity and 4,701-booth attach checks")
     parser.add_argument("--out", default="", help="Optional output path (default: data/nav_graph_<EVENT>.json)")
     parser.add_argument("--sync-aisles", action="store_true")
+    parser.add_argument('--cells', help='M32 booth cell input')
     args = parser.parse_args()
-
+    if args.cells and args.sync_aisles:
+        parser.error('Cannot sync aisles with external input')
     event = args.event.strip().upper()
-    nav_graph = build_nav_graph(event=event, verify=args.verify)
+    nav_graph = build_nav_graph(event=event, verify=args.verify, cells_input=args.cells)
 
     out_path = Path(args.out) if args.out else (DATA_DIR / f"nav_graph_{event}.json")
     out_path.write_text(json.dumps(nav_graph, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")

@@ -1017,12 +1017,17 @@
   }
 
   function findCorridorPath(mapId, startPt, endPt, config, day = null, elapsed = null) {
+    if ([startPt,endPt].some(p => p.map_id != null && p.map_id !== mapId)) throw new Error('跨图路径需要分段');
+    const nav = config.nav_graph || loadNavGraph(config.event_code || 'C109');
+    if (nav?.schema_version === 2 && graphStatus(nav,mapId).state !== 'ready') throw new Error('路网不可用');
     const mapGraph = _getMapNavGraph(mapId, config);
     if (mapGraph) {
       const navRes = _findNavMeshPath(mapGraph, startPt, endPt, config, false, null, null,
         { mapId, day, elapsed });
       if (navRes) return navRes;
+      throw new Error('无可通行路径');
     }
+    if (nav?.schema_version === 2) throw new Error('路网不可用');
 
     const grids = config.corridor_grids || {};
     const grid = grids[mapId];

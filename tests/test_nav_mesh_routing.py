@@ -234,7 +234,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 if abs(p2["x"] - p1["x"]) > 1e-6:
                     t = (50.1 - p1["x"]) / (p2["x"] - p1["x"])
                     y_cross = p1["y"] + t * (p2["y"] - p1["y"])
-                    self.assertTrue(35.2 <= y_cross <= 39.2, f"West1<->West2 crossed outside Atrium concourse at y={y_cross:.2f}")
+                    self.assertIn(round(y_cross, 6), (51.5, 80.9), f"West1<->West2 crossed outside Atrium concourse at y={y_cross:.2f}")
                     crossed_w = True
         self.assertTrue(crossed_w, "Expected route to cross West1<->West2 Atrium concourse")
 
@@ -343,7 +343,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 self.assertEqual(resp.status, 200)
                 data = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(data["event"], "C109")
-                self.assertEqual(set(data["maps"].keys()), {"e123", "e7", "w12"})
+                self.assertEqual(set(data["maps"].keys()), {"e123", "e7", "w12", "s12"})
 
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/nav-graph?event=C110", timeout=5)

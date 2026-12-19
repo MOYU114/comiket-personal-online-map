@@ -1,5 +1,9 @@
 # 跨模块整体架构设计（PC Web / Mobile Web / Android Offline App）
 
+## M33 场馆路网
+
+`scripts/build_nav_graph.py --cells <M32摊格> --verify` 按审图主道和摊面吸附坐标分割交点，生成四图 schema 2；graph_version 取地图内容摘要。西馆上部隔离，中庭 AB、CD、AC、BD 双向。双端 router 逐图检查就绪、障碍投影，跨图须分段，无路报错。南馆缺比例尺时按约 1.8 米摊宽及页面纵横比估算，待标定。
+
 ## 1. 多端共享核心架构
 
 ```mermaid

@@ -955,12 +955,20 @@ def find_corridor_path(
     day: int | None = None,
     elapsed: float | None = None,
 ) -> dict[str, Any]:
-    """Compute shortest walkable path via M13 Corridor Nav-Mesh (falls back to legacy corridor_grids)."""
+    """Do not substitute straight lines or grid routes for unavailable lanes."""
+    if any(p.get('map_id', map_id) != map_id for p in (start_pt, end_pt)):
+        raise ValueError('跨图路径需要分段')
+    nav = config.get('nav_graph') or load_nav_graph(config.get('event_code') or 'C109')
+    if nav and nav.get('schema_version') == 2 and graph_status(nav, map_id)['state'] != 'ready':
+        raise ValueError('路网不可用')
     map_graph = _get_map_nav_graph(map_id, config)
     if map_graph is not None:
         nav_res = _find_nav_mesh_path(map_graph, start_pt, end_pt, config, map_id=map_id, day=day, elapsed=elapsed)
         if nav_res is not None:
             return nav_res
+        raise ValueError('无可通行路径')
+    if nav and nav.get('schema_version') == 2:
+        raise ValueError('路网不可用')
 
     grids = config["corridor_grids"]
     grid = grids.get(map_id)
