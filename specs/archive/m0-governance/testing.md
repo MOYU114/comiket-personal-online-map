@@ -46,3 +46,21 @@
 ### 2026-12-19 · `chore/worktree-location`
 - `AGENTS.md` 第 2 节新增第 5 条：worktree 统一建在 `~/comiket-worktrees/`，主管合入 main 后由本机清理脚本自动删除已合入且干净的 worktree。纯文档改动。
 - `python3 scripts/agent_guard.py check-privacy` → OK。
+
+### 2026-12-19 · `chore/archive-and-docs`（Round 1，基于 `main` `fd11e0b`）
+- 将 12 个已合入 `main` 的 Spec 目录（`m3-android-offline`、`m4-gps-nav`、`m5-realtime-reroute`、`m8-official-booth-cells`、`m9-route-style-playback`、`docs-readme-user-guide`、`fix-search-autofill`、`m10-ai-research-skill-import`、`m11-export-map-pdf`、`m12-catalog-cell-highlight`、`fix-ci-android-sdk`、`fix-x-parse-booth`）纯移动至 `specs/archive/`，保留 7 个未合入活跃 Spec（`m13`–`m19`）在 `specs/`，并同步更新 `specs/README.md` 双表索引。
+- `python3 scripts/agent_guard.py check-branch && check-privacy` → **OK**；`check-spec` 对 12 组新旧路径 + 7 个活跃 Spec + `specs/m0-governance` 全部 **OK**。
+- `python3 -m unittest discover -s tests -v` → **Ran 112 tests in 23.039s — OK**。
+
+### 2026-12-19 · `chore/archive-and-docs`（Round 2 响应 Claude R1/R2，基于最新 `main` `5b55935`）
+- Rebase 至最新 `origin/main`（`5b55935`，保留自动归档的 `specs/archive/m14-circle-csv-import/`、12 份历史已合入 Spec 归档及 6 份活跃 Spec `m13`/`m15`–`m19`，`specs/README.md` 双表结构对齐）。
+- **R1 文档补齐**：
+  - `docs/api.md`：补充 `GET /api/export/pdf`、`GET /api/skills/comiket-x-research` 及 `POST /api/x/parse` 的 `422`（`X_NOT_VISIBLE`）/ `504`（`X_NETWORK`）错误码说明；
+  - `docs/roadmap.md`：标注 M10、M11、M12、M14 已上线并将计划中列表补齐至 M19；
+  - `docs/design/architecture.md`：补充 `backend/cell_geometry.py`（含 `static/core/cell_geometry.js`）、`backend/pdf_exporter.py`、`static/core/x_parser.js`，并完整保留 M14 模块说明；
+  - `docs/deployment.md`：补充 `requirements-cloud.txt` 中的 `pymupdf>=1.24.0` 依赖与 AGPL-3.0 许可说明；
+  - `README.md`：更新中文使用指南，覆盖「📄 导出路线图 PDF」、Web Catalog 半格涂色、「➕ 添加摊位」与粘贴识别、「📤 导入 CSV」（多文件/文件夹、AI 调研 Skill 产出、Comiket Web カタログ 收藏清单）。
+- **R2 规则落盘**：在 `AGENTS.md` 与 `docs/reviews/README.md` 写入看板合入自动归档规则（纯需求单不归档、分期未完功能写 `spec_partial: true`）及文档同步门禁规则（新增后端/前端核心/脚本、`/api/...` 或依赖变更需同步文档，确无需更新时写 `docs_exempt: <理由>` 交由 Claude 审核）。
+- 隐私与泄露自查：`git diff origin/main` 零线上 `*.run.app` URL、零服务名/GCP 项目编号/个人隐私信息。
+- `python3 -m unittest discover -s tests -v` → **Ran 117 tests in 39.437s — OK**。
+- `python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m0-governance` → **OK**（含 6 份活跃 Spec 与 `m14` 归档回退校验全绿）。
