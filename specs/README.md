@@ -11,7 +11,7 @@
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `chore/plan-m21-booth-selector` | 方案已确认 · 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-plan-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🗓️ 远期排期（P2，排在 M13–M16 之后） | `docs/reviews/phase-m17-review.md` |
-| **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `chore/plan-m20-route-editor` | 需求评审 · 确认后固定动线、局部生成、探索优先、多点绕行与全局左行 / 右行优先 | `docs/reviews/phase-plan-m20-review.md` |
+| **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `chore/plan-m20-route-editor` | 需求评审 · 动线草稿、有向路段锁、多选分组、双向泳道吸附与未走通道优先 | `docs/reviews/phase-plan-m20-review.md` |
 
 ## 已合入 `main` 归档（`specs/archive/`）
 
