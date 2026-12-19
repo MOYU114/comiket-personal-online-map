@@ -23,3 +23,8 @@ NODE_PATH 指向 playwright-core，node tests/m28_browser.js；同一持久配�
 
 ### 最终验收（SHA 见 phase-m28 reviewed_commit）
 Chrome：node tests/m17_pwa_browser.js、node tests/m28_browser.js、node tests/m28_field.js 通过；含队列、R1–3、缓存和 IDB 阻塞、跨窗口退出。20 次配置/清单地图/手势 P50、P95、最大 194/266/418、212/275/435、381/537/593 ms；全接口挂起 117/122/278 ms、缓存挂起 2352/2397/2546 ms（各一次）。双环境 python3 scripts/agent_guard.py run-tests 按提交记账。旧生产包及真机未验证。
+
+### R4 · 40 摊 shortest 对照
+主线 deea372 与待审 1f7827e 的寻路、图数据、计时用例及 CI 配置无差异。GitHub Actions 主线 50509847836，M28 50510452388 前两次 with-pymupdf 568.55/572.57 ms，保留 <500 ms。主线也报相同的 40 摊耗时断言，交 venue 独立排查。
+本机两版 git archive，CI=true 各开独立进程交替运行 test_tc_m13_08_performance_benchmark；每格 6 次，中位/最大 ms：含 PyMuPDF 主线 174.68/284.13，M28 173.21/176.54；python -S 不含 PyMuPDF 主线 170.13/172.20，M28 173.96/192.32。本机不能替代 CI 或确定波动原因。
+https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/attempts/3：verify (without-pymupdf)=success；verify (with-pymupdf)=success；android-apk=skipped；main-merge-gate=skipped。
