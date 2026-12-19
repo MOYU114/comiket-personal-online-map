@@ -84,3 +84,9 @@ flowchart TB
 ## 个人表格绑定
 
 `backend/sync_settings.py` 在 SQLite 初始化时仅保留有本人授权标记的表格目标，不更改规划偏好或摊位。`backend/cloud_sync.py` 使用本人 `drive.file` 授权访问表格，数据库快照独立运行。切换表格时自动推送默认关闭。
+
+## M34 · 编辑器起终点
+
+新页面通过 `entry=__route__` 进入 backend/route_plan.py 与 static/core/route_plan.js 的端点模式。旧请求仍走兼容入口；dayOrigin 的隐藏 select 只满足场馆模块挂载，不再绑定旧入口事件。空日读取提供可编辑版本，不生成虚构坐标；预览和确认沿用版本校验。无站但有泳道端点的计划仍写入 route_plans 或 SQLite sync_meta，几何由路网重建。已购或失效的保存端点读取时回退自动并提示，禁止移动已购站。
+
+地图选点交规划器吸附；同图默认实际首末站。M35 plan_day/planDay 按连续地图分段，跨图只累计已知转场，无 M35 时拒绝跨图。无站路径由 segments[].exit_pts 绘制。M29 手绘继续以同图相邻站对保存，编辑器在初始图加载失败时按活动重取公开图。
