@@ -154,6 +154,26 @@ updated_at: 2026-12-18T20:20:00+08:00
      3. jing 在看板点击「同意合入 main」后，**由合入脚本记录签发并将该评审单已审过的 `reviewed_commit` 合入 `main`**（通过 `agent_guard.py check-merge` / CI `main-merge-gate`）；
      4. 合入完成后，Antigravity 执行 `git fetch origin` 将 `main` 最新提交同步到工作分支（及 `test/integration`），再继续下一阶段开发（或按需触发发布流程）。
 
+### 4.5 多 coder 分工、提审节奏与窗口管理（jing 2026-12-19 定）
+1. **按范围分工，一个 coder 只负责一个范围（scope）**。范围以看板目录下的 `scopes.json`（`~/comiket-dashboard/scopes.json`）为准，看板合入脚本按它做范围门禁：
+   | scope | 负责内容 | 主要文件 |
+   | --- | --- | --- |
+   | `venue` 场馆与寻路 | 入口/出口/馆间连接、路网、通行规则、寻路、导出、GPS | `data/event_config.json`、`data/nav_graph_*`、`backend/router.py`、`backend/hall_*.py`、`backend/*exporter.py`、`static/core/router.js`、`static/core/hall_*.js`、`static/core/map_viewport.js` |
+   | `editor` 动线编辑器 | 编辑弹窗、拖动吸附、摊位格与动线叠加、一键生成、探索 | `backend/route_plan.py`、`backend/route_groups.py`、`static/core/route_*.js`、`static/core/manual_route_editor.js` |
+   | `offline` 离线与平台 | PWA、Service Worker、IndexedDB、安卓/iOS 打包 | `static/sw.js`、`static/manifest.json`、`static/core/data_provider.js`、`static/core/idb_*.js`、`mobile/` |
+   | `import` 录入与识别 | 粘贴识别、展位选择器、CSV 导入、OCR、AI Skill | `backend/booth_*.py`、`backend/x_*.py`、`static/core/booth_*.js`、`static/core/x_parser.js` |
+   - 评审单 frontmatter 必须写 `scope:`；改到其他范围的文件必须写进 `scope_exempt:` 并说明理由，由 Claude 审核，否则看板拒绝合入。
+   - 公共文件（`static/app.js`、`static/index.html`、`static/styles.css`、`static/mobile.*`、`backend/server.py`、`backend/db.py`、`backend/config.py`）每个文件单次改动不超过 **120 行**，只做接线，逻辑放进本范围的模块。
+   - 各范围的样式写进自己的 css 文件（如 `static/route_editor.css`、`static/hall_entrances.css`、`static/offline.css`），不要堆进 `styles.css`。
+   - `specs/`、`docs/`、`tests/` 为共享目录，任何范围都可以改。
+2. **整个需求全部做完再提审一次，不按分期提审**。只有卡在外部条件上（例如 TestFlight 账号、真机）才分期，并在评审单写 `spec_partial: true` 说明缺什么。
+3. **计划书、需求单不单独审、不单独合入**。规格写在 `specs/<feature>/`，放在 feat 分支里，和实现一起提审、一起合入。
+4. **`reviewed_commit` 必须填特性分支上的提交**，不能填 `test/integration` 上的合并提交，否则会把同期其他单子一起带进 `main`（见 4.4）。
+5. **哪边后合入 `main`，哪边负责 rebase**；不要为了等别的单子合入而推迟提审。
+6. **worktree 统一放在 `~/comiket-worktrees/`**，每个需求一个独立分支和 worktree；不要在 jing 的主工作目录或其他 coder 的 worktree 里改代码。
+7. **需求合入后，对应的 coder 窗口可以关闭**；还有后续任务的窗口保留。
+8. **场馆数据以官方场馆图为准**（Big Sight 官方总图 + 当届会场图），对照核实后直接标 `verified`，不要因为“未核实”过度防御、让功能不可用；场馆结构一般不会大变。
+
 ---
 
 ## 5. 安全与隐私红线
