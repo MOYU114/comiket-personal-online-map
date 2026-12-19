@@ -103,7 +103,7 @@ reviewer: claude
 implementer: antigravity
 spec_partial: false # 可选：分期未完功能填 true，阻止合入脚本自动归档 specs: 中的目录
 docs_exempt: ""     # 可选：确实无需更新架构/接口/部署文档时填写理由，由 Claude 审核
-screenshots_exempt: "" # 可选：纯后端/流程改动、界面没有变化时填写理由；否则必须附两端截图（见 4.6 第 5 条）
+screenshots_exempt: "" # 可选：纯后端/流程改动、界面没有变化时填写理由（截图为建议项，见 4.6 第 5 条）
 release_revision: ""
 release_url: ""
 updated_at: 2026-12-18T20:20:00+08:00
@@ -191,27 +191,23 @@ updated_at: 2026-12-18T20:20:00+08:00
    - `reviewed_commit` 基于最新 `origin/main`（落后就先 `git rebase origin/main`，重跑测试，再推送并更新 `reviewed_commit`）；
    - 范围门禁通过（与看板合入脚本同一套 `scopes.json` 规则）；
    - 两种测试环境都有通过记录（`run-tests` 记录），或者 GitHub CI 对该提交已经是绿的；
-   - 评审单附了手机端和桌面端功能截图（见第 5 条），或写了 `screenshots_exempt`。
+   - 手机端和桌面端功能截图（见第 5 条）：缺了只提醒，不拦提审。
 2. **测试由开发方和 CI 负责，审核方不跑全量**。
    - 开发方：本地跑 `run-tests`，并在 `testing.md` 写明提交号和结果。
    - GitHub CI：`feat/**`、`fix/**`、`chore/**` 一推送，就在 `with-pymupdf`、`without-pymupdf` 两套环境跑全量 unittest、JS 语法检查和独立 node 测试。
    - 审核方（Claude）：以 CI 结果为准，只读代码、对照 Spec、做实机抽查；不在本地重复跑全量。CI 没绿的单子直接退回，不进入代码审查。
 3. **计时类断言只在 CI 上强校验**（环境变量 `CI` 或 `COMIKET_PERF_STRICT`）；本机负载高时只验证功能结果，不验证耗时。
 4. **整单做完再提审**（见 4.5 第 2 条），基于最新 `main`；提审时只需在对话里说一句“某某提审了”，审核方自己读评审单。
-5. **评审单必须附手机端和桌面端功能截图**（jing 2026-12-19 定，避免返工）。凡是最终要 jing 合入的单子，开发方提审时在评审单正文写一节「#### 功能截图」，贴出改动功能在**手机端（375px 宽）**和**桌面端（1440px 宽）**各至少一张截图，每张写一句说明（截的是什么、在哪一步）。
-   - 图片放在 `docs/reviews/screenshots/<phase>/`，随评审单同一次推送；文件名或图片说明里写明 `mobile-375` / `desktop-1440`（例：`![mobile-375 编辑弹窗](screenshots/phase-m25/mobile-375-editor.png)`）。
-   - 截图要截改动后的真实页面，覆盖这次改动的主要功能和状态（例如空状态、出错提示、编辑前后）；`FIXED_READY_FOR_REVERIFY` 时更新涉及修改的截图。
-   - 纯后端、门禁或流程改动、界面没有任何变化时，在 frontmatter 写 `screenshots_exempt: <理由>`，审核方确认理由成立。
-   - `check-submit` 会检查两端截图是否存在，缺任意一端就不让提审。审核方发现截图和实际不符，直接退回。
-
-### 4.7 owner 优先：jing 强制合入与冲突处理（jing 2026-12-19 定，取代原 override 规则）
-1. **jing 是 owner，决定谁合入、什么时候合入**。jing 本人用 git 命令手动合并，或在看板点「⚠ 强制合入（jing）」，都直接有效。冲突和遗留问题是合入之后再修的事，不是拒绝合入的理由。
-2. **看板强制合入按钮始终可点**（审核中、待修复、已通过但有冲突的单子都有），只有 jing 本人点。点了之后只有**隐私 / 密钥检查**仍会拦（公开仓库泄露无法撤回）；其余都变成提醒，列在合入结果里：
-   - 与最新 `main` 冲突：冲突文件按本分支版本合入，结果里列出需要之后检查的文件；
-   - 版本里带着其他未审完单子的内容、`reviewed_commit` 不在 `test/integration` 上、防夹带、范围、文档缺口、合并后测试没全过：都只提醒。
-   普通的「✅ 同意合入 main」（Claude 已 `APPROVED_TERMINATE`）照常检查冲突、文档和测试，不过就停下，jing 可以改点强制合入。
-3. **缺「合入说明」不拦**：合入脚本按特性分支的提交标题自动生成一段，并在结果里提醒。
-4. **留痕**：强制合入且 Claude 未审核通过时，合入脚本在评审单里记录 jing 强制合入（时间、原状态），合并提交标题写 `(jing owner override via dashboard, no Claude review)`。这些记录只由合入脚本按 jing 的点击写入，Agent 不手写。
+5. **建议附手机端和桌面端功能截图**（jing 2026-12-19 定；当晚改为建议项，不强制）。有界面改动的单子，最好在评审单正文写一节「#### 功能截图」，贴出改动功能在**手机端（375px 宽）**和**桌面端（1440px 宽）**的截图，每张写一句说明（截的是什么、在哪一步）。`check-submit` 缺截图只提醒，不拦提审；界面没变化的单子可写 `screenshots_exempt: <理由>` 关掉提醒。
+   - **一键截图**（已自动登录，不会停在登录页）：
+     ```bash
+     python3 scripts/agent_guard.py screenshot --phase phase-<id> --page home=/
+     # 截图前要先点开某个按钮或弹窗：--click home="<CSS 选择器>"（可重复，按顺序点）
+     # 只想手动看看：python3 scripts/agent_guard.py screenshot --serve（打印本地地址、示例账号和临时密码）
+     ```
+     它用当前 worktree 的代码在 `127.0.0.1` 起一个服务，数据库是新建的临时文件，并清掉云端备份、Google 登录等生产环境变量；在里面注册一次性示例账号 `demo@screenshot.test`（密码每次随机生成，不落盘、不进仓库），预置几条摊位和一条第 1 天动线；再用本机 Chrome 无头按 375×812（手机）和 1440×900（桌面）截整页，存到 `docs/reviews/screenshots/<phase>/mobile-375-<名字>.png` 和 `desktop-1440-<名字>.png`，最后打印可以直接贴进评审单的 markdown。结束后临时服务和数据库都会删掉，所以这个账号**不存在于生产环境**，也不会碰到线上数据。
+   - 需要 Node.js 和 npm 包 `playwright-core`（不进仓库）。缺的话脚本会提示，装一次即可：`npm install --prefix ~/.cache/comiket-playwright playwright-core`。
+   - 截图放在 `docs/reviews/screenshots/<phase>/`，随评审单一起推送；这个目录在 `docs/reviews/` 下，不影响 `reviewed_commit` 一致性校验。
 
 ---
 
@@ -250,4 +246,7 @@ python3 scripts/agent_guard.py run-tests
 
 # 8. 开发方：提审前自检（不通过不许提审，见 4.6）
 python3 scripts/agent_guard.py check-submit docs/reviews/phase-<id>-review.md
+
+# 9. 开发方：用一次性本地示例账号截手机端 375 / 桌面端 1440 截图（见 4.6 第 5 条）
+python3 scripts/agent_guard.py screenshot --phase phase-<id> --page home=/
 ```
