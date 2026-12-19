@@ -73,7 +73,9 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None):
                    planner_weights=weights, keep_completed=True)
     route = router.plan_route(booths, mode="custom" if fixed else mode, **options)
     ids = [step["booth_id"] for step in route["steps"]]
-    adjacent = set(zip(ids, ids[1:]))
+    first_pending = next((key for key in ids if not targets[key]["bought"]), None)
+    adjacent = {(start, end) for start, end in zip(ids, ids[1:])
+                if end == first_pending or targets[start]["bought"] == targets[end]["bought"]}
     legs = saved.get("locked_legs", [])
     invalid = [leg["pair"] for leg in legs if tuple(leg["pair"]) not in adjacent
                or _trace(leg["pair"], targets, config) != leg]
@@ -122,8 +124,11 @@ def _draft(body, booths, targets, options, current):
     pairs = _pairs(body.get("locks"))
     if not pairs <= set(zip(ids, ids[1:])):
         raise ValueError("不能拆分或反转锁定段")
-    if _pairs(edit["locks"]) - pairs != _pairs(body.get("unlocked", [])) or pairs & _pairs(edit["invalid_locks"]):
+    confirmed = _pairs(edit["locks"])
+    if confirmed - pairs != _pairs(body.get("unlocked", [])) or pairs & _pairs(edit["invalid_locks"]):
         raise ValueError("请显式解锁原路段后再调整")
+    if any(targets[key]["bought"] for pair in pairs - confirmed for key in pair):
+        raise ValueError("不能新增涉及已买站的锁定路段")
     reports = []
     reorder = None
     if "strategy" in body:
