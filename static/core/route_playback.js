@@ -92,7 +92,7 @@
     const W = Number.isFinite(options.width) ? options.width : BASE_W;
     const H = Number.isFinite(options.height) ? options.height : BASE_H;
     const dwellMs = Number.isFinite(options.dwellMs) && options.dwellMs >= 0 ? options.dwellMs : DEFAULT_DWELL_MS;
-    const rawSteps = (route && Array.isArray(route.steps)) ? route.steps : [];
+    const rawSteps = Array.isArray(route?.steps) && !route.edit?.invalid_locks?.length ? route.steps : [];
 
     const steps = [];
     let totalDistance = 0;
@@ -421,9 +421,9 @@
   function classifyStepStates(steps, activeSimStepIdx, isSimActive) {
     if (!Array.isArray(steps)) return [];
     if (isSimActive && Number.isInteger(activeSimStepIdx)) {
-      return steps.map((_, idx) => {
-        if (idx < activeSimStepIdx) return "visited";
+      return steps.map((step, idx) => {
         if (idx === activeSimStepIdx) return "next";
+        if (idx < activeSimStepIdx || step?.booth?.bought) return "visited";
         return "upcoming";
       });
     }
