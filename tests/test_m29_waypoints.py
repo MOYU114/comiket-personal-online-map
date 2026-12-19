@@ -4,7 +4,10 @@ import subprocess
 import unittest
 from copy import deepcopy
 
-import test_m20_route_editor as m20
+if __package__:
+    from . import test_m20_route_editor as m20
+else:
+    import test_m20_route_editor as m20
 from backend import db, route_plan, router
 
 
