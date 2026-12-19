@@ -2,7 +2,7 @@
 
 [产品验收](requirements.md) · [手机线框](design/mobile-flow.md) · [开发计划](roadmap.md) · [验证样例](testing.md)
 
-以下为实现建议。产品行为以 AC1–AC8 为准。基线为 `7fe7655`，文中的新增状态和冲突响应待实现。
+产品行为以 AC1–AC8 为准。规划基线 `7fe7655`，实现基线 `9828032`。`static/app.js` 用会话对象的引用和递增版本隔离视图，`static/core/booth_form.js` 保存显式编辑对象、历史绑定、前后快照和手动字段；`static/core/booth_identity.js` 与 `backend/booth_identity.py` 负责地址身份和占用。接口见[单条展位写入](../../docs/api.md#单条展位写入m21)。
 
 ## 1. 一份草稿，六个入口
 

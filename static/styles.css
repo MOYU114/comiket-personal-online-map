@@ -564,6 +564,35 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
 .modal-foot { padding: 10px 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
 
 #xModalBackdrop [hidden] { display: none; }
+#xModalBackdrop.open { justify-content: flex-end; background: rgb(15 23 42 / 22%); }
+#xModalBackdrop > .modal { width: min(540px, 49vw) !important; max-height: 94vh; }
+#xModalBackdrop .modal-body { overscroll-behavior: contain; min-height: 0; }
+#xModalBackdrop .form-field { min-width: 0; }
+#xModalBackdrop input[type="checkbox"] { width: auto; }
+#xModalBackdrop .modal-head, #xModalBackdrop .modal-foot { flex-shrink: 0; }
+#xModalBackdrop :focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+#xfSaveStatus:not(:empty) { padding: 8px 14px; background: #fff7ed; color: #9a3412; font-size: 13px; overflow-wrap: anywhere; }
+#xfLocation { position: fixed; inset: 0; margin: auto; height: fit-content; padding: 0; border: 0; border-radius: 16px; width: min(460px, 96vw); max-height: 90vh; background: white; box-shadow: 0 20px 45px #0f172a33; color: var(--text); }
+#xfLocation:not([open]) { display: none; }
+#xfLocation[open] { display: flex; flex-direction: column; }
+#xfLocation::backdrop { background: #0f172a70; }
+#xfLocation .modal-body { flex: 1 1 auto; grid-template-columns: repeat(3, minmax(0,1fr)); align-items: start; margin: 0; }
+#xfLocation .modal-foot { align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; }
+#xfLocationPreview, #xfLocationDay { color: #334155; font-size: 13px; font-weight: 600; }
+#xfLocation input, #xfLocation select, #xfLocation button { min-height: 44px; }
+#xfLocation #xfBlockKeys button { position: relative; display: grid; place-content: center; line-height: 1.1; gap: 2px; min-width: 44px; }
+#xfBlockKeys button small { color: inherit; font-size: 11px; font-weight: 500; }
+#xfBlockKeys .booth-check { font-size: 11px; position: absolute; top: 2px; right: 3px; }
+#xfSeat .booth-check { margin-right: 3px; }
+#xfEditLocation { background: white; border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 9px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--primary); font-weight: 700; cursor: pointer; }
+#xfAddress { overflow-wrap: anywhere; }
+#xfLocation #xfBlockField[hidden] + #xfNumberField { grid-column: 2 / -1; }
+#xDupBanner { grid-column: 1 / -1; display: none; padding: 10px; margin: 0; line-height: 1.5; gap: 5px; overflow-wrap: anywhere; }
+#xDupBanner.show { display: block; }
+#xDupBanner .btn { margin: 4px 4px 0 0; min-height: 34px; white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+#xDupBanner [aria-pressed="true"] { background: #1d4ed8; color: #fff; }
+.xf-difference { border-top: 1px solid #bfdbfe; margin-top: 6px; padding-top: 4px; }
+.cell-record { display: block; width: 100%; white-space: normal; margin: 6px 0; text-align: left; }
 .import-modes {
   display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 14px;
   background: var(--bg); border-radius: 10px; padding: 4px; gap: 4px;
