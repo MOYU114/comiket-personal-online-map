@@ -3,7 +3,7 @@ phase: phase-m18
 specs:
   - specs/m18-manual-paste-import
 branch: test/integration
-reviewed_commit: 352299fe0a9a2988e6f691a72fc123d0fa566b7e
+reviewed_commit: 116f523cc95e41f16ede98b22e10d77271a05699
 round: 3
 status: APPROVED_TERMINATE
 tests_synced: true
