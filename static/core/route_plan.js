@@ -55,10 +55,14 @@
     const links = pairs(body.locks);
     const neighbors = pairs(adjacent(ids));
     if ([...links].some(key => !neighbors.has(key))) throw new Error("不能拆分或反转锁定段");
-    const removed = [...pairs(edit.locks)].filter(key => !links.has(key));
+    const confirmed = pairs(edit.locks);
+    const removed = [...confirmed].filter(key => !links.has(key));
     const unlocked = pairs(body.unlocked === undefined ? [] : body.unlocked);
     if (removed.length !== unlocked.size || removed.some(key => !unlocked.has(key)) ||
         [...pairs(edit.invalid_locks)].some(key => links.has(key))) throw new Error("请显式解锁原路段后再调整");
+    if (body.locks.some(pair => !confirmed.has(encode(pair)) && pair.some(key => targets.get(key).bought))) {
+      throw new Error("不能新增涉及已买站的锁定路段");
+    }
     const reports = [];
     let reorder = null;
     if ("strategy" in body) {
@@ -115,7 +119,9 @@
       const fixed = !!saved.ordered_ids || legacy;
       const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
       const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode });
-      const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)));
+      const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
+      const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
+        end === firstPending || targets.get(start).bought === targets.get(end).bought));
       const legs = saved.locked_legs || [];
       const invalid = legs.filter(leg => !neighbors.has(encode(leg.pair)) || encode(trace(leg.pair, targets, config)) !== encode(leg))
         .map(leg => leg.pair);
