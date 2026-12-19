@@ -23,9 +23,17 @@ reviewer: workbuddy-review
 implementer: workbuddy
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T00:07:35+08:00
+updated_at: 2026-12-20T00:13:00+08:00
 ---
 # M26 岛间泳道和第 14 站吸附
+
+## 独立代审 · Round 2 · WorkBuddy · 2026-12-20
+
+**R1 已解决，技术复审通过，未发现新的阻塞项。** 仅针对 `185198ee1b16e30fbeb7c111a7fc5410b341beba`；本次为受委托的独立复核，按 AGENTS.md §4.2 保留正式终审和主管签核状态。
+
+- **性能与等价性**：核实 [50508306409](https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50508306409) 首次带 PyMuPDF 为 556.79 ms，同一 SHA 第 2 次两项 verify 成功；集成 `e8dddbf` 两项也通过，15/500 ms 断言未变。单组规划内用有向端点索引、精确时钟及 known 区分缓存项；投影快路径按原边序查舍入为零且无遮挡的点，未命中走全量候选。独立取 M13 固定样本，对 `ee4bb8a` 与本提交按同一输入比较完整返回对象，40 摊 shortest、smart 均相等；本机 shortest 326.94 ms → 169.76 ms，另三次 169.82 / 167.59 / 175.33 ms。远端首跑超过阈值，仍需留意波动。
+- **吸附与几何**：`test_m26_lane_snap_fix.py` 3/3、`test_m20_phase3.py` 10/10，`check-spec` 通过。独立比对 4701 格键集一致，变化仅为 4287 个 aisle_xy；三馆 1282 / 535 / 887 条边碰撞数均为 0。東2 ハ-08a 直接接入边 452，坐标 (36.95, 53.34)，接入距离 0。前后端对精确岛摊/角摊均使用过道坐标；编辑器已移除灰格，保留真实边吸附及遮挡校验。
+- **验证边界**：六张截图尺寸符合 375 / 1440，本轮未重跑浏览器。`tests/m20_browser.js` 的旧门位来自 main，本单仅变更灰格断言，集成版另用 E1b/E1a。`185198e..e8dddbf` 的非评审差异还有 `docs/api.md` 及两个归档 testing.md；直接对集成 HEAD 做严格一致性校验不会通过。合入按特性 SHA 单独校验，不将集成快照当作已审版本。
 
 ## 独立代审 · Round 1 · WorkBuddy（按用户委托接手 Claude）
 
