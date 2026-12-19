@@ -314,6 +314,22 @@ console.log("M16_PARITY_OK:" + scenarios.length);
         self.assertIn("M16_PARITY_OK:4", res.stdout)
 
 
+class TestPlannerDialogStyles(unittest.TestCase):
+    def setUp(self) -> None:
+        self.styles = (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+
+    def test_planner_dialog_uses_opaque_surface(self) -> None:
+        self.assertRegex(self.styles, r":root\s*\{[^}]*--surface:\s*#[0-9a-fA-F]{6};")
+        self.assertRegex(self.styles, r"dialog\.planner-dialog\s*\{[^}]*background:\s*var\(--surface,\s*#fff\);")
+
+    def test_closed_planner_dialog_overrides_modal_flex(self) -> None:
+        self.assertRegex(self.styles, r"dialog\.planner-dialog:not\(\[open\]\)\s*\{[^}]*display:\s*none;")
+
+    def test_planner_body_contains_vertical_scrolling(self) -> None:
+        self.assertRegex(self.styles, r"\.modal-body\s*\{[^}]*overflow-y:\s*auto;")
+        self.assertRegex(self.styles, r"\.planner-layout\s*\{[^}]*overscroll-behavior-y:\s*contain;")
+
+
 class TestM16StorageAndApi(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
