@@ -6,8 +6,8 @@ branch: feat/m20-editor-ui
 integration_branch: test/integration
 scope: editor
 reviewed_commit: 571c93a51a0ac7fcb661d9d2f49d43a4f111c7e4
-round: 1
-status: FIXED_READY_FOR_REVERIFY
+round: 2
+status: CHANGES_REQUESTED
 spec_partial: true
 tests_synced: true
 supervisor_signoff: PENDING
@@ -15,7 +15,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T16:36:00+08:00
+updated_at: 2026-12-19T17:05:00+08:00
 ---
 
 # M20 动线编辑 · 第 3 期（全屏编辑弹窗、拖拽绕行、泳道与地图叠加）
@@ -144,4 +144,29 @@ updated_at: 2026-12-19T16:36:00+08:00
 - 后端仍接受 `strategy: "explore"` 并当作 `smart` 处理，而本期已去掉「探索优先」按钮，建议去掉该兼容或在规格里写明。
 - 入口 → 第 1 站这一段不能手绘（编辑地图跳过首段），如是有意为之请在规格里写明。
 - `fix/hall-entrances` 若先合入 `main`，本分支需 rebase 一次，冲突预计只在 `static/index.html` 的样式引用处。
+
+## Claude 审核 R2（2026-12-19）
+
+结论：**CHANGES_REQUESTED**。R1～R3 都已修好并实测通过；新发现一个阻塞问题 R4：删除手绘路段两端的摊位后，当天动线整天读不出来，也无法进入编辑修复。
+
+### 已核对通过
+
+- **基线与范围**：`571c93a` 以最新 `origin/main`（`942e994`，已含 hall 修复）为祖先；相对 main 的代码只落在 editor 范围与共享目录，公共文件 `static/app.js` +5/-3、`static/index.html` +31。
+- **测试**（源码取自 `571c93a`，Python 3.12）：不装 PyMuPDF `Ran 291`，跳过 9；装 PyMuPDF 2.3 `Ran 291`，跳过 1。两次唯一报错仍是导出目录不是 git 仓库导致的 `test_real_repo_specs_and_privacy_clean`，在 `571c93a` 的 git 工作区内重跑 `tests.test_agent_guard` OK；`check-privacy`、`check-spec specs/m20-route-editor` OK。
+- **R1 已修复**：浏览器里把 1 → 2 段拖到中央大通道上 R1 曾出问题的同一位置（70.49, 45.5），生成路径为 `85.1 竖向 → 45.5 横向 → 69.7 / 68.82 竖向`，逐段与摊位格比对无一相交；页面内对当前 7 段真实路线各取 30 个随机途经点（共 210 次）全部生成成功，与摊位格内部零相交。服务端会按途经点重新生成路径，不再信任客户端传来的折线。
+- **R2 已修复**：東1・2・3 共 37 个有格子的区块全部至少出现一次，横贯三馆的上沿通道两侧各区块逐一标出；没有出现同一过道段重复标同一区块。
+- **R3 已修复**：同一次拖动后草稿条显示 `+12 m`，1 → 2 段 91 m → 103 m，全天 1073 m → 1085 m；确认后刷新仍保持。
+- 建议项：透明度「取消」还原、去掉 `explore` 别名、入口 → 第 1 站边界写入规格，均已处理。
+
+### 必须修改
+
+- **R4 删除手绘路段端点的摊位后，当天动线整天读不出来，且无法进入编辑修复**。`_read`（`backend/route_plan.py`）和离线 `static/core/route_plan.js` 第 357 行对已保存的 `manual_paths` 直接调用严格校验，任何一段不再是「当前顺序中的相邻两站」就抛错；而 `db.delete_user_booth` / `_update_route_membership` 只从 `ordered_ids` 移除摊位，不清理 `manual_paths`（锁定段有 `_protect_route` 保护，手绘段没有）。复现：
+  1. 后端脚本：确认一条 1 → 2 手绘段后调用 `db.delete_user_booth(uid, 第 2 站)`，随后 `read_route` 抛 `ValueError: 手动路径必须对应当前顺序中的有向相邻站点`；
+  2. 浏览器：确认手绘段后在清单里打开第 2 站点「删除此摊位」，刷新后 `GET /api/route?day=1` 返回 400，地图上整天动线消失，点「编辑动线」只提示「请等待当天动线加载完成」，用户无法自救。
+  同样的问题也会出现在把端点摊位改到别的日期、改成不去（NONE），以及以后路网更新让某段重新生成失败的情况。
+  **修改要求**：读取已保存方案时不要因手绘段失效而整体失败，应像 `invalid_locks` 一样丢弃或标记失效段（该段回到自动最短，并给出提示），后端与离线一致；删除摊位、改日期、改成 NONE 时同步清掉涉及该摊位的 `manual_paths`。补回归测试：确认手绘段后删除端点 / 移日 / 设为 NONE，当天动线仍能读取、导出与进入编辑；路网版本变化导致重新生成失败时同样不抛错。
+
+### 建议（不阻塞）
+
+- 手绘段的端点摊位变动时，可以参照锁定段给一句提示（例如「第 N 段手绘路线已失效，已恢复为最短」），方便用户知道发生了什么。
 
