@@ -7,7 +7,7 @@ scope_exempt:
   - backend/coords.py: 统一南馆坐标规范化，与 parser 的南馆正则同步
   - static/core/coords.js: 统一南馆坐标规范化，与 parser 的南馆正则同步
 branch: feat/m25-catalog-paste
-reviewed_commit: 139e7c2e456d737d3cd185f4c41795282dbc33df
+reviewed_commit: 59bec05b6e
 round: 2
 status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
@@ -41,5 +41,9 @@ updated_at: 2026-12-19T22:30:00+08:00
 
 #### 功能截图
 
-- `docs/reviews/screenshots/phase-m25/mobile-375-ks-works.png`：移动宽度下粘贴 KS' Works 后确认表显示社团名、日期、東1 ケ-30ab、画师和链接，并展示一个展位待填写状态。
-- `docs/reviews/screenshots/phase-m25/desktop-1440-ks-works.png`：桌面宽度下同一确认表的识别成功结果与展位留空待用户修正提示。
+![mobile-375 KS' Works 识别与待修正状态](screenshots/phase-m25/mobile-375-ks-works.png)
+
+![desktop-1440 KS' Works 识别与待修正状态](screenshots/phase-m25/desktop-1440-ks-works.png)
+
+- `mobile-375-ks-works.png`：移动宽度下粘贴 KS' Works 后确认表显示社团名、日期、東1 ケ-30ab、画师和链接，并展示一个展位待填写状态。
+- `desktop-1440-ks-works.png`：桌面宽度下同一确认表的识别成功结果与展位留空待用户修正提示。
