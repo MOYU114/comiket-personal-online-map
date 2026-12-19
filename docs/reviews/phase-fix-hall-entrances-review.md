@@ -12,12 +12,12 @@ status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T15:55:00+08:00
+updated_at: 2026-12-19T15:51:28+08:00
 ---
 
 # Phase Fix Hall Entrances 评审单（分馆入口/出口选择、正式门位与未核实规则）
@@ -87,5 +87,8 @@ updated_at: 2026-12-19T15:55:00+08:00
 - **合入后要做的**：无需额外操作；合入后 M20 编辑器若晚合，需要 rebase 一次（重叠 route_plan.js、app.js、index.html）。
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 15:51（看板按钮）
+jing 于 2026-12-19 15:51 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
