@@ -445,18 +445,25 @@ async function main() {
     ]);
     console.log("STEP2_OFFLINE_PATCH_OK", JSON.stringify({ pending: idbBeforeReopen.pending.length }));
 
-    // ---------- 3. Close page & reopen offline (new target, same profile) ----------
-    await page.send("Page.close").catch(() => {});
-    page.close();
-    await delay(300);
-    const reopened = await createPage(port);
-    pages.push(reopened);
-    await reopened.setOffline(true);
-    await reopened.setSessionCookie(base, data.token);
-    await reopened.navigate(base + "/");
+    // R5: a fresh target has no grant, even when the profile owns a snapshot.
+    const independent = await createPage(port);
+    pages.push(independent);
+    await independent.setOffline(true);
+    await independent.navigate(base + "/");
+    await waitFor(() => independent.evaluate(`!!document.querySelector("#startupRecovery, #authOverlay.open")`), "unbound recovery", 25000);
+    assert.deepEqual(await independent.evaluate(`(() => {
+      const state = window.__COMIKET_UI__;
+      return [!!state.user, state.booths.length, !!state.route, document.querySelector("#listContainer").textContent.includes("架空")];
+    })()`), [false,0,false,false]);
+    await independent.send("Page.close").catch(()=>{});
+    independent.close();
+    // The original tab retains its grant, including uncommitted offline edits.
+    const reopened = page;
+    await reopened.send("Page.reload", {});
     await waitOfflineBoot(reopened, base + "/", "reopened offline boot");
     await assertMapRendered(reopened);
     await assertHallEntrancesLoaded(reopened);
+    await waitFor(() => reopened.evaluate(`document.querySelector("#offlineStatusText")?.textContent.includes("待同步 3 条")`), "pending status after restore", 3000);
     const reopenedState = await reopened.evaluate(`(async () => {
       const ui = window.__COMIKET_UI__;
       const booth = ui.booths.find((item) => item.id === "${boothId}");

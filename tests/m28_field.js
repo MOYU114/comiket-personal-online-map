@@ -123,6 +123,23 @@ async function main() {
   assert.ok(blocked);
   for(let i=0;i<3;i++){await ctx.setOffline(true);await ctx.setOffline(false);}
   fault="all";
+  const independent=await ctx.newPage();
+  await independent.goto(url,{waitUntil:"domcontentloaded"});
+  const denied=await independent.evaluate(async()=>{
+    const read=()=>ComiketOffline.fallbackApi("/api/auth/me",{},new TypeError("offline"));
+    const key="cmk.offline.owner";
+    const initial=sessionStorage.getItem(key);
+    const absent=await read();
+    sessionStorage.setItem(key,"fixture-other");
+    const mismatch=await read();
+    sessionStorage.removeItem(key);
+    return [initial,!!absent,!!mismatch];
+  });
+  assert.deepEqual(denied,[null,false,false]);
+  await independent.waitForFunction(()=>ComiketStartup.snapshot().some(e=>e.stage==="identity" && e.status==="timeout"));
+  assert.deepEqual(await independent.evaluate(()=>[!!__COMIKET_UI__.user,__COMIKET_UI__.booths.length,document.querySelector("#listContainer").textContent.includes("架空")]),[false,0,false]);
+  await independent.close();
+  console.log("R5 independent and mismatched tab denied");
   assert.ok(await p.evaluate(()=>navigator.onLine));
   console.log("pending",await measure());
   fault=null;
@@ -134,12 +151,32 @@ async function main() {
     await Promise.all([other.goto(url),p.reload()]);
     await other.waitForFunction(()=>window.__COMIKET_UI__?.booths?.length===2);
     await p.waitForFunction(()=>window.__COMIKET_UI__?.authState==="authenticated");
+    await p.evaluate(()=>{
+      const store=ComiketIDBStore.getStore();
+      const original=store.getMeta.bind(store);
+      let release;
+      const gate=new Promise(resolve=>{release=resolve;});
+      window.finishRead=release;
+      store.getMeta=async key=>{const value=await original(key); await gate;return value;};
+      window.lateRead=ComiketOffline.fallbackApi("/api/auth/me",{},new TypeError("offline"));
+    });
     await other.evaluate(()=>document.querySelector("#btnLogout").click());
     await p.waitForSelector("#authOverlay.open");
     assert.equal(await p.evaluate(()=>__COMIKET_UI__.user),null);
     assert.equal(await p.evaluate(()=>__COMIKET_UI__.booths.length),0);
     assert.equal(await p.evaluate(()=>sessionStorage.getItem("cmk.offline.owner")),null);
-    console.log("cross-tab logout OK");
+    assert.equal(await p.evaluate(async()=>{window.finishRead();return !!await window.lateRead;}),false);
+    console.log("cross-tab logout and delayed local read OK");
+    await other.waitForSelector("#authOverlay.open");
+    await other.click("#tabRegister");
+    await other.fill("#authEmail","second.m28@example.test");
+    await other.fill("#authDisplayName","Second Fixture");
+    await other.fill("#authPassword","FixturePass123");
+    await other.click("#btnAuthSubmit");
+    await other.waitForFunction(()=>window.__COMIKET_UI__?.user?.display_name==="Second Fixture");
+    assert.equal(await other.evaluate(()=>__COMIKET_UI__.booths.length),0);
+    assert.equal(await p.evaluate(async()=>!!await ComiketOffline.fallbackApi("/api/auth/me",{},new TypeError("offline"))),false);
+    console.log("second account isolated");
   }
 }
 main().catch(e=>{console.error(e.stack.slice(0,350));process.exitCode=1}).finally(async()=>{

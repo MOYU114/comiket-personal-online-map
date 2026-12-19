@@ -533,10 +533,12 @@
 
     async function offlineSnapshotData(uid) {
       if (!store || !uid) return null;
+      if (root.ComiketStartup && !(await root.ComiketStartup.authorizedLocal(store,uid))) return null;
       if (!(await verifyCachedUser(uid))) return null;
       const snap = await store.getSnapshot(uid);
       if (!snap) return null;
       const pending = await store.listPending(uid);
+      if (root.ComiketStartup && !(await root.ComiketStartup.authorizedLocal(store,uid))) return null;
       return {
         booths: applyPendingLocal(snap.booths || [], pending),
         savedAt: snap.savedAt || null,

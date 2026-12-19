@@ -116,6 +116,12 @@ function renderTierTag(b, compact = false) {
 async function api(url, opts = {}) {
   if (ui.offlineRequest) return ui.offlineRequest(url, opts);
   const { skipAuthRedirect, headers, ...fetchOpts } = opts;
+  const epoch = globalThis.ComiketStartup?.epoch;
+  function ensureCurrent() {
+    if (globalThis.ComiketStartup?.epoch !== epoch && url !== "/api/config") {
+      throw Object.assign(new Error("身份已变更"), {name:"StaleIdentity"});
+    }
+  }
   const owner = ui.user;
   if (owner && ui.authState === "offline" && !url.startsWith("/api/auth/")) {
     // Offline startup must not pay another identity timeout for each local read.
@@ -148,10 +154,13 @@ async function api(url, opts = {}) {
       data = await res.json();
     }
   } catch (err) {
+    ensureCurrent();
     const fallback = await globalThis.ComiketOffline?.fallbackApi?.(url, opts, err);
+    ensureCurrent();
     if (fallback !== undefined) return fallback;
     throw err;
   }
+  ensureCurrent();
   if (owner !== ui.user && !(!owner && ["/api/config","/api/auth/me"].includes(url))) throw new Error("身份已变更");
   if (res.status === 401 && url === "/api/auth/me") {
     const expired = { authenticated: false, session_expired: true };
@@ -159,6 +168,7 @@ async function api(url, opts = {}) {
     return expired;
   }
   if (res.ok) await globalThis.ComiketOffline?.rememberResponse?.(url, data);
+  ensureCurrent();
   if (res.status === 401 && data.code === "DRIVE_AUTH_REQUIRED") {
     ui.googleDriveToken = null;
     ui.googleDriveTokenExp = 0;

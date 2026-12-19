@@ -38,6 +38,7 @@
     if (attempts < 3) retryTimer=setTimeout(reconnect, [2500,8000,20000][attempts++]);
   }
   function bind(id) {
+    if (id) generation++;
     try {
       if (id) sessionStorage.setItem(binding, String(id));
       else sessionStorage.removeItem(binding);
@@ -93,6 +94,19 @@
       openAuthOverlay("其他窗口已变更登录状态，请重新验证");
     }
   };
+  // Local display only. Shared IndexedDB metadata cannot grant a tab access.
+  async function authorizedLocal(store, expected, epoch = generation) {
+    try {
+      const id = sessionStorage.getItem(binding);
+      if (!id || epoch !== generation || (expected != null && String(expected) !== id)) return null;
+      const [me, user] = await Promise.all([store.getMeta("auth_me"), store.getMeta("auth_user")]);
+      if (epoch !== generation || sessionStorage.getItem(binding) !== id ||
+          me?.authenticated !== true || !me.user?.id || !user?.id ||
+          String(me.user.id) !== id || String(user.id) !== id ||
+          (window.__COMIKET_UI__?.user && String(window.__COMIKET_UI__.user.id) !== id)) return null;
+      return {...me, offline:true};
+    } catch (_) { return null; }
+  }
   async function restore(provider, epoch) {
     const store = ComiketIDBStore.getStore();
     const id = sessionStorage.getItem(binding);
@@ -100,14 +114,18 @@
     if (generation !== epoch || ui.user || finished || !cfg?.maps || !cfg.event_code) return;
     applyConfig(cfg); buildDayTabs(); renderMap(); emit("map","public");
     if (!id) return;
-    const [me,user,snapshot,ops] = await Promise.all([store.getMeta("auth_me"),store.getMeta("auth_user"),store.getSnapshot(id),store.listPending(id)]);
-    if (finished || ui.user || sessionStorage.getItem(binding)!==id || me?.authenticated!==true || String(me.user?.id)!==id || String(user?.id)!==id || String(snapshot?.userId)!==id || !Array.isArray(snapshot.booths)) return;
+    const grant = await authorizedLocal(store,id,epoch);
+    if (!grant || finished || ui.user) return;
+    const user = grant.user;
+    const [snapshot,ops] = await Promise.all([store.getSnapshot(id),store.listPending(id)]);
+    if (String(snapshot?.userId)!==id || !Array.isArray(snapshot.booths) || !(await authorizedLocal(store,id,epoch))) return;
     const route = await provider.localRoute({day:ui.day},id);
-    if (finished || ui.user || sessionStorage.getItem(binding)!==id || String((await store.getMeta("auth_user"))?.id)!==id) return;
+    if (finished || ui.user || sessionStorage.getItem(binding)!==id || !(await authorizedLocal(store,id,epoch))) return;
     if (generation !== epoch || finished || ui.user || !route) return;
     local=true; ui.user=user; ui.authState="offline";
     ui.booths=ComiketIDBStore.applyPendingOps(snapshot.booths,ops);
     renderUserArea(); buildDayTabs(); displayConfirmedRoute(route);
+    window.ComiketOffline?.refreshStatus?.().catch(()=>{});
     emit("offline","restored");
     document.getElementById("startupStage")?.remove();
     notice("本地清单 · 正在验证");
@@ -130,6 +148,7 @@
     try {
       const [cfg,me]=await network;
       if (generation!==epoch && (me.authenticated!==false || ui.user)) return null;
+      if (me.offline && !(await authorizedLocal(ComiketIDBStore.getStore(),me.user?.id,epoch))) throw new Error("离线身份不可用");
       if (!local && !me.offline) generation++;
       if (me.offline) await Promise.race([cached,new Promise(resolve=>setTimeout(resolve,80))]);
       if (local && me.offline) { scheduleRecovery(); return null; }
@@ -204,7 +223,7 @@
       btn.textContent = '查看离线清单';
       btn.addEventListener('click',async()=>{
         const ops = await store.listPending(owner.id);
-        if (owner !== window.__COMIKET_UI__.user || (await store.getMeta('auth_user'))?.id !== owner.id) return;
+        if (owner !== window.__COMIKET_UI__.user || !(await authorizedLocal(store,owner.id)) || owner !== window.__COMIKET_UI__.user) return;
         const list = document.createElement('div');
         list.style.cssText='max-height:50vh;overflow:auto;white-space:pre-wrap';
         list.textContent = ComiketIDBStore.applyPendingOps(snap.booths,ops).map(b=>`${b.booth} ${b.artist}`).join('\n') || '离线清单为空';
@@ -213,5 +232,5 @@
       actions.append(btn);
     } catch (_) { emit('idb','unavailable'); }
   }
-  window.ComiketStartup = { begin, bind, revoke, announce, request, emit, stop, offerOffline, description, snapshot:()=>events.slice() };
+  window.ComiketStartup = { authorizedLocal, get epoch(){return generation;}, begin, bind, revoke, announce, request, emit, stop, offerOffline, description, snapshot:()=>events.slice() };
 })();

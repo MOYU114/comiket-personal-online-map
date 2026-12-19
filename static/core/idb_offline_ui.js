@@ -145,18 +145,8 @@
       return undefined;
     }
     if (path === "/api/auth/me") {
-      const me = await store.getMeta("auth_me").catch(() => null);
-      if (me?.authenticated && me.user?.id && (await store.getMeta("auth_user"))?.id === me.user.id) return {...me,offline:true};
-      if (me || root.ComiketStartup) return undefined;
-      const user = await store.getMeta("auth_user").catch(() => null);
-      if (!user) return undefined;
-      const cfg = (await store.getMeta("config").catch(() => null)) || {};
-      return {
-        authenticated: true, offline:true,
-        user,
-        google_client_id: cfg.google_client_id || "",
-        allow_registration: cfg.allow_registration !== false,
-      };
+      const grant = await root.ComiketStartup?.authorizedLocal?.(store, userId());
+      return grant || undefined;
     }
     if (path === "/api/nav-graph") {
       const code = await eventCodeFor(url);

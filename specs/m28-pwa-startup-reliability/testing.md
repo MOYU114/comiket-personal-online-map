@@ -28,3 +28,8 @@ Chrome：node tests/m17_pwa_browser.js、node tests/m28_browser.js、node tests/
 主线 deea372 与待审 1f7827e 的寻路、图数据、计时用例及 CI 配置无差异。GitHub Actions 主线 50509847836，M28 50510452388 前两次 with-pymupdf 568.55/572.57 ms，保留 <500 ms。主线也报相同的 40 摊耗时断言，交 venue 独立排查。
 本机两版 git archive，CI=true 各开独立进程交替运行 test_tc_m13_08_performance_benchmark；每格 6 次，中位/最大 ms：含 PyMuPDF 主线 174.68/284.13，M28 173.21/176.54；python -S 不含 PyMuPDF 主线 170.13/172.20，M28 173.96/192.32。本机不能替代 CI 或确定波动原因。
 https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/attempts/3：verify (without-pymupdf)=success；verify (with-pymupdf)=success；android-apk=skipped；main-merge-gate=skipped。
+
+### R5
+R5：同一 Chrome profile 测试独立未绑定窗口、合法刷新、账号不匹配、退出广播、迟到响应与队列不变。
+
+598a003 后 R5：node tests/m28_field.js、node tests/m28_browser.js、node tests/m17_pwa_browser.js、test_pwa_offline.py 通过。真实 Chrome 独立窗口断网和在线超时、错配绑定均拒绝，跨窗口退出后释放延迟 IDB 响应仍拒绝；第二账号注册后旧标签页不能借用新身份。M17 新窗口拒绝、合法原页刷新保留 3 条待同步并回放。最终 SHA 和 CI 见原单。
