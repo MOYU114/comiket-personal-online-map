@@ -7,13 +7,13 @@ reviewed_commit: 116f523cc95e41f16ede98b22e10d77271a05699
 round: 3
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 spec_partial: true
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T09:05:00+08:00
+updated_at: 2026-12-19T08:59:55+08:00
 ---
 
 # Phase M18 评审单（本地粘贴识别与手动填写摊位 + PWA 分享入口）
@@ -142,6 +142,9 @@ updated_at: 2026-12-19T09:05:00+08:00
 
 - `feat/m18-manual-paste-import` 常规合入最新 `origin/main`（`82a78a3`）得到 `352299fe0a9a2988e6f691a72fc123d0fa566b7e`（原 `49dc6bb`），`git merge-tree --write-tree origin/main HEAD` 零冲突。
 - 分支实测：**125 / 125 OK**，`node --check` OK，`check-privacy` / `check-spec specs/m18-manual-paste-import` OK；旧终止标记已移除，保留 `spec_partial: true`，请 Claude 复核后重新签发。
+
+### 主管终审 · 2026-12-19 08:59（看板按钮）
+jing 于 2026-12-19 08:59 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
 
