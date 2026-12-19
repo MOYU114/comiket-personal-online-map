@@ -16,14 +16,15 @@ specs:
 branch: test/integration
 reviewed_commit: 185198ee1b16e30fbeb7c111a7fc5410b341beba
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: workbuddy-review
 implementer: workbuddy
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T00:13:00+08:00
+updated_at: 2026-12-20T00:14:39+08:00
+review_override: "jing 2026-12-20T00:14:39+08:00 (owner override, no Claude approval; status was FIXED_READY_FOR_REVERIFY)"
 ---
 # M26 岛间泳道和第 14 站吸附
 
@@ -81,3 +82,9 @@ desktop-1440：第 14 站在ハ-08a 正面过道，半格 y=53.34。
 185198ee1b16e30fbeb7c111a7fc5410b341beba https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50508306409
 - verify (with-pymupdf) success https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50508306409/job/155847606341
 - verify (without-pymupdf) success https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50508306409/job/155847607294
+
+### 主管 override 合入 · 2026-12-20 00:14（看板按钮）
+jing 于 2026-12-20 00:14 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `FIXED_READY_FOR_REVERIFY`（第 2 轮），由 jing 本人审核后合入 `reviewed_commit` 185198e。上面的状态与终止标记由合并脚本按 jing 的 override 写入，隐私检查照常执行；其他检查的结果只作提醒，见合入输出。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
