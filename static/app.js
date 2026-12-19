@@ -607,7 +607,8 @@ mapStageWrap.addEventListener("wheel", (e) => {
 }, { passive: false });
 
 mapStageWrap.addEventListener("pointerdown", (e) => {
-  if (e.pointerType === "touch" || e.target.closest(".region-bar")) return;
+  if (e.pointerType === "touch") return;
+  if (e.target.closest(".region-bar")) return;
   cancelPanInertia();
   dragState.activePointers.add(e.pointerId);
   if (dragState.activePointers.size > 1) {
@@ -1088,7 +1089,7 @@ function renderMap() {
   const orderMap = new Map((route?.steps || []).map((s, index) => [s.booth_id, index + 1]));
   const cg = window.ComiketCellGeometry || null;
 
-  if (!ui.showCellGrid || ui.mapId === "overview" || ui.editingRoute) regionEditor.mount(null);
+  if (window.ComiketRegionEditor && (!ui.showCellGrid || ui.mapId === "overview" || ui.editingRoute)) regionEditor.mount(null);
   if (ui.mapId === "overview") {
     renderOverviewMap(svg, route);
     return;
