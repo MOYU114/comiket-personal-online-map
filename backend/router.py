@@ -259,16 +259,27 @@ def _attach_point_to_nav_graph(
         if require_facing and not has_normal:
             continue
         candidates: list[tuple[float, int, float, float, float, int, int]] = []
+        # Only test candidates that could improve the best visible projection.
+        # A bounding box gives a lower bound even on diagonal aisles.
+        best = math.inf
         for ei, edge in nearby or enumerate(edges):
-            u, v = int(edge[0]), int(edge[1])
-            ax, ay = nodes[u][0], nodes[u][1]
-            bx, by = nodes[v][0], nodes[v][1]
+            u, v = edge[:2]
+            ax, ay = nodes[u]
+            bx, by = nodes[v]
+            if ((ax-fx)*scale_x > best and (bx-fx)*scale_x > best or
+                    (fx-ax)*scale_x > best and (fx-bx)*scale_x > best or
+                    (ay-fy)*scale_y > best and (by-fy)*scale_y > best or
+                    (fy-ay)*scale_y > best and (fy-by)*scale_y > best):
+                continue
             qx, qy, t = _project_point_to_segment(fx, fy, ax, ay, bx, by)
             vx, vy = qx - fx, qy - fy
             if require_facing and (vx * nx + vy * ny) < -1e-6:
                 continue
             d = math.hypot(vx * scale_x, vy * scale_y)
-            candidates.append((round(d, 6), ei, d, qx, qy, u, v))
+            if d < min(best, 4.0) and not _segment_hits_any_obstacle(fx, fy, qx, qy, obstacles):
+                best = d + 1e-6
+            if d <= best:
+                candidates.append((round(d, 6), ei, d, qx, qy, u, v))
         candidates.sort(key=lambda item: (item[0], item[1]))
         for _rd, ei, d, qx, qy, u, v in candidates:
             if not _segment_hits_any_obstacle(fx, fy, qx, qy, obstacles):
@@ -1313,7 +1324,22 @@ def _optimize_group_geometric(
         indices = {id(stop): i for i, stop in enumerate(stops)}
         order = [indices[id(stop)] for stop in route]
 
+        # Reject reversals whose cached walks and bare transfers already
+        # exceed the incumbent, before computing time-dependent approaches.
+        def floor_distance(a, b):
+            if halls and a is halls.entry:
+                return 0
+            if a['map_id'] != b['map_id']:
+                return _transfer_cost(a, b, config, 0)['meters']
+            return (dist_cache or {}).get((_point_cache_key(a), _point_cache_key(b)), 0)
+
+        floors = [[floor_distance(a, b) for b in stops] for a in stops] if len(order) <= 100 else None
+
         def total_len(arr: list[int], incumbent: float = math.inf) -> float:
+            if floors and incumbent < math.inf:
+                bound = floors[0][arr[0]] + sum(floors[a][b] for a,b in zip(arr,arr[1:]))
+                if bound + 1 >= incumbent:
+                    return math.inf
             clock, known, previous, total = start_min, True, 0, 0
             for target in arr:
                 meters, clock, known = transition(previous, target, clock, known)
