@@ -148,9 +148,9 @@
     "text": "西1館（あ-12a）",
     "expected": {
       "day": null,
-      "hall": "西2",
+      "hall": "西1",
       "map_id": "w12",
-      "booth": "西2 あ-12a",
+      "booth": "西1 あ-12a",
       "circle": null,
       "artist": null,
       "handle": null,

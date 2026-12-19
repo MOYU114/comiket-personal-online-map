@@ -27,6 +27,8 @@ console.log(JSON.stringify(vectors.map(([text]) => parser.parseComiketMetadata(t
                 self.assertEqual((meta['booth'], meta['circle'], meta['day']), (booth, circle, 1))
                 if booth.startswith('東1'):
                     self.assertEqual((meta['hall'], meta['map_id']), ('東1', 'e123'))
+                if booth == '西1 あ-12a':
+                    self.assertEqual((meta['hall'], meta['map_id'], meta['resolved']), ('西1', 'w12', None))
                 self.assertEqual(result, {key: meta[key] for key in result})
 
     def test_source_order(self):

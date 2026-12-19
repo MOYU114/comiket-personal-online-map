@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,36 @@ def to_half_width(text: str) -> str:
     return "".join(out)
 
 
+def normalize_booth_text(value: str) -> str:
+    return to_half_width(re.sub(r"[ｦ-ﾟ]+", lambda kana: unicodedata.normalize("NFKC", kana[0]), str(value or "")))
+
+
+def split_booth(value: str, fallback_hall: str = "") -> dict[str, str]:
+    text = "".join(normalize_booth_text(value).split())
+    text = re.sub(r"^([東西][0-9]+)(?:ホ-ル|館)", r"\1", text)
+    text = re.sub(r"^([東西][0-9]+)?[【「『\[(](.+)[】」』\])]$", r"\1\2", text)
+    fallback = "".join(to_half_width(fallback_hall).split())
+    corporate = re.fullmatch(r"(西[34])?(?:企業(?:ブ-ス)?)?No\.?(\d+)", text, re.I | re.ASCII)
+    if corporate:
+        return {"hall": corporate[1] or fallback, "block": "", "number": corporate[2], "seat": ""}
+    match = re.fullmatch(r"(?:([東西]\d*)-?)?([ア-ンあ-んA-Z])-?(\d+)(ab|a|b)?", text, re.I | re.ASCII)
+    if not match or (match[1] or fallback) in ("西3", "西4"):
+        return {"hall": "", "block": "", "number": "", "seat": ""}
+    return {"hall": match[1] or fallback, "block": match[2].upper(), "number": match[3], "seat": (match[4] or "").lower()}
+
+
+def valid_booth_number(number: str, corporate: bool = False) -> bool:
+    pattern = r"(?!0+$)[0-9]{3,4}" if corporate else r"0*[1-9][0-9]?"
+    return bool(re.fullmatch(pattern, number))
+
+
+def format_booth(draft: dict[str, str]) -> str:
+    if not draft["block"]:
+        return f"{draft['hall']} No.{draft['number']}"
+    number = draft["number"].lstrip("0").zfill(2)
+    return f"{draft['hall']} {draft['block']}-{number}{draft.get('seat', '')}"
+
+
 def _nearest(val: float, candidates: list[float]) -> float:
     return min(candidates, key=lambda v: abs(v - val))
 
@@ -71,6 +102,17 @@ def load_booth_cells(event_code: str = "C109") -> dict[str, dict[str, Any]]:
         return cells if isinstance(cells, dict) else {}
     except (OSError, ValueError, TypeError):
         return {}
+
+
+def cells_for_config(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    code = str(config.get("event_code") or "C109").strip().upper()
+    supplied = config.get("booth_cells")
+    if not isinstance(supplied, dict):
+        return load_booth_cells(code)
+    source = supplied.get("event_code") or supplied.get("event")
+    if source and str(source).strip().upper() != code:
+        return {}
+    return supplied.get("cells", supplied)
 
 
 @lru_cache(maxsize=24)
@@ -191,8 +233,9 @@ def _resolve_from_cell(cell: dict[str, Any], ab: str) -> dict[str, Any]:
 def legacy_estimate_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Geometric fallback estimator (used when a booth code is absent from the official cell table,
     and also exposed for before/after accuracy benchmarking)."""
-    s = to_half_width(raw_booth).strip()
-    if not s:
+    draft = split_booth(raw_booth)
+    written, blk, number, ab = draft["hall"], draft["block"], draft["number"], draft["seat"]
+    if not valid_booth_number(number, not blk):
         return None
 
     cfg = config or load_event_config()
@@ -200,9 +243,9 @@ def legacy_estimate_booth_coords(raw_booth: str, config: dict[str, Any] | None =
     shutter_cfg = cfg.get("shutter_ranges") or _DEFAULT_SHUTTER_RANGES
 
     # Corporate West 3/4
-    if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
+    if not blk and written in ("西3", "西4"):
         return {
-            "hall": "西3",
+            "hall": written,
             "map_id": "w3",
             "booth": raw_booth.strip(),
             "is_wall": False,
@@ -217,12 +260,9 @@ def legacy_estimate_booth_coords(raw_booth: str, config: dict[str, Any] | None =
         }
 
     # East 7
-    m = re.search(r"東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
-    if m:
-        blk = m.group(1).upper()
-        raw_num = int(m.group(2))
+    raw_num = int(number.lstrip("0"))
+    if written == "東7" and re.fullmatch(r"[A-Z]", blk):
         num = max(1, min(48, raw_num))
-        ab = (m.group(3) or "").lower()
         formatted = f"東7 {blk}-{raw_num:02d}{ab}"
         is_wall = blk == "A"
         is_double = ab == "ab"
@@ -294,13 +334,9 @@ def legacy_estimate_booth_coords(raw_booth: str, config: dict[str, Any] | None =
         }
 
     # East 1-3
-    m = re.search(r"東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
-    if m:
-        hall_num = m.group(1) or ""
-        blk = m.group(2)
-        raw_num = int(m.group(3))
+    if re.fullmatch(r"東[123]?", written) and re.fullmatch(r"[ア-ン]", blk):
+        hall_num = written[1:]
         num = max(1, min(95, raw_num))
-        ab = (m.group(4) or "").lower()
         is_wall = blk == "ア"
         is_double = ab == "ab"
         g = grids["e123"]
@@ -407,13 +443,9 @@ def legacy_estimate_booth_coords(raw_booth: str, config: dict[str, Any] | None =
         }
 
     # West 1-2
-    m = re.search(r"西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
-    if m:
-        hall_num = m.group(1) or ""
-        blk = m.group(2)
-        raw_num = int(m.group(3))
+    if re.fullmatch(r"西[12]?", written) and re.fullmatch(r"[あ-ん]", blk):
+        hall_num = written[1:]
         num = max(1, min(73, raw_num))
-        ab = (m.group(4) or "").lower()
         is_wall = blk in ("あ", "め")
         is_double = ab == "ab"
         g = grids["w12"]
@@ -514,72 +546,27 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
     into normalized hall, map_id, booth code, wall flag, exact pin (x, y)%, facing aisle (ax, ay)%,
     and `exact: True/False`.
     """
-    s = to_half_width(raw_booth).strip()
-    if not s:
+    draft = split_booth(raw_booth)
+    hall, block, number = draft["hall"], draft["block"], draft["number"]
+    if not valid_booth_number(number, not block):
         return None
 
     cfg = config or load_event_config()
-    event_code = str(cfg.get("event_code") or "C109").strip().upper()
-    cells = load_booth_cells(event_code)
-
-    bare = re.fullmatch(r"([ア-ンあ-んA-Z])\s*-?\s*(\d{1,2})\s*(ab|a|b)?", s, re.I)
-    if bare:
-        block, number, half = bare.groups()
-        for map_id in ("e123", "e7", "w12"):
-            cell = cells.get(f"{map_id}:{block.upper()}:{int(number)}")
-            if cell:
-                return _resolve_from_cell(cell, (half or "").lower())
+    group = next((entry for entry in cfg.get("booth_halls", ()) if hall in entry["halls"]), None)
+    if len(hall) > 1 and "booth_halls" in cfg and not group:
         return None
-
-    # Corporate West 3/4 (overview-only)
-    if re.search(r"西[34]|企業|No\.\d+", s, re.IGNORECASE):
-        return {
-            "hall": "西3",
-            "map_id": "w3",
-            "booth": raw_booth.strip(),
-            "is_wall": False,
-            "booth_tier": "corporate",
-            "is_double_space": False,
-            "x": 50.0,
-            "y": 50.0,
-            "ax": 50.0,
-            "ay": 50.0,
-            "exact": True,
-            "note": "西3・4 企业摊（全体总览定位）",
-        }
-
-    # Try exact lookup in official PDF cell table first
-    # 1. East 7: 東7 A-22ab / 東7 G-10a
-    m = re.search(r"東\s*7\s*[-]?\s*([A-Z])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
-    if m:
-        blk = m.group(1).upper()
-        num = int(m.group(2))
-        ab = (m.group(3) or "").lower()
-        cell = cells.get(f"e7:{blk}:{num}")
-        if cell is not None:
-            return _resolve_from_cell(cell, ab)
+    if not block:
         return legacy_estimate_booth_coords(raw_booth, config=cfg)
-
-    # 2. East 1-3: 東1/2/3 (or 東) + Katakana
-    m = re.search(r"東\s*([123])?\s*[-]?\s*([ア-ン])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
-    if m:
-        blk = m.group(2)
-        num = int(m.group(3))
-        ab = (m.group(4) or "").lower()
-        cell = cells.get(f"e123:{blk}:{num}")
-        if cell is not None:
-            return _resolve_from_cell(cell, ab)
-        return legacy_estimate_booth_coords(raw_booth, config=cfg)
-
-    # 3. West 1-2: 西1/2 (or 西) + Hiragana
-    m = re.search(r"西\s*([12])?\s*[-]?\s*([あ-もやゆよら-ろわをん])\s*[-]?\s*(\d{1,3})\s*([ab]{0,2})", s, re.IGNORECASE)
-    if m:
-        blk = m.group(2)
-        num = int(m.group(3))
-        ab = (m.group(4) or "").lower()
-        cell = cells.get(f"w12:{blk}:{num}")
-        if cell is not None:
-            return _resolve_from_cell(cell, ab)
-        return legacy_estimate_booth_coords(raw_booth, config=cfg)
-
-    return None
+    map_id = "e7" if block.isascii() else "e123" if "ア" <= block <= "ン" else "w12"
+    if group and group["map_id"] != map_id:
+        return None
+    cell = cells_for_config(cfg).get(f"{map_id}:{block}:{int(number.lstrip('0'))}")
+    if cell and cell.get("ab") and (not hall or cell["hall"].startswith(hall[0])):
+        resolved = _resolve_from_cell(cell, draft["seat"])
+        if len(hall) == 2 and hall != cell["hall"]:
+            resolved["note"] = f"官方格表显示该格在{cell['hall']}，请核对展馆或摊号"
+        return resolved
+    allowed = (group or {}).get("fallback_blocks", {}).get(hall)
+    if not hall or (allowed and block not in allowed):
+        return None
+    return legacy_estimate_booth_coords(raw_booth, config=cfg)

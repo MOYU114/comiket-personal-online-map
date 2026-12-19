@@ -59,6 +59,8 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
     full = to_half_width(original)
     parsed = parse_booth_text(original)
     resolved = resolve_booth_coords(parsed["booth"]) if parsed["booth"] else None
+    if resolved and parsed["hall"] != resolved["hall"]:
+        resolved = None
 
     # 4. Genre
     genre_rules = [
@@ -112,8 +114,8 @@ def parse_comiket_metadata(text: str, author_name: str = "", bio: str = "") -> d
         "day": parsed["day"] or 1,
         "booth": parsed["booth"] or "",
         "resolved": resolved,
-        "hall": resolved["hall"] if resolved else "",
-        "map_id": resolved["map_id"] if resolved else "",
+        "hall": parsed["hall"] or "",
+        "map_id": parsed["map_id"] or "",
         "genre": " / ".join(genres) if genres else "二次创作 / 待补充",
         "budget": budget,
         "is_r18": is_r18,

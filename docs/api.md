@@ -23,8 +23,9 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `POST` | `/api/auth/password` | 设置或修改登录密码 |
-| `GET` | `/api/booths` | 读取当前用户的全部摊位 |
-| `POST` | `/api/booths` | 新增，或按 `@handle + day` 合并更新摊位 |
+| `GET` | `/api/booths` | 返回当前用户本届 `booths`（含 `event_code` 和 `updated_at`）、待核对数 `unassigned_count`；`?scope=unassigned` 仅读取本人无届次的旧记录 |
+| `POST` | `/api/booths` | 按参展日及展位核对占用；无 `id` 新增，有 `id` 按版本更新 |
+| `POST` | `/api/booths/confirm-event` | 用户核对后提交 `event_code` 和全部待核对 `versions: [[id, updated_at], …]`，仅在本届为空、旧记录与版本完整匹配时补记届次，否则不写入。并发变动返回 409 `BOOTH_STALE` |
 | `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
 | `DELETE` | `/api/booths/<id>` | 删除指定摊位 |
 | `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`；以及按 `booth_ids` 定向的 `set_priority`、`set_bought`、`remove_from_route`、`add_to_route`） |
@@ -40,6 +41,12 @@
 | `GET` | `/api/export/markdown` | 导出 Obsidian Markdown 清单 |
 | `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`entry` 或 `entry_1`–`entry_3`；`mode` 默认 `smart`；`ticket` 默认 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
 | `GET` | `/api/export/csv` | 下载 CSV |
+
+### 单条展位写入（M21）
+
+登录用户由会话确定。表单新增提交 `event_code`、`day`（本届具体参展日）、`booth` 和摊位信息，例 `{"event_code":"C109","day":1,"booth":"東1 カ-04a","circle":"架空样例社"}`。不以账号或名称作为合并键。显式编辑或回填后提交 `id`、`event_code`、读取时的 `expected_updated_at` 和实际修改项。例如只加链接时传 `links: [{"label":"目录","url":"https://example.test/catalog"}]`，保留原标签、顺序和隐藏字段。仅接受 HTTP(S)。`updated_at` 作为不透明版本原样回传。
+
+成功新增返回 201，更新返回 200，均含 `booth`、`booths`、`updated`。同一用户同届同日的 A、B 可独立添加；整桌与半桌重叠、席位不明且同桌已有记录、同一企业馆号及编号重复均返回 409 `BOOTH_CONFLICT`，`force_new` 不能绕过。目标版本已变、记录已删除或不属本届返回 409 `BOOTH_STALE`。冲突响应含 `error`、`code` 和仅限本人可见的 `candidates`；先重读并核对，不自动另存或覆盖。显式馆号不符返回 400 `BOOTH_HALL_CONFLICT`，其他无效字段返回 400。影响位置的 `PATCH` 同样核对占用。Android 离线 `upsertBooth` 使用相同的版本与冲突语义。
 
 ### 热度计算与手动覆盖
 
