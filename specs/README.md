@@ -10,6 +10,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Sheets** | [fix-sheets-personal-only](./fix-sheets-personal-only/) | `fix/sheets-personal-only` | 仅保留个人 Google 表格同步 | `docs/reviews/phase-sheets-personal-only-review.md` |
 | **M30** | [m30-booth-region-annotation](./m30-booth-region-annotation/) | `feat/m30-booth-region-annotation` | 摊位网格自由框选、区域染色与备注 | `docs/reviews/phase-m30-review.md` |
+| **M29** | [动线自由编辑与自定义途经点](./m29-path-edit-waypoints/requirements.md) | `feat/m29-path-edit-waypoints` | 调整走法、独立途经点与停留时间，整单验收 | `docs/reviews/phase-m29-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🧪 Phase 1（iOS PWA 离线增强）已实现待审；Phase 2 TestFlight 不做（`spec_partial: true`） | `docs/reviews/phase-m17-p1-review.md` |

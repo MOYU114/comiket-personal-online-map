@@ -97,6 +97,10 @@ def _regenerate_path(graph, first, waypoints, second, config):
     stops = [first] + [{"x": point["x"], "y": point["y"]} for point in waypoints] + [second]
     raw = []
     for start, end in zip(stops, stops[1:]):
+        # A visit at the booth's aisle attachment still contributes its dwell time.
+        if math.hypot(start.get("ax", start["x"]) - end.get("ax", end["x"]),
+                      start.get("ay", start["y"]) - end.get("ay", end["y"])) < 0.008:
+            continue
         part = router._find_nav_mesh_path(graph, start, end, config)
         if not part or not isinstance(part.get("pts"), list) or len(part["pts"]) < 2:
             raise ValueError("手动路径无法沿馆内通道生成")
@@ -122,9 +126,56 @@ def _path_meters(pts, graph):
     return round(total + 2.0)
 
 
+def _anchors(item, first, graph, config):
+    # Unversioned M20 waypoints were created by dragging. Never promote them to visits.
+    legacy = "controls" not in item and "visits" not in item
+    if not legacy and "waypoints" in item:
+        raise ValueError("不能混用新旧走法")
+    controls = item.get("waypoints" if legacy else "controls", [])
+    visits = item.get("visits", [])
+    if any(not isinstance(seq, list) or len(seq) > 32 for seq in (controls, visits)):
+        raise ValueError("每段最多支持 32 个途经点和 32 次走法定位")
+    if item.get("map_id", first["map_id"]) != first["map_id"]:
+        raise ValueError("仅支持在同一张地图内添加途经点")
+    clean = []
+    for i, point in enumerate(controls + visits):
+        explicit = i >= len(controls)
+        if not isinstance(point, dict) or any(type(point.get(k)) not in (float, int) or not 0 <= point[k] <= 100 for k in ("x", "y")):
+            raise ValueError("途经点坐标无效")
+        x, y = round(point["x"], 4), round(point["y"], 4)
+        if not _waypoint_on_lanes(x, y, graph, 0.015 if explicit else 1.0):
+            raise ValueError("途经点必须落在可走通道上，不能进入摊位格")
+        if explicit:
+            if (set(point) != {"x", "y", "id", "event_code", "day", "map_id", "pair", "order", "name", "note", "stay_mins"}
+                    or not isinstance(point["id"], str) or not 1 <= len(point["id"].strip()) <= 80
+                    or point["event_code"] != config["event_code"] or type(point["day"]) is not int or point["day"] != first["day"]
+                    or point["map_id"] != first["map_id"] or point["pair"] != item["pair"]
+                    or type(point["order"]) is not int or point["order"] != i - len(controls) + 1):
+                raise ValueError("请核对途经点的日期、地图、站点与顺序")
+            if (not isinstance(point["name"], str) or len(point["name"]) > 60 or not isinstance(point["note"], str)
+                    or len(point["note"]) > 500 or type(point["stay_mins"]) is not int or not 0 <= point["stay_mins"] <= 1440):
+                raise ValueError("请核对途经点名称、备注与预计停留时间")
+            clean.append(dict(point, x=x, y=y))
+        else:
+            slot = 0 if legacy else point.get("slot")
+            if (set(point) - ({"x", "y", "axis"} if legacy else {"x", "y", "axis", "slot"}) or type(slot) is not int
+                    or not (clean[-1]["slot"] if clean else 0) <= slot <= len(visits)):
+                raise ValueError("途经点之间的走法顺序无效")
+            control = dict(x=x, y=y, slot=slot)
+            if point.get("axis") in ("horizontal", "vertical"):
+                control["axis"] = point["axis"]
+            clean.append(control)
+    controls, visits = clean[:len(controls)], clean[len(controls):]
+    ordered = []
+    for slot in range(len(visits) + 1):
+        ordered.extend(p for p in controls if p["slot"] == slot)
+        ordered.extend(visits[slot:slot + 1])
+    return controls, visits, ordered
+
+
 def _manual_path_item(item, ids, targets, config, adjacent, seen):
-    """One drawn leg: regenerate its pts from waypoints on the M13 nav-mesh, or raise ValueError."""
-    if not isinstance(item, dict) or set(item) - {"pair", "pts", "waypoints", "map_id"}:
+    """Rebuild using validated constraints and mandatory visits in traversal order."""
+    if not isinstance(item, dict) or set(item) - {"pair", "pts", "waypoints", "map_id", "controls", "visits"}:
         raise ValueError("手动路径格式无效")
     pair = item.get("pair")
     if (not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(key, str) and key for key in pair)
@@ -139,29 +190,13 @@ def _manual_path_item(item, ids, targets, config, adjacent, seen):
     # The submitted polyline is checked for shape and cell intrusion, but never trusted as geometry.
     submitted = _clean_coords(item.get("pts"), "手动路径")
     _segments_clear(submitted, graph.get("obstacles") or [])
-    raw_waypoints = item.get("waypoints", [])
-    if not isinstance(raw_waypoints, list) or len(raw_waypoints) > 32:
-        raise ValueError("途经点必须是有限的列表")
-    waypoints = []
-    for point in raw_waypoints:
-        if not isinstance(point, dict) or set(point) - {"x", "y", "axis"}:
-            raise ValueError("途经点格式无效")
-        try:
-            x, y = float(point["x"]), float(point["y"])
-        except (KeyError, TypeError, ValueError):
-            raise ValueError("途经点缺少坐标") from None
-        if not math.isfinite(x) or not math.isfinite(y) or not 0 <= x <= 100 or not 0 <= y <= 100:
-            raise ValueError("途经点超出底图")
-        axis = point.get("axis") if point.get("axis") in ("vertical", "horizontal") else None
-        waypoints.append({"x": round(x, 4), "y": round(y, 4), **({"axis": axis} if axis else {})})
-    if any(not _waypoint_on_lanes(point["x"], point["y"], graph) for point in waypoints):
-        raise ValueError("途经点必须落在可走泳道上，不能进入摊位格")
+    controls, visits, waypoints = _anchors(item, first, graph, config)
     clean = _regenerate_path(graph, first, waypoints, second, config)
     for point in waypoints:
         if min((_point_segment_distance(point["x"], point["y"], a["x"], a["y"], b["x"], b["y"])
                 for a, b in zip(clean, clean[1:])), default=99) > 0.3:
             raise ValueError("途经点必须落在手绘路径上")
-    return {"pair": list(pair), "map_id": first["map_id"], "pts": clean, "waypoints": waypoints}
+    return {"pair": list(pair), "map_id": first["map_id"], "pts": clean, "controls": controls, "visits": visits}
 
 
 def _manual_paths(value, ids, targets, config, *, dropped=None):
@@ -171,10 +206,14 @@ def _manual_paths(value, ids, targets, config, *, dropped=None):
     if not isinstance(value, list) or len(value) > 200:
         raise ValueError("手动画线必须是有限的路径列表")
     adjacent = set(zip(ids, ids[1:]))
-    result, seen = [], set()
+    result, seen, visit_ids = [], set(), set()
     for item in value:
         try:
             path = _manual_path_item(item, ids, targets, config, adjacent, seen)
+            keys = {v["id"] for v in path["visits"]}
+            if keys & visit_ids or len(keys) != len(path["visits"]):
+                raise ValueError("途经点编号重复")
+            visit_ids.update(keys)
         except Exception:  # a stale saved leg (mesh change, missing booth, corrupt pts) must not fail the day
             if dropped is None:
                 raise
@@ -209,14 +248,22 @@ def _apply_manual_paths(route, paths, config):
     steps = route["steps"]
     shift = 0.0
     delta_meters = delta_walk = delta_queue = 0.0
+    route["total_stay_mins"] = 0
     for index, step in enumerate(steps):
         previous = route["entry"] if index == 0 else steps[index - 1]["booth"]
         pair = (previous["id"], step["booth_id"])
         path = by_pair.get(pair)
+        if path:
+            step["corridor_pts"] = path["pts"]
+            step["visits"] = path["visits"]
+            step["stay_mins"] = sum(p["stay_mins"] for p in path["visits"])
+            if not step["booth"].get("bought"):
+                route["total_stay_mins"] += step["stay_mins"]
+                shift += step["stay_mins"]
         if path and step.get("eta_min") is not None:
             graph = router._get_map_nav_graph(path["map_id"], config)
             meters = _path_meters(path["pts"], graph)
-            depart = step["eta_min"] - step["leg_mins"] + shift
+            depart = step["eta_min"] - step["leg_mins"] + shift - (0 if step["booth"].get("bought") else step["stay_mins"])
             mins = max(0.5, round(meters / router._walk_speed_at(depart), 1))
             delta_meters += meters - step["leg_meters"]
             delta_walk += mins - step["leg_mins"]
@@ -247,7 +294,7 @@ def _apply_manual_paths(route, paths, config):
     route["total_meters"] = round(route["total_meters"] + delta_meters)
     route["total_walk_mins"] = round(route["total_walk_mins"] + delta_walk)
     route["total_queue_mins"] = round(route["total_queue_mins"] + delta_queue)
-    route["total_mins"] = round(route["total_mins"] + delta_walk + delta_queue)
+    route["total_mins"] = round(route["total_mins"] + delta_walk + delta_queue + route["total_stay_mins"])
     if route.get("finish_clock") not in (None, "待定"):
         route["finish_clock"] = router.format_clock(_clock_minutes(route["finish_clock"]) + shift)
     route["edit"]["manual_paths"] = paths
@@ -405,10 +452,17 @@ def _draft(body, booths, targets, options, current):
     requested_paths = _manual_paths(body.get("manual_paths", current.get("manual_paths", [])), ids, targets, options["config"])
     route = router.plan_route(_order(booths, ids), mode="custom", reorder=reorder, strict_mesh=True, **options)
     ids = [step["booth_id"] for step in route["steps"]]
-    paths = _manual_paths(
-        [path for path in requested_paths if tuple(path["pair"]) in set(zip(ids, ids[1:]))],
-        ids, targets, options["config"],
-    )
+    adjacent = set(zip(ids, ids[1:]))
+    paths = [path for path in requested_paths if tuple(path["pair"]) in adjacent]
+    if any(path["visits"] and tuple(path["pair"]) not in adjacent for path in requested_paths):
+        raise ValueError("重排会拆开有途经点的路段，请先移到其他路段或明确删除途经点。已保留草稿。")
+    old_paths = {tuple(p["pair"]): p for p in current.get("manual_paths", [])}
+    new_paths = {tuple(p["pair"]): p for p in paths}
+    if any(old_paths.get(pair) != new_paths.get(pair) for pair in pairs & confirmed):
+        raise ValueError("路段已锁定，请先解锁")
+    maps = {v["id"]: v["map_id"] for p in old_paths.values() for v in p["visits"]}
+    if any(maps.get(v["id"], v["map_id"]) != v["map_id"] for p in paths for v in p["visits"]):
+        raise ValueError("仅支持在同一张地图内添加途经点")
     legs = [_trace(pair, targets, options["config"]) for pair in zip(ids, ids[1:]) if pair in pairs]
     if len(legs) != len(pairs) or not all(legs):
         raise ValueError("只能锁定有可达路网的同图相邻站")

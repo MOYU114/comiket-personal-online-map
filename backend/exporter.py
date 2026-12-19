@@ -123,6 +123,10 @@ def generate_markdown(
             lines.append("### 推荐逛展顺序（热度感知 + 时间轴路径规划）")
             for s in r["steps"]:
                 b = s["booth"]
+                for point in s.get("visits", []):
+                    name = point["name"] or f"途经点 {point['order']}"
+                    text = f"◆ {name} · 停留 {point['stay_mins']} 分钟 · {point['note']}"
+                    lines.append("> " + "".join(f"&#{ord(c)};" if c in "&<>[]*_`\\\r\n" else c for c in text))
                 arrival = format_arrival(s)
                 if arrival:
                     lines.append(f"> 🚶 {arrival}")

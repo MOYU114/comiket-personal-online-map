@@ -36,8 +36,8 @@ async function main() {
   const preview = await provider.previewRoute(body);
   assert.equal(preview.route.manual_paths.length, 1);
   assert.deepEqual(preview.route.manual_paths[0].pair, pair);
-  assert.equal(preview.route.manual_paths[0].waypoints.length, 1);
-  assert.equal(preview.route.manual_paths[0].waypoints[0].axis, "horizontal");
+  assert.deepEqual(preview.route.manual_paths[0].visits, []);
+  assert.deepEqual(preview.route.manual_paths[0].controls, [{...waypoint, slot: 0}]);
   assert.deepEqual(preview.route.manual_paths[0].pts, expected, "offline pts must match the editor's nav-mesh path");
   assert.deepEqual(preview.route.steps[1].corridor_pts, preview.route.manual_paths[0].pts);
   assert.equal(preview.route.steps[1].manual_path, true);
@@ -81,7 +81,12 @@ async function main() {
   await editor.preview({ paths: [{ pair, pts: expected, waypoints: [waypoint] }] });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].manual_paths.length, 1);
-  assert.equal(editor.waypointsFor(editor.state.route, pair).length, 1);
+  assert.deepEqual(editor.waypointsFor(editor.state.route, pair), []);
+  assert.deepEqual(requests[0].manual_paths[0].waypoints, [waypoint]);
+  editor.undo();
+  assert.equal(editor.paths.length, 0);
+  editor.redo();
+  assert.deepEqual(editor.paths[0].pts, expected);
   editor.cancel();
   database.close();
 
