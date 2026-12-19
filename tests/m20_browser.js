@@ -162,6 +162,9 @@ async function exercise(browser, data, mobile) {
   const order = () => page.locator(".route-step").evaluateAll(items => items.map(item => item.dataset.id));
   const line = () => page.locator(".route-line").first().getAttribute("d");
   const click = async selector => { await page.locator(selector).first().click(); await wait(); };
+  const setSelectValue = async (selector, value) => {
+    await page.locator(selector).evaluate((el, next) => { el.value = next; el.dispatchEvent(new Event("change", { bubbles: true })); }, value);
+  };
   const capture = async name => {
     if (!process.env.M20_SCREENSHOTS) return;
     const filename = `${name}-${page.viewportSize().width}.png`;
@@ -213,7 +216,7 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await order(), initial);
     await page.selectOption("#ticketSelect", "pm");
     await page.waitForFunction(() => window.__COMIKET_UI__.route.start_clock === "12:30");
-    await page.selectOption("#entrySelect", "e1_wall");
+    await setSelectValue("#entrySelect", "e1_wall");
     await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "e1_wall");
     if (!mobile) {
       await page.locator('.route-step[data-idx="0"]').dragTo(page.locator('.route-step[data-idx="2"]'));
