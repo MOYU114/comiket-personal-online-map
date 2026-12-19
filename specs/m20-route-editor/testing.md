@@ -215,3 +215,27 @@
 - 入口 → 第 1 站不能手绘、探索优先留到第 4 期、吸附失败的自由点被拒绝等边界已写入 `requirements.md` / `design.md`。
 
 **边界**：未修改 `data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/map_viewport.js`、`static/core/data_provider.js`；venue 的入口/出口/馆间连接与单行、封路、隔离带、局部靠侧仍归 `fix/hall-entrances`（已随 `942e994` 进入 main，编辑模块只读取其路线结果）。M20 第 4 期（探索优先、实走记录等）未做，`spec_partial: true` 不变。
+
+## 2026-12-19 · 第 3 期第 2 轮评审 R4 修复实测（feat/m20-editor-ui，不推 main）
+
+在 `571c93a` 之后继续在 `feat/m20-editor-ui` 修复第 2 轮评审 R4（R1～R3 已通过）。仍使用虚构清单（`tests/test_m20_route_editor.py` 的 `sample()`）、临时账号与临时 SQLite / 内存 SQLite；未使用真实数据。环境：Python 3.13.12、Node 22.22.2、Playwright 1.62.1（本机 Chrome，`NODE_PATH` 指向临时安装的 `playwright`）。
+
+| 命令 | 结果 |
+| --- | --- |
+| `python3 -B -S -m unittest discover -s tests`（不装 PyMuPDF，跳过 site-packages） | **295 项通过，0 失败，9 跳过** |
+| `python3 -B -m unittest discover -s tests` / `PYTHONPATH=/tmp/pymupdf ...`（装 PyMuPDF） | **295 项通过，0 失败，1 跳过** |
+| `python3 -B -m unittest tests.test_m20_phase3 -v` | 10 项通过（其中 4 项为本轮新增 R4 后端/离线回归） |
+| `node tests/test_m20_phase3.js`（由 Python 测试以虚构清单喂入） | `M20_PHASE3_OFFLINE_OK`（新增 4 组 R4 离线场景） |
+| `NODE_PATH=/tmp/pw/node_modules node tests/m20_browser.js` | `1440px HTTP + SQLite OK`、`375px Capacitor bridge + SQLite OK`、`1440px phase3 .../opacity OK`、`375px .../opacity OK`；新增 1440px 的「确认手绘 → 删除端点 → 刷新 → GET 200 → 编辑动线可进入」断言；离线端无 `/api/` 请求 |
+| `node tests/test_js_router_parity.js` | `M13_JS_PARITY_OK:pairs=11:steps=9:meters=2152` |
+| `node --check` 8 个改动 JS、`ast.parse` 3 个改动 Python | 全部通过 |
+| `python3 -B scripts/agent_guard.py check-branch` / `check-spec specs/m20-route-editor` / `check-privacy` | 全部 OK |
+| 公共/hub 文件改动行数（相对 `origin/main`） | `static/app.js` 8、`static/index.html` 31、`backend/db.py` 29，合计 68 行（≤120） |
+
+### R4 · 已保存手绘段失效不再拖垮整天
+
+- **读取容错**：`backend/route_plan.py` 的 `_manual_paths` 拆出 `_manual_path_item`，新增 `dropped=` 容错参数；`_read` 用它逐段重建已存方案，失效段单独丢弃（该段 `corridor_pts` 保持路由器自动最短）、记入 `edit.invalid_manual_paths`，并追加 `code: invalid_manual_path`、含「第 N 段」的告警。预览/确认时客户端显式提交的 `manual_paths` 仍走严格校验。离线 `static/core/route_plan.js` 的 `manualPathItem` / `manualPaths(..., dropped)` 与 `read` 同构，`route.edit` 同步返回 `invalid_manual_paths`；`draft` 两端均清空该字段。
+- **成员关系变更清理**：`backend/db.py` 新增 `_prune_route_paths`，在 `_update_route_membership`（删除 / 改日期 / 设 NONE）的站序重写之后、`delete_user_booth` 与 `batch_update_user_booths`（clear_day / remove_from_route / 批量 NONE）中按 `pair` 删掉涉及该摊位的 `manual_paths` 并递增 `revision`；离线侧不改 `data_provider.js`，在 `route_plan.js` 的 `protect` 中修剪 `sync_meta` 里的当天方案，由既有 `checkEndpoint` / `deleteBooth` / `batchUpdateBooths` 调用链触发。
+- **新增回归**：`tests/test_m20_phase3.py` 新增 4 项——删除端点、改到第 3 天、设 NONE + 批量 `remove_from_route`、已存方案被改坏（途经点或 `pts` 失效，模拟路网升级导致重新生成失败）；每项断言 `read_route`、`read_route(export=True)`、`export_routes`、`edit_route` 预览都不抛错，失效段回到自动最短且与 `edit.invalid_manual_paths` / 告警一致，改坏的已存数据若由客户端显式提交仍被拒绝。`tests/test_m20_phase3.js` 新增同样的删除 / 移日 / NONE（含批量）/ 已存方案失效四组离线场景，断言 `planRoute`、`exportMarkdown`、`previewRoute` 均可用。`tests/m20_browser.js` 新增 1440px 浏览器复现链：选未锁定段拖出途经点并确认 → DELETE 端点摊位 → 刷新 → `GET /api/route?day=1` 为 200、`manual_paths` 为 0 → 点「编辑动线」弹窗可打开。
+
+**边界**：未修改 `data/event_config.json`、`backend/router.py`、`static/core/router.js`、`static/core/map_viewport.js`、`static/core/data_provider.js`；venue 的入口/出口与单行、封路仍归 hall 修复。M20 第 4 期（探索优先等）未做，`spec_partial: true` 不变。

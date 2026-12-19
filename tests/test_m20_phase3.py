@@ -12,7 +12,7 @@ STATIC = ROOT / "static"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from backend import route_plan  # noqa: E402
+from backend import db, route_plan  # noqa: E402
 import test_m20_route_editor as m20  # noqa: E402
 
 
@@ -216,6 +216,88 @@ class ManualPathBackendAndOfflineTests(unittest.TestCase):
         for start, end in zip(path, path[1:]):
             self.assertFalse(router._segment_hits_any_obstacle(start["x"], start["y"], end["x"], end["y"], obstacles),
                              "regenerated segment enters a booth block")
+
+    def _confirm_manual(self):
+        base = route_plan.read_route(self.case.uid)
+        body, pair, _clean, _waypoints = self._manual_body(base)
+        saved = route_plan.edit_route(self.case.uid, body, confirm=True)["route"]
+        self.assertEqual(len(saved["manual_paths"]), 1)
+        self.assertEqual(len(self.case.saved().get("manual_paths", [])), 1)
+        return base, pair, saved
+
+    def _day_still_usable(self, base):
+        """Gateway read, export and '编辑动线' preview must all survive a stale drawn leg."""
+        route = route_plan.read_route(self.case.uid)
+        self.assertGreater(len(route["steps"]), 1)
+        exported = route_plan.read_route(self.case.uid, export=True)
+        self.assertEqual(m20.ids(exported), m20.ids(route))
+        config = db.load_event_config()
+        _booths, routes = route_plan.export_routes(config, [1], {}, "early", "smart", user_id=self.case.uid)
+        self.assertEqual(m20.ids(routes[1]), m20.ids(route))
+        preview = route_plan.edit_route(self.case.uid, m20.payload(route), confirm=False)
+        self.assertTrue(preview["route"]["steps"], "编辑动线必须能进入")
+        return route
+
+    def test_r4_delete_endpoint_keeps_day_readable(self) -> None:
+        from backend import db
+        base, pair, _saved = self._confirm_manual()
+        self.assertTrue(db.delete_user_booth(self.case.uid, pair[1]))
+        self.assertEqual(self.case.saved().get("manual_paths"), [], "delete must prune saved manual paths")
+        route = self._day_still_usable(base)
+        self.assertNotIn(pair[1], m20.ids(route))
+        self.assertEqual(route["manual_paths"], [])
+        self.assertEqual(route["edit"]["invalid_manual_paths"], [])
+        self.assertFalse(route["steps"][1].get("manual_path", False))
+
+    def test_r4_move_day_keeps_both_days_readable(self) -> None:
+        from backend import db
+        base, pair, _saved = self._confirm_manual()
+        db.patch_user_booth(self.case.uid, pair[1], {"day": 3})
+        self.assertEqual(self.case.saved().get("manual_paths"), [], "day change must prune saved manual paths")
+        route = self._day_still_usable(base)
+        self.assertNotIn(pair[1], m20.ids(route))
+        self.assertEqual(route["manual_paths"], [])
+        second = route_plan.read_route(self.case.uid, 3)
+        self.assertIn(pair[1], m20.ids(second))
+        self.assertEqual(second["manual_paths"], [])
+
+    def test_r4_set_none_and_batch_none_keep_day_readable(self) -> None:
+        from backend import db
+        base, pair, _saved = self._confirm_manual()
+        db.patch_user_booth(self.case.uid, pair[1], {"priority": "NONE"})
+        self.assertEqual(self.case.saved().get("manual_paths"), [], "NONE must prune saved manual paths")
+        route = self._day_still_usable(base)
+        self.assertNotIn(pair[1], m20.ids(route))
+        # Re-confirm a drawn leg, then remove a different stop through the batch NONE action.
+        body, next_pair, _clean, _wps = self._manual_body(route)
+        route_plan.edit_route(self.case.uid, body, confirm=True)
+        self.assertEqual(len(self.case.saved().get("manual_paths", [])), 1)
+        db.batch_update_user_booths(self.case.uid, "remove_from_route", 1, booth_ids=[next_pair[1]])
+        self.assertEqual(self.case.saved().get("manual_paths"), [], "batch NONE must prune saved manual paths")
+        after = self._day_still_usable(base)
+        self.assertEqual(after["manual_paths"], [])
+
+    def test_r4_stale_saved_paths_fall_back_to_shortest(self) -> None:
+        from backend import db
+        base, pair, _saved = self._confirm_manual()
+        for corrupt in ({"waypoints": [{"x": 1, "y": 1}]}, {"pts": [{"x": 1, "y": 1}, {"x": 2, "y": 2}]}):
+            stale = self.case.saved()
+            stale["manual_paths"][0].update(corrupt)
+            with db.get_conn() as conn:
+                conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
+                             (json.dumps(stale, allow_nan=False), self.case.uid,
+                              db.load_event_config()["event_code"], 1))
+            route = route_plan.read_route(self.case.uid)
+            self.assertEqual(route["manual_paths"], [], "stale leg must be dropped, not fail the day")
+            self.assertEqual(route["edit"]["invalid_manual_paths"], [pair])
+            self.assertTrue(any(warning["code"] == "invalid_manual_path" for warning in route["warnings"]))
+            self.assertEqual(route["steps"][1]["corridor_pts"], base["steps"][1]["corridor_pts"],
+                             "dropped leg returns to the automatic shortest path")
+            self.assertFalse(route["steps"][1].get("manual_path", False))
+            self._day_still_usable(base)
+            # Stale data must still be rejected when a client explicitly submits it as geometry.
+            with self.assertRaises(ValueError):
+                route_plan.edit_route(self.case.uid, m20.payload(route, manual_paths=stale["manual_paths"]), confirm=False)
 
     def test_offline_provider_manual_paths_roundtrip(self) -> None:
         rows = m20.sample()

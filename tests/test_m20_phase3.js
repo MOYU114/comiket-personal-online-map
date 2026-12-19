@@ -84,6 +84,86 @@ async function main() {
   assert.equal(editor.waypointsFor(editor.state.route, pair).length, 1);
   editor.cancel();
   database.close();
+
+  // ---- R4: stale hand-drawn legs must never make a whole day unreadable ----
+  async function freshPlan() {
+    const connection = new DatabaseSync(":memory:");
+    const provider = data.createAndroidSqliteProvider({ driver: sqlite(connection), config });
+    await provider.importRows(rows);
+    const base = await provider.planRoute({ day: 1 });
+    const pair = [base.steps[0].booth_id, base.steps[1].booth_id];
+    const body = {
+      day: 1, entry: base.entry.id, ticket: base.ticket_type, version: base.edit.version,
+      ordered_ids: base.steps.map(step => step.booth_id), locks: base.edit.locks,
+      manual_paths: [{ pair, pts: base.steps[1].corridor_pts, waypoints: [waypoint] }],
+    };
+    const confirmed = await provider.confirmRoute(body);
+    assert.equal(confirmed.route.manual_paths.length, 1, "hand-drawn leg must be saved");
+    return { connection, provider, base, pair, body };
+  }
+  async function dayStillUsable(provider) {
+    const route = await provider.planRoute({ day: 1 });
+    assert(route.steps.length > 1, "整条动线不能消失");
+    assert.equal(route.manual_paths.length, 0, "stale leg must fall back to the shortest path");
+    assert.equal(route.edit.invalid_manual_paths.length, 0, "pruned legs are not reported as invalid");
+    const markdown = await provider.exportMarkdown({});
+    assert(markdown.length > 100, "导出必须仍然可用");
+    const preview = await provider.previewRoute({
+      day: 1, entry: route.entry.id, ticket: route.ticket_type, version: route.edit.version,
+      ordered_ids: route.steps.map(step => step.booth_id), locks: route.edit.locks,
+    });
+    assert(preview.route.steps.length > 1, "编辑动线必须能进入");
+    assert.notEqual(route.steps[1].manual_path, true);
+    return route;
+  }
+  // 1) delete the leg's endpoint booth
+  {
+    const { connection, provider, base, pair } = await freshPlan();
+    await provider.deleteBooth(pair[1]);
+    const route = await dayStillUsable(provider);
+    assert(!route.steps.some(step => step.booth_id === pair[1]));
+    connection.close();
+  }
+  // 2) move the endpoint booth to another day
+  {
+    const { connection, provider, base, pair } = await freshPlan();
+    await provider.patchBooth(pair[1], { day: 3 });
+    const route = await dayStillUsable(provider);
+    assert(!route.steps.some(step => step.booth_id === pair[1]));
+    const day3 = await provider.planRoute({ day: 3 });
+    assert(day3.steps.some(step => step.booth_id === pair[1]));
+    assert.equal(day3.manual_paths.length, 0);
+    connection.close();
+  }
+  // 3) set the endpoint booth to NONE (direct patch + batch removal)
+  for (const action of ["patch", "batch"]) {
+    const { connection, provider, base, pair } = await freshPlan();
+    if (action === "patch") await provider.patchBooth(pair[1], { priority: "NONE" });
+    else await provider.batchUpdateBooths("remove_from_route", 1, { booth_ids: [pair[1]] });
+    await dayStillUsable(provider);
+    connection.close();
+  }
+  // 4) nav-mesh / saved-plan change makes regeneration fail: drop only that leg with a warning
+  {
+    const { connection, provider, base, pair } = await freshPlan();
+    const key = `route_plan:${config.event_code.trim().toUpperCase()}:1`;
+    const saved = JSON.parse((await sqlite(connection).query("SELECT value FROM sync_meta WHERE key = ?", [key]))[0].value);
+    saved.manual_paths[0].waypoints = [{ x: 1, y: 1 }];
+    await sqlite(connection).run("UPDATE sync_meta SET value = ? WHERE key = ?", [JSON.stringify(saved), key]);
+    const route = await provider.planRoute({ day: 1 });
+    assert.equal(route.manual_paths.length, 0);
+    assert.deepEqual(route.edit.invalid_manual_paths, [pair]);
+    assert(route.warnings.some(warning => warning.code === "invalid_manual_path"), "需要失效提示");
+    assert.deepEqual(route.steps[1].corridor_pts, base.steps[1].corridor_pts, "回到自动最短");
+    assert.notEqual(route.steps[1].manual_path, true);
+    assert((await provider.exportMarkdown({})).length > 100, "导出必须仍然可用");
+    const preview = await provider.previewRoute({
+      day: 1, entry: route.entry.id, ticket: route.ticket_type, version: route.edit.version,
+      ordered_ids: route.steps.map(step => step.booth_id), locks: route.edit.locks,
+    });
+    assert(preview.route.steps.length > 1, "编辑动线必须能进入");
+    connection.close();
+  }
   process.stdout.write("M20_PHASE3_OFFLINE_OK\n");
 }
 
