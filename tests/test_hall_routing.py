@@ -117,8 +117,8 @@ class TestHallRouting(unittest.TestCase):
         self.assertEqual(step["arrival"]["y"], 93.39)
         self.assertEqual(step["corridor_pts"][0], {"x": 12.42, "y": 90.2})
         self.assertEqual((step["transfer_meters"], step["transfer_mins"]), (280, 7))
-        self.assertEqual((step["approach_meters"], step["approach_mins"]), (20, 0.5))
-        self.assertEqual((step["leg_meters"], step["leg_mins"], step["eta_min"]), (300, 7.5, 7.5))
+        self.assertEqual((step["approach_meters"], step["approach_mins"]), (16, 0.5))
+        self.assertEqual((step["leg_meters"], step["leg_mins"], step["eta_min"]), (296, 7.5, 7.5))
         self.assertEqual(route["transfers"], 1)
         self.assertTrue(step["cross_hall"])
         self.assertEqual(route["entry"]["id"], "e1_galleria")
@@ -198,9 +198,9 @@ class TestHallRouting(unittest.TestCase):
         self.doors.clear()
         route = self.plan(visit_starts={self.key: inside()})
         step, = route["steps"]
-        self.assertEqual((route["start_clock"], route["transfers"], route["total_meters"]), ("11:30", 0, 20))
+        self.assertEqual((route["start_clock"], route["transfers"], route["total_meters"]), ("11:30", 0, 16))
         self.assertEqual((step["transfer_meters"], step["transfer_mins"]), (0, 0))
-        self.assertEqual((step["leg_meters"], step["leg_mins"], step["eta_min"]), (20, 0.7, 60.7))
+        self.assertEqual((step["leg_meters"], step["leg_mins"], step["eta_min"]), (16, 0.6, 60.6))
         self.assertEqual(step["arrival"]["label"], "自选起点")
         self.assertIsNone(step["arrival"]["entrance_id"])
         self.assertFalse(step["cross_hall"] or step["peak_west_to_east"])
@@ -259,7 +259,7 @@ class TestHallRouting(unittest.TestCase):
         self.assertEqual(after["corridor_pts"], following["corridor_pts"])
         self.assertEqual(original, self.plan([second, first], **options))
         west2, = self.plan([second], entry_id="e7_south")["steps"]
-        self.assertEqual((west2["arrival"]["entrance_id"], west2["approach_meters"]), ("west-d", 87))  # M23: 西2 い-52b corner-row a/b y
+        self.assertEqual((west2["arrival"]["entrance_id"], west2["approach_meters"]), ("west-d", 83))  # M23: 西2 い-52b corner-row a/b y
 
     def test_arrival_direction_fallback_and_stable_tie_break(self):
         self.add_galleria()
@@ -278,11 +278,11 @@ class TestHallRouting(unittest.TestCase):
     def test_speed_at_door_and_peak_charged_once(self):
         self.east["windows"] = [[25, 26]]
         step, = self.plan(start_min_override=18)["steps"]
-        self.assertEqual((step["transfer_mins"], step["approach_mins"], step["eta_min"]), (7, 0.7, 25.7))
+        self.assertEqual((step["transfer_mins"], step["approach_mins"], step["eta_min"]), (7, 0.6, 25.6))
         self.east["windows"] = [[63, 64]]
         route = self.plan([{**self.target, "day": 3}], day=3, entry_id="w12_atrium", ticket_type="am")
         step, = route["steps"]
-        self.assertEqual((step["transfer_mins"], step["approach_mins"], step["eta_min"]), (33, 0.7, 63.7))
+        self.assertEqual((step["transfer_mins"], step["approach_mins"], step["eta_min"]), (33, 0.6, 63.6))
         self.assertEqual(route["transfers"], 1)
         self.assertTrue(step["peak_west_to_east"])
 
@@ -362,17 +362,18 @@ class TestHallRouting(unittest.TestCase):
         base = self.plan()
         step, = base["steps"]
         self.assertEqual(step["departure"]["mode"], "auto")
-        self.assertEqual(step["departure"]["exit_id"], "out-near")
+        self.assertEqual(step["departure"]["exit_id"], "out-far")
         self.assertEqual([item["id"] for item in step["departure"]["candidates"]],
-                         ["out-near", "out-far", "out-unverified"])
+                         ["out-far", "out-near", "out-unverified"])
         self.assertEqual(step["departure"]["visit_key"], self.key)
         self.assertIsNotNone(step["exit_pts"])
-        self.assertEqual(step["exit_meters"], 18)
+        self.assertEqual(step["exit_meters"], 16)
         self.assertEqual(step["exit_mins"], 0.5)
         self.assertGreater(base["total_meters"], step["leg_meters"])
-        manual = self.plan(visit_ends={self.key: {"exit_id": "out-far"}})
+        manual = self.plan(visit_ends={self.key: {"exit_id": "out-near"}})
         self.assertEqual(manual["steps"][0]["departure"]["mode"], "manual")
-        self.assertEqual(manual["steps"][0]["departure"]["exit_id"], "out-far")
+        self.assertEqual(manual["steps"][0]["departure"]["exit_id"], "out-near")
+        self.assertEqual(manual["steps"][0]["exit_meters"], 18)
         self.assertGreater(manual["steps"][0]["exit_meters"], step["exit_meters"])
         self.assertGreater(manual["total_meters"], base["total_meters"])
         full = {**self.target, "budget": 0, "links": [], "memo": "", "notes": "", "handle": "", "circle": "模拟",

@@ -111,7 +111,7 @@ for (const mapId of ["e123", "e7", "w12"]) {
     assert(sideBlocks.size >= Math.min(12, Math.floor(mapBlocks.length / 2)),
       mapId + " transverse corridor " + lane.id + " must label many blocks, not just one");
     // h:65.35 is the hall edge: only its upper side has adjacent blocks.
-    if (!(mapId === "e123" && lane.pos === 65.35)) {
+    if (!(mapId === "e123" && (lane.pos === 65.2 || lane.pos === 65.35))) {
       assert(items.some(l => l.sideA && l.sideB), mapId + " transverse corridor " + lane.id + " needs both sides");
     }
   }

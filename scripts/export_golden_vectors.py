@@ -118,14 +118,16 @@ def build_golden_vectors() -> dict:
     # router with `hall_entrances` removed (legacy parity config), so generate
     # the route expectations with the same config to keep the two engines in sync.
     # This also keeps historical `entry_id` values (e.g. `w_atrium`) reproducible.
-    legacy_cfg = {k: v for k, v in cfg.items() if k != "hall_entrances"}
+    legacy_cfg = json.loads((ROOT / "tests" / "fixtures" / "event_config_legacy.json").read_text(encoding="utf-8"))
+    legacy_cfg.pop("hall_entrances", None)
 
     route_cases = []
     for sc in route_scenarios:
+        entry_id = sc["entry_id"]
         res = plan_route(
             sc["booths"],
             day=sc["day"],
-            entry_id=sc["entry_id"],
+            entry_id=entry_id,
             mode=sc["mode"],
             ticket_type=sc["ticket_type"],
             config=legacy_cfg,
@@ -134,7 +136,7 @@ def build_golden_vectors() -> dict:
             "name": sc["name"],
             "booths": sc["booths"],
             "day": sc["day"],
-            "entry_id": sc["entry_id"],
+            "entry_id": entry_id,
             "mode": sc["mode"],
             "ticket_type": sc["ticket_type"],
             "expected": res,

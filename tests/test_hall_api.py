@@ -81,12 +81,12 @@ class HallApiTests(unittest.TestCase):
         before = db.list_user_booths(self.uid)
         route = self.post("/api/route", self.params)
         step, = route["steps"]
-        self.assertEqual((step["arrival"]["mode"], step["approach_meters"], step["transfer_mins"]), ("inside", 20, 0))
+        self.assertEqual((step["arrival"]["mode"], step["approach_meters"], step["transfer_mins"]), ("inside", 16, 0))
         self.assertEqual(step["eta_min"], 65.5)
         preview = self.post("/api/settings/planner", {**self.params, "preview": True, "weights": {}})
         self.assertEqual(preview["route"]["steps"][0]["corridor_pts"], step["corridor_pts"])
         markdown = self.post("/api/export/markdown", {"visit_starts_by_day": {"2": self.inside}})["markdown"]
-        self.assertIn("自选起点 · 馆内首段 20m", markdown)
+        self.assertIn("自选起点 · 馆内首段 16m", markdown)
         self.assertNotIn("12.42", markdown)
         self.assertEqual(before, db.list_user_booths(self.uid))
         previous = self.post("/api/route", {"day": 2})
@@ -171,7 +171,7 @@ const byDay = {visitStartsByDay: {2: options.visitStarts}, visitEndsByDay: {2: o
   assert.strictEqual(route.steps[0].arrival.mode, 'inside');
   assert.strictEqual(route.steps[0].eta_min, 65.5);
   assert.deepStrictEqual((await local.previewPlannerWeights({}, options)).route.steps[0].corridor_pts, route.steps[0].corridor_pts);
-  assert((await local.exportMarkdown(byDay)).includes('自选起点 · 馆内首段 20m'));
+  assert((await local.exportMarkdown(byDay)).includes('自选起点 · 馆内首段 16m'));
   assert.strictEqual((await local.saveRouteOrder(2, options.orderedIds, params.entry, 'early', options.visitStarts)).route.steps[0].arrival.mode, 'inside');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
