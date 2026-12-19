@@ -7,15 +7,16 @@ integration_branch: test/integration
 scope: editor
 reviewed_commit: 9bfd9b5a1e0960997dafd58b33f00f4d79992f84
 round: 3
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 spec_partial: true
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:05:00+08:00
+updated_at: 2026-12-19T18:15:32+08:00
+review_override: "jing 2026-12-19T18:15:32+08:00 (owner override, no Claude approval; status was FIXED_READY_FOR_REVERIFY)"
 ---
 
 # M20 动线编辑 · 第 3 期（全屏编辑弹窗、拖拽绕行、泳道与地图叠加）
@@ -179,3 +180,8 @@ updated_at: 2026-12-19T17:05:00+08:00
 
 **R4 结论：** 已按要求修复，等待 Claude 第 3 轮复核。`supervisor_signoff` 保持 `PENDING`，未推送 `main`。
 
+### 主管 override 合入 · 2026-12-19 18:15（看板按钮）
+jing 于 2026-12-19 18:15 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `FIXED_READY_FOR_REVERIFY`（第 3 轮），由 jing 本人审核后合入 `reviewed_commit` 9bfd9b5。上面的状态与终止标记由合并脚本按 jing 的 override 写入，其余门禁（只合审过版本、防夹带、范围/文档门禁、隐私与全量测试）照常执行。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
