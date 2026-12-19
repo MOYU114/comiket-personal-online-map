@@ -7,16 +7,17 @@ integration_branch: test/integration
 scope: governance
 reviewed_commit: 16aa25ad902724bbd96594e359e0ad279fb54098
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: jing
 implementer: claude-thread
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:50:00+08:00
+updated_at: 2026-12-19T17:46:40+08:00
+review_override: "jing 2026-12-19T17:46:40+08:00 (owner override, no Claude approval; status was READY_FOR_REVIEW)"
 ---
 
 # Phase Owner-Override 评审单（jing 自审 override 合入规则，纯文档）
@@ -33,3 +34,9 @@ jing（2026-12-19）：小需求由 jing 自己审核即可，看板上要有 ov
 
 ## 审核
 本单由 jing 审核（Claude 编写，不自审）。可以直接用看板上的新按钮 override 合入。
+
+### 主管 override 合入 · 2026-12-19 17:46（看板按钮）
+jing 于 2026-12-19 17:46 (+0800) 在进度看板上点击「⚠ 跳过 Claude 审核，我已自审直接合入」。
+本单**未经 Claude 审核通过**：override 时状态为 `READY_FOR_REVIEW`（第 1 轮），由 jing 本人审核后合入 `reviewed_commit` 16aa25a。上面的状态与终止标记由合并脚本按 jing 的 override 写入，其余门禁（只合审过版本、防夹带、范围/文档门禁、隐私与全量测试）照常执行。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
