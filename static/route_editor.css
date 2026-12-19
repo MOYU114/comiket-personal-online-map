@@ -167,3 +167,135 @@ body.route-editor-open { overflow: hidden; }
   .route-editor-modal .route-edit-row button, .route-editor-modal .route-step .route-lock,
   .route-editor-modal .route-draft-strip button { min-height: 36px; }
 }
+/* M22 · merged checklist table (editor scope). Loaded after styles.css / mobile.css. */
+#listContainer { overflow: auto; }
+#listContainer .merged-list-table { width: 100%; min-width: 0; table-layout: fixed; }
+#listContainer .merged-list-table th,
+#listContainer .merged-list-table td { padding: 4px 6px; vertical-align: middle; overflow: hidden; }
+#listContainer .merged-list-table th { font-size: 11px; white-space: nowrap; }
+#listContainer .merged-list-table .col-order { width: 58px; white-space: nowrap; }
+#listContainer .merged-list-table .col-prio { width: 120px; }
+#listContainer .merged-list-table .col-bought { width: 54px; white-space: nowrap; }
+#listContainer .merged-list-table .col-memo { width: 100px; }
+#listContainer .merged-list-table .col-edit { width: 92px; }
+#listContainer .merged-list-table .col-info { width: 140px; }
+#listContainer .merged-list-table .col-budget { width: 96px; }
+#listContainer .merged-list-table .col-links { width: 70px; }
+#listContainer.is-compact .col-extra { display: none; }
+#listContainer:not(.is-compact) .merged-list-table { min-width: 920px; }
+
+/* Order cell: drag handle + badge-styled number input (+ ↑↓ on phones only). */
+#listContainer .col-order .drag-handle { font-size: 12px; padding: 0 1px; }
+#listContainer .order-num-input {
+  width: 32px; height: 24px; padding: 0 2px; margin: 0; text-align: center;
+  border: 1px solid transparent; border-radius: 6px; background: var(--primary);
+  color: #fff; font-weight: 800; font-size: 11.5px;
+  -moz-appearance: textfield; appearance: textfield;
+}
+#listContainer .order-num-input::-webkit-outer-spin-button,
+#listContainer .order-num-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+#listContainer .order-num-input:focus { outline: 2px solid #93c5fd; outline-offset: 1px; background: #1d4ed8; }
+#listContainer tr.route-step.bought .order-num-input { background: #059669; }
+#listContainer .order-num-input:disabled { opacity: .75; cursor: default; }
+#listContainer .order-na { color: var(--muted); }
+#listContainer .move-btns { display: none; gap: 2px; }
+#listContainer .move-btn { width: 22px; height: 22px; font-size: 11px; }
+
+/* Merged artist / booth / day cell: two compact lines. */
+#listContainer .who-top { display: flex; align-items: center; gap: 2px; min-width: 0; white-space: nowrap; overflow: hidden; }
+#listContainer .who-top .rs-name { font-weight: 700; font-size: 12px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+#listContainer .who-top .tag { flex: 0 0 auto; margin-left: 2px; padding: 0 4px; font-size: 10px; }
+#listContainer .who-top .mini-icon-btn { flex: 0 0 auto; padding: 0 3px; font-size: 11px; }
+#listContainer .who-sub { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; overflow: hidden; font-size: 11px; }
+#listContainer .who-sub .booth-code { flex: 0 0 auto; padding: 1px 5px; font-size: 11px; }
+#listContainer .who-sub .tag { flex: 0 0 auto; margin-left: 0; padding: 0 3px; font-size: 10px; }
+#listContainer .who-sub .who-day { flex: 0 0 auto; color: var(--muted); }
+#listContainer .who-sub .circle-sub { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+#listContainer .memo-input::placeholder { color: #94a3b8; }
+
+#listContainer .memo-notes { font-size: 11px; color: #475569; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#listContainer .memo-input { width: 100%; min-width: 86px; height: 24px; padding: 2px 4px; font-size: 11.5px; }
+#listContainer .budget-input { width: 82px; }
+#listContainer .prio-seg { display: inline-flex; }
+#listContainer .prio-btn { padding: 2px 5px; font-size: 11px; white-space: nowrap; }
+#listContainer .prio-btn[data-prio="NONE"] { padding: 2px 4px; font-size: 10.5px; }
+#listContainer .prio-select { display: none; width: 100%; min-width: 64px; }
+#listContainer .route-bought-lbl { font-size: 11px; color: var(--muted); white-space: nowrap; gap: 2px; font-weight: 600; }
+#listContainer .chk-bought { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+#listContainer .route-select { padding: 0 1px; }
+#listContainer .route-lock {
+  max-width: 56px; padding: 2px 4px; font-size: 10px; line-height: 1.2;
+  display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;
+}
+
+/* The merged rows are <tr>, not the old flex cards. */
+#listContainer tr.route-step { display: table-row; }
+#listContainer tr.route-step:hover { background: #f8fafc; }
+#listContainer tr.route-step.dragging { opacity: .4; }
+#listContainer tr.route-step.drag-over { box-shadow: inset 0 2px 0 0 var(--primary); background: #dbeafe; }
+#listContainer tr.route-step.bought { background: #f0fdf4; }
+#listContainer tr.route-step.bought .rs-name { text-decoration: line-through; }
+#listContainer tr.route-step.is-locked { border-left: 3px solid #234e81; }
+#listContainer tr.route-step.is-picked { background: #f1f7ff; }
+#listContainer tr.route-step.is-locked .route-lock { background: #234e81; color: #fff; }
+#listContainer tr.route-start, #listContainer tr.route-transfer { display: table-row; }
+#listContainer tr.route-start td { background: #eff6ff; color: #1d4ed8; font-size: 11.5px; font-weight: 700; padding: 5px 8px; }
+#listContainer tr.route-transfer td { background: #fffbeb; color: #92400e; font-size: 11.5px; }
+
+@media (max-width: 1140px) {
+  #listContainer:not(.is-compact) .merged-list-table { min-width: 860px; }
+}
+
+@media (max-width: 767px) {
+  /* One merged table is available on both the route and the checklist tab. */
+  body[data-mobile-tab="route"] .workspace { display: flex; flex-direction: column; }
+  body[data-mobile-tab="route"] .panel[data-panel="list"] { display: block; order: -1; width: 100%; }
+  body[data-mobile-tab="route"] .panel[data-panel="list"] .panel-header { display: flex; }
+  body[data-mobile-tab="route"] .list-scroll { max-height: none; min-height: 0; overflow-x: auto; overflow-y: visible; }
+  #listContainer .merged-list-table { font-size: 11.5px; }
+  #listContainer:not(.is-compact) .merged-list-table { min-width: 860px; }
+  #listContainer .merged-list-table th, #listContainer .merged-list-table td { padding: 4px 5px; }
+  #listContainer .prio-seg { display: none; }
+  #listContainer .prio-select { display: block; min-height: 32px; font-size: 14px; }
+  #listContainer .order-num-input { width: 38px; height: 32px; font-size: 14px; }
+  #listContainer .move-btns { display: inline-flex; }
+  #listContainer .move-btn { width: 28px; height: 28px; font-size: 12px; }
+  #listContainer .col-order .drag-handle { display: none; }
+  #listContainer .route-bought-lbl { min-height: 0; padding: 0; font-size: 11.5px !important; gap: 3px; }
+  #listContainer .route-bought-lbl input[type="checkbox"] { width: 20px; height: 20px; }
+  #listContainer .memo-input, #listContainer .budget-input { min-height: 32px; }
+
+  /* Compact phones: two-line card rows (order + artist + bought / booth + priority). */
+  #listContainer.is-compact .merged-list-table,
+  #listContainer.is-compact .merged-list-table tbody { display: block; width: 100%; min-width: 0; }
+  #listContainer.is-compact .merged-list-table thead { display: none; }
+  #listContainer.is-compact .merged-list-table tr.route-step {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "order who bought" "order who prio";
+    grid-auto-rows: min-content;
+    align-items: center; column-gap: 8px; row-gap: 4px;
+    padding: 7px 6px; border-bottom: 1px solid var(--border);
+  }
+  #listContainer.is-compact .merged-list-table tr.route-step > td { display: block; padding: 0; border: 0; }
+  #listContainer.is-compact .col-order { grid-area: order; width: auto; display: flex; align-items: center; gap: 3px; }
+  #listContainer.is-compact .col-who { grid-area: who; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+  #listContainer.is-compact .who-sub .circle-sub { display: none; }
+  #listContainer.is-compact .col-bought { grid-area: bought; width: auto; }
+  #listContainer.is-compact .col-prio { grid-area: prio; width: auto; }
+  #listContainer.is-compact .merged-list-table tr.route-step > td.col-memo,
+  #listContainer.is-compact .merged-list-table tr.route-step > td.col-extra,
+  #listContainer.is-compact .merged-list-table tr.route-step > td.col-edit { display: none; }
+  #listContainer.is-compact tr.route-start { display: block; }
+  #listContainer.is-compact tr.route-start td { display: block; }
+  #listContainer.is-compact tr.route-transfer { display: block; }
+  #listContainer.is-compact tr.route-transfer td { display: block; }
+}
+
+#routeEditorSidebarSlot .panel[data-panel="list"] { display: block; width: 100%; min-width: 0; }
+#routeEditorSidebarSlot #listContainer { overflow: auto; max-height: none; }
+#routeEditorSidebarSlot #listContainer.is-compact table { min-width: 540px; }
+@media (max-width: 767px) {
+  #routeEditorSidebarSlot #listContainer.is-compact table { min-width: 0; }
+  #routeEditorSidebarSlot #listContainer.is-compact tr.route-step > td.col-edit { display: flex; grid-column: 1/-1; width: auto; }
+}

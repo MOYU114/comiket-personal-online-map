@@ -204,6 +204,20 @@ const routeEditor = window.ComiketRouteEditorUI.create({
   },
 });
 
+// M22: one merged checklist table + one shared "移到第 N 位" logic (editor scope module).
+const mergedList = window.ComiketRouteEditorList.create({
+  container: document.getElementById("listContainer"),
+  state: () => ({ ui, route: routeEditor.visible() }),
+  helpers: { escapeHtml, prioMeta, renderTierTag, renderSafeLinks, fmtShortNum },
+  actions: {
+    patch: patchBooth, focus: focusBooth, edit: openXModalForEdit, toast: showToast,
+    move: (from, to, arrow) => routeEditor.move(from, to, arrow),
+    selected: () => routeEditor.selected,
+    stationControls: (route, index) => routeEditor.stationControls(route, index),
+    busy: () => routeEditor.saving,
+  },
+});
+
 const draftFold = document.getElementById("btnDraftFold");
 function setDraftExpanded(expanded) {
   draftFold.setAttribute("aria-expanded", String(expanded));
@@ -666,9 +680,11 @@ mapStageWrap.addEventListener("pointermove", (e) => {
     const bid = pinEl.dataset.id;
     const b = ui.booths.find((x) => x.id === bid);
     if (b) {
-      const step = routeEditor.visible()?.steps.find(item => item.booth_id === bid);
+      const steps = routeEditor.visible()?.steps || [];
+      const index = steps.findIndex(item => item.booth_id === bid);
+      const step = steps[index];
       const prioLabel = b.priority === "NONE" ? "不去" : b.priority;
-      const etaText = step && step.eta_str ? ` · #${step.order} ETA ${escapeHtml(step.eta_str)}` : "";
+      const etaText = step && step.eta_str ? ` · #${index + 1} ETA ${escapeHtml(step.eta_str)}` : "";
       const boughtText = b.bought ? " · ✓已买" : "";
       showMapHoverTooltip(
         e.clientX,
@@ -1047,7 +1063,7 @@ function renderMap() {
   const svg = document.getElementById("mapSvg");
   const route = ui.routeDraft || ui.route;
   const W = 1800, H = 1270;
-  const orderMap = new Map((route?.steps || []).map(s => [s.booth_id, s.order]));
+  const orderMap = new Map((route?.steps || []).map((s, index) => [s.booth_id, index + 1]));
   const cg = window.ComiketCellGeometry || null;
 
   if (ui.mapId === "overview") {
@@ -1069,6 +1085,8 @@ function renderMap() {
       </pattern>
     </defs>
     <g id="layerMapBase">
+      <rect width="${W}" height="${H}" fill="#f8fafc" />
+      <text id="mapLoadingHint" x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="30" fill="#94a3b8">地图加载中…</text>
       <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="${Number.isFinite(ui.mapOpacity) ? ui.mapOpacity : 0.55}" />
     </g>
     <g id="cellGrid" style="pointer-events:none;"></g>
@@ -1371,6 +1389,19 @@ function renderMap() {
   `;
   svg.innerHTML = html;
   svg._animPts = animPathPts;
+  if (svg.dataset) delete svg.dataset.mapReady;
+  const loadingHint = svg.querySelector("#mapLoadingHint");
+  if (loadingHint) {
+    const base = svg.querySelector("#layerMapBase image");
+    const finish = ok => {
+      if (!svg.contains(base) || !svg.contains(loadingHint)) return;
+      svg.dataset.mapReady = ok ? "1" : "error";
+      if (ok) loadingHint.remove();
+      else loadingHint.textContent = "底图加载失败，请重新加载";
+    };
+    base.addEventListener("load", () => finish(true), { once: true });
+    base.addEventListener("error", () => finish(false), { once: true });
+  }
   window.ComiketRouteEditorMap?.decorate?.({ svg, route, mapId: ui.mapId, ui });
   window.ComiketGpsNav?.redraw?.();
   lastRenderedCellGridKey = "";
@@ -1497,6 +1528,7 @@ function renderOverviewMap(svg, route) {
 }
 
 function renderItinerary() {
+  if (typeof mergedList !== "undefined") return mergedList.renderItinerary();
   const route = routeEditor.visible();
   const stats = document.getElementById("itineraryStats");
   const warnBox = document.getElementById("itineraryWarnings");
@@ -1626,7 +1658,7 @@ function renderItinerary() {
 
 function renderList() {
   const container = document.getElementById("listContainer");
-  const orderMap = new Map((ui.route?.steps || []).map(s => [s.booth_id, s.order]));
+  const orderMap = new Map((ui.route?.steps || []).map((s, index) => [s.booth_id, index + 1]));
   const q = ui.search.trim().toLowerCase();
 
   let rows = visibleDayBooths().filter(b => {
@@ -1699,6 +1731,8 @@ function renderList() {
       ).join("")}
     </div>
   `;
+
+  if (typeof mergedList !== "undefined") { mergedList.render(rows, container); return; }
 
   if (ui.viewMode === "table") {
     container.innerHTML = `
@@ -1842,19 +1876,7 @@ function renderList() {
 }
 
 function addMoveDestinations(select, route, index) {
-  if (!select || !route.edit || route.edit.invalid_locks.length) return;
-  const groups = window.ComiketRouteGroups.splitGroups(route.steps.map(step => step.booth), route.edit.locks, routeEditor.selected);
-  const group = groups.find(run => !run.reason && run.start <= index && index < run.end);
-  if (!group || group.blocks.length < 2) return;
-  let start = group.start;
-  for (const block of group.blocks) {
-    const end = start + block.length - 1;
-    if (index < start) select.add(new Option(`第 ${end + 1} 站之后`, String(end)));
-    else if (index > end) select.add(new Option(`第 ${start + 1} 站之前`, String(start)));
-    else if (block.length > 1) select.options[0].textContent = "整段移至…";
-    start = end + 1;
-  }
-  select.hidden = false;
+  mergedList.fillMoveSelect(select, route, index);
 }
 
 function openBoothPopover(id) {
@@ -1877,7 +1899,7 @@ function openBoothPopover(id) {
         <div style="margin-top:2px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
           <span class="booth-code">${escapeHtml(b.booth)}</span>
           <span class="tag tag-day">${Number(b.day)}日目 · 已添加</span>
-          ${step ? `<span class="pop-eta-badge">#${Number(step.order)}${step.eta_str ? ` · ETA ${escapeHtml(step.eta_str)}` : ""}</span>` : ""}
+          ${step ? `<span class="pop-eta-badge">#${stepIdx + 1}${step.eta_str ? ` · ETA ${escapeHtml(step.eta_str)}` : ""}</span>` : ""}
           ${renderTierTag(b, false)}
           ${b.exact === false ? '<span class="tag tag-est" title="未在官方摊位格表中精确命中，使用估算位置">估算位置</span>' : ""}
           ${b.followers > 0 ? `<span class="tag tag-heat">👥${fmtShortNum(b.followers)}</span>` : ""}
@@ -1905,7 +1927,7 @@ function openBoothPopover(id) {
       <button type="button" class="btn btn-sm" id="popRouteToggleBtn">${isInRoute ? "✖ 移出路线" : "➕ 加入路线"}</button>
       ${step && !b.bought ? `<button type="button" class="btn btn-sm" id="popMoveUpBtn"${canMoveUp ? "" : " disabled"}>↑ 提前</button>` : ""}
       ${step && !b.bought ? `<button type="button" class="btn btn-sm" id="popMoveDownBtn"${canMoveDown ? "" : " disabled"}>↓ 推后</button>` : ""}
-      ${step && !b.bought && ui.day ? '<select id="popMoveTo" aria-label="移动站点或整条锁链" hidden><option value="" disabled selected>移至…</option></select>' : ""}
+      ${step && !b.bought && ui.day ? '<select id="popMoveTo" aria-label="移到第 N 位" hidden><option value="" disabled selected>移到第 N 位…</option></select>' : ""}
       ${step && !b.bought && routeEditor.selected ? `<button type="button" class="btn btn-sm" id="popRouteSelect">${routeEditor.selected.has(id) ? "取消选中" : "选入本段"}</button>` : ""}
       <button type="button" class="btn btn-sm" id="popEditBtn">✎ 编辑</button>
       <button type="button" class="btn btn-sm btn-danger" id="popDeleteBtn">🗑 删除</button>
@@ -1943,7 +1965,9 @@ function openBoothPopover(id) {
   }
   const destinations = document.getElementById("popMoveTo");
   addMoveDestinations(destinations, route, stepIdx);
-  destinations?.addEventListener("change", () => moveTo(Number(destinations.value), false));
+  destinations?.addEventListener("change", () => mergedList.applyExternal({
+    details: { steps, locks: route.edit?.locks || [], selected: routeEditor.selected, index: stepIdx },
+    position: Number(destinations.value), move: (_, to) => moveTo(to, false), toast: showToast }));
   for (const [buttonId, direction] of [["popMoveUpBtn", -1], ["popMoveDownBtn", 1]]) {
     document.getElementById(buttonId)?.addEventListener("click", () => moveTo(stepIdx + direction, true));
   }

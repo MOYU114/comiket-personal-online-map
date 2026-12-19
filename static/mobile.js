@@ -341,7 +341,8 @@
           !target.closest(".route-select, .route-lock") &&
           !target.closest(".move-btns") &&
           !target.closest(".route-bought-lbl") &&
-          !target.closest(".chk-bought")
+          !target.closest(".chk-bought") &&
+          !target.closest(".list-interactive")
         ) {
           setMobileTab("map");
         }
