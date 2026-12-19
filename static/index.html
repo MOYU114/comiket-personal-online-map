@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/mobile.css" />
   <link rel="stylesheet" href="/gps_nav.css" />
   <link rel="stylesheet" href="/realtime_reroute.css" />
+  <link rel="stylesheet" href="/route_editor.css" />
 </head>
 <body>
 
@@ -136,6 +137,7 @@
       </div>
     </div>
 
+    <div id="mapStageHome"></div>
     <div class="map-stage-wrap" id="mapStageWrap">
       <div class="map-viewport" id="mapViewport">
         <svg class="map-svg" id="mapSvg" viewBox="0 0 1800 1270" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -216,7 +218,10 @@
         </div>
         <div class="itinerary-stats" id="itineraryStats"></div>
       </div>
+      <div id="routeEditControlsHome"></div>
       <div id="routeEditControls" class="route-edit-controls" hidden>
+        <div class="route-modal-summary" id="routeModalSummary"></div>
+        <div class="route-path-editor" id="routePathEditor" hidden></div>
         <div class="route-edit-row">
           <strong>全局通行偏好</strong>
           <button type="button" class="btn btn-sm" data-route-side="left">左行优先</button>
@@ -310,6 +315,27 @@
   </section>
 </main>
 
+<div class="route-editor-modal" id="routeEditorModal" hidden role="dialog" aria-modal="true" aria-labelledby="routeEditorModalTitle">
+  <div class="route-editor-dialog">
+    <div class="route-editor-modal-head">
+      <div>
+        <div class="route-editor-kicker">地图编辑模式</div>
+        <h2 id="routeEditorModalTitle">编辑当天动线</h2>
+        <p>选中 A → B 段后在地图上拖出途经点，松手吸附到泳道并自动补拐弯。右侧策略只生成草稿。</p>
+      </div>
+      <button type="button" class="pop-close route-editor-close" id="routeEditorClose" aria-label="关闭动线编辑">×</button>
+    </div>
+    <div class="route-editor-body">
+      <div class="route-editor-map" id="routeEditorMapSlot"></div>
+      <aside class="route-editor-sidebar" id="routeEditorSidebar" aria-label="草稿信息">
+        <button type="button" class="route-editor-drawer-handle" id="routeEditorDrawerHandle" aria-expanded="true">草稿 · 未生效</button>
+        <div class="route-editor-sidebar-title">草稿 · 未生效</div>
+        <div id="routeEditorSidebarSlot"></div>
+      </aside>
+    </div>
+  </div>
+</div>
+
 <dialog class="modal planner-dialog" id="plannerDialog" aria-labelledby="plannerTitle">
   <div class="modal-head">
     <span id="plannerTitle">⚙️ 规划设置</span>
@@ -317,6 +343,9 @@
   </div>
   <div class="modal-body planner-layout">
     <fieldset id="plannerControls" disabled>
+      <label class="planner-opacity" for="plannerMapOpacity">底图透明度 <output id="plannerMapOpacityValue">55%</output>
+        <input type="range" id="plannerMapOpacity" min="15" max="100" step="5" value="55" />
+      </label>
       <label class="planner-strategy" for="plannerStrategy">缺失的互动量与粉丝数
         <select id="plannerStrategy">
           <option value="mean">平均值（默认）</option>
@@ -876,6 +905,8 @@
 <script src="/core/route_groups.js"></script>
 <script src="/core/route_plan.js"></script>
 <script src="/core/route_editor.js"></script>
+<script src="/core/manual_route_editor.js"></script>
+<script src="/core/route_editor_map.js"></script>
 <script src="/core/route_editor_ui.js"></script>
 <script src="/core/route_native.js"></script>
 <script src="/core/data_provider.js"></script>

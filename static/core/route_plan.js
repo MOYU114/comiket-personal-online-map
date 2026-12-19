@@ -40,6 +40,75 @@
     return path && { pair, map_id: first.map_id, ...path };
   }
 
+  function pointSegmentDistance(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const length = dx * dx + dy * dy;
+    const t = length ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length)) : 0;
+    return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+  }
+
+  function manualPaths(value, ids, targets) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value) || value.length > 200) throw new Error("手动画线必须是有限的路径列表");
+    const neighborKeys = new Set(adjacent(ids).map(pair => encode(pair)));
+    const seen = new Set();
+    return value.map(item => {
+      if (!item || typeof item !== "object" || Object.keys(item).some(key => !["pair", "pts", "waypoints", "map_id"].includes(key))) {
+        throw new Error("手动路径格式无效");
+      }
+      const pair = item.pair;
+      const key = encode(pair);
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(id => typeof id === "string" && id) ||
+          !neighborKeys.has(key) || seen.has(key)) throw new Error("手动路径必须对应当前顺序中的有向相邻站点");
+      const first = targets.get(pair[0]);
+      const second = targets.get(pair[1]);
+      if (!first || !second || first.map_id !== second.map_id) throw new Error("手动路径不能跨地图或使用未知站点");
+      if (!Array.isArray(item.pts) || item.pts.length < 2 || item.pts.length > 64) throw new Error("手动路径需要 2 到 64 个点");
+      const pts = item.pts.map(point => {
+        if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y"].includes(name))) throw new Error("手动路径点格式无效");
+        const x = Number(point.x), y = Number(point.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error("手动路径点超出底图");
+        return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
+      });
+      for (let index = 1; index < pts.length; index++) {
+        if (Math.abs(pts[index].x - pts[index - 1].x) > 0.08 && Math.abs(pts[index].y - pts[index - 1].y) > 0.08) {
+          throw new Error("手动路径需沿泳道直角转折");
+        }
+      }
+      const rawWaypoints = item.waypoints === undefined ? [] : item.waypoints;
+      if (!Array.isArray(rawWaypoints) || rawWaypoints.length > 32) throw new Error("途经点必须是有限的列表");
+      const waypoints = rawWaypoints.map(point => {
+        if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y", "axis"].includes(name))) throw new Error("途经点格式无效");
+        const x = Number(point.x), y = Number(point.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error("途经点超出底图");
+        let min = Infinity;
+        for (let index = 1; index < pts.length; index++) {
+          min = Math.min(min, pointSegmentDistance(x, y, pts[index - 1].x, pts[index - 1].y, pts[index].x, pts[index].y));
+        }
+        if (min > 0.3) throw new Error("途经点必须落在手绘路径上");
+        const axis = ["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {};
+        return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000, ...axis };
+      });
+      seen.add(key);
+      return { pair: pair.slice(), map_id: first.map_id, pts, waypoints };
+    });
+  }
+
+  function applyManualPaths(route, paths) {
+    const byPair = new Map(paths.map(path => [encode(path.pair), path]));
+    route.manual_paths = paths;
+    route.steps.forEach((step, index) => {
+      const previous = index === 0 ? route.entry : route.steps[index - 1].booth;
+      const path = byPair.get(encode([previous.id, step.booth_id]));
+      if (path) {
+        step.corridor_pts = path.pts;
+        step.manual_path = true;
+      }
+    });
+    route.edit.manual_paths = paths;
+    return route;
+  }
+
   function draft(body, { booths, targets, options, route: current }) {
     const edit = current.edit;
     if (body.version !== edit.version) conflict("清单、动线或路网已变更");
@@ -72,13 +141,17 @@
       }
       reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
     }
+    const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets);
     const route = router.planRoute(ordered(booths, ids), { ...options, mode: "custom", strictMesh: true, reorder });
     const result = route.steps.map(step => step.booth_id);
+    const adjacentKeys = new Set(adjacent(result).map(pair => encode(pair)));
+    const paths = manualPaths(requestedPaths.filter(path => adjacentKeys.has(encode(path.pair))), result, targets);
     const legs = adjacent(result).filter(pair => links.has(encode(pair))).map(pair => trace(pair, targets, options.config));
     if (legs.length !== links.size || !legs.every(Boolean)) throw new Error("只能锁定有可达路网的同图相邻站");
     route.edit = { ...edit, locks: legs.map(leg => leg.pair), invalid_locks: [] };
     route.preferred_side = current.preferred_side;
-    const plan = { ordered_ids: result, locked_legs: legs, entry: options.entryId, ticket: options.ticketType,
+    applyManualPaths(route, paths);
+    const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, entry: options.entryId, ticket: options.ticketType,
       revision: edit.revision + 1, mesh: edit.mesh };
     return { route, groups: reports, plan };
   }
@@ -133,17 +206,20 @@
       const heat = route.steps.map(step => [step.booth_id, step.heat_score])
         .sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0);
       route.preferred_side = pref.preferred_side === "right" ? "right" : "left";
+      const paths = manualPaths(saved.manual_paths || [], route.steps.map(step => step.booth_id), targets);
       route.edit = {
         fixed, legacy, revision: saved.revision || 0, mesh,
         context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
         version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat),
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
+        manual_paths: paths,
       };
+      applyManualPaths(route, paths);
       return { booths, targets, options, route, key, pref };
     }
 
     async function edit(body, confirm) {
-      const fields = ["day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "request_id",
+      const fields = ["day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "manual_paths", "request_id",
         ...(confirm ? ["preferred_side", "side_version"] : ["strategy", "selected_ids"])];
       if (!body || Object.keys(body).some(key => !fields.includes(key)) ||
           ("request_id" in body && !Number.isInteger(body.request_id))) throw new Error("无效的动线编辑字段");
