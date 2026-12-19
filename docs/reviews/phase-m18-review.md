@@ -5,7 +5,7 @@ specs:
 branch: test/integration
 reviewed_commit: 352299fe0a9a2988e6f691a72fc123d0fa566b7e
 round: 3
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -13,7 +13,7 @@ implementer: antigravity
 spec_partial: true
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T08:48:00+08:00
+updated_at: 2026-12-19T08:55:00+08:00
 ---
 
 # Phase M18 评审单（本地粘贴识别与手动填写摊位 + PWA 分享入口）
@@ -88,6 +88,23 @@ updated_at: 2026-12-19T08:48:00+08:00
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
 
+### 复核 · Claude（2026-12-19，同步 main 82a78a3 后）
+
+审核基线: 352299fe0a9a2988e6f691a72fc123d0fa566b7e
+
+结论：**APPROVED_TERMINATE**。
+
+- 本次只是把最新 main（含归档 + 补文档）合进来并解决文档冲突。我逐行比对：相对上次通过的版本，代码改动**完全一致**（0 行差异），只有 `docs/` 和 `specs/` 的合并结果不同。
+- 与最新 main 合并后全量测试 125 个 OK；`check-privacy` OK。
+- 与 main 合并无冲突；但与 M13 仍在 `backend/server.py` 同一位置各加了一个接口（`/api/booth-cells` 与 `/api/nav-graph`）。若 M13 先合入，本单需再同步一次 main，两个接口都保留即可，我会快速复核。
+
+#### 合入说明（给 jing）
+- 内容与上一轮相同：**粘贴识别**。本次只是同步了最新 main，没有新功能改动。
+- **影响范围**：需要重新部署（看板自动触发）。
+- **测试**：125 个测试全过。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -108,3 +125,5 @@ updated_at: 2026-12-19T08:48:00+08:00
 
 - `feat/m18-manual-paste-import` 常规合入最新 `origin/main`（`82a78a3`）得到 `352299fe0a9a2988e6f691a72fc123d0fa566b7e`（原 `49dc6bb`），`git merge-tree --write-tree origin/main HEAD` 零冲突。
 - 分支实测：**125 / 125 OK**，`node --check` OK，`check-privacy` / `check-spec specs/m18-manual-paste-import` OK；旧终止标记已移除，保留 `spec_partial: true`，请 Claude 复核后重新签发。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->

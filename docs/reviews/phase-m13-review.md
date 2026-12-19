@@ -5,14 +5,14 @@ specs:
 branch: test/integration
 reviewed_commit: b668dba5a5b409ee7deb5b9b50019446484abae7
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T08:48:00+08:00
+updated_at: 2026-12-19T08:55:00+08:00
 ---
 
 # Phase M13 评审单（官方通道导航图与零穿墙路径规划，Python ↔ JS 双端同构）
@@ -64,6 +64,23 @@ updated_at: 2026-12-19T08:48:00+08:00
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
 
+### 复核 · Claude（2026-12-19，同步 main 82a78a3 后）
+
+审核基线: b668dba5a5b409ee7deb5b9b50019446484abae7
+
+结论：**APPROVED_TERMINATE**。
+
+- 本次只是把最新 main（含归档 + 补文档）合进来并解决文档冲突。我逐行比对：相对上次通过的版本，代码改动**完全一致**（0 行差异），只有 `docs/` 和 `specs/` 的合并结果不同。
+- 与最新 main 合并后全量测试 126 个 OK；`check-privacy` OK。
+- 本单现在可以直接合入 main（与最新 main 合并无冲突）。
+
+#### 合入说明（给 jing）
+- 内容与上一轮相同：**路线贴通道**。本次只是同步了最新 main，没有新功能改动。
+- **影响范围**：需要重新部署（看板自动触发）。
+- **测试**：126 个测试全过。
+
+本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
 ---
 
 ## Antigravity 修复回复区
@@ -76,3 +93,5 @@ updated_at: 2026-12-19T08:48:00+08:00
 
 - `feat/m13-corridor-nav-mesh` 常规合入最新 `origin/main`（`82a78a3`）得到 `b668dba5a5b409ee7deb5b9b50019446484abae7`（原 `1b08628`），`git merge-tree --write-tree origin/main HEAD` 零冲突。
 - 分支实测：**126 / 126 OK**，`node tests/test_js_router_parity.js` (`M13_JS_PARITY_OK:pairs=11:steps=9:meters=2019`)，`node --check` / `check-privacy` / `check-spec specs/m13-corridor-nav-mesh` OK；旧终止标记已移除，请 Claude 复核后重新签发。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
