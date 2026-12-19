@@ -12,4 +12,9 @@
 执行命令：`python3 -m unittest discover -s tests -v`（JS 部分用 Node 实跑）
 
 ## 执行记录
-（实现方填写）
+
+- **分支与基线**：`feat/m19-skill-following-batch`（基于 `origin/feat/m18-manual-paste-import` `72fd8a9`，复用 M18 `static/core/booth_text_parser.js`）
+- **新增测试**：`tests/test_m19_skill_following_batch.py`（7 个用例，覆盖 T19-1~T19-6 及 `/api/skills/comiket-x-research?format=zip` 打包下载与独立解压执行）+ 虚构夹具 `tests/fixtures/following_list_sample.html`
+- **全量回归**：`python3 -m unittest discover -s tests -v` → **Ran 126 tests in 40.747s — OK**（含 M10 / M18 / M19 全部通过）
+- **JS 语法校验**：`node --check docs/skills/comiket-x-research/scripts/extract_following.js docs/skills/comiket-x-research/scripts/filter_candidates.mjs` → **exit 0**
+- **门禁校验**：`python3 scripts/agent_guard.py check-branch && check-privacy && check-spec specs/m19-skill-following-batch` → **全部 OK**

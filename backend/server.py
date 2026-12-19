@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import mimetypes
 import os
 import re
 import threading
 import time
+import zipfile
 from collections import OrderedDict, deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -137,6 +139,32 @@ _RATE_LIMITER = SlidingWindowRateLimiter()
 
 def reset_rate_limits() -> None:
     _RATE_LIMITER.reset()
+
+
+def _build_skill_bundle_zip(skill_path: Path) -> bytes:
+    """Package comiket-x-research SKILL.md, scripts, and M18 parser libs into a zip bundle."""
+    buf = io.BytesIO()
+    skill_dir = skill_path.parent
+    event_code = str(load_event_config().get("event_code") or "C109").strip().upper()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.write(skill_path, "comiket-x-research/SKILL.md")
+        scripts_dir = skill_dir / "scripts"
+        if scripts_dir.is_dir():
+            for file_path in sorted(scripts_dir.rglob("*")):
+                if file_path.is_file() and not file_path.name.startswith("."):
+                    rel = file_path.relative_to(skill_dir).as_posix()
+                    zf.write(file_path, f"comiket-x-research/{rel}")
+        # Bundle M18 parser dependencies & event data so the unzipped Skill runs standalone
+        extra_files = [
+            (STATIC_DIR / "core" / "booth_text_parser.js", "comiket-x-research/scripts/lib/booth_text_parser.js"),
+            (STATIC_DIR / "core" / "coords.js", "comiket-x-research/scripts/lib/coords.js"),
+            (DATA_DIR / "event_config.json", "comiket-x-research/scripts/data/event_config.json"),
+            (DATA_DIR / f"booth_cells_{event_code}.json", f"comiket-x-research/scripts/data/booth_cells_{event_code}.json"),
+        ]
+        for src, arcname in extra_files:
+            if src.is_file():
+                zf.write(src, arcname)
+    return buf.getvalue()
 
 
 def _normalize_sheet_id(raw: str) -> str:
@@ -447,6 +475,16 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 if not skill_path.is_file():
                     self._send_json({"error": "AI 调研 Skill 文件不存在"}, HTTPStatus.NOT_FOUND)
                     return
+                fmt = (qs.get("format") or [""])[0].lower()
+                if fmt == "zip" or (qs.get("bundle") or ["0"])[0] == "1":
+                    bundle_bytes = _build_skill_bundle_zip(skill_path)
+                    self._send_bytes(
+                        bundle_bytes,
+                        "application/zip",
+                        filename="comiket-x-research-skill.zip",
+                        cache="no-cache",
+                    )
+                    return
                 content = skill_path.read_text(encoding="utf-8")
                 if (qs.get("download") or ["0"])[0] == "1":
                     self._send_bytes(
@@ -456,7 +494,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                         cache="no-cache",
                     )
                     return
-                if (qs.get("format") or [""])[0].lower() in ("text", "md", "markdown", "raw"):
+                if fmt in ("text", "md", "markdown", "raw"):
                     self._send_bytes(
                         content.encode("utf-8"),
                         "text/markdown; charset=utf-8",
@@ -467,6 +505,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "name": "comiket-x-research",
                     "filename": "SKILL.md",
+                    "bundle_url": "/api/skills/comiket-x-research?format=zip",
                     "content": content,
                 })
                 return

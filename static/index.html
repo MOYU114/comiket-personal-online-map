@@ -591,15 +591,16 @@
           <span class="ai-skill-badge">comiket-x-research</span>
         </div>
         <p class="ai-skill-desc">
-          让你的本地 AI（Antigravity / Claude / Cursor / ChatGPT 等）加载此 Skill 调研你的 X 关注画师，导出标准 CSV 到本地文件夹，再在下方一键导入。
+          让你的本地 AI（Antigravity / Claude / Cursor 等）加载此 Skill 完整包（含慢速限量脚本），低成本筛选 X 关注列表并导出标准 CSV，再在下方一键导入。
         </p>
         <ol class="ai-skill-steps">
-          <li>下载或复制标准 <code>SKILL.md</code> 给你的本地 AI</li>
-          <li>AI 按偏好筛选参展画师并导出标准 CSV 到本地目录</li>
+          <li>下载完整包（含 <code>SKILL.md</code> + 关注提取与筛选脚本）或复制提示词给本地 AI</li>
+          <li>AI 按默认安全节奏提取并规则筛选参展画师，导出标准 CSV 到本地目录</li>
           <li>在下方选择单个 CSV 或整个输出文件夹一键导入</li>
         </ol>
         <div class="ai-skill-actions">
-          <a class="btn btn-sm btn-primary" id="btnDownloadAiSkill" href="/api/skills/comiket-x-research?download=1" download="comiket-x-research-SKILL.md">📥 下载 SKILL.md</a>
+          <a class="btn btn-sm btn-primary" id="btnDownloadAiSkillBundle" href="/api/skills/comiket-x-research?format=zip" download="comiket-x-research-skill.zip">📦 下载 Skill 完整包 (.zip)</a>
+          <a class="btn btn-sm" id="btnDownloadAiSkill" href="/api/skills/comiket-x-research?download=1" download="comiket-x-research-SKILL.md">📥 仅下载 SKILL.md</a>
           <button type="button" class="btn btn-sm" id="btnCopyAiSkill">📋 复制 Skill 提示词</button>
         </div>
       </div>
