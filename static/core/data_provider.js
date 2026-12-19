@@ -713,8 +713,16 @@
         let failed = 0;
         let lastSyncedAt = null;
         const sessionFailures = [];
+        if (root.ComiketStartup && !isBrowserOffline()) {
+          let me;
+          try { me = await req("/api/auth/me", {skipAuthRedirect:true}); } catch (_) {}
+          if (!me?.authenticated || me.offline || String(me.user?.id)!==uid || uid!==userId()) {
+            return emptyResult({ok:false,remaining:ops.length,error:"请先联网验证身份"});
+          }
+          root.__COMIKET_UI__.authState="authenticated";
+        }
         for (const op of ops) {
-          if (uid !== userId()) break;
+          if (uid !== userId()) return emptyResult({ok:false,remaining:ops.length-replayed-failed});
           try {
             const res = await req(`/api/booths/${encodeURIComponent(op.boothId)}`, {
               method: "PATCH",

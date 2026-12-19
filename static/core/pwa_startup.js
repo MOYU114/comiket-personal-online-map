@@ -29,13 +29,13 @@
   const binding = "cmk.offline.owner";
   let local = false, dirty = false, reconnecting = false;
   let generation = 0;
-  let retryTimer;
+  let retryTimer, attempts = 0;
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("cmk-auth-change") : null;
   function scheduleRecovery() {
     clearTimeout(retryTimer);
     if (!local || !navigator.onLine) return;
     // One delayed check, including captive networks where online never fires.
-    retryTimer=setTimeout(reconnect, 2500);
+    if (attempts < 3) retryTimer=setTimeout(reconnect, [2500,8000,20000][attempts++]);
   }
   function bind(id) {
     try {
@@ -68,13 +68,15 @@
       ui.authState = "authenticated";
       const pending = await ComiketIDBStore.getStore().listPending(owner.id);
       if (owner !== ui.user) return;
+      if (pending.length) await window.__COMIKET_WEB_PROVIDER__?.replayPending();
+      if (owner !== ui.user) return;
       if (pending.length || dirty || ui.routeDraft) {
         notice("已联网 · 保留当前清单"); emit("identity","reverified"); return;
       }
       await loadUserData();
       if (owner === ui.user) { local=false; document.getElementById("cmkConnection")?.remove(); }
     } catch (_) { if (local) notice("离线清单 · 重新连接"); }
-    finally { reconnecting=false; }
+    finally { reconnecting=false; if (local && ui.authState==="offline") scheduleRecovery(); }
   }
   function revoke() {
     generation++;
@@ -127,7 +129,7 @@
     const cached=restore(provider,epoch).catch(()=>emit("offline","unavailable"));
     try {
       const [cfg,me]=await network;
-      if (generation!==epoch && me.authenticated!==false) return null;
+      if (generation!==epoch && (me.authenticated!==false || ui.user)) return null;
       if (!local && !me.offline) generation++;
       if (me.offline) await Promise.race([cached,new Promise(resolve=>setTimeout(resolve,80))]);
       if (local && me.offline) { scheduleRecovery(); return null; }
@@ -138,7 +140,8 @@
       local=false; document.getElementById("cmkConnection")?.remove();
       return [cfg,me];
     } catch(err) {
-      if (!local || err.status===401) throw err;
+      if (err.status===401) { revoke(); throw err; }
+      if (!local) throw err;
       notice("本地清单 · 重新连接"); scheduleRecovery(); return null;
     }
   }

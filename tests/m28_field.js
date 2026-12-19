@@ -20,6 +20,7 @@ function proxy(port) {
       res.on("close",()=>clearTimeout(timer));
       return;
     }
+    if (fault==="shell" && ["/","/index.html","/app.js","/mobile.css"].includes(key)) return;
     if(fault==="all" && key.startsWith("/api/")) return;
     if (key === fault) {
       hits++;
@@ -29,18 +30,13 @@ function proxy(port) {
     }
     const build = version;
     const peer = http.request({hostname:'127.0.0.1',port,method:req.method,
-      path:req.url.replace(/\?cmk=[a-f]{12}$/, ''),
+      path:req.url,
       headers:{...req.headers,'accept-encoding':'identity'}}, r => {
       const parts=[];
       r.on('data',d=>parts.push(d));
       r.on('end',()=>{
         let data=Buffer.concat(parts);
         const headers=r.headers;
-        if (headers['x-cmk-build']) {
-          if (['/','/sw.js','/index.html'].includes(key)) data=Buffer.from(data.toString().replaceAll(headers['x-cmk-build'],build));
-          if (key==='/app.js') data=Buffer.concat([data,Buffer.from(`\nwindow.fixtureBuild='${build}';`)]);
-          headers['x-cmk-build']=build;
-        }
         headers['content-length']=data.length;
         res.writeHead(r.statusCode,headers);
         res.end(data);
@@ -112,6 +108,20 @@ async function main() {
     const a=samples.map(row=>row[i]).sort((a,b)=>a-b);
     console.log(["configured","list+map","gestures"][i],a.length,a[9],a[18],a[19]);
   }
+  fault="shell";
+  console.log("cached navigation with stalled HTML JS CSS",await measure());
+  fault=null;
+  const worker=ctx.serviceWorkers().find(w=>w.url().endsWith("/sw.js"));
+  assert.ok(worker);
+  await worker.evaluate(()=>{self.savedMatch=caches.match.bind(caches);caches.match=()=>new Promise(()=>{});});
+  try {console.log("cache stall",await measure());} finally {await worker.evaluate(()=>{caches.match=self.savedMatch;});}
+  const blocked=await p.evaluate(async()=>{
+    const db=await new Promise((resolve,reject)=>{const req=indexedDB.open("m28-isolated-upgrade",1);req.onsuccess=()=>resolve(req.result);req.onerror=reject;});
+    const store=ComiketIDBStore.createIDBStore({dbName:"m28-isolated-upgrade"});
+    try {await store.open();return false;} catch(e){return e.message.includes("blocked");} finally {db.close();}
+  });
+  assert.ok(blocked);
+  for(let i=0;i<3;i++){await ctx.setOffline(true);await ctx.setOffline(false);}
   fault="all";
   assert.ok(await p.evaluate(()=>navigator.onLine));
   console.log("pending",await measure());
@@ -121,8 +131,9 @@ async function main() {
     await p.waitForFunction(()=>__COMIKET_UI__.authState==="authenticated" && document.querySelector("#listContainer").textContent.includes("架空"),null,{timeout:23000});
     console.log("background verified without online event");
     const other=await ctx.newPage();
-    await other.goto(url);
+    await Promise.all([other.goto(url),p.reload()]);
     await other.waitForFunction(()=>window.__COMIKET_UI__?.booths?.length===2);
+    await p.waitForFunction(()=>window.__COMIKET_UI__?.authState==="authenticated");
     await other.evaluate(()=>document.querySelector("#btnLogout").click());
     await p.waitForSelector("#authOverlay.open");
     assert.equal(await p.evaluate(()=>__COMIKET_UI__.user),null);

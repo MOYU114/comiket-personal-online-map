@@ -10,6 +10,7 @@ const { once } = require('node:events');
 const child = spawn('python3', ['tests/m17_offline_fixture.py']);
 let ctx, server, version = 'aaaaaaaaaaaa', fault, code, hits;
 const profile = fs.mkdtempSync(path.join(os.tmpdir(),'cmk-pwa-'));
+let holdWrites=false;
 function proxy(port) {
   return http.createServer((req,res) => {
     const key = req.url.split('?')[0];
@@ -20,6 +21,7 @@ function proxy(port) {
       res.on("close",()=>clearTimeout(timer));
       return;
     }
+    if (holdWrites && req.method==="PATCH") {res.writeHead(503);res.end("{}");return;}
     if (key === fault) {
       hits++;
       if (code === 'stall') return;
@@ -94,9 +96,13 @@ async function main() {
   await verify(q,version);
   const snapshot=()=>p.evaluate(async()=>JSON.stringify((await ComiketIDBStore.getStore().getSnapshot(__COMIKET_UI__.user.id)).booths));
   const original=await snapshot();
-  version='bbbbbbbbbbbb'; fault='/app.js'; code=500;
+  holdWrites=true;
+  const queue=()=>p.evaluate(async()=>{const store=ComiketIDBStore.getStore();return (await store.listPending(__COMIKET_UI__.user.id)).length;});
+  await p.evaluate(async()=>{const store=ComiketIDBStore.getStore();await store.appendPending(__COMIKET_UI__.user.id,{boothId:__COMIKET_UI__.booths[0].id,patch:{memo:"原备注"}});});
+  version="bbbbbbbbbbbb"; fault="/app.js"; code=500;
   assert.equal(await update(),'redundant');
-  await verify(p,'aaaaaaaaaaaa');
+  assert.equal(await queue(),1);
+  await verify(p,"aaaaaaaaaaaa");
   fault=null;
   assert.equal(await update(),'activated');
   await p.setViewportSize({width:393,height:850});
@@ -106,7 +112,12 @@ async function main() {
   await verify(p,version);
   assert.equal(await q.evaluate(async()=> (await fetch('/app.js?cmk=aaaaaaaaaaaa')).headers.get('X-Cmk-Build')),'aaaaaaaaaaaa');
   await q.close();
-  assert.equal(await snapshot(),original);
+  assert.equal(await queue(),1);
+  holdWrites=false;
+  await p.evaluate(()=>ComiketOffline.syncNow(false));
+  await p.waitForFunction(async()=>!(await ComiketIDBStore.getStore().listPending(__COMIKET_UI__.user.id)).length);
+  const stable=raw=>JSON.parse(raw).map(({id,booth,artist})=>({id,booth,artist}));
+  assert.deepEqual(stable(await snapshot()),stable(original));
   await p.evaluate(()=>document.querySelector('#btnLogout').click());
   await p.waitForSelector('#authOverlay.open');
   await login();
@@ -128,9 +139,10 @@ async function main() {
   await verify(p,version);
   for (const [endpoint,width] of [['config',375],['auth/me',393],['booths',1440],['route',375]]) {
     await p.setViewportSize({width,height:900});
-    fault='/api/'+endpoint; code='stall'; hits=0;
-    await p.reload({waitUntil:'domcontentloaded'});
-    await p.waitForSelector('#startupStage');
+    await p.goto("about:blank");
+    fault="/api/"+endpoint; code="stall"; hits=0;
+    await p.goto(url,{waitUntil:"domcontentloaded"});
+    await p.waitForSelector("#startupStage");
     if (endpoint === "config") {
       await p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2);
     } else if (endpoint === "auth/me") {
@@ -145,7 +157,7 @@ async function main() {
     }
     await p.waitForFunction(()=>ComiketStartup.snapshot().some(e=>e.status==="retry"));
     await p.waitForFunction(()=>ComiketStartup.snapshot().some(e=>e.status==="timeout"));
-    assert.equal(hits,2);
+    assert.equal(hits,2,endpoint+" read count "+hits);
     assert.ok(await p.evaluate(()=>ComiketStartup.snapshot().some(e=>e.status==='retry')));
     if (shots && width!==393) await p.screenshot({path:path.join(shots,`${width===375?'mobile':'desktop'}-${width}-${endpoint}.png`)});
     fault=null;

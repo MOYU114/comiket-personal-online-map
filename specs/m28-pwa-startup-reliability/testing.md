@@ -20,3 +20,6 @@ NODE_PATH 指向 playwright-core，node tests/m28_browser.js；同一持久配�
 使用 tests/m28_field.js 比较 e38896a 与本轮代码，真实 SW + 持久化 Chrome，本地虚拟用户。连续 20 次普通 reload，汇总最近秩 P50/P95/max；业务接口全挂起时检查实际缩放拖动、清单、起点、重连。
 
 2026-12-20：node tests/m28_field.js（20 次刷新、全业务接口挂起、无 online 事件恢复验证及跨窗口退出）、node tests/m28_browser.js、node tests/m17_pwa_browser.js、test_p0_session_restore.py 通过。基线 e38896a 的配置/清单和地图/手势 P50、P95、max 分别 157/232/265、269/316/386、452/669/697 ms；全挂起手势 15444ms（n=1）。保留操作中的本地视图，身份恢复不代表动线已同步。
+
+### 最终验收（SHA 见 phase-m28 reviewed_commit）
+Chrome：node tests/m17_pwa_browser.js、node tests/m28_browser.js、node tests/m28_field.js 通过；含队列、R1–3、缓存和 IDB 阻塞、跨窗口退出。20 次配置/清单地图/手势 P50、P95、最大 194/266/418、212/275/435、381/537/593 ms；全接口挂起 117/122/278 ms、缓存挂起 2352/2397/2546 ms（各一次）。双环境 python3 scripts/agent_guard.py run-tests 按提交记账。旧生产包及真机未验证。
