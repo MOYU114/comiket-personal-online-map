@@ -56,12 +56,12 @@
     if (remainingBooths.length <= 1) return remainingBooths.slice();
 
     // If full ComiketRouter (M3) is loaded, run dynamic optimization via temporary entry
-    if (routerImpl && typeof routerImpl.planRoute === "function" && config && config.entrances) {
+    if (routerImpl && typeof routerImpl.planRoute === "function" && config && (config.entrances || config.hall_entrances || config.passage_rules)) {
       const effectiveMode = mode && mode !== "custom" ? mode : "smart";
       const effectiveTicket = ticketType || "early";
       const planned = routerImpl.planRoute(remainingBooths, {
         day: remainingBooths[0].day || 1,
-        entryId: startPt.id,
+        startOverride: startPt,
         mode: effectiveMode,
         ticketType: effectiveTicket,
         config,
@@ -118,7 +118,7 @@
     const orderedBooths = currentRoute.steps.filter(step => step?.booth)
       .map(step => step.booth.bought ? step.booth : candidateOrder[pendingIndex++]);
 
-    if (routerImpl && typeof routerImpl.planRoute === "function" && config && config.entrances && config.corridor_grids) {
+    if (routerImpl && typeof routerImpl.planRoute === "function" && config && (config.entrances || config.hall_entrances) && config.corridor_grids) {
       const day = currentRoute.day || (orderedBooths[0] && orderedBooths[0].day) || 1;
       const origRouteOrderById = new Map();
       const tempClones = orderedBooths.map((b, idx) => {
@@ -130,7 +130,7 @@
       });
       const replanned = routerImpl.planRoute(tempClones, {
         day,
-        entryId: startPt.id,
+        startOverride: startPt,
         mode: "custom",
         ticketType: ticketType || currentRoute.ticket_type || "early",
         keepCompleted: !!currentRoute.edit,
@@ -245,9 +245,7 @@
         ay: Number(pos.ay ?? pos.y),
       };
 
-      const gpsConfig = config?.entrances
-        ? { ...config, entrances: { ...config.entrances, [startPt.id]: startPt } }
-        : config;
+      const gpsConfig = config;
       const activeRouter = routerImpl || root.ComiketRouter || null;
       const effectiveMode = routeMode || currentRoute.mode || "smart";
       const effectiveTicket = ticketType || currentRoute.ticket_type || "early";

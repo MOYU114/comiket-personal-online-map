@@ -9,6 +9,7 @@ from typing import Any
 from .config import load_event_config
 from .db import get_conn, get_planner_weights, init_db, list_user_booths
 from .route_plan import export_routes
+from .hall_entrances import default_entry_id
 from .router import plan_route
 
 
@@ -61,7 +62,8 @@ def generate_markdown(
             items = list_user_booths(user_id, db_path=db_path)
         else:
             items = []
-        entries = entries_by_day or {int(key): value for key, value in cfg["default_entries"].items()}
+        entries = {day: default_entry_id(cfg, day) for day in days}
+        entries.update(entries_by_day or {})
         routes = {
             day: plan_route(items, day=day, entry_id=entries.get(day), mode=mode, ticket_type=ticket_type,
                             config=cfg, planner_weights=weights,

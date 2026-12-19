@@ -7,6 +7,7 @@ import math
 
 from . import db, router
 from .config import load_event_config
+from .hall_entrances import _has_hall_rules, default_entry_id, normalize_entry_id, resolve_day_entry
 from .route_groups import generator
 
 
@@ -264,12 +265,21 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     if weights is None:
         weights = db.read_planner_weights(conn, uid)
     targets = {booth["id"]: booth for booth in booths if booth["day"] == day and booth["priority"] != "NONE"}
-    if entry is None or entry == "":
-        entry = saved.get("entry") or config["default_entries"][str(day)]
+    saved_entry = saved.get("entry")
+    raw_entry = entry if entry not in (None, "") else (saved_entry or default_entry_id(config, day))
+    if _has_hall_rules(config) and isinstance(saved_entry, str):
+        migrated = normalize_entry_id(config, saved_entry)
+        if migrated != saved_entry:
+            saved = {**saved, "entry": migrated}
+            conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
+                         (json.dumps(saved, ensure_ascii=False), uid, event, day))
     if ticket is None or ticket == "":
         ticket = saved.get("ticket") or "early"
-    if (not isinstance(entry, str) or day not in config["entrances"].get(entry, {}).get("days", [])
-            or not isinstance(ticket, str) or ticket not in router.TICKET_META):
+    try:
+        entry = resolve_day_entry(config, raw_entry, day)["id"]
+    except ValueError:
+        raise ValueError("该日入口或票种无效") from None
+    if not isinstance(entry, str) or not isinstance(ticket, str) or ticket not in router.TICKET_META:
         raise ValueError("该日入口或票种无效")
     legacy = not saved and any(booth["route_order"] > 0 for booth in targets.values())
     fixed = bool(saved) or legacy

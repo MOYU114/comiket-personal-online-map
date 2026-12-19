@@ -12,6 +12,7 @@ from unittest import mock
 
 from backend import auth, db, server
 from backend.config import load_event_config
+from backend.hall_entrances import day_start_doors, default_entry_id, normalize_entry_id
 from backend.router import plan_route
 
 
@@ -192,8 +193,9 @@ console.log(JSON.stringify(cases.map(item => router.planRoute(item.booths, {
 }))));
 """
         for case in scenarios:
-            if case["entry_id"] not in config["entrances"]:
-                case["entry_id"] = config["default_entries"][str(case["day"])]
+            valid = {door["id"] for door in day_start_doors(config, case["day"])}
+            mapped = normalize_entry_id(config, case["entry_id"])
+            case["entry_id"] = mapped if mapped in valid else default_entry_id(config, case["day"])
         result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, check=True, text=True,
                                 input=json.dumps(scenarios))
         plans = json.loads(result.stdout)
