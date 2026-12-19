@@ -13,6 +13,7 @@ from typing import Any
 
 from backend.config import DATA_DIR, load_event_config
 from backend.coords import load_booth_cells, resolve_booth_coords
+from backend.hall_entrances import day_start_doors
 from backend.router import (
     NAV_CHECK_RECT_EPS,
     _attach_point_to_nav_graph,
@@ -91,7 +92,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                     )
 
             # All entrances attach collision-free
-            for eid, ent in self.cfg["entrances"].items():
+            for eid, ent in ((door["id"], door) for door in day_start_doors(self.cfg, 1)):
                 if ent["map_id"] != mid:
                     continue
                 att = _attach_point_to_nav_graph(ent, mdata, self.cfg)
@@ -173,7 +174,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 pairs_to_test.append((ra, rb, f"{a_code} -> {b_code}"))
 
             # Add entrance -> representative booths
-            map_entrances = [e for e in self.cfg["entrances"].values() if e["map_id"] == mid]
+            map_entrances = [door for door in day_start_doors(self.cfg, 1) if door["map_id"] == mid]
             for ent in map_entrances:
                 for c in rng.sample(map_cells, min(10, len(map_cells))):
                     code = f"{c['hall']} {c['block']}-{c['number']:02d}a"

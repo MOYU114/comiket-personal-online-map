@@ -262,7 +262,7 @@ class RouteEditorTests(unittest.TestCase):
         self.assertEqual(saved, route_plan.read_route(self.uid))
         self.assertEqual(saved["start_clock"], "12:30")
         self.assertEqual(route_plan.read_route(self.uid, 2)["start_clock"], "10:30")
-        self.assertEqual(saved["entry"]["id"], "e1_wall")
+        self.assertEqual(saved["entry"]["id"], "E1a")  # 旧 e1_wall 自动迁移到新门位
         self.assertIn(saved["ticket_label"], exporter.generate_markdown(user_id=self.uid))
         self.assertTrue(route_plan.read_route(self.uid, 1, "e1_galleria", "early")["edit"]["context_changed"])
 
@@ -482,7 +482,7 @@ class RouteEditorTests(unittest.TestCase):
             draft = call("route/preview", body)["route"]
             for route in (current, draft):
                 self.assertEqual(ids(route), self.ids)
-                self.assertEqual((route["entry"]["id"], route["ticket_type"], route["start_clock"]), ("e1_wall", "pm", "12:30"))
+                self.assertEqual((route["entry"]["id"], route["ticket_type"], route["start_clock"]), ("E1a", "pm", "12:30"))
                 self.assertEqual(route["edit"]["locks"], locked["edit"]["locks"])
                 self.assertEqual(route["steps"][1]["corridor_pts"], locked["steps"][1]["corridor_pts"])
             self.assertEqual(backup.call_count, 2)
