@@ -15,7 +15,6 @@ async function newPage(browser, mobile) {
   page.setDefaultTimeout(6000);
   page.on("pageerror", error => errors.push(error.message));
   page.on("dialog", async dialog => {
-    if (dialog.type() === "confirm" && dialog.message().includes("旧记录全部属于 C109")) return dialog.accept();
     errors.push(dialog.message());
     await dialog.dismiss();
   });
@@ -229,6 +228,7 @@ async function online(browser) {
   });
   await page.goto(`${origin}/#share_text=${encodeURIComponent("1日目 東1【イ04a】")}`);
   await page.waitForFunction(() => window.__COMIKET_UI__?.route);
+  assert.equal(await page.locator("#boothHistory").count(), 0);
   await expectBooth(page, "東1 イ-04a");
   await page.click("#xModalCancel");
   await page.click("#btnAddFromX");
@@ -473,18 +473,18 @@ async function offline(browser) {
   await page.click("#xfEditLocation");
   assert.equal(await page.inputValue("#xfHall"), "西4");
   assert.equal(await page.inputValue("#xfNumber"), "0123");
-  const saved = database.prepare("SELECT id FROM booths").get();
-  database.exec("UPDATE booths SET event_code=''");
+  const saved = database.prepare("SELECT * FROM booths").all();
+  database.exec("ALTER TABLE booths DROP COLUMN event_code");
   await page.reload();
+  await page.waitForFunction(() => window.__COMIKET_UI__?.route);
+  assert.deepEqual(database.prepare("SELECT * FROM booths").all(), saved);
+  assert.equal(await page.locator("#boothHistory").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.__COMIKET_UI__.booths.map(booth => booth.id)), [saved[0].id]);
+  await page.locator('.day-tab[data-day="2"]').evaluate(button => button.click());
   await page.click('[data-mobile-tab-target="list"]');
-  await page.click("#boothHistory summary");
-  await page.waitForSelector("#boothHistoryConfirm:enabled");
-  assert.equal(await page.evaluate(() => window.__COMIKET_UI__.booths.length), 0);
-  assert.match(await page.textContent("#boothHistoryRows"), /架空オフライン堂/);
-  await page.click("#boothHistoryConfirm");
-  await page.waitForFunction(() => window.__COMIKET_UI__.booths.length === 1);
-  assert.equal(await page.evaluate(() => window.__COMIKET_UI__.booths[0].id), saved.id);
-  assert(await page.isHidden("#boothHistory"));
+  await page.locator("#listContainer [data-edit]").first().click();
+  await expectBooth(page, "西4 No.0123");
+  assert.equal(await page.inputValue("#xfCircle"), "架空オフライン堂");
   await page.close();
   database.close();
 }

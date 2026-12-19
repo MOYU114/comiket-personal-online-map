@@ -868,66 +868,6 @@ function clearAutofilledSearchIfNeeded() {
   return false;
 }
 
-const historyPanel = document.getElementById("boothHistory");
-const historyRows = document.getElementById("boothHistoryRows");
-const historyExport = document.getElementById("boothHistoryExport");
-const historyConfirm = document.getElementById("boothHistoryConfirm");
-let historyRecords = [];
-let historyRequest = 0;
-
-function showBoothHistory(count) {
-  historyRequest++;
-  historyRecords = [];
-  historyPanel.open = false;
-  historyPanel.hidden = !count;
-  historyRows.replaceChildren();
-  historyExport.disabled = historyConfirm.disabled = true;
-  historyPanel.querySelector("summary").textContent = count ? `${count} 条旧记录待核对届次，自动推送已暂停` : "";
-  if (count) showToast("旧清单未指定届次，请在清单中核对");
-}
-
-historyPanel.addEventListener("toggle", async () => {
-  const request = ++historyRequest;
-  historyExport.disabled = historyConfirm.disabled = true;
-  if (!historyPanel.open) return;
-  historyRows.textContent = "正在读取旧清单…";
-  try {
-    const rows = await boothData.listUnassignedBooths();
-    if (request !== historyRequest) return;
-    if (!rows.length) return loadUserData();
-    historyRecords = rows;
-    const prompt = ui.booths.length ? "本届已有记录，请导出旧清单后逐条核对。" : "确认前不计入本届预算或路线，也不会合并旧记录。";
-    historyRows.textContent = [prompt, ...rows.map(row => `第 ${row.day} 天 · ${row.booth} · ${row.artist || row.circle}`)].join("\n");
-    historyExport.disabled = false;
-    historyConfirm.disabled = Boolean(ui.booths.length);
-  } catch (error) {
-    if (request === historyRequest) historyRows.textContent = error.message;
-  }
-});
-
-historyExport.addEventListener("click", () => {
-  const csv = providers.exportBoothsToCsv(historyRecords);
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  link.download = "booths-unassigned.csv";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-});
-
-historyConfirm.addEventListener("click", async () => {
-  const eventCode = ui.config.event_code;
-  if (ui.booths.length) return showToast("本届已存在记录，请先导出核对");
-  if (!confirm(`确认这 ${historyRecords.length} 条旧记录全部属于 ${eventCode}？将保留原 ID、配置与重复记录。`)) return;
-  const request = historyRequest;
-  historyConfirm.disabled = true;
-  try {
-    await boothData.confirmBoothEvent({ event_code: eventCode, versions: historyRecords.map(row => [row.id, row.updated_at]) });
-    if (request === historyRequest) await loadUserData();
-  } catch (error) {
-    if (request === historyRequest) showToast(error.message + "，请重新展开核对");
-  }
-});
-
 async function loadUserData() {
   const owner = ui.user;
   if (!ui.config) {
@@ -935,10 +875,9 @@ async function loadUserData() {
     if (owner !== ui.user) return;
     applyConfig(cfg);
   }
-  const data = await boothData.listBoothsWithStatus();
+  const booths = await boothData.listBooths();
   if (owner !== ui.user) return;
-  showBoothHistory(data.unassigned_count);
-  ui.booths = data.booths;
+  ui.booths = booths;
   ui.lastPrioById = {};
   for (const b of ui.booths) {
     if (b.priority !== "NONE") ui.lastPrioById[b.id] = b.priority;
@@ -3724,13 +3663,13 @@ function driveAuthHeaders() {
 }
 
 function scheduleFrontendAutoSync() {
-  if (boothData.isOffline || !historyPanel.hidden) return;
+  if (boothData.isOffline) return;
   const st = ui.cloudStatus;
   if (!st || !st.auto_sync_sheet || st.sheet_auth_mode !== "user_oauth" || !st.google_sheet_id) return;
   if (!hasValidDriveToken()) return;
   clearTimeout(frontendAutoSyncTimer);
   frontendAutoSyncTimer = setTimeout(async () => {
-    if (!historyPanel.hidden || !hasValidDriveToken()) return;
+    if (!hasValidDriveToken()) return;
     try {
       const res = await api("/api/cloud/push", {
         method: "POST",
@@ -4090,9 +4029,6 @@ document.getElementById("btnCloudSave").onclick = async () => {
 };
 
 document.getElementById("btnCloudPush").onclick = async () => {
-  if (!historyPanel.hidden && (!ui.booths.length || !confirm("旧记录尚未核对，推送仅包含本届清单。确认覆盖云端表格？"))) {
-    return setCloudStatusMsg("请先在清单中核对旧记录的届次", "warn");
-  }
   const form = readCloudFormPayload();
   if (!form.google_sheet_id) {
     setCloudStatusMsg("请先点击「一键新建我的 Comiket 表格」或「从云盘选择表格」绑定表格", "warn");
@@ -4576,7 +4512,6 @@ function clearSessionState() {
   window.ComiketRerouteUi?.syncUi();
   ui.entryByDay = {};
   ui.ticketByDay = {};
-  showBoothHistory(0);
   boothSession = null;
   pickingForForm = false;
   boothForm.reset();

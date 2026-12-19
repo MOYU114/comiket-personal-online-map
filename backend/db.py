@@ -316,6 +316,7 @@ def init_db(db_path: Path | None = None) -> None:
                 """
             )
             # Safe schema migrations for existing SQLite databases
+            conn.execute("BEGIN IMMEDIATE")
             user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "email_verified" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
@@ -350,6 +351,8 @@ def init_db(db_path: Path | None = None) -> None:
             for col_name, col_def in booth_migrations:
                 if col_name not in booth_cols:
                     conn.execute(f"ALTER TABLE booths ADD COLUMN {col_name} {col_def}")
+                    if col_name == "event_code":
+                        conn.execute("UPDATE booths SET event_code = ? WHERE event_code = ''", (_current_event(),))
 
             # Purge expired sessions and any legacy pre-hash plaintext session tokens (non-SHA256 hex)
             conn.execute(
@@ -670,13 +673,10 @@ def confirm_user_booth_event(
         config = load_event_config()
         if not isinstance(event_code, str) or not event_code.strip() or event_code != config["event_code"]:
             raise BoothConflict("BOOTH_STALE", [])
-        current = conn.execute(
-            "SELECT 1 FROM booths WHERE user_id = ? AND event_code = ? LIMIT 1", (user_id, event_code),
-        ).fetchone()
         unassigned = dict(conn.execute(
             "SELECT id, updated_at FROM booths WHERE user_id = ? AND event_code = ''", (user_id,),
         ))
-        if current or unassigned != expected:
+        if unassigned != expected:
             raise BoothConflict("BOOTH_STALE", [])
         result = conn.executemany(
             "UPDATE booths SET event_code = ?, updated_at = ? "

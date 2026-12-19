@@ -33,7 +33,8 @@ flowchart TB
 
 ## 2. 模块边界与依赖关系
 
-- **M21（展位选择、查重和回填）**：`static/core/booth_selector.js` 按当届 `booth_halls` 和 M8 格库校验展馆、区块、编号与席位，二级确认只返回地址。`static/app.js` 维护一级会话和地图视图快照，M15 点格、M18 粘贴与编辑共用预览；按会话、日期和请求次序丢弃迟到响应。`static/core/booth_form.js` 区分固定编辑与可撤销回填，生成带版本的差量更新。`static/core/booth_identity.js` 在 Web 与离线端按届次、参展日和整桌重叠关系筛选候选；`backend/booth_identity.py` 在服务端解析、校验地址与重叠。写入时由 `backend/db.py` 或 `static/core/data_provider.js` 在当前用户库的 SQLite 事务内重新检查版本和占用；未知席位不会推定为整桌，未归属届次的历史行不作当届候选。共享资源由 `scripts/sync_mobile_assets.py` 同步，不打包个人数据。
+- **M21（展位选择、查重和回填）**：`static/core/booth_selector.js` 按当届 `booth_halls` 和 M8 格库校验展馆、区块、编号与席位，二级确认只返回地址。`static/app.js` 维护一级会话和地图视图快照，M15 点格、M18 粘贴与编辑共用预览；按会话、日期和请求次序丢弃迟到响应。`static/core/booth_form.js` 区分固定编辑与可撤销回填，生成带版本的差量更新。`static/core/booth_identity.js` 在 Web 与离线端按届次、参展日和整桌重叠关系筛选候选；`backend/booth_identity.py` 在服务端解析、校验地址与重叠。写入时由 `backend/db.py` 或 `static/core/data_provider.js` 在当前用户库的 SQLite 事务内重新检查版本和占用；未知席位不会推定为整桌。共享资源由 `scripts/sync_mobile_assets.py` 同步，不打包个人数据。
+  - M21 前只有 C109。Web 与 Android 都在首次增加 `booths.event_code` 列时，给原有行补记当前届次，保留 ID、写入版本及手排顺序。已有该列的库不重复回填，不改写其他届次。加载清单和同步无需人工确认。新用户示例行不参与占用判定，真实同址新增与示例并存。
 - **M14（清单导入）**：`backend/catalog_csv.py` 与 `static/core/catalog_csv.js` 解析チェックリスト和通用表，按活动日期、M8 格库和用户配色生成预览。Web 确认后经 `backend/db.py` 合并或覆盖，离线 `static/core/data_provider.js` 写入 SQLite。原始文件不落盘，额外列只取 HTTP(S) 链接。空展位标记为 `pending` 并排除出路线。两端共用 `tests/fixtures/catalog_golden.csv`。
 - **M12（半格精确涂色）与摊位格几何**：`backend/cell_geometry.py` 与 `static/core/cell_geometry.js` 为 Python 与前端共享的同构半格几何计算模块，基于 M8 官方摊位格模型计算 `a` / `b` / `ab` 精确多边形与标注位置，同时服务 Web 地图叠加层与 PDF 导出。
 - **M11（高清矢量路线图 PDF 导出）**：`backend/pdf_exporter.py` 基于 PyMuPDF（`fitz`）与 `backend/cell_geometry.py`、`backend/router.py` 直接在官方底图 PDF 上叠加半格色块、编号徽标与路线折线，无需无头浏览器即可导出可打印的 Web Catalog 风格矢量 PDF。

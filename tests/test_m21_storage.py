@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import csv
 import http.client
+import io
 import json
 import multiprocessing
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -276,14 +279,16 @@ class TestBoothStorage(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(httpd.shutdown)
 
-    def request(self, method, body=None, suffix="", user_id=OWNER):
+    def request(self, method, body=None, suffix="", user_id=OWNER, *, path="/api/booths"):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         headers = {"Content-Type": "application/json"}
         if user_id:
             headers["Authorization"] = "Bearer " + self.tokens[user_id]
         try:
-            connection.request(method, "/api/booths" + suffix, json.dumps(body) if body else None, headers)
+            connection.request(method, path + suffix, json.dumps(body) if body else None, headers)
             response = connection.getresponse()
+            if response.headers.get_content_type() == "text/csv":
+                return response.status, response.read()
             return response.status, json.loads(response.read())
         finally:
             connection.close()
@@ -292,11 +297,78 @@ class TestBoothStorage(unittest.TestCase):
         with db.get_conn() as conn:
             return {row["id"]: dict(row) for row in conn.execute("SELECT * FROM booths")}
 
-    def test_http_unassigned_upgrade_and_atomic_confirmation(self):
+    def test_http_pre_event_database_upgrade_preserves_records_and_order(self):
+        raw = "  東１　ｶ―００４Ａ  "
+        with db.get_conn() as conn:
+            conn.execute("ALTER TABLE booths DROP COLUMN event_code")
+            conn.execute("ALTER TABLE booths DROP COLUMN is_example")
+            conn.executemany(
+                "INSERT INTO booths(id,user_id,artist,booth,updated_at,route_order,memo,heat_override,followers) "
+                "VALUES (?,?,?,?,?,?,'  原备忘  ',83,-1)",
+                [("first", OWNER, "虚构甲", raw, "legacy", 3),
+                 ("second", OWNER, "虚构乙", raw, "legacy", 1),
+                 ("third", OWNER, "虚构丙", "東1 カ-05b", "2025-01-01T00:00:00+00:00", 2),
+                 ("private", OTHER, "虚构丁", raw, "legacy", 1)],
+            )
+        expected = {key: {**row, "event_code": EVENT, "is_example": 0} for key, row in self.stored_booths().items()}
+        db.init_db()
+        self.assertEqual(self.stored_booths(), expected)
+        self.start_http()
+
+        def check_views(route_ids):
+            status, listing = self.request("GET")
+            self.assertEqual((status, listing["unassigned_count"]), (200, 0))
+            records = listing["booths"]
+            self.assertEqual([record["id"] for record in records], sorted(route_ids))
+            for record in records:
+                stored = expected[record["id"]]
+                for field in ("event_code", "updated_at", "booth", "route_order", "memo"):
+                    self.assertEqual(record[field], stored[field])
+            status, route = self.request("GET", path="/api/route?day=1&mode=custom")
+            self.assertEqual((status, [step["booth_id"] for step in route["steps"]]), (200, route_ids))
+            status, data = self.request("GET", path="/api/export/csv")
+            self.assertEqual(status, 200)
+            exported = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+            self.assertEqual([(row["id"], row["booth"], int(row["route_order"])) for row in exported],
+                             [(row["id"], row["booth"], row["route_order"]) for row in records])
+            status, result = self.request("GET", path="/api/export/markdown?mode=custom")
+            self.assertEqual(status, 200)
+            for artist in ("虚构甲", "虚构乙", "虚构丙", "虚构丁"):
+                self.assertEqual(artist in result["markdown"], artist in [row["artist"] for row in records])
+            return records
+
+        records = check_views(["second", "third", "first"])
+        self.assertEqual(self.request("GET", suffix="?scope=unassigned"), (200, {"booths": []}))
+        status, saved = self.request("POST", edit(records[2], memo="新备忘"))
+        self.assertEqual((status, saved["updated"], saved["booth"]["id"]), (200, True, "third"))
+        self.assertNotEqual(saved["booth"]["updated_at"], expected["third"]["updated_at"])
+        expected["third"].update(memo="新备忘", updated_at=saved["booth"]["updated_at"])
+        status, deleted = self.request("DELETE", suffix="/second")
+        self.assertEqual((status, deleted["deleted"]), (200, "second"))
+        del expected["second"]
+        db.init_db()
+        self.assertEqual(self.stored_booths(), expected)
+        self.assertEqual(check_views(["third", "first"]), [records[0], saved["booth"]])
+
+    def test_failed_event_backfill_rolls_back_column_and_allows_retry(self):
+        with db.get_conn() as conn:
+            conn.execute("ALTER TABLE booths DROP COLUMN event_code")
+            conn.execute("INSERT INTO booths(id,user_id,updated_at) VALUES ('first',?,'old')", (OWNER,))
+            conn.execute("CREATE TRIGGER reject_upgrade BEFORE UPDATE ON booths "
+                         "BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        before = self.stored_booths()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "fixture"):
+            db.init_db()
+        self.assertEqual(self.stored_booths(), before)
+        with db.get_conn() as conn:
+            conn.execute("DROP TRIGGER reject_upgrade")
+        db.init_db()
+        self.assertEqual(self.stored_booths(), {"first": {**before["first"], "event_code": EVENT}})
+
+    def test_http_unassigned_isolation_and_atomic_confirmation(self):
         raw = "  東１　ｶ―００４Ａ  "
         links = [{"label": "旧标签", "url": "https://example.test/old"}]
         with db.get_conn() as conn:
-            conn.execute("ALTER TABLE booths DROP COLUMN event_code")
             conn.executemany(
                 "INSERT INTO booths(id,user_id,booth,updated_at,route_order,memo,heat_override,followers,links_json) "
                 "VALUES (?,?,?,?,7,'  原备忘  ',83,-1,?)",
@@ -378,9 +450,20 @@ class TestBoothStorage(unittest.TestCase):
         with db.get_conn() as conn:
             conn.execute("UPDATE booths SET updated_at = 'new' WHERE id = 'second'")
         reject(payload)
-        self.create(day=3)
-        reject({**payload, "versions": [versions[0], ["second", "new"]], "force_new": True})
+        current = self.create(day=3)
+        fresh = [versions[0], ["second", "new"]]
+        reject({**payload, "force_new": True})
+        reject({**payload, "versions": [*fresh, [current["id"], current["updated_at"]]], "force_new": True})
         self.assertEqual(len(self.request("GET", suffix="?scope=unassigned")[1]["booths"]), 2)
+        confirmation = {**payload, "versions": fresh}
+        status, result = self.request("POST", confirmation, "/confirm-event")
+        self.assertEqual((status, result["unassigned_count"]), (200, 0))
+        self.assertEqual([record["id"] for record in result["booths"]], ["first", "second", current["id"]])
+        self.assertEqual(result["booths"][2], current)
+        self.assertEqual(self.request("GET"), (200, result))
+        status, stale = self.request("POST", confirmation, "/confirm-event")
+        self.assertEqual((status, stale["code"]), (409, "BOOTH_STALE"))
+        self.backup.assert_called_once_with()
 
     def test_http_session_isolation_create_edit_stale_and_patch_move(self):
         self.start_http()

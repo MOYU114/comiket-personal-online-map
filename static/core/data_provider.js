@@ -538,20 +538,26 @@
       return (...args) => enqueue(() => operation(...args));
     }
 
+    async function transaction(operation) {
+      const step = (method, sql) => driver.transactionStep ? driver.transactionStep(method, sql) : driver.execute(sql);
+      await step("beginTransaction", "BEGIN IMMEDIATE;");
+      try {
+        const result = await operation();
+        await step("commitTransaction", "COMMIT;");
+        return result;
+      } catch (error) {
+        await step("rollbackTransaction", "ROLLBACK;");
+        throw error;
+      }
+    }
+
     function write(operation) {
       return (...args) => enqueue(async () => {
         await ensureInit();
-        const step = (method, sql) => driver.transactionStep ? driver.transactionStep(method, sql) : driver.execute(sql);
-        await step("beginTransaction", "BEGIN IMMEDIATE;");
-        let result;
-        try {
+        const result = await transaction(async () => {
           mutationTime = utcNowIso(await _getMeta("last_local_mutation_at"));
-          result = await operation(...args);
-          await step("commitTransaction", "COMMIT;");
-        } catch (error) {
-          await step("rollbackTransaction", "ROLLBACK;");
-          throw error;
-        }
+          return operation(...args);
+        });
         if (result.booths) remember(result.booths);
         else if (Array.isArray(result)) remember(result);
         return result;
@@ -615,7 +621,15 @@
           await driver.execute("ALTER TABLE booths ADD COLUMN popularity_preset TEXT;");
         }
         if (!colNames.has("event_code")) {
-          await driver.execute("ALTER TABLE booths ADD COLUMN event_code TEXT NOT NULL DEFAULT '';");
+          const event = identity.eventCode((await loadConfig()).event_code);
+          if (!event) throw staleBooth();
+          await transaction(async () => {
+            const columns = await driver.query("PRAGMA table_info(booths)", []);
+            if (columns.some(column => column.name === "event_code")) return;
+            await driver.execute("ALTER TABLE booths ADD COLUMN event_code TEXT NOT NULL DEFAULT '';");
+            await driver.run("UPDATE booths SET event_code = ? WHERE event_code = ''", [event]);
+            if (await unassignedCount()) throw staleBooth();
+          });
         }
       }
       const curVer = await _getMeta("sync_version");
@@ -788,8 +802,6 @@
         }
         expected.set(id, version);
       }
-      const current = await driver.query("SELECT id FROM booths WHERE event_code = ? LIMIT 1", [event]);
-      if (current.length) throw staleBooth();
       const pending = await driver.query("SELECT id, updated_at FROM booths WHERE event_code = ''", []);
       if (pending.length !== expected.size) throw staleBooth();
       for (const row of pending) {
@@ -798,7 +810,8 @@
       }
       await driver.run("UPDATE booths SET event_code = ?, updated_at = ? WHERE event_code = ''", [event, mutationTime]);
       const booths = await listBooths();
-      if (booths.length !== expected.size || await unassignedCount()) throw staleBooth();
+      const confirmed = booths.filter(row => expected.has(row.id) && row.updated_at === mutationTime);
+      if (confirmed.length !== expected.size || await unassignedCount()) throw staleBooth();
       await _bumpSyncVersion();
       return { booths, unassigned_count: 0 };
     }
@@ -1177,14 +1190,9 @@
       if (!cloudTransport || typeof cloudTransport.pushSnapshot !== "function") {
         throw new Error("未配置云端同步通道（离线模式下请使用本地 CSV/JSON 备份）");
       }
-      async function ensureReviewed() {
-        await ensureInit();
-        if (await unassignedCount()) throw boothError("BOOTH_STALE", "旧清单的届次尚未核对，已暂停云端推送");
-      }
-      if (cloudTransport.pullSnapshot) await enqueue(ensureReviewed);
+      if (cloudTransport.pullSnapshot) await enqueue(ensureInit);
       const remote = cloudTransport.pullSnapshot ? snapshotRows(await cloudTransport.pullSnapshot()) : [];
       const { booths, meta } = await enqueue(async () => {
-        await ensureReviewed();
         const booths = await listBooths();
         await checkReconnect(remote, booths);
         return { booths, meta: await getSyncMeta() };
@@ -1295,7 +1303,7 @@
         }
       },
       async execute(statements) {
-        return sqlitePlugin.execute({ database: conn, statements, transaction: true });
+        return sqlitePlugin.execute({ database: conn, statements, transaction: !inTransaction });
       },
       async transactionStep(method, sql) {
         if (typeof sqlitePlugin[method] === "function") {

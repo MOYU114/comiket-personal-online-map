@@ -34,7 +34,7 @@
 | T14 | AC4、AC5、AC6 | 编辑记录甲排除自身。换日改到记录乙位置，必须显示冲突，不能暗中改成乙。更正为空位后仍保存甲的 ID，原坐标与自动层级更新，人工覆写不丢 |
 | T15 | AC5、AC6、AC8 | 双击、请求超时重试、两个连接并发新增同一位置、强制新增、提交前其他端改动或删除。重读仅一条、预算和路线不重复，版本冲突保留草稿。更新成功但刷新失败只重试刷新 |
 | T16 | AC1、AC3、AC7 | 连续改第 1 → 2 → 3 天，二级取消保留第 3 天，一级取消恢复原日或全部、缩放、中心和选中点。切账号或重开后旧响应无效。模拟保存失败再重试，不丢输入 |
-| T17 | AC4、AC6、AC8 | 其他用户或不同届相同地址互不可见。旧届次不明不混入当前候选。验证已导入、已同步记录可参与当届查重。离线冲突重连后须核对，不静默覆盖 |
+| T17 | AC4、AC6、AC8 | 其他用户或不同届相同地址互不可见。Web 与安卓离线各从无 `event_code` 列的 C109 库升级，清单、站序、路线、导出、编辑和删除均正常；已有列时不重复赋值。已导入、已同步记录可参与当届查重。离线冲突重连后须核对，不静默覆盖 |
 | T18 | AC5、AC8 | 仅修改一个字段，其他 `0`、`false`、空值、未知热度、未标注席位保持。链接重复不追加，拒绝非 HTTP(S) 地址。恶意名称按文本显示，无内联事件 |
 | T19 | AC1、AC2、AC3、AC8 | 320、375、390 像素及桌面检查五列、禁用项、可见焦点、键盘、读屏、滚动、确认和取消。地图点不被底部面板遮住。Android 断网重复添加、换日、回填、保存、重开，与 Web 结果一致 |
 
@@ -68,3 +68,12 @@ node tests/test_js_router_parity.js
 - T10–T15、T17–T18：使用 S、¥5,000、已确认、35 分、手动 82、已买、手排与带标签链接夹具；提交仅含新增链接及 ID/版本，其他字段不变。验证差异选择、撤销、撞位不换 ID、丢包后重读、双击只写一次、写成功后仅重试刷新。`test_m21_storage.py` 以独立进程和 HTTP 验证抢占、版本、删除、跨用户/届次隔离；`test_m21_offline.py` 验证 SQLite 并发、回滚、旧库版本全集、重复历史、断网重连冲突。旧记录不自动归属，核对前暂停自动推送。
 - T19：Chrome 桌面 1280×900 和断网手机 320×568、375×812、390×812，核对五列、44px 触控区、键盘方向、焦点、取消与遮挡。用 `sync_mobile_assets` 生成资源，模拟 Capacitor 插件调用真实 `node:sqlite`，验证断网手填、粘贴、回填、跨日、保存和重开。证据：[320](design/keyboard-320.png) · [375](design/keyboard-375.png) · [390](design/keyboard-390.png) · [桌面](design/keyboard-1280.png) · [地图预览](design/mobile-preview.png) · [重复回填](design/refill.png)。
 - 限制：未运行实体 Android 设备、iPhone Safari、系统软键盘和读屏实听；X 与云端仅用本地桩，未访问真实服务。M20 固定动线与移日的联合回归随 M20 提审。
+
+## 2026-12-19 · R1 旧库升级复验（取代首轮手动核对方案）
+
+实现 `23995876261e6997adc1057d251a00626ca3e352`，复验集成基线 `7c570ac`，暂合后的实测 Git 树 `f5016c5e1eac49b19eb28bc42a6ced483da359cb`。随后仅同步本节和任务勾选，最终 SHA 见原评审单。全部使用虚构用户及社团、临时 SQLite、回环 HTTP 和拦截外网的 Chrome。
+
+- `M21_BROWSER=1 python3 -B -m unittest discover -s tests -q`（Node 22、Playwright 可经 `NODE_PATH` 加载）：功能分支 **208/208**（50.367 秒），集成 **208/208**（45.875 秒），均零失败、零跳过。`node tests/test_js_router_parity.js` 均通过，11 对路径、9 站、2019 米。`check-branch`、`check-privacy`、`check-spec specs/m21-booth-selector`、`git diff --check` 通过。
+- T17 Web：`test_http_pre_event_database_upgrade_preserves_records_and_order` 用无 `event_code`、无 `is_example` 的旧表，核对跨用户隔离、同址重复、原文、版本、手排、HTTP 清单与路线、CSV/Markdown、编辑、删除和重启。`test_failed_event_backfill_rolls_back_column_and_allows_retry` 注入失败，验证新增列和数据一起回滚，重试成功。
+- T17 离线：`test_pre_event_sqlite_upgrade_preserves_routes_exports_and_edits` 使用真实 SQLite，核对失败重试、原始行、同步版本、路线、CSV/Markdown、编辑、删除和重开。已有届次列不重复赋值；两端均验证本届已有数据也能按完整版本核对残余空值，旧版本和跨用户请求仍拒绝。
+- T19 浏览器：Web 与模拟 Capacitor 均未渲染旧面板。离线端将已保存记录还原为无届次列结构后重载，整行保持不变，无需确认即可从列表重新编辑。专项 10/10。未使用 Android 真机或真实云服务。
