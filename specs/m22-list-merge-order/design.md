@@ -29,7 +29,7 @@
 | `static/mobile.css` | 公共 | 不动（由 `route_editor.css` 覆盖） |
 | `tests/**`、`specs/**`、`docs/design/architecture.md` | 共享 | 测试、规格、架构文档同步 |
 
-`sync_mobile_assets.py` 会 `rglob` 复制 `static/` 全量并把 `src="/core/` 改相对路径；新 CSS 用 `./route_editor.css` 相对引用，无需改离线同步脚本。
+`sync_mobile_assets.py` 会 `rglob` 复制 `static/` 全量并把 `src="/core/` 改相对路径；页面统一用 `/route_editor.css`（与 `test/integration` 上 M20 第 3 期已有的同名文件一致），并在 `scripts/sync_mobile_assets.py` 补一条 `href="/route_editor.css"` → `./route_editor.css` 的离线打包改写，保证安卓 WebView 加载同一份样式。该脚本属 `offline` 范围，已在评审单 `scope_exempt` 声明理由。
 
 ## 3. 共享插队逻辑（`route_editor_list.js` 纯函数）
 

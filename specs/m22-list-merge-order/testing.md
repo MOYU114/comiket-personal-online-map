@@ -30,7 +30,7 @@ NODE_PATH=/private/tmp/pw/node_modules M22_SCREENSHOTS=specs/m22-list-merge-orde
 - **全量单测**：`python3 -B -m unittest discover -s tests -q` → **Ran 290 tests, OK (skipped=1)**（原 285 + 新增 5 个纯函数用例）。中途一次并发负载下 `test_tc_m13_08_performance_benchmark` 因 841ms > 500ms 阈值偶发失败，单独重跑 8.5s 通过、再次全量全绿；该用例为纯 Python 路网性能基准，本分支未改 `backend/router.py`。
 - **M22 纯函数**：`python3 -B -m unittest tests.test_m22_list_merge_order -q` → 5/5 通过。
 - **浏览器**：`M22_SCREENSHOTS=... node tests/m22_browser.js` → `1440px HTTP + SQLite OK`、`375px Capacitor SQLite bridge OK`，控制台 `pageerror` 为空、无 `/api/route/order` 旧写入。桌面为登录态 HTTP + 服务端 SQLite；375px 为 Chrome 模拟 Capacitor 插件接 `node:sqlite` 真库并拦截所有 `/api/` 请求（断网离线路径）。
-- **离线一致性**：`python3 scripts/sync_mobile_assets.py` 复制 42 个文件，`mobile/www/core/route_editor_list.js`、`mobile/www/route_editor.css` 到位，`index.html` 的 `src="/core/route_editor_list.js"` 自动改写成 `./core/route_editor_list.js`。
+- **离线一致性**：`python3 scripts/sync_mobile_assets.py` 复制 42 个文件，`mobile/www/core/route_editor_list.js`、`mobile/www/route_editor.css` 到位，`index.html` 的 `src="/core/route_editor_list.js"` 自动改写成 `./core/route_editor_list.js`，`href="/route_editor.css"` 改写成 `./route_editor.css`；375px 离线桥接实测通过。
 - **门禁**：`check-branch` / `check-privacy` / `check-spec specs/m22-list-merge-order` 均 OK；公共文件改动 `static/app.js` 22+15、`static/index.html` 4+2、`static/mobile.js` 2+1 行，均 < 120 行。
 - **回归说明**：`tests/m20_browser.js` 的 `#popMoveTo` 值由 0-based 站索引改为 1-based「移到第 N 位」，对应一行期望由 `"3"` 改为 `"4"`（语义等价，仍落在第 4 位）。该脚本在 `origin/main` 基线与本分支都会在 `tests/m20_browser.js:217` 因 `#entrySelect` 被 `hall_entrances.js` 隐藏而超时（**既有基线失败，非本次改动引入**），故 M22 另用 `m22_browser.js` 覆盖合并表与确认动线全流程。
 
