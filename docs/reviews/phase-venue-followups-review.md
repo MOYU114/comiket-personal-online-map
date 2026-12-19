@@ -12,12 +12,12 @@ status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T19:45:00+08:00
+updated_at: 2026-12-19T20:44:52+08:00
 ---
 
 # 评审单：Venue 后续三项（当天起点门位、账号级选择持久化、M20 第 4 期通行规则）
@@ -55,6 +55,9 @@ GitHub Actions「CI & Multi-Platform Gate」：特性提交 `d9143fc`（feat/ven
 
 ### 合入备注（Claude，2026-12-19）
 只补上面的合入说明，审过版本 `reviewed_commit` 不变（d9143fc）。与最新 main 只在 `specs/README.md` 索引行冲突，由看板脚本自动合并。
+
+### 主管终审 · 2026-12-19 20:44（看板按钮）
+jing 于 2026-12-19 20:44 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
 
