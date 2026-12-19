@@ -2,12 +2,13 @@
 phase: phase-m23
 specs:
   - specs/m23-ab-half-cells
-branch: feat/m23-ab-half-cells
+branch: fix/m23-offline-coords
 integration_branch: test/integration
 scope: venue
-reviewed_commit: 04ade1d40370134f176a3f6bad82bb0525b2eb13
+scope_exempt: scripts/build_booth_cells.py, scripts/verify_booth_cells.py, scripts/export_golden_vectors.py, static/core/data_provider.js  # 三个脚本是格表生成/校验/金标向量导出，只服务 venue 格表，scopes.json 未登记；data_provider.js（offline）只在 _rowToBooth 精确命中格表时按新格表取 x/y/ax/ay，与 backend/db.py 读路径一致，不改同步/缓存/用户隔离
+reviewed_commit: 76ee537fcaceab1699b014f175f037bc7babf8a0
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 spec_partial: false
 tests_synced: true
 docs_exempt: ""
@@ -16,7 +17,7 @@ reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:27:45+08:00
+updated_at: 2026-12-19T19:45:00+08:00
 ---
 
 # M23 评审单 · 修正摊位格 a/b 半格划分方向（scope: venue）
@@ -95,3 +96,35 @@ git show 04ade1d:static/core/data_provider.js | nl -ba | sed -n '685,721p;778p;1
 - `942e994..04ade1d` 共 21 文件；参考图 14 格、279 岛顶底竖切与中间横切、左右列编号符合规则。4701 格仅 1116 格的 `dir/a/b` 变化（e123 576、e7 164、w12 376），壁摊、门摊及其他字段无漂移。生成脚本调用共享方向表。未独立重抽官方 PDF。
 - `python3 -B -m unittest discover -s tests -p test_m23_ab_half_cells.py -v` 9/9，含地图、选位、路线、PDF；`python3 -B -Wignore -m unittest discover -s tests -q` 退出 0。`python3 -B scripts/verify_booth_cells.py` 零错误。`scripts/agent_guard.py` 的 check-branch、check-spec specs/m23-ab-half-cells、check-privacy 均通过。
 - `build_golden_vectors()` 重建结果与夹具相等，legacy 配置与 `tests/test_m3_android_offline.py:42` 一致，未见无关路由配置漂移。
+
+---
+
+## Claude 审核 R1（2026-12-19）
+
+审核基线: 76ee537fcaceab1699b014f175f037bc7babf8a0（`fix/m23-offline-coords`，含 `feat/m23-ab-half-cells` 04ade1d 全部提交）
+
+**结论：APPROVED_TERMINATE**
+
+按 jing 要求本轮只核对代码逻辑（测试与实机检查已由 Astra 完成）。
+
+### 核对结果
+- **规则**：`ISLAND_RING_CELL_DIRS` 与 jing 的截图一致：左列中间行 `down`（a 上 b 下）、右列中间行 `up`（a 下 b 上）、顶行 `left`（a 右 b 左）、底行 `right`（a 左 b 右）。`build_booth_cells.py` 按每个岛自己的行序号判断顶/中/底。
+- **数据**：独立脚本核对新格表 4701 格：竖切 1116 格（岛 378+378、角 180+180，正好 279 岛 × 4），没有单行岛；全部 a/b 点与 `dir` 一致（東7 A 斜墙 18 格 `diag_up_right` 正确，与 main 相同）；壁摊 199、门摊 72 的 `dir` 全部与编号递增方向一致，本单未改动。
+- **消费方**：地图涂色、M21 选摊、PDF 导出都从格表现取 `dir`；`backend/db.py` 读库时已按格表重算坐标。**离线（Codex 协审 R1）已修**：76ee537 让 `_rowToBooth` 在精确命中且 `map_id` 一致时用新格表的 `x/y/ax/ay`，手动、未解析、`pending`、跨图、西3 行保留原值；新增旧行回归用例。
+- **CI**：04ade1d 与 76ee537 的 GitHub CI（verify 双环境）均为绿。
+- **范围门禁**：三个格表脚本与 `data_provider.js` 已写入 `scope_exempt`。
+- **共享 worktree**：`test-integration` worktree 已还原到 89e6dce、工作区干净；28ad275 / 10e1f9f 不在任何远端分支；`origin/test/integration` 上 M23 只多出 59e8c25 与 ebca10f，无夹带。
+
+### 建议（不阻塞）
+- 离线判断比服务器多一个 `map_id` 一致条件，略严，不影响正确性。
+- `scopes.json` 可把格表脚本登记到 venue。
+- 合入顺序在 M22 之后；76ee537 与 main 2c0cebc 三方合并无冲突，M22 合入后如看板提示“需同步 main”，由开发方 rebase 并更新 `reviewed_commit`。
+
+#### 合入说明（给 jing）
+- **改了什么**：摊位格 a/b 半格按“每个岛逆时针”重算：岛的顶行和底行改成左右切（顶行 a 右 b 左，底行 a 左 b 右），中间行不变。共 1116 个格子变化，地图涂色、选摊面板、路线终点和 PDF 导出都用新位置；手机离线版旧存摊位打开时也自动用新位置。
+- **为什么**：原来顶行和底行切错方向，a/b 涂色和路线终点落在错的半格。
+- **影响范围**：格表数据、格表生成脚本、离线读取坐标一处；不动数据库，无需迁移。
+- **风险**：低。壁摊、门摊和其他字段未变。
+- **合入后要做**：无。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
