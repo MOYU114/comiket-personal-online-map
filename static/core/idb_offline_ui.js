@@ -127,6 +127,7 @@
           await store.deleteMeta("auth_user");
         }
       } else if (path.startsWith("/api/auth/") && data.user) {
+        await store.setMeta("auth_me", {authenticated:true,user:data.user});
         await store.setMeta("auth_user", data.user);
       } else if (path === "/api/auth/logout" && data.ok) {
         await store.deleteMeta("auth_me");
@@ -145,12 +146,13 @@
     }
     if (path === "/api/auth/me") {
       const me = await store.getMeta("auth_me").catch(() => null);
-      if (me && me.authenticated && me.user) return me;
+      if (me?.authenticated && me.user?.id && (await store.getMeta("auth_user"))?.id === me.user.id) return {...me,offline:true};
+      if (me || root.ComiketStartup) return undefined;
       const user = await store.getMeta("auth_user").catch(() => null);
       if (!user) return undefined;
       const cfg = (await store.getMeta("config").catch(() => null)) || {};
       return {
-        authenticated: true,
+        authenticated: true, offline:true,
         user,
         google_client_id: cfg.google_client_id || "",
         allow_registration: cfg.allow_registration !== false,
@@ -495,10 +497,7 @@
     const sw = root && root.navigator && root.navigator.serviceWorker;
     if (!sw || typeof sw.register !== "function") return null;
     try {
-      const registration = await sw.register("/sw.js", { scope: "/" });
-      try {
-        await sw.ready;
-      } catch (_) {}
+      const registration = await sw.register("/sw.js", { scope: "/", updateViaCache: "none" });
       if (typeof root.addEventListener === "function") {
         sw.addEventListener("controllerchange", () => {
           refreshStatus();

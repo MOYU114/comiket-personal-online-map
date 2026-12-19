@@ -109,8 +109,9 @@ class TestMobilePWAAndStaticAssets(unittest.TestCase):
         self.assertIn("viewport-fit=cover", html)
         self.assertIn('<link rel="manifest" href="/manifest.json"', html)
         self.assertIn('<meta name="theme-color" content="#2563eb"', html)
-        self.assertIn('<link rel="stylesheet" href="/mobile.css"', html)
-        self.assertIn('<script src="/mobile.js"></script>', html)
+        from backend.server import get_build_id
+        self.assertIn(f'<link rel="stylesheet" href="/mobile.css?cmk={get_build_id()}"', html)
+        self.assertIn(f'<script src="/mobile.js?cmk={get_build_id()}"></script>', html)
         self.assertIn('id="mobileTabbar"', html)
         self.assertIn('id="mobileDrawer"', html)
         self.assertIn('id="btnMobileMenu"', html)

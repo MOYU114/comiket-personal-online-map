@@ -623,10 +623,10 @@
       return graph;
     }
 
-    async function offlinePlanRoute(options = {}) {
+    async function offlinePlanRoute(options = {}, localId = null) {
       const router = localRouter();
       const config = await ensureConfigOffline();
-      const uid = userId();
+      const uid = localId || userId();
       if (!router || !config) throw new Error("离线缺少路线规划配置，请先联网预热离线包");
       const snap = uid ? await offlineSnapshotData(uid) : null;
       if (!snap) throw new Error("离线尚无可用清单快照，请先联网同步一次");
@@ -713,7 +713,16 @@
         let failed = 0;
         let lastSyncedAt = null;
         const sessionFailures = [];
+        if (root.ComiketStartup && !isBrowserOffline()) {
+          let me;
+          try { me = await req("/api/auth/me", {skipAuthRedirect:true}); } catch (_) {}
+          if (!me?.authenticated || me.offline || String(me.user?.id)!==uid || uid!==userId()) {
+            return emptyResult({ok:false,remaining:ops.length,error:"请先联网验证身份"});
+          }
+          root.__COMIKET_UI__.authState="authenticated";
+        }
         for (const op of ops) {
+          if (uid !== userId()) return emptyResult({ok:false,remaining:ops.length-replayed-failed});
           try {
             const res = await req(`/api/booths/${encodeURIComponent(op.boothId)}`, {
               method: "PATCH",
@@ -876,6 +885,7 @@
 
     const provider = {
       mode: "web",
+      localRoute: offlinePlanRoute,
       isOffline: false,
       async init() { return { mode: "web", offline: !!store }; },
       async loadConfig() {
@@ -909,9 +919,10 @@
       },
       async listBooths() {
         try {
-          const d = await req("/api/booths");
-          const booths = d.booths || [];
           const uid = userId();
+          const d = await req("/api/booths");
+          if (uid !== userId() || !Array.isArray(d.booths)) throw new Error("清单无效");
+          const booths = d.booths;
           if (store && uid) await cacheBoothList(uid, booths);
           return booths;
         } catch (err) {

@@ -116,19 +116,48 @@ function renderTierTag(b, compact = false) {
 async function api(url, opts = {}) {
   if (ui.offlineRequest) return ui.offlineRequest(url, opts);
   const { skipAuthRedirect, headers, ...fetchOpts } = opts;
-  let res;
+  const owner = ui.user;
+  if (owner && ui.authState === "offline" && !url.startsWith("/api/auth/")) {
+    // Offline startup must not pay another identity timeout for each local read.
+    if ((opts.method || "GET").toUpperCase() === "GET" && !window.ComiketStartupGuard?.state.booted) {
+      const offline = Object.assign(new Error("离线读取"), { name: "NetworkError" });
+      const cached = await globalThis.ComiketOffline?.fallbackApi?.(url, opts, offline);
+      if (cached !== undefined) return cached;
+      throw offline;
+    }
+    if (navigator.onLine === false) throw new TypeError("Offline");
+    const verified = await api("/api/auth/me", {skipAuthRedirect:true});
+    if (verified.offline) throw new TypeError("Network unavailable");
+    if (verified.user?.id !== owner.id || ui.user !== owner) {
+      if (ui.user === owner) handleUnauthorized();
+      throw Object.assign(new Error("请重新登录"), {status:401});
+    }
+    ui.authState = "authenticated";
+  }
+  let res, data;
   try {
-    res = await fetch(url, {
+    const options = {
       credentials: "same-origin",
       ...fetchOpts,
-      headers: { "Content-Type": "application/json", ...(headers || {}) },
-    });
+      headers: { "Content-Type": "application/json", ...(headers || {}), ...(owner?.id ? {"X-Cmk-Owner": String(owner.id)} : {}) },
+    };
+    if (globalThis.ComiketStartup) {
+      [res, data] = await globalThis.ComiketStartup.request(url, options);
+    } else {
+      res = await fetch(url, options);
+      data = await res.json();
+    }
   } catch (err) {
     const fallback = await globalThis.ComiketOffline?.fallbackApi?.(url, opts, err);
     if (fallback !== undefined) return fallback;
     throw err;
   }
-  const data = await res.json().catch(() => ({}));
+  if (owner !== ui.user && !(!owner && ["/api/config","/api/auth/me"].includes(url))) throw new Error("身份已变更");
+  if (res.status === 401 && url === "/api/auth/me") {
+    const expired = { authenticated: false, session_expired: true };
+    await globalThis.ComiketOffline?.rememberResponse?.(url, expired);
+    return expired;
+  }
   if (res.ok) await globalThis.ComiketOffline?.rememberResponse?.(url, data);
   if (res.status === 401 && data.code === "DRIVE_AUTH_REQUIRED") {
     ui.googleDriveToken = null;
@@ -142,7 +171,7 @@ async function api(url, opts = {}) {
   }
   if (res.status === 401 && !skipAuthRedirect) {
     handleUnauthorized();
-    throw new Error(data.error || "请先登录后继续");
+    throw Object.assign(new Error("请重新登录"), {status:401});
   }
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
@@ -928,6 +957,7 @@ async function loadUserData() {
   }
   clearAutofilledSearchIfNeeded();
   buildDayTabs();
+  if (!ui.route) renderAll();
   await refreshRouteAndRender();
   if (clearAutofilledSearchIfNeeded()) {
     renderList();
@@ -2293,7 +2323,9 @@ function recenterSimFollow() {
 function renderAll() {
   routeEditor.update();
   renderTopAndKpis();
+  const mapStart = performance.now();
   renderMap();
+  window.ComiketStartup?.emit("map",mapSvgEl.childElementCount ? "ready":"empty",mapStart);
   renderItinerary();
   renderList();
 }
@@ -4575,6 +4607,7 @@ function closeAllModalsAndPopovers() {
 }
 
 function clearSessionState() {
+  window.ComiketStartup?.revoke();
   routeRefresh++;
   ui.routeLoading = false;
   stopRouteSimulation(true);
@@ -4641,6 +4674,8 @@ function closeAuthOverlay() {
 }
 
 function handleUnauthorized() {
+  ui.authState = "expired";
+  window.ComiketOffline?.rememberResponse("/api/auth/me",{authenticated:false});
   const overlay = document.getElementById("authOverlay");
   const alreadyOpen = overlay.classList.contains("open");
   clearSessionState();
@@ -4650,6 +4685,9 @@ function handleUnauthorized() {
 }
 
 async function onAuthSuccess(user) {
+  window.ComiketStartup?.announce();
+  window.ComiketStartup?.bind(user.id);
+  ui.authState = "authenticated";
   ui.user = user;
   closeAuthOverlay();
   renderUserArea();
@@ -4734,10 +4772,13 @@ document.getElementById("authForm").addEventListener("submit", async (e) => {
 document.getElementById("btnLogout").onclick = async () => {
   try {
     if (await window.ComiketOffline?.prepareLogout?.() === false) return;
-  } catch {}
+  } catch { return showToast("请先检查待同步修改"); }
   try {
-    await api("/api/auth/logout", { method: "POST", skipAuthRedirect: true });
-  } catch {}
+    const result = await api("/api/auth/logout", { method: "POST", skipAuthRedirect: true });
+    if (!result.ok) throw new Error();
+    window.ComiketStartup?.announce();
+    ui.authState = "anonymous";
+  } catch { return showToast("退出未确认，已保留本机数据"); }
   try {
     await window.ComiketOffline?.clearAfterLogout?.();
   } catch {}
@@ -5286,6 +5327,8 @@ function closePlannerDialog() {
 
 // ========== BOOT ==========
 async function boot() {
+  window.ComiketStartup?.emit("core","ready");
+  ui.authState = "verifying";
   captureShareTargetParams();
   if (boothData.isOffline) {
     await boothData.init();
@@ -5297,10 +5340,9 @@ async function boot() {
     window.ComiketStartupGuard?.markBooted();
     return;
   }
-  const [cfg, me] = await Promise.all([
-    api("/api/config", { skipAuthRedirect: true }),
-    api("/api/auth/me", { skipAuthRedirect: true }),
-  ]);
+  const startup = await window.ComiketStartup.begin(boothData, api);
+  if (!startup) return window.ComiketStartupGuard?.markBooted?.();
+  const [cfg, me] = startup;
   applyConfig(cfg);
   // Best-effort preload of M13 corridor nav-mesh for client-side realtime reroute parity
   if (window.ComiketRouter && typeof window.ComiketRouter.setNavGraph === "function") {
@@ -5319,6 +5361,8 @@ async function boot() {
   };
 
   if (me && me.authenticated && me.user) {
+    ui.authState = me.offline ? "offline" : "authenticated";
+    if (!me.offline) window.ComiketStartup?.bind(me.user.id);
     ui.user = me.user;
     closeAuthOverlay();
     renderUserArea();
@@ -5328,12 +5372,17 @@ async function boot() {
     // failed/unreachable identity call throws instead (handled by the startup guard) so the
     // signed-in UI and local list are never wiped because of a network/deploy blip.
     clearSessionState();
+    ui.authState = me.session_expired ? "expired" : "anonymous";
     openAuthOverlay(me && me.authenticated === false && me.session_expired ? "登录状态已过期，请重新登录" : "");
   }
   window.ComiketStartupGuard?.markBooted();
 }
 
 boot().catch((err) => {
-  showToast("初始化失败：" + (err && err.message));
+  if (err.status === 401 && document.getElementById("authOverlay")?.classList.contains("open")) {
+    return window.ComiketStartupGuard?.markBooted?.();
+  }
+  ui.startupError = err.name === "TypeError" || err.name === "AbortError" || err.name === "NetworkError" ? "network" : "data";
+  showToast(ui.startupError === "network" ? "网络连接失败" : "数据加载失败");
   window.ComiketStartupGuard?.fail(err);
 });
