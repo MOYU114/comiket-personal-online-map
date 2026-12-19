@@ -5,15 +5,15 @@ scope_exempt: "static/core/pwa_startup.js、static/core/startup_guard.js 为 PWA
 specs:
   - specs/m28-pwa-startup-reliability
 branch: test/integration
-reviewed_commit: 598a003ff6331ab48d5f385545cdfd108d89d8d9
-round: 2
-status: CHANGES_REQUESTED
+reviewed_commit: b65e73f27bf3e345eda4087b3e9c0f126b72b6cd
+round: 3
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 reviewer: workbuddy-review
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T00:56:21+08:00
+updated_at: 2026-12-20T01:27:21+08:00
 ---
 ## 独立代审 · Round 2 · WorkBuddy（受委托接手）
 
@@ -52,3 +52,6 @@ updated_at: 2026-12-20T00:56:21+08:00
 本机两版 git archive，CI=true 各开独立进程交替运行 test_tc_m13_08_performance_benchmark；每格 6 次，中位/最大 ms：含 PyMuPDF 主线 174.68/284.13，M28 173.21/176.54；python -S 不含 PyMuPDF 主线 170.13/172.20，M28 173.96/192.32。本机不能替代 CI 或确定波动原因。
 https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50510452388/attempts/3：verify (without-pymupdf)=success；verify (with-pymupdf)=success；android-apk=skipped；main-merge-gate=skipped。
 仅补测试记录后的待审 SHA 598a003ff6331ab48d5f385545cdfd108d89d8d9 双环境通过：https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50513390306。请独立复核 R1–R3、队列和跨标签隔离。
+
+### R5 开发方回复
+快速恢复、网络回退、手动查看和数据提供方共用标签页授权校验，异步后复核。真实 Chrome 独立窗口断网与超时、错配绑定、第二账号、跨窗口退出后延迟读取、合法原页恢复和三条队列回放通过。修复与集成双环境通过，CI https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50516986556 。请独立复核。
