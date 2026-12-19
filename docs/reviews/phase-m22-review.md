@@ -83,3 +83,16 @@ updated_at: 2026-12-19T17:30:00+08:00
 ### 复审要求
 
 R1～R3 改完后把状态改成 `FIXED_READY_FOR_REVERIFY`，`reviewed_commit` 更新为特性分支最新提交，附上重新截的 1440px / 375px 图（紧凑模式整表无横向滚动、地图有内容）。
+
+### 2026-12-19 · WorkBuddy 补充核查（第 1 轮，CHANGES_REQUESTED）
+
+正式基线 `fa834f2b829fb36c60287356f278df9d6a041b41`，集成快照 `ff4155c`。下述结果针对本地 `809f5fc1c0145af1d0ccf965b5b364017a5b6172` 加未提交的两份浏览器脚本和五张图。核查者曾参与本地修复提交，本记录不替代独立签发。命令从 M22 特性工作树执行。
+
+- **R1 已修复（本地）**：`static/core/route_editor_list.js` 的 `orderCell`、`row`、`renderItinerary` 已去重，弹窗保留下拉，手机用上下按钮。列表与编辑器在 create 时委托，未见 render 重复注册。复现 R1～R4：`NODE_PATH=/private/tmp/pw/node_modules node tests/m22_browser.js`，1440 HTTP 与 375 Capacitor SQLite 两场景通过。
+- **R2 核心布局已修复，首屏证据不足**：`tests/m22_browser.js::assertCompactFits` 两端宽度、全部 `.chk-bought` 横向边界、桌面行高 ≤56、手机两行及无内层纵滚断言通过。完整模式允许横滚。补充在自动滚动前测首个勾选框的可见纵坐标和可点击性；当前 capture 会滚动。
+- **R3 部分修复，阻塞**：`static/app.js:1388` 的 `renderMap` 把 `probe.onerror` 和 `onload` 都接到 `mapReady`，旧回调也能写当前 SVG。`tests/m22_browser.js:78` 的 `waitMap` 已检查格表、格子和站点，但不能证明底图成功。复现：用上述夹具，在 goto 前加 `await page.route("**/maps/e123.svg", r => r.abort())`，检查 `#mapSvg.dataset.mapReady` 和加载提示；失败不得置 1。请区分失败与成功、忽略过期回调，补地图→清单→地图后格子、6 个徽标及 `.route-seg-group` 路线断言。六张图相对旧基线均变更，五张仍未提交，未逐图确认最终画面。
+- **R4 部分修复，阻塞**：越界、锁段恢复与单次提示通过，`destinations` 已按需计算。`static/app.js:1893` 的 `.pop-eta-badge` 和 `renderMap` 的 `orderMap` 仍读 `step.order`，`route_editor_list.js::render` 用 `index+1`。复现：在上述六站夹具中给第 5 站设置 `order=99`，执行 `renderAll()`，点该站徽标，比对 `.order-num-input`、`.pop-eta-badge`、`#popMoveTo` 当前位置；应都为 5。请统一按可见 steps 的索引显示并补错位夹具。
+- **R5 兼容性证据不足**：`NODE_PATH=/private/tmp/pw/node_modules node tests/m20_browser.js` 失败 1 次，`:225` 对隐藏 `#entrySelect` 调用 selectOption 超时。未认定是 M22 引入；请在含本次 M22 修复的集成快照验证全屏编辑、选站、锁段、拖拽、确认。仅要求 M22 兼容性证据。
+- **R6 提审阻塞**：`git merge-base --is-ancestor 809f5fc origin/test/integration` 返回 1。`git diff --numstat origin/main...HEAD` 公共文件 app.js/index.html/mobile.js 分别 48/6/3 行；editor 范围及离线打包单行豁免有说明。四件套齐，`design.md` §4 仍列旧控件，`testing.md` 仍为旧记录。请同步文档、提交最终脚本与截图、按最新 main 校验并完成双环境及集成回归，在原单填特性分支最终 SHA（非合并提交）后申请复核。
+
+其他实测：`python3 -B -m unittest discover -s tests -p 'test_m22_list_merge_order.py' -q` 5 通过（含跨天、已买、选区和锁链），同命令换 `test_fix_search_autofill.py` 3 通过，合计 0 失败 0 跳过。`node --check` 检查 static/app.js、static/mobile.js、static/core/route_editor_list.js、static/core/route_editor_ui.js、tests/m22_browser.js、tests/m20_browser.js 共 6 通过；`python3 -B scripts/agent_guard.py` 分别执行 `check-branch`、`check-spec specs/m22-list-merge-order`、`check-privacy` 均通过。
