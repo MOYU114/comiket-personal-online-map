@@ -7,7 +7,7 @@ scope_exempt:
   - backend/coords.py: 统一南馆坐标规范化，与 parser 的南馆正则同步
   - static/core/coords.js: 统一南馆坐标规范化，与 parser 的南馆正则同步
 branch: feat/m25-catalog-paste
-reviewed_commit: REPLACE_WITH_HEAD
+reviewed_commit: cc17a514b45d6250167fe89eb207774bd2171dc7
 round: 2
 status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
