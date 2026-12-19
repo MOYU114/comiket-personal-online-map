@@ -14,16 +14,16 @@ scope_exempt:
 specs:
   - specs/m26-lane-snap-fix
 branch: test/integration
-reviewed_commit: ee4bb8a932d39d0a2a9c7bbc871af78e64e83c89
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 185198ee1b16e30fbeb7c111a7fc5410b341beba
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: workbuddy-review
 implementer: workbuddy
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T23:47:20+08:00
+updated_at: 2026-12-20T00:07:35+08:00
 ---
 # M26 岛间泳道和第 14 站吸附
 
@@ -65,3 +65,11 @@ desktop-1440：拖动途经点至中间泳道 x=36.95。
 desktop-1440：第 14 站在ハ-08a 正面过道，半格 y=53.34。
 
 ![desktop-1440 第 14 站在ハ-08a 正面过道，半格 y=53.34](screenshots/phase-m26/desktop-1440-stop14.png)
+
+## R1 修复回复
+
+原 CI 两项均为 40 摊 shortest 超过 500 ms（1105.95 / 1124.76 ms）。单次规划缓存相同有向端点及精确时钟状态，接入点在真实边上时提前结束投影。新增平局及遮挡测试，未改阈值。特性及集成严格双环境通过，界面未变，沿用六图。新提交首次 with-pymupdf 仍超时： 556.7904339999927 not less than 500.0 : 40-booth shortest plan_route took 556.79ms。同 SHA 失败任务重跑通过，耗时仍有波动。
+
+185198ee1b16e30fbeb7c111a7fc5410b341beba https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50508306409
+- verify (with-pymupdf) success https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50508306409/job/155847606341
+- verify (without-pymupdf) success https://github.com/MOYU114/comiket-personal-online-map/actions/runs/50508306409/job/155847607294
