@@ -74,6 +74,13 @@ async function nativeBridge(page, booths) {
 }
 
 async function exerciseBoothMoves(page, { mobile, click, order, initial, expected }) {
+  // M22: the merged checklist's order input replaces the old inline ↓ button (↑↓ now phone-only).
+  const moveTo = async (idx, position) => {
+    const input = page.locator(`.route-step[data-idx="${idx}"] .order-num-input`);
+    await input.fill(String(position));
+    await input.press("Enter");
+    await page.waitForFunction(() => !document.querySelector("#routeDraftDiff").textContent.includes("正在预览"));
+  };
   const waitDay = day => page.waitForFunction(target => {
     const ui = window.__COMIKET_UI__;
     return ui?.day === target && ui.route?.day === target && !ui.routeLoading;
@@ -95,7 +102,7 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
     const { day, booth, budget } = window.__COMIKET_UI__.booths.find(item => item.id === key);
     return { day, booth, budget };
   }, id);
-  const first = { day: 1, ids: expected, locks: [initial.slice(0, 2), initial.slice(1, 3)], ticket: "pm", entry: "e1_wall" };
+  const first = { day: 1, ids: expected, locks: [initial.slice(0, 2), initial.slice(1, 3)], ticket: "pm", entry: "E1b" };
   const locked = initial[2];
   const unlocked = initial[4];
   await page.click('.day-tab[data-day="2"]');
@@ -103,11 +110,11 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
   const reversed = (await order()).reverse();
   assert.equal(reversed.length, 2);
   await click("#btnRouteEdit");
-  await click('[data-move="down"][data-idx="0"]');
+  await moveTo(0, 2);
   await click('[data-lock-index="0"]');
   await click('[data-edit-action="save"]');
   await page.waitForSelector("#routeEditControls", { state: "hidden" });
-  const second = { day: 2, ids: reversed, locks: [reversed], ticket: "early", entry: "e1_galleria" };
+  const second = { day: 2, ids: reversed, locks: [reversed], ticket: "early", entry: "E1a" };
   await checkPlan(second);
 
   await page.click('.day-tab[data-day="1"]');
@@ -199,6 +206,7 @@ async function exercise(browser, data, mobile) {
     await page.goto(url);
     if (mobile) await page.click('[data-mobile-tab-target="route"]');
     await page.waitForSelector(".route-step");
+    if (mobile) await page.click("#btnViewTable"); // M22: 选站 / 锁定 controls live in 完整 mode on phones
     const initial = await order();
     assert.equal(initial.length, 19);
     assert.equal(await page.locator(".route-step .rs-name").first().textContent(), "样例 <甲> & 乙");
@@ -244,8 +252,8 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await order(), initial);
     await page.selectOption("#ticketSelect", "pm");
     await page.waitForFunction(() => window.__COMIKET_UI__.route.start_clock === "12:30");
-    await setSelectValue("#entrySelect", "e1_wall");
-    await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "e1_wall");
+    await setSelectValue("#entrySelect", "E1b");
+    await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "E1b");
     if (!mobile) {
       await page.locator('.route-step[data-idx="0"]').dragTo(page.locator('.route-step[data-idx="2"]'));
       await wait();
@@ -269,7 +277,10 @@ async function exercise(browser, data, mobile) {
     page.once("dialog", dialog => dialog.dismiss());
     await page.selectOption("#ticketSelect", "early");
     assert.equal(await page.inputValue("#ticketSelect"), "pm");
-    await click('[data-move="down"][data-idx="0"]');
+    const firstOrder = page.locator('.route-step[data-idx="0"] .order-num-input');
+    await firstOrder.fill("2");
+    await firstOrder.press("Enter");
+    await wait();
     assert.deepEqual((await order()).slice(1, 4), initial.slice(0, 3));
     await click('[data-route-side="right"]');
     const expected = await order();
@@ -284,11 +295,12 @@ async function exercise(browser, data, mobile) {
     await click('[data-edit-action="save"]');
     await page.waitForSelector("#routeEditControls", { state: "hidden" });
     await page.reload();
+    if (mobile) { await page.click('[data-mobile-tab-target="route"]'); await page.click("#btnViewTable"); }
     await page.waitForSelector(".route-step");
     assert.deepEqual(await order(), expected);
     assert.equal(await page.locator(".is-locked").count(), 2);
     assert.equal(await page.inputValue("#ticketSelect"), "pm");
-    assert.equal(await page.inputValue("#entrySelect"), "e1_wall");
+    assert.equal(await page.inputValue("#entrySelect"), "E1b");
     assert.match(await page.textContent("#routePlanLabel"), /右行优先/);
     if (!mobile) assert.equal(commits, 2);
     await exerciseBoothMoves(page, { mobile, click, order, initial, expected });

@@ -101,6 +101,9 @@
     byId("plannerCancel")?.addEventListener?.("click", restoreOpacity);
     byId("plannerSave")?.addEventListener?.("click", () => { opacityBeforeDialog = null; });
 
+    const listPanel = byId("listContainer")?.closest?.('[data-panel="list"]');
+    const listHome = listPanel?.parentNode;
+    const listNext = listPanel?.nextSibling;
     function openModal() {
       if (modalOpen || !modal) return;
       modalOpen = true;
@@ -112,6 +115,7 @@
         if (strip) modalSidebar.append(strip);
         if (controls) modalSidebar.append(controls);
         if (itinerarySection) modalSidebar.append(itinerarySection);
+        if (listPanel) modalSidebar.append(listPanel);
       }
       document.body?.classList?.add("route-editor-open");
       byId("routeEditorDrawerHandle")?.setAttribute?.("aria-expanded", "true");
@@ -124,6 +128,7 @@
     function closeModal() {
       if (!modalOpen) return;
       modalOpen = false;
+      if (listHome) listHome.insertBefore(listPanel, listNext);
       if (itinerarySection) {
         if (itineraryAnchor?.parentNode) itineraryAnchor.parentNode.insertBefore(itinerarySection, itineraryAnchor.nextSibling);
       }

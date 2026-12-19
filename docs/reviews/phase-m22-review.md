@@ -6,16 +6,16 @@ branch: feat/list-merge-order
 integration_branch: test/integration
 scope: editor
 scope_exempt: scripts/sync_mobile_assets.py # 离线打包需把 /route_editor.css 改写成相对路径，见下方说明
-reviewed_commit: fa834f2b829fb36c60287356f278df9d6a041b41
+reviewed_commit: 95757ea99c8d654e100c42653668e72dbe165ccc
 round: 1
-status: CHANGES_REQUESTED
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T17:30:00+08:00
+updated_at: 2026-12-19T18:29:51+08:00
 ---
 
 # M22 清单合并与插队排序
@@ -96,3 +96,12 @@ R1～R3 改完后把状态改成 `FIXED_READY_FOR_REVERIFY`，`reviewed_commit` 
 - **R6 提审阻塞**：`git merge-base --is-ancestor 809f5fc origin/test/integration` 返回 1。`git diff --numstat origin/main...HEAD` 公共文件 app.js/index.html/mobile.js 分别 48/6/3 行；editor 范围及离线打包单行豁免有说明。四件套齐，`design.md` §4 仍列旧控件，`testing.md` 仍为旧记录。请同步文档、提交最终脚本与截图、按最新 main 校验并完成双环境及集成回归，在原单填特性分支最终 SHA（非合并提交）后申请复核。
 
 其他实测：`python3 -B -m unittest discover -s tests -p 'test_m22_list_merge_order.py' -q` 5 通过（含跨天、已买、选区和锁链），同命令换 `test_fix_search_autofill.py` 3 通过，合计 0 失败 0 跳过。`node --check` 检查 static/app.js、static/mobile.js、static/core/route_editor_list.js、static/core/route_editor_ui.js、tests/m22_browser.js、tests/m20_browser.js 共 6 通过；`python3 -B scripts/agent_guard.py` 分别执行 `check-branch`、`check-spec specs/m22-list-merge-order`、`check-privacy` 均通过。
+
+## 实现方回复 · 第 1 轮及补充核查（原基线 fa834f2）
+
+- R1 删除冗余控件，清单徽标输入、弹窗下拉共用按需目的地计算；手机保留上下移。
+- R2 桌面行高 45px，两端宽度 579/579、353/353，首个已买框在自动滚动前中心命中。手机清单前置。
+- R3 原探针错误也置成功，改用实际底图 load/error 并忽略旧节点；断网失败、地图清单往返、切馆返回格子、六徽标和路线通过，重截六图。
+- R4 可见站序 index+1，99 错位、不可达恢复、失焦去重通过。另修复弹窗错误传递移动目标。
+- R5 特性及集成均跑 tests/m20_browser.js、tests/m22_browser.js（1440 Web、375 Capacitor SQLite 桥接）。集成侧含 M20 P3，侧栏挂载同一清单、退出还原，使用集成入口 E1a/E1b，验证全屏、选站、锁段、拖拽与确认。同步 main 2c0cebc 后特性分支也已包含 P3 适配及双端全屏回归。
+- R6 规格与实测已同步。特性 run-tests 双环境通过，集成 run-tests --no-record 双环境通过。请求独立复核。

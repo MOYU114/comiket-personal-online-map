@@ -680,9 +680,11 @@ mapStageWrap.addEventListener("pointermove", (e) => {
     const bid = pinEl.dataset.id;
     const b = ui.booths.find((x) => x.id === bid);
     if (b) {
-      const step = routeEditor.visible()?.steps.find(item => item.booth_id === bid);
+      const steps = routeEditor.visible()?.steps || [];
+      const index = steps.findIndex(item => item.booth_id === bid);
+      const step = steps[index];
       const prioLabel = b.priority === "NONE" ? "不去" : b.priority;
-      const etaText = step && step.eta_str ? ` · #${step.order} ETA ${escapeHtml(step.eta_str)}` : "";
+      const etaText = step && step.eta_str ? ` · #${index + 1} ETA ${escapeHtml(step.eta_str)}` : "";
       const boughtText = b.bought ? " · ✓已买" : "";
       showMapHoverTooltip(
         e.clientX,
@@ -1063,7 +1065,7 @@ function renderMap() {
   const svg = document.getElementById("mapSvg");
   const route = ui.routeDraft || ui.route;
   const W = 1800, H = 1270;
-  const orderMap = new Map((route?.steps || []).map(s => [s.booth_id, s.order]));
+  const orderMap = new Map((route?.steps || []).map((s, index) => [s.booth_id, index + 1]));
   const cg = window.ComiketCellGeometry || null;
 
   if (ui.mapId === "overview") {
@@ -1085,6 +1087,8 @@ function renderMap() {
       </pattern>
     </defs>
     <g id="layerMapBase">
+      <rect width="${W}" height="${H}" fill="#f8fafc" />
+      <text id="mapLoadingHint" x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="30" fill="#94a3b8">地图加载中…</text>
       <image href="${escapeHtml(mapCfg.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" opacity="${Number.isFinite(ui.mapOpacity) ? ui.mapOpacity : 0.55}" />
     </g>
     <g id="cellGrid" style="pointer-events:none;"></g>
@@ -1387,6 +1391,19 @@ function renderMap() {
   `;
   svg.innerHTML = html;
   svg._animPts = animPathPts;
+  if (svg.dataset) delete svg.dataset.mapReady;
+  const loadingHint = svg.querySelector("#mapLoadingHint");
+  if (loadingHint) {
+    const base = svg.querySelector("#layerMapBase image");
+    const finish = ok => {
+      if (!svg.contains(base) || !svg.contains(loadingHint)) return;
+      svg.dataset.mapReady = ok ? "1" : "error";
+      if (ok) loadingHint.remove();
+      else loadingHint.textContent = "底图加载失败，请重新加载";
+    };
+    base.addEventListener("load", () => finish(true), { once: true });
+    base.addEventListener("error", () => finish(false), { once: true });
+  }
   window.ComiketRouteEditorMap?.decorate?.({ svg, route, mapId: ui.mapId, ui });
   window.ComiketGpsNav?.redraw?.();
   lastRenderedCellGridKey = "";
@@ -1643,7 +1660,7 @@ function renderItinerary() {
 
 function renderList() {
   const container = document.getElementById("listContainer");
-  const orderMap = new Map((ui.route?.steps || []).map(s => [s.booth_id, s.order]));
+  const orderMap = new Map((ui.route?.steps || []).map((s, index) => [s.booth_id, index + 1]));
   const q = ui.search.trim().toLowerCase();
 
   let rows = visibleDayBooths().filter(b => {
@@ -1884,7 +1901,7 @@ function openBoothPopover(id) {
         <div style="margin-top:2px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
           <span class="booth-code">${escapeHtml(b.booth)}</span>
           <span class="tag tag-day">${Number(b.day)}日目 · 已添加</span>
-          ${step ? `<span class="pop-eta-badge">#${Number(step.order)}${step.eta_str ? ` · ETA ${escapeHtml(step.eta_str)}` : ""}</span>` : ""}
+          ${step ? `<span class="pop-eta-badge">#${stepIdx + 1}${step.eta_str ? ` · ETA ${escapeHtml(step.eta_str)}` : ""}</span>` : ""}
           ${renderTierTag(b, false)}
           ${b.exact === false ? '<span class="tag tag-est" title="未在官方摊位格表中精确命中，使用估算位置">估算位置</span>' : ""}
           ${b.followers > 0 ? `<span class="tag tag-heat">👥${fmtShortNum(b.followers)}</span>` : ""}
@@ -1952,7 +1969,7 @@ function openBoothPopover(id) {
   addMoveDestinations(destinations, route, stepIdx);
   destinations?.addEventListener("change", () => mergedList.applyExternal({
     details: { steps, locks: route.edit?.locks || [], selected: routeEditor.selected, index: stepIdx },
-    position: Number(destinations.value), move: to => moveTo(to, false), toast: showToast }));
+    position: Number(destinations.value), move: (_, to) => moveTo(to, false), toast: showToast }));
   for (const [buttonId, direction] of [["popMoveUpBtn", -1], ["popMoveDownBtn", 1]]) {
     document.getElementById(buttonId)?.addEventListener("click", () => moveTo(stepIdx + direction, true));
   }
