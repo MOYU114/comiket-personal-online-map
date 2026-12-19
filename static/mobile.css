@@ -794,7 +794,7 @@
   #xModalBackdrop .modal-head { padding: 6px 12px; font-size: 14px; }
   #xModalBackdrop .modal-foot { padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); gap: 4px; }
   #xModalBackdrop .modal-foot .btn { padding: 6px 9px; font-size: 13px; }
-  #xModalBackdrop .booth-fields { grid-template-columns: minmax(0, 1fr); }
+  #pasteResult > .booth-fields { grid-template-columns: minmax(0, 1fr); }
   #xfLocation { margin: auto auto 0; border-radius: 18px 18px 0 0; max-width: 100%; width: 100%; max-height: 94dvh; }
   #xfLocation .modal-body { padding: 10px; gap: 8px; }
   #xfLocation #xfKeyboard { padding: 6px; }

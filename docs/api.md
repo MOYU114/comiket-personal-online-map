@@ -23,8 +23,9 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `POST` | `/api/auth/password` | 设置或修改登录密码 |
-| `GET` | `/api/booths` | 读取当前用户的摊位，记录含 `event_code` 和 `updated_at` |
+| `GET` | `/api/booths` | 返回当前用户本届 `booths`（含 `event_code` 和 `updated_at`）、待核对数 `unassigned_count`；`?scope=unassigned` 仅读取本人无届次的旧记录 |
 | `POST` | `/api/booths` | 按参展日及展位核对占用；无 `id` 新增，有 `id` 按版本更新 |
+| `POST` | `/api/booths/confirm-event` | 用户核对后提交 `event_code` 和全部待核对 `versions: [[id, updated_at], …]`，仅在本届为空、旧记录与版本完整匹配时补记届次，否则不写入。并发变动返回 409 `BOOTH_STALE` |
 | `PATCH` | `/api/booths/<id>` | 局部更新优先级、勾选、预算、已买状态或备忘 |
 | `DELETE` | `/api/booths/<id>` | 删除指定摊位 |
 | `POST` | `/api/booths/batch` | 批量操作（`wall_to_s`、`clear_day`、`reset_order`；以及按 `booth_ids` 定向的 `set_priority`、`set_bought`、`remove_from_route`、`add_to_route`） |

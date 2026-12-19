@@ -287,6 +287,9 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
 }
 .chip-toggle.active { background: var(--primary-soft); color: var(--primary); border-color: #93c5fd; }
 
+#boothHistory { background: #fffbeb; padding: 10px 14px; color: #92400e; font-size: 13px; }
+#boothHistory summary { cursor: pointer; font-weight: 700; }
+#boothHistoryRows { max-height: 26vh; margin-block: 8px; overflow: auto; overflow-wrap: anywhere; line-height: 1.6; white-space: pre-line; }
 .list-scroll { max-height: calc(100vh - 255px); min-height: 460px; overflow-y: auto; }
 @media (max-width: 1140px) { .list-scroll { max-height: none; } }
 

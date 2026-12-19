@@ -15,6 +15,7 @@ async function newPage(browser, mobile) {
   page.setDefaultTimeout(6000);
   page.on("pageerror", error => errors.push(error.message));
   page.on("dialog", async dialog => {
+    if (dialog.type() === "confirm" && dialog.message().includes("旧记录全部属于 C109")) return dialog.accept();
     errors.push(dialog.message());
     await dialog.dismiss();
   });
@@ -32,8 +33,8 @@ async function selectBlock(page, character) {
 }
 
 async function setLocation(page, { hall, block, number, seat }) {
-  const original = await page.inputValue("#xfBooth");
   await page.click("#xfEditLocation");
+  const original = await page.inputValue("#xfBooth");
   if (hall) await page.selectOption("#xfHall", hall);
   if (block) await selectBlock(page, block);
   if (number) await page.fill("#xfNumber", number);
@@ -90,6 +91,7 @@ async function checkKeys(page) {
       keys.scrollWidth <= keys.clientWidth && buttons.some(button => button.disabled);
   }));
   assert.equal(await page.textContent('[data-block="カ"] small'), "ka");
+  await page.locator('[data-block="ア"]').focus();
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowDown");
   assert.equal(await page.evaluate(() => document.activeElement.dataset.block), "カ");
@@ -234,7 +236,7 @@ async function online(browser) {
   await expectBooth(page, "東1 イ-04a");
   await page.click("#xfEditLocation");
   await selectBlock(page, "カ");
-  await page.click('[data-seat="b"]');
+  await page.click('#xfSeat [data-seat="b"]');
   cells.resolve();
   await page.waitForFunction(() => window.__COMIKET_BOOTH_CELLS__);
   assert.equal(await page.inputValue("#xfBooth"), "東1 イ-04a");
@@ -264,6 +266,23 @@ async function online(browser) {
   await page.click("#xfConfirmLocation");
   await expectBooth(page, "西1 ひ-04b");
   await page.click("#xModalCancel");
+  assert.equal(posts.length, 0);
+  await page.click("#btnModeAdd");
+  const point = await page.evaluate(() => {
+    const position = window.ComiketCoords.resolveBoothCoords("東1 カ-04a", window.__COMIKET_UI__.config);
+    window.MapViewport.focusPoint(position.x, position.y, 8);
+    const stage = document.getElementById("mapStageWrap").getBoundingClientRect();
+    return [stage.left + stage.width / 2, stage.top + stage.height / 2];
+  });
+  await page.mouse.click(...point);
+  await expectBooth(page, "東1 カ-04a");
+  await page.selectOption("#xfDay", "2");
+  await checkVisible(page, "a");
+  await setLocation(page, { number: "05", seat: "b" });
+  await checkVisible(page, "b");
+  await page.click("#xModalCancel");
+  await page.click("#btnModePan");
+  assert.equal((await view(page)).day, 1);
   assert.equal(posts.length, 0);
   await page.click("#btnAddFromX");
   await page.fill("#pasteInput", "1日目 東1 ア-46a");
@@ -338,6 +357,32 @@ async function online(browser) {
   await page.selectOption("#xfDay", "3");
   await page.click("#xModalCancel");
   assert.equal((await view(page)).day, 0);
+  await page.click('[data-day="1"]');
+  await page.click("[data-edit]");
+  await page.selectOption("#xfDay", "2");
+  assert(await page.isDisabled("#btnSaveXArtist"));
+  assert.equal(await page.inputValue("#xfCircle"), "架空工房乙");
+  await setLocation(page, { number: "05", seat: "b" });
+  await save(page, "東1 カ-05b");
+  assert.notEqual(posts.at(-1).id, moved.id);
+  assert.equal(posts.at(-1).day, 2);
+  await page.click("#btnAddFromX");
+  await page.fill("#pasteInput", "3日目 東7 A-10b\nサークル名：架空工房丙");
+  await expectBooth(page, "東7 A-10b");
+  const beforeRetry = posts.length;
+  await page.route("**/api/booths", async route => {
+    const committed = await route.fetch();
+    assert.equal(committed.status(), 201);
+    await route.abort("timedout");
+  }, { times: 1 });
+  await page.click("#btnSaveXArtist");
+  await page.waitForSelector("#xfSaveStatus:not(:empty)");
+  assert.equal(await page.inputValue("#xfCircle"), "架空工房丙");
+  await page.click("#btnSaveXArtist");
+  await page.waitForSelector("[data-refill]");
+  assert.equal(posts.length, beforeRetry + 1);
+  assert(await page.isDisabled("#btnSaveXArtist"));
+  assert.equal(await page.evaluate(() => window.__COMIKET_UI__.booths.length), 3);
   await page.close();
 }
 
@@ -388,7 +433,7 @@ async function offline(browser) {
   }
   await selectBlock(page, "ア");
   await page.fill("#xfNumber", "４");
-  await page.click('[data-seat="ab"]');
+  await page.click('#xfSeat [data-seat="ab"]');
   await page.click("#xfConfirmLocation");
   await page.fill("#xfCircle", "架空オフライン堂");
   assert(await page.isVisible("#xfMapPreview"));
@@ -408,7 +453,7 @@ async function offline(browser) {
   await page.locator("[data-edit]").first().evaluate(button => button.click());
   await page.selectOption("#xfDay", "2");
   await page.click("#xfEditLocation");
-  await page.click('[data-seat="ab"]');
+  await page.click('#xfSeat [data-seat="ab"]');
   await page.click("#xfConfirmLocation");
   assert.equal(await page.getAttribute("#xfMapFill", "fill"), "none");
   await save(page, "東1 ア-04");
@@ -428,6 +473,18 @@ async function offline(browser) {
   await page.click("#xfEditLocation");
   assert.equal(await page.inputValue("#xfHall"), "西4");
   assert.equal(await page.inputValue("#xfNumber"), "0123");
+  const saved = database.prepare("SELECT id FROM booths").get();
+  database.exec("UPDATE booths SET event_code=''");
+  await page.reload();
+  await page.click('[data-mobile-tab-target="list"]');
+  await page.click("#boothHistory summary");
+  await page.waitForSelector("#boothHistoryConfirm:enabled");
+  assert.equal(await page.evaluate(() => window.__COMIKET_UI__.booths.length), 0);
+  assert.match(await page.textContent("#boothHistoryRows"), /架空オフライン堂/);
+  await page.click("#boothHistoryConfirm");
+  await page.waitForFunction(() => window.__COMIKET_UI__.booths.length === 1);
+  assert.equal(await page.evaluate(() => window.__COMIKET_UI__.booths[0].id), saved.id);
+  assert(await page.isHidden("#boothHistory"));
   await page.close();
   database.close();
 }

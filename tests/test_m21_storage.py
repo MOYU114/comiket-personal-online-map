@@ -66,6 +66,9 @@ class TestBoothStorage(unittest.TestCase):
 
     def test_location_validation_and_current_cells(self):
         config = load_event_config()
+        self.assertEqual(validate_location("東１【ｶ００４Ａ】", "", config).code, ADDRESS)
+        with self.assertRaises(ValueError):
+            validate_location("東1 ヒ-01", "", {**config, "booth_cells": {}})
         for cell in load_booth_cells(EVENT).values():
             code = f"{cell['hall']} {cell['block']}-{cell['number']:02d}b"
             self.assertEqual(validate_location(code, "", config).code, code)

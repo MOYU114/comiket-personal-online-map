@@ -192,12 +192,12 @@ window.createBoothForm = function ({ ui, escapeHtml, safeHttpUrl, mountHeat, ref
     render(result, stale);
   }
 
-  function payload(values) {
+  function payload(values, changedLocation) {
     const target = original || bound;
     if (!target) return { event_code: ui.config.event_code, ...values };
     const result = { event_code: ui.config.event_code, id: target.id, expected_updated_at: target.updated_at };
     if (values.day !== target.day) result.day = values.day;
-    if (original && (values.booth !== target.booth || (target.map_id === "pending" && values.booth))) result.booth = values.booth;
+    if (original && changedLocation && (values.booth !== target.booth || target.map_id === "pending")) result.booth = values.booth;
     for (const key of fieldKeys) {
       if (key === "links" ? values.links.length : read(key) !== baseline[key]) result[key] = values[key];
     }

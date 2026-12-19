@@ -815,12 +815,77 @@ function clearAutofilledSearchIfNeeded() {
   return false;
 }
 
+const historyPanel = document.getElementById("boothHistory");
+const historyRows = document.getElementById("boothHistoryRows");
+const historyExport = document.getElementById("boothHistoryExport");
+const historyConfirm = document.getElementById("boothHistoryConfirm");
+let historyRecords = [];
+let historyRequest = 0;
+
+function showBoothHistory(count) {
+  historyRequest++;
+  historyRecords = [];
+  historyPanel.open = false;
+  historyPanel.hidden = !count;
+  historyRows.replaceChildren();
+  historyExport.disabled = historyConfirm.disabled = true;
+  historyPanel.querySelector("summary").textContent = count ? `${count} 条旧记录待核对届次，自动推送已暂停` : "";
+  if (count) showToast("旧清单未指定届次，请在清单中核对");
+}
+
+historyPanel.addEventListener("toggle", async () => {
+  const request = ++historyRequest;
+  historyExport.disabled = historyConfirm.disabled = true;
+  if (!historyPanel.open) return;
+  historyRows.textContent = "正在读取旧清单…";
+  try {
+    const rows = await boothData.listUnassignedBooths();
+    if (request !== historyRequest) return;
+    if (!rows.length) return loadUserData();
+    historyRecords = rows;
+    const prompt = ui.booths.length ? "本届已有记录，请导出旧清单后逐条核对。" : "确认前不计入本届预算或路线，也不会合并旧记录。";
+    historyRows.textContent = [prompt, ...rows.map(row => `第 ${row.day} 天 · ${row.booth} · ${row.artist || row.circle}`)].join("\n");
+    historyExport.disabled = false;
+    historyConfirm.disabled = Boolean(ui.booths.length);
+  } catch (error) {
+    if (request === historyRequest) historyRows.textContent = error.message;
+  }
+});
+
+historyExport.addEventListener("click", () => {
+  const csv = providers.exportBoothsToCsv(historyRecords);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  link.download = "booths-unassigned.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+
+historyConfirm.addEventListener("click", async () => {
+  const eventCode = ui.config.event_code;
+  if (ui.booths.length) return showToast("本届已存在记录，请先导出核对");
+  if (!confirm(`确认这 ${historyRecords.length} 条旧记录全部属于 ${eventCode}？将保留原 ID、配置与重复记录。`)) return;
+  const request = historyRequest;
+  historyConfirm.disabled = true;
+  try {
+    await boothData.confirmBoothEvent({ event_code: eventCode, versions: historyRecords.map(row => [row.id, row.updated_at]) });
+    if (request === historyRequest) await loadUserData();
+  } catch (error) {
+    if (request === historyRequest) showToast(error.message + "，请重新展开核对");
+  }
+});
+
 async function loadUserData() {
+  const owner = ui.user;
   if (!ui.config) {
     const cfg = await api("/api/config", { skipAuthRedirect: true });
+    if (owner !== ui.user) return;
     applyConfig(cfg);
   }
-  ui.booths = await boothData.listBooths();
+  const data = await boothData.listBoothsWithStatus();
+  if (owner !== ui.user) return;
+  showBoothHistory(data.unassigned_count);
+  ui.booths = data.booths;
   ui.lastPrioById = {};
   for (const b of ui.booths) {
     if (b.priority !== "NONE") ui.lastPrioById[b.id] = b.priority;
@@ -1010,7 +1075,7 @@ function renderMap() {
     if (!hasExactCell) continue;
     const key = cg.boothCellKey(b);
     if (!key) continue;
-    const half = b.space_half || cg.parseSpaceHalf(b.booth, b.is_double_space);
+    const half = b.space_half ?? cg.parseSpaceHalf(b.booth, false, "");
     if (!cellOccupancy.has(key)) {
       cellOccupancy.set(key, { halves: new Set(), sample: b });
     }
@@ -1058,7 +1123,7 @@ function renderMap() {
       <g class="map-pin map-cell-hit${isSelected ? " is-selected" : " is-unselected"}${isFocused ? " is-focused" : ""}${isBatchSel ? " is-batch-selected" : ""}" data-id="${safeId}" data-space-half="${escapeHtml(spaceHalf)}" data-cell-key="${escapeHtml(cellKey)}" style="cursor:pointer;">
         ${isFocused ? `<polygon class="booth-cell-focus" points="${ptsAttr}" />` : ""}
         <polygon class="booth-cell-poly booth-cell-poly--${escapeHtml(style.key.toLowerCase())}${isFocused ? " is-focused" : ""}" points="${ptsAttr}" fill="${spaceHalf ? escapeHtml(style.fill) : "none"}" fill-opacity="${style.fill_opacity}" stroke="${escapeHtml(strokeColor)}" stroke-dasharray="${spaceHalf ? "none" : "3 2"}" vector-effect="non-scaling-stroke" />
-        ${isSelected && b.bought ? `<polygon points="${ptsAttr}" fill="url(#boughtCellHatch)" style="pointer-events:none;" />` : ""}
+        ${spaceHalf && isSelected && b.bought ? `<polygon points="${ptsAttr}" fill="url(#boughtCellHatch)" style="pointer-events:none;" />` : ""}
         ${!isSelected && !isDual ? `<g transform="translate(${cxW.toFixed(1)}, ${cyW.toFixed(1)})"><g class="pin-anchor-scale"><circle r="9" fill="transparent" /></g></g>` : ""}
         <title>${escapeHtml(b.artist)} (${escapeHtml(b.booth)})${escapeHtml(titleSuffix)}</title>
       </g>
@@ -2680,10 +2745,10 @@ function closeXModal(restore = true) {
   refreshRouteAndRender().catch(() => showToast("请稍后刷新当日路线"));
 }
 
-function cancelXFetch() {
+function cancelXFetch(clearStatus = true) {
   xRequestId += 1;
   const button = document.getElementById("btnFetchX");
-  if (button.disabled) setXStatus("");
+  if (button.disabled && clearStatus) setXStatus("");
   button.disabled = false;
   button.textContent = "从链接抓取";
 }
@@ -2751,7 +2816,7 @@ async function fetchXViaPython() {
     setImportMode("paste");
     setXStatus(err.message, "warn");
   } finally {
-    if (requestId === xRequestId) cancelXFetch();
+    if (requestId === xRequestId) cancelXFetch(false);
   }
 }
 
@@ -2904,7 +2969,7 @@ function readBoothPayload() {
     post_bookmarks: xLastBookmarks,
     ...readBoothHeatInputs(document.getElementById("xfHeatFields")),
     links,
-  });
+  }, pasteTouchedFields.has("booth"));
 }
 
 async function finishBoothSave(session) {
@@ -3591,13 +3656,13 @@ function driveAuthHeaders() {
 }
 
 function scheduleFrontendAutoSync() {
-  if (boothData.isOffline) return;
+  if (boothData.isOffline || !historyPanel.hidden) return;
   const st = ui.cloudStatus;
   if (!st || !st.auto_sync_sheet || st.sheet_auth_mode !== "user_oauth" || !st.google_sheet_id) return;
   if (!hasValidDriveToken()) return;
   clearTimeout(frontendAutoSyncTimer);
   frontendAutoSyncTimer = setTimeout(async () => {
-    if (!hasValidDriveToken()) return;
+    if (!historyPanel.hidden || !hasValidDriveToken()) return;
     try {
       const res = await api("/api/cloud/push", {
         method: "POST",
@@ -3957,6 +4022,9 @@ document.getElementById("btnCloudSave").onclick = async () => {
 };
 
 document.getElementById("btnCloudPush").onclick = async () => {
+  if (!historyPanel.hidden && (!ui.booths.length || !confirm("旧记录尚未核对，推送仅包含本届清单。确认覆盖云端表格？"))) {
+    return setCloudStatusMsg("请先在清单中核对旧记录的届次", "warn");
+  }
   const form = readCloudFormPayload();
   if (!form.google_sheet_id) {
     setCloudStatusMsg("请先点击「一键新建我的 Comiket 表格」或「从云盘选择表格」绑定表格", "warn");
@@ -4430,6 +4498,7 @@ function closeAllModalsAndPopovers() {
 }
 
 function clearSessionState() {
+  showBoothHistory(0);
   refreshSequence++;
   boothSession = null;
   pickingForForm = false;
