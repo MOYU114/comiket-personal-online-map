@@ -8,12 +8,12 @@ reviewed_commit: d2718e731037944c1196c21c0e7a56d5c1fefda4
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: claude
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-19T12:30:00+08:00
+updated_at: 2026-12-19T12:14:06+08:00
 ---
 
 # M21 · 二级展位选择、跨日定位与整单回填
@@ -109,5 +109,8 @@ confirm_user_booth_event(旧记录版本) → BoothConflict 摊位已变更或�
 **合入顺序：先合本单（M21），再合 M20 第 1～2 期。**
 
 本功能评审已终止。按 jing 定的流程，合入 main 由 Claude 在 jing 确认后执行，Antigravity 请勿自行合入 main 或修改 supervisor_signoff。
+
+### 主管终审 · 2026-12-19 12:14（看板按钮）
+jing 于 2026-12-19 12:14 (+0800) 在进度看板上点击“同意合入 main”，supervisor_signoff 由合并脚本按该确认写入。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
