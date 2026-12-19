@@ -42,3 +42,20 @@
   .hall-list button { flex-basis: 145px; }
   .hall-row small { font-size: 10px; }
 }
+
+/* M24: use one compact disclosure on phones. Ticket-only views have no toggle. */
+.hall-settings-toggle { display: none; }
+#hallSettingsBody { display: contents; }
+@media (max-width: 768px) {
+  #hallPanel:has(> .hall-settings-toggle) { padding-block: 0; }
+  #hallPanel > .hall-settings-toggle {
+    display: flex; align-items: center; justify-content: space-between;
+    position: sticky; top: 0; z-index: 1; width: 100%; min-height: 38px;
+    border: 0; background: var(--surface); color: inherit;
+    font: inherit; font-weight: 600; padding: 0 4px; cursor: pointer;
+  }
+  .hall-settings-toggle span { color: var(--muted); font-weight: 500; }
+  .hall-settings-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+  .hall-settings-toggle[aria-expanded="false"] + #hallSettingsBody { display: none; }
+  .hall-settings-toggle[aria-expanded="true"] + #hallSettingsBody { display: block; padding-bottom: 5px; }
+}
