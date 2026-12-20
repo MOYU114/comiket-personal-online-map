@@ -61,7 +61,8 @@
 | **Sheets** | [archive/fix-sheets-personal-only](./archive/fix-sheets-personal-only/) | 已合入 `main`（`170b3d2`） | ✅ 已归档（合入时自动） | [phase-sheets-personal-only-review.md](../docs/reviews/phase-sheets-personal-only-review.md) |
 
 ## 跨模块架构与设计稿
-- 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
+- 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)
+- 总架构图与多端设计说明：[docs/architecture/](../docs/architecture/README.md)
 - 评审协作协议与记录索引：[docs/reviews/README.md](../docs/reviews/README.md)
 
 - [M26 岛间过道与吸附修复](m26-lane-snap-fix/requirements.md) · editor
