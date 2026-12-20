@@ -316,6 +316,112 @@ vm.runInNewContext(dpSrc, sandbox);
         self.assertEqual(res.returncode, 0, f"R3 offline browser cells test failed:\n{res.stderr}\n{res.stdout}")
         self.assertIn("R3_OFFLINE_CELLS_OK", res.stdout)
 
+    def test_t3_5_native_offline_gsheet_pull_and_csv_export(self) -> None:
+        node_script = f"""
+const assert = require("assert");
+const nativeMod = require({json.dumps(str(STATIC_DIR / "core" / "route_native.js"))});
+
+// 1. Google Sheets URL normalization & strict allowlist
+const id = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+assert.strictEqual(
+  nativeMod.googleSheetCsvUrl(id),
+  "https://docs.google.com/spreadsheets/d/" + id + "/export?format=csv"
+);
+assert.strictEqual(
+  nativeMod.googleSheetCsvUrl("https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=42"),
+  "https://docs.google.com/spreadsheets/d/" + id + "/export?format=csv&gid=42"
+);
+assert.strictEqual(
+  nativeMod.googleSheetCsvUrl("https://docs.google.com/spreadsheets/d/" + id + "/export?format=csv&gid=7"),
+  "https://docs.google.com/spreadsheets/d/" + id + "/export?format=csv&gid=7"
+);
+for (const bad of ["", "javascript:alert(1)", "http://docs.google.com/spreadsheets/d/" + id, "https://evil.example/spreadsheets/d/" + id]) {{
+  assert.throws(() => nativeMod.googleSheetCsvUrl(bad));
+}}
+
+(async () => {{
+  // 2. fetchGoogleSheetCsv via CapacitorHttp & HTML login-page guard
+  const seen = [];
+  const okCsv = "day,artist,booth,priority\\n1,DemoCircle,東1 ア-08ab,S\\n";
+  const got = await nativeMod.fetchGoogleSheetCsv("https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=0", {{
+    capHttp: {{
+      async get(req) {{
+        seen.push(req.url);
+        return {{ status: 200, data: okCsv }};
+      }},
+    }},
+  }});
+  assert.strictEqual(seen[0], "https://docs.google.com/spreadsheets/d/" + id + "/export?format=csv&gid=0");
+  assert.strictEqual(got, okCsv);
+
+  await assert.rejects(() => nativeMod.fetchGoogleSheetCsv(id, {{
+    capHttp: {{ async get() {{ return {{ status: 200, data: "<!DOCTYPE html><html>accounts.google.com/ServiceLogin</html>" }}; }} }},
+  }}), /共享/);
+
+  // 3. exportNativeCsv via Capacitor Filesystem + Share
+  const written = [];
+  const shared = [];
+  const toasts = [];
+  const res = await nativeMod.exportNativeCsv(
+    {{ async exportCsvText() {{ return "day,artist,booth\\n1,Demo,東1 ア-08ab\\n"; }} }},
+    {{
+      cap: {{
+        Plugins: {{
+          Filesystem: {{
+            async writeFile(opts) {{ written.push(opts); }},
+            async getUri(opts) {{ return {{ uri: "file:///cache/" + opts.path }}; }},
+          }},
+          Share: {{
+            async share(opts) {{ shared.push(opts); }},
+          }},
+        }},
+      }},
+      toast: (m) => toasts.push(m),
+    }}
+  );
+  assert.strictEqual(res.mode, "share");
+  assert.strictEqual(written.length, 1);
+  assert(written[0].data.startsWith("\\uFEFFday,artist,booth"));
+  assert.strictEqual(shared.length, 1);
+  assert(shared[0].url.startsWith("file:///cache/comiket-booths-"));
+  assert.strictEqual(toasts.length, 1);
+
+  // 4. connect() hides unavailable buttons & enables cloud sync button for login-free sheet import
+  const mkEl = (id) => ({{ id, disabled: false, hidden: false, style: {{}}, textContent: "", onclick: null, listeners: {{}}, addEventListener(t, fn) {{ this.listeners[t] = fn; }} }});
+  const els = {{
+    btnLogout: mkEl("btnLogout"),
+    btnPasswordModal: mkEl("btnPasswordModal"),
+    btnExportPdf: mkEl("btnExportPdf"),
+    btnRefreshHeat: mkEl("btnRefreshHeat"),
+    btnCloudSync: mkEl("btnCloudSync"),
+    mobileDrawerAccountActions: mkEl("mobileDrawerAccountActions"),
+    exportLink: mkEl("mobileDrawerExportCsv"),
+  }};
+  const fakeDoc = {{
+    getElementById(k) {{ return els[k] || null; }},
+    querySelectorAll(sel) {{
+      if (sel.includes("/api/export/csv")) return [els.exportLink];
+      const m = /^#([A-Za-z0-9_]+)/.exec(sel);
+      return m && els[m[1]] ? [els[m[1]]] : [];
+    }},
+  }};
+  nativeMod.connect({{ async exportCsvText() {{ return ""; }} }}, {{ doc: fakeDoc, toast: () => {{}} }});
+  assert.strictEqual(els.btnLogout.hidden, true);
+  assert.strictEqual(els.btnExportPdf.hidden, true);
+  assert.strictEqual(els.mobileDrawerAccountActions.hidden, true);
+  assert.strictEqual(els.btnCloudSync.disabled, false);
+  assert.strictEqual(typeof els.btnCloudSync.onclick, "function");
+  assert.strictEqual(typeof els.exportLink.listeners.click, "function");
+  console.log("NATIVE_SYNC_EXPORT_OK");
+}})().catch((err) => {{
+  console.error(err);
+  process.exit(1);
+}});
+"""
+        res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"Native offline sync/export test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("NATIVE_SYNC_EXPORT_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
