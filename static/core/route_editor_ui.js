@@ -21,8 +21,7 @@
     const getIdentity = () => JSON.stringify([ui.user?.id, ui.config?.event_code, ui.day]);
     const isBaseCurrent = (base, draft = base) => ui.route?.day === base.day && ui.route.edit?.version === base.edit.version &&
       (draft.preferred_side === base.preferred_side || ui.route.edit.side_version === base.edit.side_version) &&
-      ui.route.entry?.id === base.entry.id && ui.route.ticket_type === base.ticket_type &&
-      (ui.entryByDay?.[base.day] || base.entry.id) === base.entry.id &&
+      ui.route.entry?.id === base.entry?.id && ui.route.ticket_type === base.ticket_type &&
       (ui.ticketByDay?.[base.day] || base.ticket_type) === base.ticket_type;
     const editor = core.create({ provider, render, onError: toast, onSaved: (...args) => { closeModal(); saved(...args); }, getIdentity, isBaseCurrent });
     const visible = () => editor.state?.route || ui.route;
@@ -31,7 +30,7 @@
     includeDay.addEventListener("change", update);
     const dayChoice = document.createElement("label");
     dayChoice.className = "inline-chk";
-    dayChoice.append(includeDay, "同时保存当天动线、入口和票种");
+    dayChoice.append(includeDay, "同时保存当天动线和票种");
 
     const homeAnchor = element => {
       if (!element || !element.parentNode || typeof document.createComment !== "function") return null;
@@ -472,8 +471,7 @@
       byId("routePlanLabel").textContent = `${status} · ${side}`;
       const modalSummary = byId("routeModalSummary");
       if (modalSummary && route) {
-        const exitLabel = route.steps?.[route.steps.length - 1]?.departure?.label || route.exit?.label || "";
-        modalSummary.textContent = `${status} · ${route.day}日目 · ${route.steps.length} 站 · 入口：${route.entry?.label || "未选择"}${exitLabel ? ` · 出口：${exitLabel}` : ""}`;
+        modalSummary.textContent = `${status} · ${route.day}日目 · ${route.steps.length} 站`;
       }
       byId("btnRouteEdit").textContent = state ? "查看动线草稿" : "编辑动线";
       byId("btnResetOrder").hidden = !route?.steps.length || !!state?.selected || !ui.day;
@@ -494,10 +492,10 @@
       const summary = `${moved} 站换位 · 锁定 ${route.edit.locks.length} 段 · ${meters >= 0 ? "+" : ""}${meters} m · ${base.finish_clock} → ${route.finish_clock} · ${late} 站偏晚`;
       const transient = saving ? "正在保存…" : previewing ? "正在预览…" : "";
       byId("draftStripStatus").textContent = transient || state.error || (onlySide ? `仅保存全局偏好 · ${side}` : `${side} · ${summary}`);
-      const scope = changes.order ? `第 ${base.day} 天动线 · ${base.entry.label} · ${base.ticket_label}` : "";
+      const scope = changes.order ? `第 ${base.day} 天动线 · ${base.ticket_label}` : "";
       const global = changes.side ? `全部日期和场馆改为${side}` : "";
       const diff = byId("routeDraftDiff");
-      diff.textContent = [transient, state.dynamic && "来自临时 GPS 建议", summary, scope, global, onlySide && "不保存当天动线、入口和票种",
+      diff.textContent = [transient, state.dynamic && "来自临时 GPS 建议", summary, scope, global, onlySide && "不保存当天动线和票种",
         ...groups.map(group => `${group.first}～${group.last}：${group.reason || ["已重排", ...group.boundaries].join("、")}`)].filter(Boolean).join(" · ");
       if (optionalDay) diff.append(" ", dayChoice);
       const invalid = route.edit.invalid_locks;

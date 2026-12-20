@@ -21,11 +21,11 @@
 - **M29（途经点与停留）**：沿用 M20 的 `manual_paths`、预览与原子确认。每段以有向相邻站对为键，保存隐藏走法点 `controls`（带 `slot`）和显式途经点 `visits`（名称、备注、`stay_mins`），旧 `waypoints` 视为 `slot=0` 的走法。`backend/route_plan.py` 与 `static/core/route_plan.js` 按槽逐段在路网上重新寻路并重建 `pts`，不信任客户端折线。确认后的走法和停留在站序确定后注入 `router` 的时间模拟：步行按该段实际出发时刻，停留只计入到达和总时长，后续排队、跨馆、出馆和预警复用同一时间轴。界面在 `route_editor_ui.js` / `route_editor_map.js`，拖线、选点与表单互斥。
 
 ## 通行规则（M20 第 4 期）
-**配置**　`data/event_config.json` 的 `passage_rules` 与 `hall_entrances` 平级，含 `event_code` 与 `rules[]`；每条规则带 `id`、`map_id`、`kind`（`one_way` / `closed`）、`from` / `to` 坐标、可选 `days` / `windows` / `status` / `evidence`。C109 尚无有据可查的单向/封路资料，配置留 `rules: []`，行为与未配置时完全一致；不新增虚构规则。规则编辑入口归 editor scope，本模块只读取与展示。
+**配置**　`data/event_config.json` 的 `passage_rules`，含 `event_code` 与 `rules[]`；每条规则带 `id`、`map_id`、`kind`（`one_way` / `closed`）、`from` / `to` 坐标、可选 `days` / `windows` / `status` / `evidence`。C109 尚无有据可查的单向/封路资料，配置留 `rules: []`，行为与未配置时完全一致；不新增虚构规则。规则编辑入口归 editor scope，本模块只读取与展示。
 
 **双端同构**　`backend/router.py` 与 `static/core/router.js` 一一对应实现 `active_passage_rules` / `activePassageRules`、`_filtered_base_adj`、`_has_passage_rules`、`_rule_window_active` / `_ruleWindowActive`、`_match_rule_edge` / `_matchRuleEdge`：按届次、地图、状态、日期、时段、规则 ID 去重及坐标容差 0.75 匹配 M13 nav 边，生成有向邻接表（`one_way` 禁反向，`closed` 双向禁行）。启用规则时禁用「同 corridor edge 直连」快捷路径与 `_build_distance_cache` 的预计算距离，所有距离由 Dijkstra 实时计算。`plan_route` 把 `effective_day` 与已知 `cur_min`（未知传 `null`）沿 `find_corridor_path` → `travel_cost` → strict mesh 分支透传，保证评分、时间轴与 `corridor_pts` 一致；Markdown/PDF 直接复用 `route["steps"]`，因此导出自动遵守规则。`static/core/coords.js` 的 `pyRound` 在 `ndigits=0` 时按精确二进制平局判断，避免 Python/JS 总步行分钟数差 1。
 
-**只读展示**　`static/core/hall_entrances.js` 的 `passageInfo()` 在分馆面板追加 `<details class="hall-rules">`（样式在 `static/hall_entrances.css`），列出规则条数、类型、地图、日期、时段、状态与依据并注明「只读、编辑入口归动线编辑器」；动态文本一律经 `escapeHtml`。不提供任何写入接口或编辑控件。
+**M39**　移除固定门面板，通行规则仍由两端路网执行，手动走法继续按相邻摊位保存。
 
 ## 导出
 - **M11（高清矢量路线图 PDF 导出）**：`backend/pdf_exporter.py` 基于 PyMuPDF（`fitz`）与 `backend/cell_geometry.py`、`backend/router.py` 直接在官方底图 PDF 上叠加半格色块、编号徽标与路线折线，无需无头浏览器即可导出可打印的 Web Catalog 风格矢量 PDF。

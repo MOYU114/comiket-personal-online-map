@@ -27,7 +27,7 @@ def _load_sync_module():
 class TestM3AndroidOfflineCore(unittest.TestCase):
     def test_t3_1_python_js_isomorphic_coords_and_router_exact_parity(self) -> None:
         self.assertTrue(GOLDEN_PATH.is_file(), f"Missing golden vectors: {GOLDEN_PATH}")
-        for rel in ("core/coords.js", "core/router.js", "core/data_provider.js", "core/hall_entrances.js"):
+        for rel in ("core/coords.js", "core/router.js", "core/data_provider.js", "core/route_plan.js"):
             chk = subprocess.run(["node", "--check", str(STATIC_DIR / rel)], capture_output=True, text=True)
             self.assertEqual(chk.returncode, 0, f"node --check failed for {rel}: {chk.stderr}")
 

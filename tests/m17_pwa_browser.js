@@ -262,7 +262,7 @@ async function waitOfflineBoot(page, url, label) {
   assert(ready, label);
 }
 
-async function assertHallEntrancesLoaded(page) {
+async function assertNoHallEntrances(page) {
   const info = await page.evaluate(`(() => {
     const scripts = Array.from(document.querySelectorAll("script[src]")).map((s) => s.getAttribute("src") || "");
     const styles = Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((l) => l.getAttribute("href") || "");
@@ -272,9 +272,9 @@ async function assertHallEntrancesLoaded(page) {
       stylesheet: styles.some((href) => href.includes("hall_entrances.css")),
     };
   })()`);
-  assert(info.scriptTag, "hall_entrances.js script tag missing");
-  assert(info.factory, `hall_entrances.js not loaded on offline boot: ${JSON.stringify(info)}`);
-  assert(info.stylesheet, "hall_entrances.css stylesheet link missing");
+  assert.equal(info.scriptTag, false);
+  assert.equal(info.factory, false);
+  assert.equal(info.stylesheet, false);
 }
 
 async function assertMapRendered(page) {
@@ -348,7 +348,7 @@ async function main() {
       return urls.has("/maps/e123.svg") && urls.has("/maps/e7.svg") && urls.has("/maps/w12.svg") &&
         urls.has("/data/booth_cells_C109.json") && urls.has("/data/nav_graph_C109.json") &&
         urls.has("/offline.css") && urls.has("/core/idb_store.js") && urls.has("/icon-180.png") &&
-        urls.has("/hall_entrances.css") && urls.has("/core/hall_entrances.js");
+        !urls.has("/hall_entrances.css") && !urls.has("/core/hall_entrances.js");
     })()`), "SW precache complete");
     const cacheAudit = await page.evaluate(`(async () => {
       const keys = await caches.keys();
@@ -375,8 +375,8 @@ async function main() {
     await page.reload();
     await waitOfflineBoot(page, base + "/", "offline reload boot");
     await assertMapRendered(page);
-    await assertHallEntrancesLoaded(page);
-    console.log("STEP2_HALL_ENTRANCES_LOADED_OK");
+    await assertNoHallEntrances(page);
+    console.log("STEP2_NO_GATE_ASSETS_OK");
     const offlineRoute = await page.evaluate(`(() => {
       const ui = window.__COMIKET_UI__;
       const stText = document.getElementById("offlineStatusText")?.textContent || "";
@@ -462,7 +462,7 @@ async function main() {
     await reopened.send("Page.reload", {});
     await waitOfflineBoot(reopened, base + "/", "reopened offline boot");
     await assertMapRendered(reopened);
-    await assertHallEntrancesLoaded(reopened);
+    await assertNoHallEntrances(reopened);
     await waitFor(() => reopened.evaluate(`document.querySelector("#offlineStatusText")?.textContent.includes("待同步 3 条")`), "pending status after restore", 3000);
     const reopenedState = await reopened.evaluate(`(async () => {
       const ui = window.__COMIKET_UI__;

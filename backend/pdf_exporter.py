@@ -38,8 +38,7 @@ from .config import STATIC_DIR, load_event_config
 from .coords import load_booth_cells, resolve_booth_coords, to_half_width
 from .route_plan import export_routes
 from .db import get_planner_weights, list_user_booths
-from .exporter import format_arrival, format_departure
-from .hall_entrances import default_entry_id
+from .exporter import format_arrival
 from .router import plan_route
 
 # B4 landscape dimensions matching official Comiket SVG maps (1031.81 x 728.504 pt)
@@ -339,11 +338,11 @@ def _draw_map_header(
         color=hex_to_rgb_unit("#0f172a"),
     )
 
-    entry_lbl = _safe_text(route.get("entry", {}).get("label", ""))
+    entry_lbl = _safe_text((route.get("entry") or {}).get("booth", ""))
     if len(entry_lbl) > 22:
         entry_lbl = entry_lbl[:22] + "..."
     meta = _safe_text(
-        f"当天起点：{entry_lbl} | 本馆 {hall_steps_count} 摊 (当日共 {len(route['steps'])} 摊) "
+        f"首站：{entry_lbl} | 本馆 {hall_steps_count} 摊 (当日共 {len(route['steps'])} 摊) "
         f"| 步行约 {route['total_meters']}m / 排队约 {route['total_queue_mins']}分 "
         f"| 预计 {route['start_clock']}-{route['finish_clock']} | 当日预算 ¥{day_budget:,}"
     )
@@ -435,7 +434,7 @@ def _draw_route_polylines(
         b = step["booth"]
         if b.get("map_id") != map_id:
             continue
-        for path_key in ("corridor_pts", "exit_pts"):
+        for path_key in ("corridor_pts",):
             cpts = step.get(path_key)
             if not cpts or len(cpts) < 2:
                 continue
@@ -716,48 +715,6 @@ def _draw_map_page(
             label = visit["name"] or f"途经点 {visit['order']}"
             page.add_text_annot(p, f"{label} · {visit['stay_mins']} 分钟\n{visit['note']}", icon="Comment")
 
-    starts = [(step["arrival"], step["order"]) for step in hall_steps if step.get("arrival")]
-    if not cfg.get("hall_entrances") and route.get("entry", {}).get("map_id") == map_id:
-        starts.append((route["entry"], None))
-    for entry, order in starts:
-        if entry.get("mode") == "pending":
-            continue
-        ep = _pct_to_pt(float(entry.get("x", 50.0)), float(entry.get("y", 50.0)), map_rect)
-        elbl = {"inside": "自选", "day_start": "起点"}.get(entry.get("mode"), "入口")
-        if entry.get("status") == "unverified":
-            elbl += "·未核实"
-        if order:
-            elbl += f" #{order}"
-        ew = _text_width(elbl, 7.2)
-        pill_w, pill_h = ew + 10.0, 12.0
-        erect = fitz.Rect(ep.x - pill_w * 0.5, ep.y - pill_h * 0.5, ep.x + pill_w * 0.5, ep.y + pill_h * 0.5)
-        eshape = page.new_shape()
-        eshape.draw_rect(erect)
-        eshape.finish(color=(1.0, 1.0, 1.0), fill=hex_to_rgb_unit("#059669"), width=1.2)
-        eshape.insert_text(
-            fitz.Point(ep.x - ew * 0.5, ep.y + 2.6),
-            elbl,
-            fontname="cjk",
-            fontsize=7.2,
-            color=(1.0, 1.0, 1.0),
-        )
-        eshape.commit()
-
-    exits = [(step["departure"], step["order"]) for step in hall_steps
-             if step.get("departure") and step["departure"].get("mode") != "none"
-             and step["departure"].get("x") is not None and step["departure"].get("y") is not None]
-    for departure, order in exits:
-        xp = _pct_to_pt(float(departure["x"]), float(departure["y"]), map_rect)
-        xlbl = "出口" + ("·未核实" if departure.get("status") == "unverified" else "") + (f" #{order}" if order else "")
-        xw = _text_width(xlbl, 7.2)
-        xrect = fitz.Rect(xp.x - xw * 0.5 - 5.0, xp.y - 6.0, xp.x + xw * 0.5 + 5.0, xp.y + 6.0)
-        xshape = page.new_shape()
-        xshape.draw_rect(xrect)
-        xshape.finish(color=(1.0, 1.0, 1.0), fill=hex_to_rgb_unit("#2563eb"), width=1.1)
-        xshape.insert_text(fitz.Point(xp.x - xw * 0.5, xp.y + 2.6), xlbl,
-                           fontname="cjk", fontsize=7.2, color=(1.0, 1.0, 1.0))
-        xshape.commit()
-
     # Layer 4: Compact pure `#order` badges (strictly NO artist callouts or leader lines!)
     _resolve_badge_collisions(badge_specs, map_rect)
     bshape = page.new_shape()
@@ -811,10 +768,10 @@ def _draw_checklist_header(
         color=hex_to_rgb_unit("#0f172a"),
     )
 
-    entry_lbl = _safe_text(route.get("entry", {}).get("label", ""))
+    entry_lbl = _safe_text((route.get("entry") or {}).get("booth", ""))
     ticket_lbl = _safe_text(route.get("ticket_label", ""))
     meta = _safe_text(
-        f"共 {len(route['steps'])} 摊 · 当天起点：{entry_lbl} · {ticket_lbl} · "
+        f"共 {len(route['steps'])} 摊 · 首站：{entry_lbl} · {ticket_lbl} · "
         f"步行约 {route['total_meters']}m（步行 {route['total_walk_mins']}分 + 排队 {route['total_queue_mins']}分）· "
         f"预计 {route['start_clock']}-{route['finish_clock']} · 当日预算 ¥{day_budget:,}"
     )
@@ -944,7 +901,7 @@ def _draw_checklist_pages(
         b = step["booth"]
 
         # Cross-hall transfer / departure callout row
-        arrival = " ｜ ".join(part for part in (format_arrival(step), format_departure(step)) if part)
+        arrival = format_arrival(step)
         if arrival:
             xfer_h = 20.0
             if y + xfer_h > bottom_limit:
@@ -1207,7 +1164,6 @@ def generate_route_pdf(
     Args:
         booths: Preloaded booth dicts (if omitted, loads via `user_id` + `db_path`).
         day: Target day (1/2/3), or `0` to export all days that have selected booths.
-        entries_by_day: Optional `{day: entry_id}` mapping overriding defaults.
         mode: Route planner mode (`smart` | `strict` | `shortest` | `custom`).
         ticket_type: Entry ticket (`early` | `am` | `pm`).
         config: Optional event config override.
@@ -1230,8 +1186,6 @@ def generate_route_pdf(
         items = list_user_booths(user_id, db_path=db_path)
     else:
         items = []
-    entries = {day: default_entry_id(cfg, day) for day in [int(item["day"]) for item in (cfg.get("days") or [])]}
-    entries.update(entries_by_day or {})
     event_code = str(cfg.get("event_code") or "C109")
     days_cfg = cfg.get("days") or []
     valid_days = [int(d["day"]) for d in days_cfg]
@@ -1245,13 +1199,11 @@ def generate_route_pdf(
     else:
         raise ValueError(f"无效的日程参数：day={day}")
 
-    if visit_starts_by_day or visit_ends_by_day or ordered_ids_by_day:
+    if ordered_ids_by_day:
         routes = {
             target: plan_route(
-                items, day=target, entry_id=entries.get(target), mode=mode, ticket_type=ticket_type,
+                items, day=target, mode=mode, ticket_type=ticket_type,
                 config=cfg, planner_weights=weights,
-                visit_starts=(visit_starts_by_day or {}).get(target),
-                visit_ends=(visit_ends_by_day or {}).get(target),
                 ordered_ids=(ordered_ids_by_day or {}).get(target),
             )
             for target in target_days

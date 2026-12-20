@@ -4,7 +4,7 @@
   const ids = route => route.steps.map(step => step.booth_id);
   const same = (first, second) => JSON.stringify(first) === JSON.stringify(second);
   const hasPair = (pairs, pair) => pairs.some(item => same(item, pair));
-  const sameEntry = (route, base) => route.entry?.id === base.entry.id && route.ticket_type === base.ticket_type;
+  const sameTicket = (route, base) => route.ticket_type === base.ticket_type;
   const pathsOf = route => route?.manual_paths || route?.edit?.manual_paths || [];
   const pathKey = pair => pair.join("\u0000");
 
@@ -46,7 +46,7 @@
 
     function matches(result, body) {
       return result?.request_id === body.request_id && result.route?.day === body.day &&
-        (!body.ordered_ids || sameEntry(result.route, session.base));
+        (!body.ordered_ids || sameTicket(result.route, session.base));
     }
 
     function begin(base, dynamic = false) {
@@ -179,7 +179,7 @@
       const { base } = session;
       const body = { request_id: ++sequence, day: base.day };
       if (ordered) {
-        Object.assign(body, { entry: base.entry.id, ticket: base.ticket_type, version: base.edit.version, ordered_ids: ordered, locks,
+        Object.assign(body, { ticket: base.ticket_type, version: base.edit.version, ordered_ids: ordered, locks,
           unlocked: base.edit.locks.filter(pair => !hasPair(locks, pair)) });
         const hasManual = paths !== undefined || pathsOf(base).length || pathsOf(session.route).length ||
           "manual_paths" in (base.edit || {}) || "manual_paths" in (session.route.edit || {});
@@ -284,10 +284,10 @@
         return fail(Object.assign(new Error("确认响应与草稿不符，请载入最新计划核对"), { code: "ROUTE_CONFLICT" }));
       }
       let restoreFailed = false;
-      if (!order && !sameEntry(result.route, base)) {
+      if (!order && !sameTicket(result.route, base)) {
         try {
-          const view = await provider.planRoute({ day: base.day, entryId: base.entry.id, ticketType: base.ticket_type });
-          if (view?.day === base.day && sameEntry(view, base) && view.edit?.side_version === result.route.edit.side_version) {
+          const view = await provider.planRoute({ day: base.day, ticketType: base.ticket_type });
+          if (view?.day === base.day && sameTicket(view, base) && view.edit?.side_version === result.route.edit.side_version) {
             result = { ...result, route: view };
           } else restoreFailed = true;
         } catch {
@@ -298,7 +298,7 @@
       }
       reset();
       onSaved(result, order);
-      if (restoreFailed) onError("通行偏好已保存，未能恢复本次入口和票种预览");
+      if (restoreFailed) onError("通行偏好已保存，未能恢复本次票种预览");
     }
 
     return { get state() { return session; }, begin, cancel, reset, undo, redo, prefer, select, selectRange, selectLeg,

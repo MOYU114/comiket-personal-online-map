@@ -90,7 +90,7 @@
       return `<div class="route-warn ${level}">${icon} ${esc(w.message)}</div>`;
     }).join("");
     if (list) list.innerHTML = `
-      <div class="route-start">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)}（${esc(route.ticket_label || "")}）</div>`;
+      <div class="route-start">${esc(route.start_clock || "10:30")} 首站：${esc(route.entry?.booth || "—")}（${esc(route.ticket_label || "")}）</div>`;
   }
 
   function create({ container, state, actions, helpers }) {
@@ -230,7 +230,7 @@
           <th class="col-edit">动线</th>
         </tr></thead>
         <tbody>
-          ${total ? `<tr class="route-start"><td colspan="${cols}">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)} · 按访问顺序排列（即优先级顺序），顺序列可直接改数字，改完在草稿面板确认生效</td></tr>` : ""}
+          ${total ? `<tr class="route-start"><td colspan="${cols}">${esc(route.start_clock || "10:30")} 首站：${esc(route.entry?.booth || "—")} · 按访问顺序排列（即优先级顺序），顺序列可直接改数字，改完在草稿面板确认生效</td></tr>` : ""}
           ${body}
         </tbody></table>`;
     }

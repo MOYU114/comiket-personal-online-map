@@ -7,7 +7,6 @@ import math
 
 from . import db, router
 from .config import load_event_config
-from .hall_entrances import _has_hall_rules, default_entry_id, normalize_entry_id, resolve_day_entry
 from .route_groups import generator
 
 
@@ -242,25 +241,13 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     if weights is None:
         weights = db.read_planner_weights(conn, uid)
     targets = {booth["id"]: booth for booth in booths if booth["day"] == day and booth["priority"] != "NONE"}
-    saved_entry = saved.get("entry")
-    raw_entry = entry if entry not in (None, "") else (saved_entry or default_entry_id(config, day))
-    if _has_hall_rules(config) and isinstance(saved_entry, str):
-        migrated = normalize_entry_id(config, saved_entry)
-        if migrated != saved_entry:
-            saved = {**saved, "entry": migrated}
-            conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
-                         (json.dumps(saved, ensure_ascii=False), uid, event, day))
     if ticket is None or ticket == "":
         ticket = saved.get("ticket") or "early"
-    try:
-        entry = resolve_day_entry(config, raw_entry, day)["id"]
-    except ValueError:
-        raise ValueError("该日入口或票种无效") from None
-    if not isinstance(entry, str) or not isinstance(ticket, str) or ticket not in router.TICKET_META:
-        raise ValueError("该日入口或票种无效")
+    if not isinstance(ticket, str) or ticket not in router.TICKET_META:
+        raise ValueError("该日票种无效")
     legacy = not saved and any(booth["route_order"] > 0 for booth in targets.values())
     fixed = bool(saved) or legacy
-    options = dict(day=day, entry_id=entry, ticket_type=ticket, config=config,
+    options = dict(day=day, ticket_type=ticket, config=config,
                    planner_weights=weights, keep_completed=True)
     paths, dropped = [], []
 
@@ -294,8 +281,8 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
                                  "message": f"{where}手绘路线已失效（站点或路网变动），已恢复为最短路径。"})
     route["edit"] = {
         "fixed": fixed, "legacy": legacy, "revision": saved.get("revision", 0),
-        "context_changed": bool(saved) and (entry != saved["entry"] or ticket != saved["ticket"]),
-        "version": _version(uid, event, day, saved, entry, ticket, targets, weights, heat, mesh),
+        "context_changed": bool(saved) and (ticket != saved["ticket"]),
+        "version": _version(uid, event, day, saved, ticket, targets, weights, heat, mesh),
         "side_version": _version(uid, pref[1] if pref else 0), "mesh": mesh,
         "locks": [leg["pair"] for leg in legs], "invalid_locks": invalid,
         "manual_paths": paths, "invalid_manual_paths": dropped,
@@ -335,7 +322,7 @@ def export_routes(config, days, entries, ticket, mode, *, booths=None, user_id=N
     if booths is not None or user_id is None:
         items = router.event_booths(booths or [], config)
         weights = db.get_planner_weights(user_id, db_path=db_path) if user_id else None
-        routes = {day: router.plan_route(items, day=day, entry_id=entries.get(day), mode=mode,
+        routes = {day: router.plan_route(items, day=day, mode=mode,
                                          ticket_type=ticket or "early", config=config, planner_weights=weights)
                   for day in days}
         return items, routes
@@ -405,7 +392,7 @@ def _draft(body, booths, targets, options, current):
     route["preferred_side"] = current["preferred_side"]
     route["manual_paths"] = route["edit"]["manual_paths"] = paths
     plan = dict(ordered_ids=ids, locked_legs=legs, manual_paths=paths,
-                entry=options["entry_id"], ticket=options["ticket_type"],
+                ticket=options["ticket_type"],
                 revision=edit["revision"] + 1, mesh=edit["mesh"])
     return route, plan, reports
 

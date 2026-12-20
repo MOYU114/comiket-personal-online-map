@@ -295,7 +295,7 @@
     route.edit = { ...edit, locks: legs.map(leg => leg.pair), invalid_locks: [], invalid_manual_paths: [] };
     route.preferred_side = current.preferred_side;
     route.manual_paths = route.edit.manual_paths = paths;
-    const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, entry: options.entryId, ticket: options.ticketType,
+    const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, ticket: options.ticketType,
       revision: edit.revision + 1, mesh: edit.mesh };
     return { route, groups: reports, plan };
   }
@@ -318,7 +318,7 @@
       return booths.sort((first, second) => first.day - second.day || first.route_order - second.route_order);
     }
 
-    async function read({ day, entry, ticket, mode = "smart", visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds }, plannerWeights) {
+    async function read({ day, ticket, mode = "smart", ordered_ids: orderedIds }, plannerWeights) {
       const config = await loadConfig();
       if (!config.days.some(item => item.day === day)) throw new Error("请选择具体日期");
       const key = keyFor(config, day);
@@ -326,40 +326,24 @@
       const pref = await readMeta(sideKey);
       const booths = await listBooths();
       const targets = new Map(booths.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => [booth.id, booth]));
-      const rawEntryId = entry || saved.entry || null;
       const ticketType = ticket || saved.ticket || "early";
-      let entryId;
-      try {
-        entryId = router.resolveDayEntry(config, rawEntryId, day).id;
-      } catch (_) {
-        throw new Error("该日入口或票种无效");
-      }
-      const aliases = config.hall_entrances?.legacy_entries;
-      let migrateEntry = false;
-      if (typeof saved.entry === "string" && aliases && Object.prototype.hasOwnProperty.call(aliases, saved.entry)) {
-        const canonical = router.resolveDayEntry(config, saved.entry, day).id;
-        if (canonical !== saved.entry && canonical === aliases[saved.entry]) {
-          saved.entry = canonical;
-          migrateEntry = true;
-        }
-      }
-      if (typeof entryId !== "string" || typeof ticketType !== "string" ||
+      if (typeof ticketType !== "string" ||
           !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
-        throw new Error("该日入口或票种无效");
+        throw new Error("该日票种无效");
       }
       const legacy = !saved.ordered_ids && [...targets.values()].some(booth => booth.route_order > 0);
       const fixed = !!saved.ordered_ids || legacy;
       if (saved.ordered_ids && orderedIds != null && encode(orderedIds) !== encode([...targets.keys()])) {
-        throw new Error("站序与已确认动线不符，请重新载入后再选择入口");
+        throw new Error("站序与已确认动线不符，请重新载入");
       }
-      const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
+      const options = { day, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
       const dropped = [];
       let paths = [];
       const editorLegs = order => {
         paths = manualPaths(saved.manual_paths || [], order, targets, config, dropped);
         return walkLegs(paths, config);
       };
-      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs });
+      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, orderedIds, editorLegs });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
         end === firstPending || targets.get(start).bought === targets.get(end).bought));
@@ -386,15 +370,14 @@
       }
       route.edit = {
         fixed, legacy, revision: saved.revision || 0, mesh,
-        context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
-        version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat,
-          route.entry, config.hall_entrances),
+        context_changed: !!saved.ordered_ids && (ticketType !== saved.ticket),
+        version: await version(dbName, key, saved, ticketType, [...targets], options.plannerWeights, mesh, heat,
+          config.passage_rules),
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
         manual_paths: paths, invalid_manual_paths: dropped,
       };
       route.manual_paths = paths;
       // Persist only a verified alias conversion after all read-time checks succeed.
-      if (migrateEntry) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };
     }
 
@@ -407,7 +390,7 @@
       if (!changing && (!confirm || !("preferred_side" in body) || ["locks", "unlocked", "version"].some(key => key in body))) {
         throw new Error("缺少当天动线");
       }
-      const scope = { day: body.day, entry: body.entry, ticket: body.ticket };
+      const scope = { day: body.day, ticket: body.ticket };
       const context = await read(scope);
       if ("preferred_side" in body) {
         if (!["left", "right"].includes(body.preferred_side)) throw new Error("无效的通行偏好");

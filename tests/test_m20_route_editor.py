@@ -240,7 +240,7 @@ class RouteEditorTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.edit(payload(self.route, ordered_ids=invalid), True)
         for extra in (dict(day=0), dict(day=True), dict(locks=[[1, 2]]), dict(locks=[self.ids[:2]] * 2),
-                      dict(entry="invalid"), dict(ticket="invalid"), dict(locks=[{"pair": self.ids[:2], "path": []}]),
+                      dict(ticket="invalid"), dict(locks=[{"pair": self.ids[:2], "path": []}]),
                       dict(corridor_pts=[[-2, 100]]), dict(preferred_side="unknown"), dict(strategy="smart")):
             with self.assertRaises(ValueError):
                 self.edit(payload(self.route, **extra), True)
@@ -262,7 +262,7 @@ class RouteEditorTests(unittest.TestCase):
         self.assertEqual(saved, route_plan.read_route(self.uid))
         self.assertEqual(saved["start_clock"], "12:30")
         self.assertEqual(route_plan.read_route(self.uid, 2)["start_clock"], "10:30")
-        self.assertEqual(saved["entry"]["id"], "E1a")  # 旧 e1_wall 自动迁移到新门位
+        self.assertEqual(saved["entry"]["id"], ids(saved)[0])
         self.assertIn(saved["ticket_label"], exporter.generate_markdown(user_id=self.uid))
         self.assertTrue(route_plan.read_route(self.uid, 1, "e1_galleria", "early")["edit"]["context_changed"])
 
@@ -482,7 +482,7 @@ class RouteEditorTests(unittest.TestCase):
             draft = call("route/preview", body)["route"]
             for route in (current, draft):
                 self.assertEqual(ids(route), self.ids)
-                self.assertEqual((route["entry"]["id"], route["ticket_type"], route["start_clock"]), ("E1a", "pm", "12:30"))
+                self.assertEqual((route["entry"]["id"], route["ticket_type"], route["start_clock"]), (ids(route)[0], "pm", "12:30"))
                 self.assertEqual(route["edit"]["locks"], locked["edit"]["locks"])
                 self.assertEqual(route["steps"][1]["corridor_pts"], locked["steps"][1]["corridor_pts"])
             self.assertEqual(backup.call_count, 2)

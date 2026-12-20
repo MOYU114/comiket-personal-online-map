@@ -49,20 +49,17 @@ from .cloud_sync import (
 )
 from .config import COMIKET_X_RESEARCH_SKILL_PATH, DATA_DIR, DB_PATH, STATIC_DIR, load_event_config
 from .coords import get_booth_cells_for_map, resolve_booth_coords
-from .hall_entrances import _has_hall_rules, _validate_visit_ends, _validate_visits
 from .db import (
     batch_update_user_booths,
     delete_user_booth,
     export_user_booths_csv,
     get_planner_weights,
-    get_venue_choices,
     import_csv_text_for_user,
     init_db,
     list_user_booths,
     patch_user_booth,
     save_planner_weights,
     save_user_settings,
-    save_venue_choices,
     upsert_user_booth,
 )
 from .exporter import generate_markdown
@@ -278,36 +275,6 @@ def parse_cookie_value(raw_cookie: str | None, name: str) -> str | None:
             val = v.strip().strip('"')
             return val or None
     return None
-
-
-def _normalize_venue_choices(config: dict[str, Any], raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict) or set(raw) - {"starts", "ends", "orders"}:
-        raise ValueError("无效的分馆选择字段")
-    enabled = _has_hall_rules(config)
-    result: dict[str, Any] = {"starts": {}, "ends": {}, "orders": {}}
-    for key in ("starts", "ends"):
-        values = raw.get(key, {})
-        if not isinstance(values, dict):
-            raise ValueError("分馆选择必须按日期分组")
-        for day_key, choices in values.items():
-            if str(day_key) not in ("1", "2", "3"):
-                raise ValueError("无效的分馆选择日期")
-            day = int(day_key)
-            normalized = (_validate_visits(choices, day, enabled) if key == "starts"
-                          else _validate_visit_ends(choices, day, enabled))
-            if normalized:
-                result[key][str(day)] = normalized
-    orders = raw.get("orders", {})
-    if not isinstance(orders, dict):
-        raise ValueError("分馆站序必须按日期分组")
-    for day_key, ids in orders.items():
-        if str(day_key) not in ("1", "2", "3"):
-            raise ValueError("无效的分馆选择日期")
-        if not isinstance(ids, list) or any(not isinstance(item, str) or not item for item in ids) or len(set(ids)) != len(ids):
-            raise ValueError("分馆站序必须是不重复的摊位 ID 数组")
-        if ids:
-            result["orders"][str(day_key)] = list(ids)
-    return result
 
 
 class ComiketRequestHandler(BaseHTTPRequestHandler):
@@ -548,27 +515,25 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         day = params.get("day", 1)
         if type(day) is not int or day not in (0, 1, 2, 3):
             raise ValueError("无效的规划日期")
-        if day == 0 and (params.get("visit_starts") or params.get("visit_ends") or params.get("ordered_ids")):
+        if day == 0 and (params.get("ordered_ids")):
             raise ValueError("请先选择具体日期")
         mode = str(params.get("mode") or "smart")
         ticket = str(params.get("ticket") or "early")
         if mode not in ("smart", "shortest", "strict", "custom") or ticket not in ("early", "am", "pm"):
             raise ValueError("无效的规划模式或票种")
-        transient = (params.get("visit_starts") is not None or params.get("visit_ends") is not None
-                     or params.get("ordered_ids") is not None)
+        transient = params.get("ordered_ids") is not None
         if not transient and day in (1, 2, 3):
             return read_route(
-                uid, day, params.get("entry"), params.get("ticket"), mode=mode, weights=weights,
+                uid, day, None, params.get("ticket"), mode=mode, weights=weights,
             )
         route = plan_route(
-            list_user_booths(uid), day=day, entry_id=str(params.get("entry") or "") or None,
+            list_user_booths(uid), day=day,
             mode=mode, ticket_type=ticket,
             planner_weights=weights if weights is not None else get_planner_weights(uid),
-            visit_starts=params.get("visit_starts"), visit_ends=params.get("visit_ends"),
             ordered_ids=params.get("ordered_ids"),
         )
         if transient and day in (1, 2, 3):
-            current = read_route(uid, day, params.get("entry"), params.get("ticket"), mode=mode, weights=weights)
+            current = read_route(uid, day, None, params.get("ticket"), mode=mode, weights=weights)
             route["edit"] = current.get("edit")
             route["preferred_side"] = current.get("preferred_side", "left")
         return route
@@ -578,20 +543,17 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         if str(raw_day) not in ("0", "1", "2", "3"):
             raise ValueError(f"无效的日程参数：day={raw_day}")
         day = int(raw_day)
-        entries = {key: str(params[f"entry_{key}"]) for key in (1, 2, 3) if params.get(f"entry_{key}")}
-        if day and params.get("entry"):
-            entries.setdefault(day, str(params["entry"]))
         options: dict[str, Any] = {
-            "user_id": uid, "entries_by_day": entries or None,
+            "user_id": uid,
             "mode": str(params.get("mode") or "smart"), "ticket_type": params.get("ticket"),
         }
-        for name, expected in (("visit_starts_by_day", dict), ("visit_ends_by_day", dict), ("ordered_ids_by_day", list)):
+        for name, expected in (("ordered_ids_by_day", list),):
             values = params.get(name, {})
             if not isinstance(values, dict) or any(
                 str(key) not in ("1", "2", "3") or not isinstance(value, expected)
                 for key, value in values.items()
             ):
-                raise ValueError("无效的分日入馆或顺序参数")
+                raise ValueError("无效的分日顺序参数")
             options[name] = {int(key): value for key, value in values.items()}
         if path == "/api/export/markdown":
             markdown = generate_markdown(**options)
@@ -737,31 +699,19 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"weights": weights, "defaults": DEFAULT_PLANNER_WEIGHTS})
                 return
 
-            if path == "/api/venue/choices":
-                cfg = load_event_config()
-                self._send_json({"event": cfg["event_code"], "choices": get_venue_choices(uid, cfg["event_code"])})
-                return
-
             if path == "/api/route":
                 day = int((qs.get("day") or ["1"])[0])
-                entry_id = (qs.get("entry") or [None])[0]
                 mode = (qs.get("mode") or ["smart"])[0]
                 ticket_type = (qs.get("ticket") or [None])[0]
-                route = read_route(uid, day or 1, entry_id, ticket_type, mode)
+                route = read_route(uid, day or 1, None, ticket_type, mode)
                 self._send_json(route)
                 return
 
             if path == "/api/export/markdown":
                 mode = (qs.get("mode") or ["smart"])[0]
                 ticket_type = (qs.get("ticket") or [None])[0]
-                entries: dict[int, str] = {}
-                for d in (1, 2, 3):
-                    val = (qs.get(f"entry_{d}") or [None])[0]
-                    if val:
-                        entries[d] = val
                 md = generate_markdown(
                     user_id=uid,
-                    entries_by_day=entries or None,
                     mode=mode,
                     ticket_type=ticket_type,
                 )
@@ -783,19 +733,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError(f"无效的日程参数：day={raw_day}") from exc
                 mode = (qs.get("mode") or ["smart"])[0]
                 ticket_type = (qs.get("ticket") or [None])[0]
-                entries: dict[int, str] = {}
-                for d in (1, 2, 3):
-                    val = (qs.get(f"entry_{d}") or [None])[0]
-                    if val:
-                        entries[d] = val
-                single_entry = (qs.get("entry") or [None])[0]
-                if single_entry and day in (1, 2, 3) and day not in entries:
-                    entries[day] = single_entry
                 cfg = load_event_config()
                 pdf_bytes = generate_route_pdf(
                     user_id=uid,
                     day=day,
-                    entries_by_day=entries or None,
                     mode=mode,
                     ticket_type=ticket_type,
                     config=cfg,
@@ -954,14 +895,6 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(result)
                 return
 
-            if path == "/api/venue/choices":
-                cfg = load_event_config()
-                choices = _normalize_venue_choices(cfg, body)
-                saved = save_venue_choices(uid, cfg["event_code"], choices)
-                schedule_gcs_backup()
-                self._send_json({"event": cfg["event_code"], "choices": saved})
-                return
-
             if path == "/api/auth/password":
                 updated_user = set_or_change_password(
                     user_id=uid,
@@ -1112,14 +1045,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/route/order":
-                route = self._user_route(uid, body) if (body.get("visit_starts") is not None or body.get("visit_ends") is not None) else None
                 result = save_legacy_order(uid, body)
-                if route is not None:
-                    result["route"] = route
-                    order = {str(identifier): index for index, identifier in enumerate(body.get("ordered_ids") or [])}
-                    result["booths"] = sorted(
-                        result.get("booths") or [], key=lambda booth: (order.get(booth.get("id"), len(order)), booth.get("id", ""))
-                    )
                 _schedule_user_sync(uid)
                 self._send_json(result)
                 return
