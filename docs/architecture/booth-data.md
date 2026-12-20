@@ -11,7 +11,7 @@
 
 ## M32 · C109 四馆注册与校准
 
-`scripts/fetch_maps.py` 与 `scripts/build_booth_cells.py` 分别从官方合册第 1–4 页生成去位图的 SVG 和格表，`data/event_config.json` 的 `maps` 按 `e123`、`e7`、`w12`、`s12` 注册。原图为 1031.81 × 728.504，几何按各图自身的百分比存储，不依赖显示画布。前三馆 4701 格复用既有校准的 `aisle_xy`；南馆 900 格的 57 个岛段按 M23 分席。
+`scripts/fetch_maps.py` 与 `scripts/build_booth_cells.py` 分别从官方合册第 1–4 页生成去位图的 SVG 和格表，`data/event_config.json` 的 `maps` 按 `e123`、`e7`、`w12`、`s12` 注册。原图为 1031.81 × 728.504，几何按各图自身的百分比存储，不依赖显示画布。世界画布仅在展示时平移、缩放各原图，点选须逆变换回原图；不把世界坐标写回摊格或用画布比例推算米数。`backend/router.py` 与 `static/core/router.js` 仅在 s12 有路网及有效比例尺时规划南馆，否则返回 warnings，清单和原格不变。前三馆 4701 格复用既有校准的 `aisle_xy`；南馆 900 格的 57 个岛段按 M23 分席。
 
 Web 读取配置和官方格库，离线端使用打包副本。`backend/coords.py` 和 `static/core/coords.js` 对同一格键查表，双端 `catalog_csv`、选位器和清单沿用相同的馆别与地址校验；标签与总览读取同一注册表。地图注册不代表路网或离线包已就绪，分别由 M33、M36 接入。
 
