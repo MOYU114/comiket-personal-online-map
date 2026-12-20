@@ -7,12 +7,12 @@ reviewed_commit: 98921a48085597c1bd202c2e124ffa1e7ecfab5c
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: gemini
 implementer: gemini
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T18:24:00+08:00
+updated_at: 2026-12-20T18:25:10+08:00
 ---
 
 # 评审记录：東1・2・3 全五条横通道直通 & 全体总览布局修正
@@ -27,5 +27,8 @@ updated_at: 2026-12-20T18:24:00+08:00
 - 本地双环境全量单测（`without-pymupdf` 56 模块 + `with-pymupdf` 56 模块）：全部通过。
 - `scripts/agent_guard.py check-spec`、`check-privacy`、`check-review`：全部通过。
 - 注：本单属于 jing 当场确认的场馆数据及总览布局修正，由审核方直接落地并经双环境测试验证，提交 PR 待 jing 审阅合入。
+
+### 主管终审 · 走 GitHub PR（2026-12-20 18:25 开单）
+合入脚本把本单做成 PR（分支 `merge/phase-fix-e123-open-aisles`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
