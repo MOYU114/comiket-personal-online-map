@@ -7,5 +7,5 @@
 - [x] 接入清单行到地图 focusBooth 聚焦和双向 hover class。
 - [x] 新增 M42 真 Chrome 1440×900 / 375×812 回归脚本。
 - [x] 复跑 M40 真 Chrome 回归与 JS 语法检查。
-- [ ] 完成双环境全量测试、推送特性分支并等待远端 CI。
+- [x] 完成双环境全量测试，推送特性分支并等待远端 CI。
 - [ ] 在独立临时 worktree 提交 phase-m42-review.md，状态为 READY_FOR_REVIEW。
