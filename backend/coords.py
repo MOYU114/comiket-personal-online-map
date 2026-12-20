@@ -51,15 +51,15 @@ def normalize_booth_text(value: str) -> str:
 def split_booth(value: str, fallback_hall: str = "") -> dict[str, str]:
     text = "".join(normalize_booth_text(value).split())
     text = re.sub(r"^([東西南][0-9]+)(?:ホ-ル|館)", r"\1", text)
-    text = re.sub(r"^([東西][0-9]+)?[【「『\[(](.+)[】」』\])]$", r"\1\2", text)
+    text = re.sub(r"^([東西南][0-9]+)?[【「『\[(](.+)[】」』\])]$", r"\1\2", text)
     fallback = "".join(to_half_width(fallback_hall).split())
     corporate = re.fullmatch(r"(西[34])?(?:企業(?:ブ-ス)?)?No\.?(\d+)", text, re.I | re.ASCII)
     if corporate:
         return {"hall": corporate[1] or fallback, "block": "", "number": corporate[2], "seat": ""}
-    match = re.fullmatch(r"(?:([東西]\d*)-?)?([ア-ンあ-んA-Z])-?(\d+)(ab|a|b)?", text, re.I | re.ASCII)
+    match = re.fullmatch(r"(?:([東西南]\d*)-?)?([ア-ンあ-んA-Z])-?(\d+)(ab|a|b)?", text, re.I | re.ASCII)
     if not match or (match[1] or fallback) in ("西3", "西4"):
         return {"hall": "", "block": "", "number": "", "seat": ""}
-    return {"hall": match[1] or fallback, "block": match[2].upper(), "number": match[3], "seat": (match[4] or "").lower()}
+    return {"hall": match[1] or fallback, "block": match[2].lower() if (match[1] or fallback).startswith("南") else match[2].upper(), "number": match[3], "seat": (match[4] or "").lower()}
 
 
 def valid_booth_number(number: str, corporate: bool = False) -> bool:
@@ -557,7 +557,7 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         return None
     if not block:
         return legacy_estimate_booth_coords(raw_booth, config=cfg)
-    map_id = "e7" if block.isascii() else "e123" if "ア" <= block <= "ン" else "w12"
+    map_id = "s12" if block.islower() else "e7" if block.isascii() else "e123" if "ア" <= block <= "ン" else "w12"
     if group and group["map_id"] != map_id:
         return None
     cell = cells_for_config(cfg).get(f"{map_id}:{block}:{int(number.lstrip('0'))}")
@@ -566,6 +566,8 @@ def resolve_booth_coords(raw_booth: str, config: dict[str, Any] | None = None) -
         if len(hall) == 2 and hall != cell["hall"]:
             resolved["note"] = f"官方格表显示该格在{cell['hall']}，请核对展馆或摊号"
         return resolved
+    if map_id == "s12":
+        return None
     allowed = (group or {}).get("fallback_blocks", {}).get(hall)
     if not hall or (allowed and block not in allowed):
         return None

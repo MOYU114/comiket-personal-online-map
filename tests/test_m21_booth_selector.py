@@ -37,14 +37,19 @@ const paste = text => parser.parseBoothText(text, config, { forSelector: true })
 
     def test_current_event_keyboard_and_every_cell(self):
         self.run_node("""
-assert.deepEqual([...catalog.halls.keys()], ['東1', '東2', '東3', '東7', '西1', '西2', '西3', '西4']);
+assert.deepEqual([...catalog.halls.keys()], ['東1', '東2', '東3', '東7', '西1', '西2', '西3', '西4', '南1', '南2']);
 assert.equal(selector.keyboards.katakana[7], 'ヤ ユ ヨ');
 assert.equal(selector.keyboards.hiragana[7], 'や ゆ よ');
 assert.equal(selector.keyboards.latin.join('').trim(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
 assert(!selector.canSelect(catalog.halls.get('東1'), 'ヒ'));
 assert(!selector.canSelect(catalog.halls.get('東7'), 'Z'));
 assert(!selector.canSelect(catalog.halls.get('西1'), 'ヒ'));
-assert.equal(Object.keys(catalog.cells).length, 4701);
+assert.equal(Object.keys(catalog.cells).length, 5601);
+const csv = require('node:fs').readFileSync('tests/fixtures/catalog_golden.csv', 'utf8').replace('東,Ａ', '南,Ｂ');
+const imported = require('./static/core/catalog_csv.js').preview(csv, config).rows[1];
+assert.deepEqual([imported.map_id, imported.booth, imported.x, imported.y], ['s12', '南2 b-10b', ...catalog.cells['s12:b:10'].b]);
+assert.equal(check('南1 t-45a').code, '');
+assert.equal(check('南1 Ｔ-４４a').code, '南1 t-44a');
 for (const cell of Object.values(catalog.cells)) {
   const draft = { hall: cell.hall, block: cell.block, number: String(cell.number), seat: 'b' };
   const { code } = selector.validate(draft, catalog);

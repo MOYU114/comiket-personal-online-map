@@ -26,6 +26,7 @@ EXPECTED_MAP_COUNTS_C109 = {
     "e123": 2187,
     "e7": 1014,
     "w12": 1500,
+    "s12": 900,
 }
 
 EXPECTED_BLOCK_COUNTS_C109 = {
@@ -56,6 +57,10 @@ EXPECTED_BLOCK_COUNTS_C109 = {
     ("w12", "ぬ"): 26,
     ("w12", "い"): 52,
     ("w12", "へ"): 52,
+    ("s12", "a"): 54,
+    **{("s12", b): 46 for b in "bcdjklmn"},
+    **{("s12", b): 44 for b in "hiopqrst"},
+    **{("s12", b): 42 for b in "efg"},
 }
 
 # Representative spot checks: (booth_code, expected_map, expected_hall, expected_tier, expected_dir)
@@ -150,6 +155,8 @@ def verify_booth_cells(event: str = "C109") -> dict[str, Any]:
     by_map = Counter(c["map_id"] for c in cells.values())
     by_block = Counter((c["map_id"], c["block"]) for c in cells.values())
     if event == "C109":
+        if set(by_map) != set(EXPECTED_MAP_COUNTS_C109):
+            errors.append(f"Unexpected C109 maps: {sorted(by_map)}")
         for mid, exp in EXPECTED_MAP_COUNTS_C109.items():
             if by_map[mid] != exp:
                 errors.append(f"Map {mid} cell count mismatch: got {by_map[mid]}, expected {exp}")
@@ -159,6 +166,11 @@ def verify_booth_cells(event: str = "C109") -> dict[str, Any]:
 
     # 2. Full half-cell containment verification across EVERY cell
     for key, c in cells.items():
+        if key != f"{c['map_id']}:{c['block']}:{c['number']}":
+            errors.append(f"Invalid key {key}")
+        for field in ("a", "b", "ab", "aisle_xy"):
+            if not all(math.isfinite(v) and 0 <= v <= 100 for v in c[field]):
+                errors.append(f"Invalid {field} for {key}")
         if not (0.0 < c["x0"] < c["x1"] < 100.0 and 0.0 < c["y0"] < c["y1"] < 100.0):
             errors.append(f"Invalid bbox for {key}: {c['x0']},{c['y0']},{c['x1']},{c['y1']}")
             continue

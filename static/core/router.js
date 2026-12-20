@@ -69,6 +69,13 @@
     return null;
   }
 
+  const SOUTH_MESSAGE = "南馆路线暂不可用，南馆摊位已保留在清单中。";
+  function southReady(config) {
+    const graph = _getMapNavGraph("s12", config);
+    return !!(graph && graph.nodes.length && graph.edges.length &&
+      [graph.scale_x, graph.scale_y].every(scale => Number.isFinite(scale) && scale > 0));
+  }
+
   function _getMapNavGraph(mapId, config) {
     let ng = config && config.nav_graph !== undefined ? config.nav_graph : null;
     if (ng === null) {
@@ -980,6 +987,7 @@
   }
 
   function findCorridorPath(mapId, startPt, endPt, config, day = null, elapsed = null) {
+    if (mapId === "s12" && !southReady(config)) throw new Error(SOUTH_MESSAGE);
     const mapGraph = _getMapNavGraph(mapId, config);
     if (mapGraph) {
       const navRes = _findNavMeshPath(mapGraph, startPt, endPt, config, false, null, null,
@@ -1595,6 +1603,7 @@
     if (!halls && a.map_id !== b.map_id && _hasHallRules(config)) halls = new HallRouting(config, Number(b.day || 1));
     if (halls && (a === halls.entry || a.map_id !== b.map_id)) return halls.leg(a, b, tMin, timeKnown);
     if (a.map_id === b.map_id) {
+      if (a.map_id === "s12" && !southReady(config)) throw new Error(SOUTH_MESSAGE);
       const mid = a.map_id;
       let meters = null;
       if (distCache) {
@@ -2081,8 +2090,14 @@
     const ticketInfo = TICKET_META[tType];
     let startMin = Number(startMinOverride ?? ticketInfo.start_min);
 
-    const selected = (booths || []).filter((b) => b.day === effectiveDay && b.priority !== "NONE" && (!excludeBought || !b.bought));
-    const fixedOrder = _validatedOrder(selected, orderedIds, day);
+    let selected = (booths || []).filter((b) => b.day === effectiveDay && b.priority !== "NONE" && (!excludeBought || !b.bought));
+    let fixedOrder = _validatedOrder(selected, orderedIds, day);
+    const notices = [];
+    if (selected.some(b => b.map_id === "s12") && !southReady(cfg)) {
+      notices.push({level: "warn", message: SOUTH_MESSAGE});
+      selected = selected.filter(b => b.map_id !== "s12");
+      if (fixedOrder) fixedOrder = fixedOrder.filter(b => b.map_id !== "s12");
+    }
     if (starts.size > selected.length || ends.size > selected.length) throw new Error("到访已失效，请按当前行程重新选择");
     if (!selected.length) {
       return {
@@ -2094,7 +2109,7 @@
         finish_clock: formatClock(startMin),
         entry,
         steps: [],
-        warnings: [],
+        warnings: notices,
         total_meters: 0,
         total_mins: 0,
         total_walk_mins: 0,
@@ -2237,7 +2252,7 @@
         via = tc.via;
         peakW2e = Boolean(tc.peak_west_to_east);
         if (crossHall) transfers += 1;
-      } else if (prev.map_id === b.map_id && (strictMesh || Object.prototype.hasOwnProperty.call(cfg.corridor_grids, b.map_id))) {
+      } else if (prev.map_id === b.map_id && (strictMesh || b.map_id === "s12" || Object.prototype.hasOwnProperty.call(cfg.corridor_grids, b.map_id))) {
         const graph = strictMesh && _getMapNavGraph(b.map_id, cfg);
         const elapsed = known ? curMin : null;
         const cp = strictMesh
@@ -2334,7 +2349,7 @@
     }
 
     if (starts.size || ends.size) throw new Error("到访已失效，请按当前行程重新选择");
-    const warnings = _buildWarnings(steps.filter(step => !keepCompleted || !step.booth.bought), tType);
+    const warnings = notices.concat(_buildWarnings(steps.filter(step => !keepCompleted || !step.booth.bought), tType));
     const duration = totalWalkMins + totalQueueMins + totalStay;
     const totalMins = pyRound(halls ? pyRound(duration, 8) : _clock(duration, editorClock));
 
