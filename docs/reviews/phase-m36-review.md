@@ -43,5 +43,6 @@ screenshots_exempt: 离线草稿与联网恢复流程评审，375px/1440px 浏�
   3. **动线编辑 409 在线/离线基线隔离**：三层防护完整落地（`static/app.js` 在线态不以本地离线对象覆盖服务端基线、`static/core/route_editor_ui.js` 遇本地基线先触发 `refresh()`、`static/core/data_provider.js` 拦截在线本地基线直接返回 `ROUTE_BASELINE_REQUIRED` 不发 `/api/route/preview`），并有对应回归用例覆盖。
   4. **合规性**：文档、SW/Capacitor 资源清单与 Spec 四件套同步到位；本机 40 摊 1134.44ms 并发波动已如实记账，以远端严格 CI 为准不阻断；待赛道 A 合入 `main` 后由审核方解决少量接线冲突再开 PR。
 - **结论**：通过，准予按 A → C → B 顺序合入 `main`。
+- **增量复核（Gemini）**：已独立复核增量提交 `009dba4..679e1d2`（`route_editor_ui.js` 允许刷新期间编辑已就绪服务端基线，保留在线本地基线拦截；补跑 375px/1440px 离线恢复浏览器测试通过；GitHub Actions `50596930587` 双环境通过），确认终审基线 `679e1d293eac4611c8f13a9a5cd2021ca62fdbf0` 通过。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
