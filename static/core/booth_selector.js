@@ -5,10 +5,11 @@
   const keyboards = {
     katakana: ["アイウエオ", "カキクケコ", "サシスセソ", "タチツテト", "ナニヌネノ", "ハヒフヘホ", "マミムメモ", "ヤ ユ ヨ", "ラリルレロ", "ワ   ヲ", "ン    "],
     hiragana: ["あいうえお", "かきくけこ", "さしすせそ", "たちつてと", "なにぬねの", "はひふへほ", "まみむめも", "や ゆ よ", "らりるれろ", "わ   を", "ん    "],
+    south: ["abcde", "fghij", "klmno", "pqrst"],
     latin: ["ABCDE", "FGHIJ", "KLMNO", "PQRST", "UVWXY", "Z    "],
     corporate: [],
   };
-  const labels = { katakana: "片假名", hiragana: "平假名", latin: "英文字母" };
+  const labels = { katakana: "片假名", hiragana: "平假名", latin: "英文字母", south: "小写英文字母" };
   const readings = [
     ["a", "i", "u", "e", "o"], ["ka", "ki", "ku", "ke", "ko"], ["sa", "shi", "su", "se", "so"],
     ["ta", "chi", "tsu", "te", "to"], ["na", "ni", "nu", "ne", "no"], ["ha", "hi", "fu", "he", "ho"],
@@ -44,14 +45,15 @@
   function keyboardRows(group) {
     return (keyboards[group?.keyboard] || []).map((row, rowIndex) => Array.from(row, (character, column) => ({
       character,
-      romaji: group.keyboard === "latin" ? "" : readings[rowIndex][column] || "",
+      romaji: ["latin", "south"].includes(group.keyboard) ? "" : readings[rowIndex][column] || "",
       enabled: canSelect(group, character),
     }))).filter(row => row.some(key => key.enabled));
   }
 
   function validate(draft, catalog) {
     const hall = coords.toHalfWidth(String(draft.hall || "")).replace(/\s+/g, "");
-    const block = coords.normalizeBoothText(draft.block).trim().toUpperCase();
+    const rawBlock = coords.normalizeBoothText(draft.block).trim();
+    const block = hall.startsWith("南") ? rawBlock.toLowerCase() : rawBlock.toUpperCase();
     const seat = coords.toHalfWidth(String(draft.seat ?? "")).trim().toLowerCase();
     const number = coords.toHalfWidth(String(draft.number ?? "")).trim();
     const group = catalog.halls.get(hall);
@@ -68,6 +70,7 @@
     }
     if (group && !corporate && block && !errors.number) {
       const cell = catalog.cells[`${group.map_id}:${block}:${Number(number)}`];
+      if (group.map_id === "s12" && !cell) errors.number = "南馆官方格表未找到此摊号";
       if (cell?.hall && cell.hall !== hall) errors.hall = `官方格表显示该格在${cell.hall}，请核对展馆或摊号`;
     }
     if (!corporate && !["a", "b", "ab", ""].includes(seat)) errors.seat = "请选择席位或未标注";
@@ -207,9 +210,9 @@
       }
       const layout = keyboardRows(group).flat();
       const count = layout.filter(key => key.enabled).length;
-      const title = group.keyboard === "latin" ? labels.latin : `五十音 · ${labels[group.keyboard]}`;
+      const title = ["latin", "south"].includes(group.keyboard) ? labels[group.keyboard] : `五十音 · ${labels[group.keyboard]}`;
       document.getElementById("xfKeyboardTitle").textContent = `${title} · ${draft.hall} 可选 ${count} 个`;
-      keys.lang = group.keyboard === "latin" ? "en" : "ja";
+      keys.lang = ["latin", "south"].includes(group.keyboard) ? "en" : "ja";
       keys.append(...layout.map(key => blockKey(key, draft.block)));
       if (focused) {
         const previous = Array.from(keys.children).find(key => key.dataset.block === focused && !key.disabled);

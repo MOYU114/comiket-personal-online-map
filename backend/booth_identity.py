@@ -34,7 +34,7 @@ class BoothLocation:
 def parse_location(value: str, fallback_hall: str = "") -> BoothLocation | None:
     draft = split_booth(value, fallback_hall)
     hall, block, number = draft["hall"], draft["block"], draft["number"]
-    if not re.fullmatch(r"[東西][0-9]", hall) or not valid_booth_number(number, not block):
+    if not re.fullmatch(r"[東西南][0-9]", hall) or not valid_booth_number(number, not block):
         return None
     if not block and hall not in ("西3", "西4"):
         return None
@@ -66,6 +66,8 @@ def validate_location(value: str, hall: str, config: dict[str, Any]) -> BoothLoc
     key = f"{group['map_id']}:{location.block}:{int(location.number)}"
     cells = cells_for_config(config)
     cell = cells.get(key)
+    if group["map_id"] == "s12" and not cell:
+        raise ValueError("南馆官方格表未找到此摊号")
     if cell and cell["hall"] != location.hall:
         raise BoothHallError(f"官方格表显示该格在{cell['hall']}，请核对展馆或摊号")
     if "booth_cells" in config:
@@ -73,7 +75,7 @@ def validate_location(value: str, hall: str, config: dict[str, Any]) -> BoothLoc
     else:
         blocks = _hall_blocks(event_code).get(location.hall)
     blocks = blocks or group.get("fallback_blocks", {}).get(location.hall)
-    alphabet = {"katakana": "[ア-ン]", "hiragana": "[あ-ん]", "latin": "[A-Z]"}
+    alphabet = {"katakana": "[ア-ン]", "hiragana": "[あ-ん]", "latin": "[A-Z]", "south": "[a-t]"}
     if not re.fullmatch(alphabet[group["keyboard"]], location.block) or (blocks and location.block not in blocks):
         raise BoothHallError(f"{location.hall} 不含区块 {location.block}，请重新选择")
     return location
