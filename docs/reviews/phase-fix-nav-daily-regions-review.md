@@ -6,7 +6,7 @@ branch: test/integration
 reviewed_commit: 1c9c11eeac2414c1f9c386523edfcdcc5efbcf5a
 round: 1
 scope: venue, editor, offline
-scope_exempt: "backend/db.py, backend/regions.py, backend/server.py, static/app.js, docs/, specs/, tests/: shared M30 storage/API, cache headers, integration wiring, documentation and regression coverage required by this fix"
+scope_exempt: "backend/db.py, backend/regions.py, backend/server.py, static/app.js, static/core/pwa_startup.js, static/core/region_editor.js, static/core/region_store.js, docs/, specs/, tests/: shared M30 storage/API, cache headers, integration wiring, documentation and regression coverage required by this fix"
 status: READY_FOR_REVIEW
 tests_synced: true
 supervisor_signoff: PENDING
