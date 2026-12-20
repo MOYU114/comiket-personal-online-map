@@ -7,8 +7,12 @@
 ## 路网与寻路
 - **M13（官方通道导航图与零穿墙路径规划）**：由 `scripts/build_nav_graph.py` 结合 `data/booth_cells_C109.json` 与 `data/nav_obstacles_C109.json` 生成 `data/nav_graph_C109.json`（并由 `scripts/verify_nav_graph.py` 生成叠图自检），`backend/router.py` 与 `static/core/router.js` 同构执行朝向感知无碰撞边挂载与 Dijkstra 寻路，并经 `GET /api/nav-graph` 与 `scripts/sync_mobile_assets.py` 同步至 Web 与 Android 离线端。
 - **M26（岛间过道与吸附修复）**：`scripts/build_nav_graph.py` 只用 `data/booth_cells_C109.json` 的真实摊位格聚合岛障碍，不再用渲染用的灰色分隔带生成障碍；补齐岛间中心线，并用 `--sync-aisles` 把每格的 `aisle_xy` 写回格表。终点接入按 `facing_aisle` 与 `aisle_xy`，半格按 M23 方向保持同侧。单次最短规划内按有向对象和精确到达状态复用路段代价，对接入投影按距离下界剪枝。
-- **M33（C109 四图双向路网）**：`scripts/build_nav_graph.py --cells <M32摊格> --verify` 以 M32 的官方格表、审图主道和摊面吸附坐标为输入，在交点分割通道，输出 `data/nav_graph_C109.json`（schema 2）。`graph_version` 取地图内容摘要。西馆上部隔墙不连通，只经中庭 A–B、C–D、A–C、B–D 四条双向道路换馆，各交点可转弯。南馆缺少比例尺，按约 1.8 米摊宽及页面纵横比**估算，待标定**。
+- **M33（C109 四图双向路网）**：`scripts/build_nav_graph.py --verify` 以 M32 的官方格表、审图主道和摊面吸附坐标为输入，在交点分割通道，输出 `data/nav_graph_C109.json`（schema 2）。`graph_version` 取地图内容摘要。西馆上部隔墙不连通，只经中庭 A–B、C–D、A–C、B–D 四条双向道路换馆，各交点可转弯。南馆缺少比例尺，按约 1.8 米摊宽及页面纵横比**估算，待标定**。
   - Web 从 `GET /api/nav-graph` 获取图，离线端读打包副本。`backend/router.py` 与 `static/core/router.js` 逐图校验就绪状态，吸附时校验投影与障碍；跨图分段，无可达通道时报错。馆内通道和固定场馆出入口是两套规则，后者的产品去留见 [场馆分篇](./venue-entrances.md)。
+  - M32 正式格表共 5601 格。四图按顺序有 190、84、146、80 个路口及 331、143、248、136 条双向边。每图均为一个连通分量。南馆缺图时沿用 M32 的局部告警，不能借用别馆的几何。构建时检查每条边与摊格、实体隔墙及禁行区的碰撞。西馆两横位于 y=51.5 和 80.9，两纵位于 x=39.1 和 61.6。
+- **M38（双端规划提速）**。Python 与 JS 的 router 在单次主动规划内缓存有向路段。shortest 对当前顺序建立正反两个方向的累计里程下界，先判断一次反转能否节省超过 1 米，再仿真候选。smart 和 strict 保留多起点搜索，记录每轮当前路线的累计分数、出发时间、时间可信度和已访馆集合。从移动或反转的首个变化站继续计分，候选已无可能取得 0.05 以上的改进时停止。距离、时段和排队规则不变，最终仍完整仿真选中的路线。
+  - 同馆存在限行规则时禁用静态距离缓存，跨馆有特殊时窗时按精确时刻计算。无特殊时窗时，跨馆代价复用仍区分方向、目标站、时间是否已知、转场高峰、抵达步速与闭馆边界。每次调用独立缓存。超过 100 站时跳过反转下界矩阵，继续精确仿真。
+  - 用 M13 固定种子的 40 摊跨馆样本和 M38 的 42 摊东馆样本计时，从调用 plan_route 或 planRoute 开始，包含最终时间轴和折线，不含网络或界面渲染。两个运行时逐字段核对整份 JSON。测试记录见 M38 的 testing.md。
 - **性能底线**：40 个摊位的最短规划须在 500 ms 内完成（`tests/test_nav_mesh_routing.py`）。
 
 ## 规划与权重
