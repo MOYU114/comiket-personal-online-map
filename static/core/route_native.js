@@ -272,24 +272,25 @@
     });
     const resolvedHooks = { ...hooks, doc, toast };
 
-    if (doc) {
+    if (doc && typeof doc.querySelectorAll === "function") {
+      const byId = (id) => (typeof doc.getElementById === "function" ? doc.getElementById(id) : null);
       // Offline companion APK needs no account login or server-only PDF/heat tools: hide them cleanly.
       const hiddenIds = ["btnLogout", "btnPasswordModal", "btnExportPdf", "btnRefreshHeat"];
       for (const id of hiddenIds) {
         for (const el of doc.querySelectorAll(`#${id}, [data-drawer-trigger="${id}"]`)) {
           el.disabled = true;
           el.hidden = true;
-          el.style.display = "none";
+          if (el.style) el.style.display = "none";
         }
       }
-      const accountSection = doc.getElementById("mobileDrawerAccountActions");
+      const accountSection = byId("mobileDrawerAccountActions");
       if (accountSection) {
         accountSection.hidden = true;
-        accountSection.style.display = "none";
+        if (accountSection.style) accountSection.style.display = "none";
       }
 
       // Repurpose cloud sync button into login-free Google Sheets CSV pull.
-      const cloudBtn = doc.getElementById("btnCloudSync");
+      const cloudBtn = byId("btnCloudSync");
       for (const el of doc.querySelectorAll('#btnCloudSync, [data-drawer-trigger="btnCloudSync"]')) {
         el.disabled = false;
         el.textContent = "☁️ 从 Google 表格导入";
@@ -303,14 +304,16 @@
 
       // Wire CSV export links to native SQLite CSV export + Android Share sheet.
       for (const link of doc.querySelectorAll('a[href="/api/export/csv"]')) {
-        link.addEventListener("click", async (event) => {
-          event.preventDefault();
-          try {
-            await exportNativeCsv(provider, resolvedHooks);
-          } catch (err) {
-            toast("导出 CSV 失败：" + ((err && err.message) || String(err)));
-          }
-        });
+        if (typeof link.addEventListener === "function") {
+          link.addEventListener("click", async (event) => {
+            event.preventDefault();
+            try {
+              await exportNativeCsv(provider, resolvedHooks);
+            } catch (err) {
+              toast("导出 CSV 失败：" + ((err && err.message) || String(err)));
+            }
+          });
+        }
       }
     }
 
