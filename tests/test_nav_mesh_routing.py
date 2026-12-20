@@ -238,21 +238,25 @@ class TestM13NavMeshRouting(unittest.TestCase):
 
     def test_tc_m13_04_inter_hall_doorway_routing(self) -> None:
         assert self.nav_graph is not None
-        # 1. East 1 <-> East 2 divider at x ~ 68.52: must cross at doorway Y spans (24.1..26.2, 43.7..46.8, or 63.6..66.8)
+        # 1. East 1 <-> East 2 at x ~ 68.52: open across all five horizontal aisles (25.2, 34.6, 45.25, 56.3, 65.2),
+        #    same continuous concourse model as South 1-2 (no middle partition walls).
         r_e1 = resolve_booth_coords("東1 シ-30a", config=self.cfg)
         r_e2 = resolve_booth_coords("東2 ス-30b", config=self.cfg)
         assert r_e1 and r_e2
         res_e = find_corridor_path("e123", r_e1, r_e2, self.cfg)
         crossed_e = False
+        open_e123_rows = (25.2, 34.6, 45.25, 56.3, 65.2)
         for p1, p2 in zip(res_e["pts"], res_e["pts"][1:]):
             if (p1["x"] <= 68.52 <= p2["x"]) or (p2["x"] <= 68.52 <= p1["x"]):
                 if abs(p2["x"] - p1["x"]) > 1e-6:
                     t = (68.52 - p1["x"]) / (p2["x"] - p1["x"])
                     y_cross = p1["y"] + t * (p2["y"] - p1["y"])
-                    in_doorway = (24.1 <= y_cross <= 26.2) or (43.7 <= y_cross <= 46.8) or (63.6 <= y_cross <= 66.8)
-                    self.assertTrue(in_doorway, f"East1<->East2 crossed wall outside doorways at y={y_cross:.2f}")
+                    self.assertTrue(
+                        any(abs(y_cross - row) < 0.05 for row in open_e123_rows),
+                        f"East1<->East2 crossed outside open horizontal aisles at y={y_cross:.2f}",
+                    )
                     crossed_e = True
-        self.assertTrue(crossed_e, "Expected route to cross East1<->East2 divider")
+        self.assertTrue(crossed_e, "Expected route to cross East1<->East2 open aisle")
 
         # 2. West 1 <-> West 2 divider at x ~ 50.1: must cross one of the two R3 atrium lanes
         r_w1 = resolve_booth_coords("西1 む-52a", config=self.cfg)

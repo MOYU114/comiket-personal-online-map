@@ -17,18 +17,24 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class FixNavDailyRegionsTests(unittest.TestCase):
-    def test_e123_wall_side_lanes_are_present_without_crossing_walls(self):
+    def test_e123_all_five_horizontal_aisles_are_continuous_without_gaps(self):
         graph = json.loads((ROOT / "data/nav_graph_C109.json").read_text())['maps']['e123']
         nodes = graph['nodes']
         required = {33.41, 34.17, 65.49, 65.97, 68.22, 68.82}
-        for y in (34.6, 56.3):
+        for y in (25.2, 34.6, 45.25, 56.3, 65.2):
             xs = {round(p[0], 2) for p in nodes if abs(p[1] - y) < 0.001}
-            self.assertTrue(required <= xs)
-            for u, v, *_ in graph['edges']:
-                a, b = nodes[u], nodes[v]
-                if abs(a[1] - y) < 0.001 and abs(b[1] - y) < 0.001:
-                    self.assertFalse(33.68 < min(a[0], b[0]) and max(a[0], b[0]) < 33.82)
-                    self.assertFalse(68.48 < min(a[0], b[0]) and max(a[0], b[0]) < 68.56)
+            self.assertTrue(required <= xs, f"Missing boundary columns at y={y}")
+            row_edges = sorted(
+                (round(min(a[0], b[0]), 2), round(max(a[0], b[0]), 2))
+                for u, v, *_ in graph['edges']
+                for a, b in [(nodes[u], nodes[v])]
+                if abs(a[1] - y) < 0.001 and abs(b[1] - y) < 0.001
+            )
+            self.assertEqual(len(row_edges), len(xs) - 1, f"Horizontal aisle y={y} must be unbroken")
+            for i in range(len(row_edges) - 1):
+                self.assertAlmostEqual(row_edges[i][1], row_edges[i + 1][0], places=2, msg=f"Gap on y={y}")
+            self.assertIn((33.41, 34.17), row_edges, f"East3<->East2 open crossing missing on y={y}")
+            self.assertIn((68.22, 68.82), row_edges, f"East2<->East1 open crossing missing on y={y}")
             for x in (33.41, 34.17, 65.97, 68.22, 68.82):
                 self.assertTrue(any(abs(a[0] - x) < 0.001 and abs(b[0] - x) < 0.001 and min(a[1], b[1]) <= y <= max(a[1], b[1])
                                 for u, v, *_ in graph['edges'] for a, b in [(nodes[u], nodes[v])]))
@@ -82,6 +88,24 @@ assert((markup.match(/editor-lane-arrow--diagonal/g)||[]).length >= 16);
 assert(markup.includes('editor-lane-arrow--diagonal-reverse'));
 console.log('diagonal lanes, projection and SVG markup OK');
             """
+        result = subprocess.run(['node', '-e', script], cwd=ROOT, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_overview_layout_places_south_above_west_without_corporate(self):
+        src = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const src = fs.readFileSync('static/app.js', 'utf8');
+const m = src.match(/const OVERVIEW_ZONES = (\{[\s\S]*?\n\});/);
+assert(m, 'OVERVIEW_ZONES not found');
+const zones = Function(`return (${m[1]})`)();
+assert.deepEqual(Object.keys(zones).sort(), ['e123', 'e7', 's12', 'w12']);
+assert.equal(zones.w3, undefined, 'w3 corporate block should not appear in overview');
+assert.equal(zones.s12.x, zones.w12.x, 's12 must align vertically above w12');
+assert(zones.s12.y + zones.s12.h < zones.w12.y, 's12 must sit above w12');
+assert(zones.e7.x < zones.e123.x && zones.e123.x < zones.w12.x, 'left-to-right order e7 -> e123 -> w12');
+"""
         result = subprocess.run(['node', '-e', script], cwd=ROOT, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
