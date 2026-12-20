@@ -11,3 +11,7 @@ baa4e97 的 Actions 50572706098 双环境失败。修复后 python3 unittest 定
 计划：双端对照空、单站、同图、多次跨馆与旧请求；检查真实障碍、R3、M29、导出和偏好隔离。浏览器 375/1440 验证无门与切图。COMIKET_PERF_STRICT=1 python3 scripts/agent_guard.py run-tests，保留 40 摊 500ms。尚未执行。
 
 基线 3149f4e。新增空单、单站、双端往返跨图、旧参数忽略、资源移除场景。Python AST 静态检查无报错。黄金样本刷新和专项命令被钩子取消，未确认通过；待双环境 CI 和协调员本机严格全量，500ms 不变。
+
+## 2026-12-20 动线编辑 409 回归
+
+实现提交 d51079d05746f1f967a7f264f6defe70f44ef1d9。后端统一使用已存票种与有效起终点计算 edit.version，空票种读取已确认 am 方案后，真实 HTTP GET /api/route、连续 POST /api/route/preview（包含 visits 与 controls）和 POST /api/route/confirm 均返回 200，确认后重读仍为 am 且途经点保留。专项命令 python3 -m unittest tests.test_m37_route.UserOrder.test_saved_am_route_edit_with_empty_ticket_keeps_one_context 通过。
