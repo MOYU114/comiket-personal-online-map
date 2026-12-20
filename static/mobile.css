@@ -261,6 +261,12 @@
     background: #fef2f2;
   }
 
+  .drawer-action-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
   /* ---- Fixed Bottom Tab Navigation Bar ---- */
   .mobile-tabbar {
     position: fixed;
