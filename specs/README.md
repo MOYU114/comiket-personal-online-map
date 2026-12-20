@@ -15,6 +15,7 @@
 | **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | `docs/reviews/phase-m20-p1-p2-review.md` |
 | **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
 | **M23** | [m23-ab-half-cells](./m23-ab-half-cells/requirements.md) | `feat/m23-ab-half-cells` | scope: venue · 修正岛摊 a/b 半格逆时针划分方向（三图全量重算、四消费方同步、截图岛回归） | `docs/reviews/phase-m23-review.md` |
+| **M41** | [m41-pdf-export-layers](./m41-pdf-export-layers/) | `feat/m41-pdf-export-layers` | 导出路线图 PDF 的五项图层开关、M30 分区图例、标签与南馆矢量支持 | `docs/reviews/phase-m41-review.md` |
 
 - [M28 浏览器启动可靠性](m28-pwa-startup-reliability/requirements.md) · offline · P0
 

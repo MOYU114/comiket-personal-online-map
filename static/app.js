@@ -4265,10 +4265,64 @@ function _parseDownloadFilename(contentDisposition, fallback) {
   return (m && m[1]) ? m[1].trim() : fallback;
 }
 
+const PDF_LAYER_PREF_KEY = "comiket.ui.pdfExportLayers";
+const PDF_LAYER_IDS = {
+  show_grid: "pdfLayerShowGrid",
+  show_regions: "pdfLayerShowRegions",
+  show_route: "pdfLayerShowRoute",
+  show_unselected: "pdfLayerShowUnselected",
+  show_labels: "pdfLayerShowLabels",
+};
+
+function _pdfLayerDefaults() {
+  return {
+    show_grid: Boolean(ui.showCellGrid),
+    show_regions: true,
+    show_route: Boolean(ui.showRoute),
+    show_unselected: Boolean(ui.showUnselected),
+    show_labels: Boolean(ui.showLabels),
+  };
+}
+
+function _readPdfLayerOptions() {
+  const defaults = _pdfLayerDefaults();
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PDF_LAYER_PREF_KEY) || "null"); } catch (_) {}
+  const values = saved && saved.remember ? { ...defaults, ...saved.values } : defaults;
+  Object.entries(PDF_LAYER_IDS).forEach(([key, id]) => {
+    const input = document.getElementById(id);
+    if (input) input.checked = Boolean(values[key]);
+  });
+  const remember = document.getElementById("pdfLayerRemember");
+  if (remember) remember.checked = Boolean(saved && saved.remember);
+}
+
+function _currentPdfLayerOptions() {
+  const options = {};
+  Object.entries(PDF_LAYER_IDS).forEach(([key, id]) => {
+    options[key] = Boolean(document.getElementById(id)?.checked);
+  });
+  return options;
+}
+
+function _savePdfLayerPreferenceIfNeeded() {
+  const remember = document.getElementById("pdfLayerRemember");
+  try {
+    if (remember?.checked) localStorage.setItem(PDF_LAYER_PREF_KEY, JSON.stringify({ remember: true, values: _currentPdfLayerOptions() }));
+    else localStorage.removeItem(PDF_LAYER_PREF_KEY);
+  } catch (_) {}
+}
+
+Object.values(PDF_LAYER_IDS).forEach((id) => {
+  document.getElementById(id)?.addEventListener("change", _savePdfLayerPreferenceIfNeeded);
+});
+document.getElementById("pdfLayerRemember")?.addEventListener("change", _savePdfLayerPreferenceIfNeeded);
+
 async function downloadRoutePdf(targetDay, statusEl, modalFoot) {
   const body = {
     day: targetDay,
     mode: ui.routeMode,
+    ..._currentPdfLayerOptions(),
   };
   if (targetDay) body.ticket = ui.ticketByDay[targetDay] || ui.ticketType;
   const btns = Array.from(modalFoot.querySelectorAll("button"));
@@ -4335,6 +4389,7 @@ document.getElementById("btnExportPdf").addEventListener("click", () => {
   const modalDesc = document.getElementById("modalDesc");
   const statusEl = document.getElementById("pdfExportStatus");
   const foot = document.getElementById("modalFoot");
+  _readPdfLayerOptions();
 
   const currentDay = Number(ui.day) || 0;
   const dayInfo = (ui.config && Array.isArray(ui.config.days))

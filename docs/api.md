@@ -52,9 +52,9 @@
 | `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与地图坐标 |
 | `POST` | `/api/x/parse` | 抓取 X 链接或从粘贴文本中提取摊位信息（仅传 `url` 时若抓取失败返回 `422` `X_NOT_VISIBLE` 表示锁推/私密/看不到账号，或 `504` `X_NETWORK` 表示上游抓取服务超时/连不上；传 `raw_text` 时走本地正则提取） |
 | `GET` | `/api/export/markdown` | 导出 Obsidian Markdown 清单 |
-| `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`mode` 默认 `smart`；`ticket` 缺省读取当天确认值或 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
+| `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`mode` 默认 `smart`；`ticket` 缺省读取当天确认值或 `early`；图层参数 `show_grid`、`show_regions`、`show_route`、`show_unselected`、`show_labels` 均接受 `1|0`，缺省分别为 `0|0|1|0|0`；响应 `application/pdf`，`Cache-Control: no-store`） |
 | `POST` | `/api/export/markdown` | 按日传入临时站序，返回 `{"markdown":"…"}`，`download=1` 时返回 Markdown 文件 |
-| `POST` | `/api/export/pdf` | 按日传入临时站序，`day` 默认 `1`，`0` 表示全部日程，返回 `application/pdf` |
+| `POST` | `/api/export/pdf` | JSON body 按日传入临时站序及上述五个 `show_*` 布尔开关（可用 JSON `true/false` 或 `1/0`）；`day` 默认 `1`，`0` 表示全部日程，返回 `application/pdf` |
 | `GET` | `/api/export/csv` | 下载 CSV |
 
 ### M39、M37、M34 站序与端点
