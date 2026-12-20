@@ -18,7 +18,7 @@
 - **手机端**：`static/mobile.js` / `mobile.css` 提供手机布局；`mobile/` 是 Capacitor Android 工程，离线时通过 `static/core/data_provider.js` 读写本地 SQLite。
 - **现场功能**：GPS 定位与地图校准（`static/gps_nav.js`、`static/core/geo_calibration.js`），实时重算（`static/core/realtime_reroute.js`），路线回放（`static/core/route_playback.js`）。
 
-整体架构图见 [docs/design/architecture.md](./design/architecture.md)。
+整体架构见 [docs/architecture/](./architecture/README.md)，产品原则见 [docs/constitution.md](./constitution.md)。
 
 ## 2. 目录结构
 
