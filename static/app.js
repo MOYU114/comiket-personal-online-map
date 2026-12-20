@@ -55,6 +55,7 @@ const OVERVIEW_ZONES = {
   e123: { x: 760,  y: 780, w: 490, h: 250, label: "東1・2・3ホール", sub: "1日目主战场 · 東1ア壁摊集中" },
   e7:   { x: 260,  y: 760, w: 300, h: 270, label: "東7ホール",       sub: "2/3日目 · 男性向/原创" },
   w12:  { x: 1300, y: 660, w: 340, h: 240, label: "西1・西2ホール (1F)", sub: "3日目 · 原创/设计/壁摊" },
+  s12:  { x: 260, y: 310, w: 340, h: 210, label: "南1・南2ホール", sub: "a–t" },
   w3:   { x: 1300, y: 310, w: 340, h: 210, label: "西3・西4ホール (4F)", sub: "企業ブース" },
 };
 
@@ -62,6 +63,7 @@ const OVERVIEW_ANCHORS = {
   e7:   { top: { x: 410, y: 760 },  bot: { x: 410, y: 1030 } },
   e123: { top: { x: 1005, y: 780 }, bot: { x: 1005, y: 1030 } },
   w12:  { top: { x: 1470, y: 660 }, bot: { x: 1470, y: 900 } },
+  s12:  { top: { x: 430, y: 310 }, bot: { x: 430, y: 520 } },
   w3:   { top: { x: 1470, y: 310 }, bot: { x: 1470, y: 520 } },
 };
 
@@ -1130,7 +1132,7 @@ function renderTopAndKpis() {
 
   const selScoped = dayBooths.filter(b => b.priority !== "NONE");
   document.getElementById("mc_overview").textContent = selScoped.length;
-  for (const m of ["e123", "e7", "w12"]) {
+  for (const m of Object.keys(ui.config.maps)) {
     document.getElementById(`mc_${m}`).textContent = selScoped.filter(b => b.map_id === m).length;
   }
   document.querySelectorAll(".map-tab").forEach(btn => {

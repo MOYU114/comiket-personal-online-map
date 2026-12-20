@@ -23,3 +23,5 @@ Android 离线端、iOS 与浏览器 PWA 离线、页面启动的可靠性，以
 ## M31-A 动线等待
 
 Web 与 PWA 共用 `static/core/pwa_startup.js` 的在途表，GET/POST `/api/route` 按账号代次、活动、清单、日期和参数合并，响应后清理，无启动截止和自动重试。`static/app.js` 先画清单，刷新序号隔离旧结果，失败在当前页重试。原生本地计算不经过此表。
+
+M32：static/core/pwa_startup.js 只对活动、版本一致且有效 maps 缺少 s12 自有键的显式可选馆记录 missing。在线与离线共用当日判定，保留全部清单，只有其他目标可用才继续；双端 router 过滤缺图馆。损坏图照常隔离。

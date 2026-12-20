@@ -22,8 +22,35 @@ class TestOfficialBoothCells(unittest.TestCase):
     def test_c109_cell_table_complete_and_verified(self) -> None:
         report = vbc.verify_booth_cells("C109")
         self.assertTrue(report["ok"], f"Verification failed: {report['errors']}")
-        self.assertEqual(report["counts"]["total"], 4701)
-        self.assertEqual(report["counts"]["by_map"], {"e123": 2187, "e7": 1014, "w12": 1500})
+        self.assertEqual(report["counts"]["total"], 5601)
+        self.assertEqual(report["counts"]["by_map"], {"e123": 2187, "e7": 1014, "w12": 1500, "s12": 900})
+
+    def test_legacy_calibration_and_south_import(self):
+        import hashlib
+        from backend.catalog_csv import preview
+        from backend.booth_identity import validate_location
+        from backend.config import load_event_config
+        cells = load_booth_cells("C109")
+        legacy = {k: c for k, c in cells.items() if c["map_id"] != "s12"}
+        self.assertEqual(len(legacy), 4701)
+        # Canonical complete record digest from f7396a5, including aisle_xy.
+        self.assertEqual(hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest(),
+                         "514162c00ce24fcff14f40149e28df36ad58858d3ee7373b3b3c2107593ec441")
+        text = (ROOT / "tests/fixtures/catalog_golden.csv").read_text().replace("東,Ａ", "南,Ｂ")
+        row = preview(text)["rows"][1]
+        self.assertEqual((row["booth"], row["map_id"]), ("南2 b-10b", "s12"))
+        self.assertEqual([row["x"], row["y"]], cells["s12:b:10"]["b"])
+        with self.assertRaises(ValueError):
+            validate_location("南1 t-45a", "南1", load_event_config())
+
+    def test_south_exact_only(self):
+        south = [c for c in load_booth_cells("C109").values() if c["map_id"] == "s12"]
+        self.assertEqual(len(south), 900)
+        for c in south:
+            code = f"{c['hall']} {c['block']}-{c['number']}ab"
+            result = resolve_booth_coords(code)
+            self.assertEqual((result['map_id'], result['exact']), ('s12', True), code)
+        self.assertIsNone(resolve_booth_coords('南1 t-999'))
 
     def test_ab_half_cell_direction_across_all_five_orientations(self) -> None:
         # 1. dir="up" (y decreases): a is lower (larger y), b is upper (smaller y)

@@ -181,3 +181,7 @@
 | `POST` | `/api/cloud/push` | 推送当前清单到绑定的表格 |
 | `POST` | `/api/cloud/pull/preview` | 预览从表格拉取的差异 |
 | `POST` | `/api/cloud/pull` | 从表格拉取（合并或覆盖） |
+
+## M32 · C109 分图
+
+GET `/api/config` 的 maps 顺序为 e123/e7/w12/s12。GET `/api/booth-cells?map_id=s12` 返回南馆 900 格；未知分图 400。南馆显式馆别配小写区块，南2 b-10b 与東7 B-10b 不同，缺号不估算。

@@ -733,6 +733,66 @@ def _extract_w12(page: Any, event: str, grids: dict[str, Any]) -> list[dict[str,
     return cells
 
 
+def _extract_s12(page, event, grids):
+    # C109 p.4: each island consists of three separate two-sided rectangles.
+    rects = [tuple(d["rect"]) for d in page.get_drawings()
+             if 26 < d["rect"].width < 26.4 and 60 < d["rect"].height < 111
+             and 140 < d["rect"].y0 < 370]
+    cols = _cluster_by_x(_dedup_rects(rects))
+    if len(cols) != 19 or any(len(col) != 3 for col in cols):
+        raise ValueError("Unexpected C109 south island layout")
+    cells = []
+    w, h = page.rect.width, page.rect.height
+
+    def add(block, num, box, direction, facing, tier):
+        hall = "南1" if box[0] < w / 2 else "南2"
+        cells.append(_make_cell(event, hall, "s12", block, num, *box, w, h,
+                                direction, facing, tier, grids))
+
+    for block, col in zip("bcdefghijklmnopqrst", cols):
+        rows = []
+        for x0, y0, x1, y1 in sorted(col, key=lambda r: -r[1]):
+            count = round((y1 - y0) / 12.2)
+            step = (y1 - y0) / count
+            for i in range(count):
+                rows.append((x0, y1 - (i + 1) * step, x1, y1 - i * step, _island_row_kind(count - 1 - i, count)))
+        for n, (x0, y0, x1, y1, kind) in enumerate(rows, 1):
+            mid = (x0 + x1) / 2
+            tier = "corner" if kind != "middle" else "island"
+            add(block, n, (mid, y0, x1, y1), island_half_cell_dir("right", kind), "right", tier)
+            add(block, 2 * len(rows) + 1 - n, (x0, y0, mid, y1), island_half_cell_dir("left", kind), "left", tier)
+
+    # Perimeter a: measured strip bounds (PDF points) in printed number order.
+    strips = [
+        ("right", "up", [(893.4,511.9,918.9,523.8), (925.4,511.9,950.8,523.8)]),
+        ("up", "left", [(963.5,444.1,976,455.7), (963.4,414.6,975.9,439.3),
+          (963.3,368.6,976.4,404.7), (963.8,337.1,976.4,361.9), (963.4,229.3,976.4,277.6),
+          (963.3,192.9,975.9,217.7), (963.3,176.1,975.9,187.8), (963.3,143.1,975.9,154.7)]),
+        ("left", "down", [(893.9,104.2,919.4,116), (855.5,104,881,115.9), (823.5,104,849,115.9),
+          (765.9,120.1,779.4,132.4), (746.8,120.1,760.3,132.4), (727.4,120.1,740.9,132.4),
+          (619.4,103.5,632.9,115.7), (580.1,104.2,605.6,116), (420.9,104.2,446.4,116),
+          (382.3,104.2,407.7,116), (350.5,104.2,375.9,116), (235.3,104.9,248.8,117.2),
+          (216,104.9,229.5,117.2), (196.9,104.9,210.5,117.2), (146.5,104.5,160.1,116.7), (83.5,104.2,109,116)]),
+        ("down", "right", [(58,411.7,70.6,436.4), (58,446.8,70.6,471.5), (58.2,483.4,70.7,508.2)]),
+        ("right", "up", [(421.1,501.7,472.5,513.6)]),
+    ]
+    num = 1
+    for direction, facing, segments in strips:
+        for x0, y0, x1, y1 in segments:
+            vertical = direction in ("up", "down")
+            count = round(max(x1 - x0, y1 - y0) / 12.6)
+            dx, dy = (x1 - x0) / count, (y1 - y0) / count
+            for i in range(count):
+                j = count - i - 1 if direction in ("up", "left") else i
+                box = ((x0, y0 + j * dy, x1, y0 + (j + 1) * dy) if vertical else
+                       (x0 + j * dx, y0, x0 + (j + 1) * dx, y1))
+                add("a", num, box, direction, facing, "wall")
+                num += 1
+    if num != 55 or len(cells) != 900:
+        raise ValueError(f"Unexpected south totals: {num-1}, {len(cells)}")
+    return cells
+
+
 def build_booth_cells(
     event: str = "C109",
     local_pdf_dir: Path | None = None,
@@ -754,6 +814,7 @@ def build_booth_cells(
         "e123": _extract_e123,
         "e7": _extract_e7,
         "w12": _extract_w12,
+        "s12": _extract_s12,
     }
 
     all_cells: dict[str, dict[str, Any]] = {}
@@ -762,8 +823,8 @@ def build_booth_cells(
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        for map_id, tpl in MAP_FILES.items():
-            pdf_name = tpl.format(event=event)
+        for index, map_id in enumerate(extractors if event == "C109" else MAP_FILES):
+            pdf_name = "C109Map_all_B4.pdf" if event == "C109" else MAP_FILES[map_id].format(event=event)
             if local_pdf_dir is not None:
                 pdf_path = local_pdf_dir / pdf_name
                 if not pdf_path.is_file():
@@ -772,13 +833,15 @@ def build_booth_cells(
                 pdf_path = tmp_dir / pdf_name
                 url = f"{base_url}/{pdf_name}"
                 print(f"Downloading {url} ...")
-                urllib.request.urlretrieve(url, pdf_path)
+                if not pdf_path.exists():
+                    urllib.request.urlretrieve(url, pdf_path)
 
             doc = fitz.open(str(pdf_path))
             try:
-                page = doc[0]
+                page = doc[index if event == "C109" else 0]
                 generated_from[map_id] = {
                     "pdf": pdf_name,
+                    "page": page.number + 1,
                     "width": round(float(page.rect.width), 3),
                     "height": round(float(page.rect.height), 3),
                 }
@@ -793,6 +856,19 @@ def build_booth_cells(
                 all_cells[key] = c
             by_map_counts[map_id] = len(extracted)
             print(f"[{event}] Extracted {map_id}: {len(extracted)} booth cells")
+
+    # PDF geometry cannot reproduce calibrated aisle anchors. Retain them only
+    # for unchanged legacy cells, never for a different layout or South.
+    baseline = DATA_DIR / "booth_cells_C109.json"
+    if event == "C109" and baseline.is_file():
+        previous = json.loads(baseline.read_text(encoding="utf-8"))["cells"]
+        for key, cell in all_cells.items():
+            if cell["map_id"] == "s12" or key not in previous:
+                continue
+            old = previous[key]
+            if {**cell, "aisle_xy": old["aisle_xy"]} != old:
+                raise ValueError(f"C109 calibrated cell changed: {key}")
+            cell["aisle_xy"] = old["aisle_xy"]
 
     payload: dict[str, Any] = {
         "event": event,
