@@ -55,6 +55,7 @@ jing 的“同意合入”改在 GitHub 上做：看板不再直接推 `main`，
 2. **PR 里有什么**：最新 `main` + 审过的 `reviewed_commit` + 签好字的评审单 + 自动归档的 Spec。PR 描述里有评审单链接、审核方、合入说明、包含的提交和检查结果。
 3. **签字**：脚本把 `supervisor_signoff: APPROVED` 随 PR 一起写进评审单，并注明“jing 合并此 PR 即为终审签字”。PR 没合并，这份签字就不会进 `main`。
 4. **CI 门禁**：PR 上的 `main-merge-gate` 运行 `agent_guard.py check-pr`，检查审核方的 `APPROVED_TERMINATE`、终止标记、签字，并且 PR 改到的非评审文件都必须是审过版本改过的文件（Spec 归档移动除外）。
-5. **jing 合并**：合并方式选 **Create a merge commit**，不要 squash 或 rebase，看板靠提交关系判断是否已合入。不想合就关掉 PR。
-6. **合并之后**：看板会显示 PR 已合并。删除已合入的分支、清理 worktree、触发部署，现在需要手动运行：`python3 ~/comiket-dashboard/merge_main.py --after-pr docs/reviews/phase-<id>-review.md`。
-7. **强制合入**：看板上的「⚠ 强制开 PR（jing）」同样只是开 PR，PR 标题带“⚠ 强制”，评审单记下 override；jing 在 GitHub 合并后才生效。
+5. **不要直接从特性分支开 PR 到 `main`**。只用上面的脚本（或看板按钮）开 `merge/<phase>` PR：签字、Spec 归档和防夹带检查都在它里面。M35 就是先合了特性分支的 PR，Spec 没有归档，事后补的。
+6. **jing 合并**：合并方式选 **Create a merge commit**，不要 squash 或 rebase，看板靠提交关系判断是否已合入。不想合就关掉 PR。
+7. **合并之后**：看板会显示 PR 已合并。删除已合入的分支、清理 worktree、触发部署，现在需要手动运行：`python3 ~/comiket-dashboard/merge_main.py --after-pr docs/reviews/phase-<id>-review.md`。
+8. **强制合入**：看板上的「⚠ 强制开 PR（jing）」同样只是开 PR，PR 标题带“⚠ 强制”，评审单记下 override；jing 在 GitHub 合并后才生效。
