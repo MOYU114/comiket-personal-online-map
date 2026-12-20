@@ -5489,7 +5489,7 @@ async function boot() {
   captureShareTargetParams();
   if (boothData.isOffline) {
     await boothData.init();
-    ui.offlineRequest = window.ComiketRouteNative.connect(boothData);
+    ui.offlineRequest = window.ComiketRouteNative.connect(boothData, { reload: loadUserData, toast: showToast });
     applyConfig(await boothData.loadConfig());
     document.getElementById("xFetchDetails").hidden = true;
     closeAuthOverlay();
