@@ -7,12 +7,12 @@ reviewed_commit: 60e1e6f08bc6927f19a993415aa9e7a4547faa10
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: gemini
 implementer: gemini
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T18:52:00+08:00
+updated_at: 2026-12-20T18:50:57+08:00
 ---
 
 # 评审记录：v1.0.0 正式发布文档与图文用户手册（纯文档与 Mock 截图）
@@ -27,5 +27,8 @@ updated_at: 2026-12-20T18:52:00+08:00
 - 本地链接校验：`README.md` 与 `docs/user-guide.md` 全部本地文档与图片相对路径有效。
 - `scripts/agent_guard.py check-spec specs/v1.0.0-release-docs`、`check-privacy`、`check-review`：全部通过。
 - 纯文档与截图改动，按 jing 既定规则由审核方直接提交 PR 待终审合入，合入后即可打 `v1.0.0` Tag 发布正式 Release。
+
+### 主管终审 · 走 GitHub PR（2026-12-20 18:50 开单）
+合入脚本把本单做成 PR（分支 `merge/phase-v1-0-0-docs`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
