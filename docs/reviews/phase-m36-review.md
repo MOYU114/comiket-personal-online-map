@@ -4,7 +4,7 @@ specs:
   - specs/m36-offline-drafts
 branch: test/integration
 scope: offline
-reviewed_commit: 009dba4e44edd9cce81bfdcb6ea98cd8b7ae5ae1
+reviewed_commit: 679e1d293eac4611c8f13a9a5cd2021ca62fdbf0
 round: 1
 status: READY_FOR_REVIEW
 tests_synced: true
