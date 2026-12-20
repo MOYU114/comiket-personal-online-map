@@ -15,5 +15,5 @@
   - **区域修复**：Web 和离线端通过 `static/core/idb_store.js` 共享读写事务。`static/core/region_store.js` 在同一 IndexedDB 事务中合并不同标签页的修改，按修订确认同步结果，保留发送期间产生的新修改；`static/app.js` 在启动时按账号和届次重放各图待发队列，无需先打开原图；`static/core/region_editor.js` 的选格与加摊表单互斥。服务端仍按区域 ID 合并，离线和在线共用同一套区域键。
 
 ## 面板与布局
-- **M24（手机端分馆面板折叠）**：在 `hallPanel` 内用原生按钮和 `aria-expanded` 折叠，只在 768px 以下生效；展开状态仅当前页面保留，选点或草稿时优先展开。无新接口，不持久化。
-- **M27（桌面入出馆面板）**：`static/index.html` 在 `.route-bar` 中增加 `#venueGateControl`，`#venueGatePanel` 包含既有 `#dayOrigin` 与 `#hallPanel`，不复制入口业务节点；桌面默认收起，选门时自动展开，浮层不改变地图交互区域。手机隐藏外层按钮，沿用 M24 折叠（随后 fix-m27-mobile-panel 修复了手机地图页面板丢失）。教训：把 DOM 移进 `.route-bar` 时必须检查手机地图页。
+- **M39**：手机端 M24 分馆面板随固定出入口一起移除。底图切换和动线编辑仍独立可用。
+- **M39**：手机和桌面共用 `static/index.html` 与 `static/app.js`，不再挂载 M27 门面板、选择器或门标。跨图展示转场，切图后仅绘制当地路径。

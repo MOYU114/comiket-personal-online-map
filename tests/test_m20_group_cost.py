@@ -39,17 +39,17 @@ class GroupCostTests(unittest.TestCase):
         return route, reports
 
     def test_peak_at_exact_locked_departure_and_reopen(self):
-        stops = [stop("A", 10, heat=77, priority="S"), stop("B", 46, heat=24), stop("C", 30, "e123", 65, "C")]
+        stops = [stop("A", 10, heat=77, priority="S"), stop("B", 74, heat=24), stop("C", 30, "e123", 65, "C")]
         for strategy in (*STRATEGIES, None):
             with self.subTest(strategy=strategy):
-                route, _ = self.plan(stops, strategy, locks=[("A", "B")])
+                route, _ = self.plan(stops, strategy, selected="AB", locks=[("A", "B")])
                 self.assertEqual(route["steps"][1]["leave_min"], 25)
                 transfer = route["steps"][2]
                 self.assertEqual((transfer["eta_str"], transfer["leg_mins"]), ("11:27", 32))
                 self.assertTrue(transfer["peak_west_to_east"] and transfer["late_risk"])
 
     def test_peak_used_to_score_later_group(self):
-        stops = [stop("A", 10, heat=77, priority="S"), stop("B", 46, heat=24, priority="S"),
+        stops = [stop("A", 10, heat=77, priority="S"), stop("B", 74, heat=24, priority="S"),
                  stop("C", 30, "e123", 60), stop("D", 60)]
         for strategy, selected in (("smart", "CD"), ("strict", "CD"), ("strict", "ABCD")):
             with self.subTest(strategy=strategy, selected=selected):
@@ -59,7 +59,7 @@ class GroupCostTests(unittest.TestCase):
     def test_exact_end_of_walk_and_transfer_peaks(self):
         for position, first, second, zone, leave, walk in ((99, 67, 18, "w12", 90, 2.2), (85, 66, 33, "e123", 105, 10)):
             with self.subTest(leave=leave):
-                stops = [dict(stop("A", 29, priority="S"), queue_mins_override=first),
+                stops = [dict(stop("A", 11, priority="S"), queue_mins_override=first),
                          dict(stop("B", position), queue_mins_override=second), stop("C", 10, zone, priority="C")]
                 route, _ = self.plan(stops, "strict", locks=[("A", "B")])
                 self.assertEqual(route["steps"][1]["leave_min"], leave)
@@ -67,7 +67,7 @@ class GroupCostTests(unittest.TestCase):
                 self.assertFalse(route["steps"][2]["peak_west_to_east"])
 
     def test_half_minute_totals_match_clock(self):
-        for heats, queue, total in (((15, 36, 36), 13, 14), ((16, 39, 39), 14, 15)):
+        for heats, queue, total in (((15, 36, 36), 13, 14), ((16, 39, 39), 13, 14), ((19, 39, 39), 14, 15)):
             with self.subTest(heats=heats):
                 stops = [stop(key, position, heat=heat) for key, position, heat in zip("ABC", (7, 14, 21), heats)]
                 route, _ = self.plan(stops, "shortest", locks=[("A", "B"), ("B", "C")])
@@ -80,19 +80,21 @@ class GroupCostTests(unittest.TestCase):
             with self.subTest(strategy=strategy):
                 route, reports = self.plan(stops, strategy, entry=50, selected="ABCD")
                 self.assertEqual([step["booth_id"] for step in route["steps"]], list("BAXDC"))
-                self.assertEqual(route["total_meters"], 117)
+                self.assertEqual(route["total_meters"], 105)
+                self.assertEqual(route["steps"][0]["leg_meters"], 0)
                 self.assertEqual(reports[0], dict(first=1, last=2, reason="保留原序", boundaries=[]))
-                self.assertEqual(reports[1]["boundaries"], ["入口衔接"])
+                self.assertEqual(reports[1]["boundaries"], ["前段衔接"])
 
     def test_unreachable_entry_cannot_win(self):
         stops = [stop("E", 10, "e123"), stop("W", 90)]
         for strategy in STRATEGIES:
             with self.subTest(strategy=strategy):
-                route, _ = self.plan(stops, strategy, entry=10, broken=True)
-                self.assertEqual([step["booth_id"] for step in route["steps"]], ["E", "W"])
+                route, _ = self.plan([stop("P", 10), *stops], strategy, selected="EW", broken=True)
+                self.assertEqual([step["booth_id"] for step in route["steps"]], list("PEW"))
                 self.assertEqual(route["total_meters"], 800)
-        legacy, _ = self.plan(stops[::-1], entry=10, broken=True, editor=False)
-        self.assertEqual(legacy["steps"][0]["leg_meters"], 84)
+        legacy, _ = self.plan([stop("P", 10), *stops[::-1]], entry=10, broken=True, editor=False)
+        self.assertEqual(legacy["steps"][0]["leg_meters"], 0)
+        self.assertEqual(legacy["steps"][1]["leg_meters"], 84)
 
     def test_unreachable_fixed_exit_cannot_win(self):
         stops = [stop("P", 10, "e123"), stop("W", 10), stop("E", 20, "e123"), stop("F", 30, "e123"), stop("X", 90)]
@@ -104,8 +106,8 @@ class GroupCostTests(unittest.TestCase):
     def test_unreachable_strict_group_keeps_chain_and_continues(self):
         stops = [stop("E", 10, "e123"), stop("F", 20, "e123"), stop("W", 90, priority="S"),
                  stop("X", 30, "e123"), stop("B", 70, "e123"), stop("A", 40, "e123", priority="S")]
-        route, reports = self.plan(stops, "strict", entry=10, broken=True, selected="EFWBA", locks=[("E", "F")])
-        self.assertEqual([step["booth_id"] for step in route["steps"]], list("EFWXAB"))
+        route, reports = self.plan([stop("P", 10), *stops], "strict", broken=True, selected="EFWBA", locks=[("E", "F")])
+        self.assertEqual([step["booth_id"] for step in route["steps"]], list("PEFWXAB"))
         self.assertIn("可达", reports[0]["reason"])
         self.assertEqual(reports[0]["boundaries"], [])
-        self.assertEqual(reports[1]["boundaries"], ["入口衔接"])
+        self.assertEqual(reports[1]["boundaries"], ["前段衔接"])

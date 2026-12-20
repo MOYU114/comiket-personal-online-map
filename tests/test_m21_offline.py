@@ -395,7 +395,7 @@ database.exec(`INSERT INTO booths (id, event_code, updated_at) VALUES ('prior', 
 const readAll = () => database.prepare('SELECT * FROM booths ORDER BY id').all();
 const before = readAll();
 const pending = await cloud.listUnassignedBooths();
-assert.deepEqual(pending.map(row => row.id), ['first', 'raw', 'second']);
+assert.deepEqual(pending.map(row => row.id), ['first', 'second', 'raw']);
 assert(pending.every(row => row.event_code === ''));
 assert.equal(pending[0].booth, '東１ カ４Ａ');
 assert.equal(pending[0].links[0].label, '旧标签');
@@ -406,7 +406,7 @@ assert.equal((await cloud.getSyncMeta()).sync_version, 0);
 const versions = pending.map(row => [row.id, row.updated_at]).reverse();
 const result = await cloud.confirmBoothEvent({ event_code: base.event_code, versions });
 assert.equal(result.unassigned_count, 0);
-assert.deepEqual(result.booths.map(row => row.id), ['current', 'first', 'raw', 'second']);
+assert.deepEqual(result.booths.map(row => row.id), ['current', 'first', 'second', 'raw']);
 assert.deepEqual(await connect().listBoothsWithStatus(), result);
 assert.deepEqual(await cloud.listBooths(), result.booths);
 assert.deepEqual(await cloud.listUnassignedBooths(), []);

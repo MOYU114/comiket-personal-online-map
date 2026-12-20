@@ -19,7 +19,6 @@
   <link rel="stylesheet" href="/gps_nav.css" />
   <link rel="stylesheet" href="/realtime_reroute.css" />
   <link rel="stylesheet" href="/offline.css" />
-  <link rel="stylesheet" href="./hall_entrances.css" />
   <link rel="stylesheet" href="/route_editor.css" />
   <link rel="stylesheet" href="/region_editor.css" />
 </head>
@@ -91,16 +90,6 @@
     </div>
 
     <div class="route-bar">
-      <div class="venue-gate-control" id="venueGateControl">
-        <button type="button" class="btn venue-gate-toggle" id="venueGateToggle" aria-expanded="false" aria-controls="venueGatePanel">🚪 入出馆：<span id="venueGateSummary">未设置</span><span class="venue-gate-chevron" aria-hidden="true">▾</span></button>
-        <div class="venue-gate-panel" id="venueGatePanel" hidden>
-          <div class="ctrl-group" id="dayOrigin">
-            <label for="entrySelect">当天起点</label>
-            <select id="entrySelect"></select>
-          </div>
-          <section id="hallPanel" aria-label="入馆、出馆与验票" hidden></section>
-        </div>
-      </div>
       <div class="ctrl-group">
         <label for="ticketSelect">🎟️ 票种</label>
         <select id="ticketSelect">
@@ -218,7 +207,6 @@
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-A)"></span>A 优先</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-B)"></span>B 顺路</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--prio-C)"></span>C 备选</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#059669"></span>入口起点</span>
         <span style="color:var(--muted);">滚轮缩放（半格精准贴合）· 拖拽平移 · 点击半格色块或序号查看画师</span>
       </div>
     </div>
@@ -227,7 +215,7 @@
       <div class="itinerary-header">
         <div class="panel-title">
           <span id="routePlanLabel">动线规划</span>
-          <button type="button" class="btn btn-sm" id="btnResetOrder">重置为热度建议</button>
+          <button type="button" class="btn btn-sm" id="btnResetOrder">重新规划</button>
         </div>
         <div class="itinerary-stats" id="itineraryStats"></div>
       </div>
@@ -238,6 +226,10 @@
       <div id="routeEditControlsHome"></div>
       <div id="routeEditControls" class="route-edit-controls" hidden>
         <div class="route-modal-summary" id="routeModalSummary"></div>
+        <div id="routeEndpoints" class="route-endpoints">
+          <label>起点 <select id="routeStart"></select></label><button type="button" class="btn btn-sm" id="pickStart">图选起点</button>
+          <label>终点 <select id="routeEnd"></select></label><button type="button" class="btn btn-sm" id="pickEnd">图选终点</button>
+        </div>
         <div class="route-path-editor" id="routePathEditor" hidden></div>
         <div class="route-edit-row">
           <strong>全局通行偏好</strong>
@@ -253,10 +245,14 @@
         </div>
         <div class="route-edit-row">
           <strong>生成一次</strong>
+          <button type="button" class="btn btn-sm" data-strategy="heat">按热度排序</button>
           <button type="button" class="btn btn-sm" data-strategy="smart">实战热度优先</button>
+          <span>实战热度优先：综合步行、排队和热度。标有「估算」的摊位可在摊位编辑中设置热度分或档位。</span>
+          <button type="button" class="btn btn-sm" id="btnInsertAlong">插到顺路位置</button>
           <button type="button" class="btn btn-sm" data-strategy="strict">严格 S→A→B→C</button>
-          <button type="button" class="btn btn-sm" data-strategy="shortest">最短步行</button>
+          <button type="button" class="btn btn-sm" data-strategy="shortest">重新规划 · 最短步行</button>
         </div>
+        <button type="button" class="btn btn-sm" id="btnCancelPreview" hidden>取消预览</button>
         <div id="routeDraftDiff" role="status" aria-live="polite"></div>
         <div id="routeDraftNotice" role="alert"></div>
         <div class="route-edit-row">
@@ -920,7 +916,6 @@
 <script src="/core/realtime_reroute.js"></script>
 <script src="/core/idb_offline_ui.js"></script>
 <script src="/app.js"></script>
-<script src="/core/hall_entrances.js"></script>
 <script src="/mobile.js"></script>
 <script src="/gps_nav.js"></script>
 <script src="/realtime_reroute_ui.js"></script>

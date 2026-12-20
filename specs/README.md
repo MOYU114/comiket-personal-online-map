@@ -62,6 +62,9 @@
 | **M31** | [archive/m31-field-startup](./archive/m31-field-startup/) | 已合入 `main`（`a2fa5ff`） | ✅ 已归档（合入时自动） | [phase-m31-review.md](../docs/reviews/phase-m31-review.md) |
 | **M32** | [archive/m32-hall-registry](./archive/m32-hall-registry/) | 已合入 `main`（`45df94d`） | ✅ 已归档（合入时自动） | [phase-m32-review.md](../docs/reviews/phase-m32-review.md) |
 | **M30 修复** | [archive/m30-region-fixes](./archive/m30-region-fixes/) | 已合入 `main`（`77161e9`） | ✅ 已归档（合入时自动） | [phase-m30-region-fixes-review.md](../docs/reviews/phase-m30-region-fixes-review.md) |
+| **M39** | [archive/m39-remove-venue-doors](./archive/m39-remove-venue-doors/) | 已合入 `main`（`c6d360d`） | ✅ 已归档（合入时自动） | [phase-m39-m37-m34-review.md](../docs/reviews/phase-m39-m37-m34-review.md) |
+| **M37** | [archive/m37-user-route-first](./archive/m37-user-route-first/) | 已合入 `main`（`c6d360d`） | ✅ 已归档（合入时自动） | [phase-m39-m37-m34-review.md](../docs/reviews/phase-m39-m37-m34-review.md) |
+| **M34** | [archive/m34-route-endpoints](./archive/m34-route-endpoints/) | 已合入 `main`（`c6d360d`） | ✅ 已归档（合入时自动） | [phase-m39-m37-m34-review.md](../docs/reviews/phase-m39-m37-m34-review.md) |
 
 ## 跨模块架构与设计稿
 - 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)

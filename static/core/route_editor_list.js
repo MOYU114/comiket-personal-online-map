@@ -72,25 +72,30 @@
     const stats = document.getElementById("itineraryStats");
     const warnBox = document.getElementById("itineraryWarnings");
     const list = document.getElementById("itineraryList");
-    if (!route || !route.steps.length) {
+    if (warnBox) warnBox.innerHTML = (route?.warnings || []).map(w => {
+      const level = ["danger", "warn", "info"].includes(w.level) ? w.level : "warn";
+      const icon = level === "danger" ? "🚨" : level === "info" ? "💡" : "⚠️";
+      return `<div class="route-warn ${level}">${icon} ${esc(w.message)}</div>`;
+    }).join("");
+    if (!route || (!route.steps.length && !route.start && !route.end)) {
       if (stats) stats.innerHTML = "<span>当日暂无已选摊位</span>";
-      if (warnBox) warnBox.innerHTML = "";
       if (list) list.innerHTML = `<div class="list-empty-state">请在下方清单勾选要去的画师或分配优先级。</div>`;
       return;
     }
+    const transfers = Array.isArray(route.transfers) ? route.transfers.length : route.transfers;
     if (stats) stats.innerHTML = `
       <span>日程：<strong>${Number(route.day)}日目</strong></span>
       <span>站点数：<strong>${route.steps.length} 摊</strong></span>
       <span>步行：<strong>约 ${Number(route.total_meters)} m（${Number(route.total_walk_mins ?? route.total_mins)}分）</strong></span>
       <span>排队：<strong>约 ${Number(route.total_queue_mins ?? 0)} 分</strong></span>
-      <span>预计买完：<strong>${esc(route.finish_clock || "")}</strong>${route.transfers > 0 ? `（跨馆 ${Number(route.transfers)} 次）` : "（同馆直达）"}</span>`;
-    if (warnBox) warnBox.innerHTML = (route.warnings || []).map(w => {
-      const level = ["danger", "warn", "info"].includes(w.level) ? w.level : "warn";
-      const icon = level === "danger" ? "🚨" : level === "info" ? "💡" : "⚠️";
-      return `<div class="route-warn ${level}">${icon} ${esc(w.message)}</div>`;
-    }).join("");
+      <span>预计买完：<strong>${esc(route.finish_clock || "")}</strong>${transfers > 0 ? `（跨馆 ${Number(transfers)} 次）` : "（同馆直达）"}</span>`;
     if (list) list.innerHTML = `
-      <div class="route-start">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)}（${esc(route.ticket_label || "")}）</div>`;
+      <div class="route-start">${esc(route.start_clock || "10:30")} 起点：${esc(route.entry?.booth || route.entry?.label || "—")}（${esc(route.ticket_label || "")}）</div>`;
+  }
+
+  function estimatedHeat(b) {
+    return (b.heat_override == null || b.heat_override === '') && !b.popularity_preset &&
+      ![b.followers, b.post_likes, b.post_retweets, b.post_bookmarks].some(value => Number(value) > 0);
   }
 
   function create({ container, state, actions, helpers }) {
@@ -155,6 +160,7 @@
         <td class="col-who list-interactive">
           <div class="who-top">
             <span class="rs-name">${esc(b.artist)}</span>
+            ${m && estimatedHeat(b) ? `<span class="tag tag-heat heat-estimate" title="可在摊位编辑中设置热度分或档位">热度 ${Number(m.heat_score)}（估算）</span>` : ""}
             ${b.is_custom ? '<span class="tag tag-custom">新增</span>' : ""}
             ${b.exact === false ? '<span class="tag tag-est">估算位置</span>' : ""}
             ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
@@ -186,7 +192,7 @@
         <td class="col-extra col-info">
           <div class="extra-genre">${esc(b.genre)} <span class="circle-sub">${esc(b.characters)}</span></div>
           ${m?.eta_str ? `<span class="tag tag-eta">${esc(m.eta_str)}</span>` : ""}
-          ${m ? `<span class="tag tag-heat">🔥${Number(m.heat_score ?? 0)}</span>` : ""}
+          ${m && !estimatedHeat(b) ? `<span class="tag tag-heat">🔥${Number(m.heat_score ?? 0)}</span>` : ""}
           ${m?.late_risk ? '<span class="tag tag-late">偏晚</span>' : ""}
         </td>
         <td class="col-extra col-budget list-interactive">
@@ -230,7 +236,7 @@
           <th class="col-edit">动线</th>
         </tr></thead>
         <tbody>
-          ${total ? `<tr class="route-start"><td colspan="${cols}">🚪 ${esc(route.start_clock || "10:30")} 入场起点：${esc(route.entry.label)} · 按访问顺序排列（即优先级顺序），顺序列可直接改数字，改完在草稿面板确认生效</td></tr>` : ""}
+          ${total ? `<tr class="route-start"><td colspan="${cols}">${esc(route.start_clock || "10:30")} 起点：${esc(route.entry?.booth || route.entry?.label || "—")} · 按访问顺序排列（即优先级顺序），顺序列可直接改数字，改完在草稿面板确认生效</td></tr>` : ""}
           ${body}
         </tbody></table>`;
     }
