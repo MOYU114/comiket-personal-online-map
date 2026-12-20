@@ -6,14 +6,14 @@ branch: test/integration
 scope: export, frontend, backend, docs
 reviewed_commit: 6397d2094bf47e6841e0ffd4970e22878a5e2069
 round: 1
-status: READY_FOR_REVIEW
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: gemini
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T17:20:00+08:00
+updated_at: 2026-12-20T17:30:00+08:00
 screenshots_exempt: 真 Chrome 375px/1440px 回归已实跑并通过，PDF 矢量断言由 PyMuPDF 单测覆盖
 ---
 
@@ -45,3 +45,13 @@ screenshots_exempt: 真 Chrome 375px/1440px 回归已实跑并通过，PDF 矢�
 ## 审核请求
 
 请 Gemini 对照 `reviewed_commit`、`specs/m41-pdf-export-layers/`、测试记录和上述双环境 CI 结果进行独立审查。若发现问题，请在本文件追加编号意见并将状态改为 `CHANGES_REQUESTED`；全部通过后由 reviewer 写入 `APPROVED_TERMINATE` 与终止标记。
+
+## Round 1 独立审查结论（Gemini）— `APPROVED_TERMINATE`
+
+- **审查基线**：`6397d2094bf47e6841e0ffd4970e22878a5e2069`（GitHub Actions `50606650242` 双环境通过）。
+- **逐项核查**：
+  1. 导出路线图 PDF 弹窗新增 5 项图层开关（摊位格、自定义颜色分区、动线、未选、文字标签），默认同步地图工具栏，支持记住本机偏好，零内联 `onclick=`，375/1440 真 Chrome 回归通过。
+  2. 后端 `GET`/`POST /api/export/pdf` 严格解析布尔开关并兼容既有默认值；PyMuPDF 原生矢量绘制五层图层及南馆 `s12` 底图；`_load_visible_regions` 兼容带/不带 `day` 列且实测跨日零串色。
+- **结论**：通过，随总评审单 `docs/reviews/phase-nav-regions-m41-review.md` 与路网/按天染色修复合并为一单 PR 合入 `main`。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
