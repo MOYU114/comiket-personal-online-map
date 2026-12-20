@@ -8,7 +8,6 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **M40** | [m40-panel-resizer](./m40-panel-resizer/requirements.md) | feat/m40-panel-resizer | 桌面地图与清单分栏、画布高度调整 | docs/reviews/phase-m40-review.md |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🧪 Phase 1（iOS PWA 离线增强）已实现待审；Phase 2 TestFlight 不做（`spec_partial: true`） | `docs/reviews/phase-m17-p1-review.md` |
@@ -63,6 +62,7 @@
 | **M31** | [archive/m31-field-startup](./archive/m31-field-startup/) | 已合入 `main`（`a2fa5ff`） | ✅ 已归档（合入时自动） | [phase-m31-review.md](../docs/reviews/phase-m31-review.md) |
 | **M32** | [archive/m32-hall-registry](./archive/m32-hall-registry/) | 已合入 `main`（`45df94d`） | ✅ 已归档（合入时自动） | [phase-m32-review.md](../docs/reviews/phase-m32-review.md) |
 | **M30 修复** | [archive/m30-region-fixes](./archive/m30-region-fixes/) | 已合入 `main`（`77161e9`） | ✅ 已归档（合入时自动） | [phase-m30-region-fixes-review.md](../docs/reviews/phase-m30-region-fixes-review.md) |
+| **M40** | [archive/m40-panel-resizer](./archive/m40-panel-resizer/) | 已合入 `main`（`316701e`） | ✅ 已归档（合入时自动） | [phase-m40-review.md](../docs/reviews/phase-m40-review.md) |
 
 ## 跨模块架构与设计稿
 - 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)
