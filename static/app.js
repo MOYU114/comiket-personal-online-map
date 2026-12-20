@@ -579,7 +579,14 @@ window.handleMapTapAtClient = handleMapTapAtClient;
 window.finishMarqueeSelect = finishMarqueeSelect;
 window.startPanInertia = startPanInertia;
 window.cancelPanInertia = cancelPanInertia;
+function canStartBoothEdit() {
+  if (!regionEditor.active()) return true;
+  showToast("请先完成或取消区域标记");
+  return false;
+}
+
 window.ComiketMapPickBooth = function (callback) {
+  if (!canStartBoothEdit()) return false;
   if (ui.mapId === "overview") {
     ui.mapId = "e123";
     renderAll();
@@ -978,6 +985,7 @@ async function loadUserData() {
     if (owner !== ui.user) return;
     applyConfig(cfg);
   }
+  if (owner?.id) regionEditor.restore(owner.id, ui.config.event_code, Object.keys(ui.config.maps));
   const booths = await boothData.listBooths();
   if (owner !== ui.user) return;
   ui.booths = booths;
@@ -2809,6 +2817,7 @@ function resetXForm(defaultDay) {
 }
 
 function openXModal(prefillPasteText) {
+  if (!canStartBoothEdit()) return;
   if (!routeEditor.leave()) return;
   resetXForm();
   document.getElementById("xModalBackdrop").classList.add("open");
@@ -2824,6 +2833,7 @@ function openXModal(prefillPasteText) {
 }
 
 function openXModalWithCell(hit) {
+  if (!canStartBoothEdit()) return;
   if (!routeEditor.leave()) return;
   const defaultDay = ui.day;
   resetXForm(defaultDay);
@@ -2838,6 +2848,7 @@ function openXModalWithCell(hit) {
 }
 
 function openXModalForEdit(id) {
+  if (!canStartBoothEdit()) return;
   const b = ui.booths.find(x => x.id === id);
   if (!b || !routeEditor.leave()) return;
   resetXForm(b.day);
@@ -2990,7 +3001,7 @@ function captureShareTargetParams() {
 }
 
 function maybeOpenPendingShareImport() {
-  if (!pendingShareText) return;
+  if (!pendingShareText || !canStartBoothEdit()) return;
   const text = pendingShareText;
   pendingShareText = null;
   openXModal(text);
@@ -3035,6 +3046,7 @@ function resumeBoothForm() {
 }
 
 document.getElementById("btnPickBoothOnMap").addEventListener("click", () => {
+  if (!canStartBoothEdit() || !boothSession) return;
   flushPendingPasteParse();
   cancelXFetch();
   const session = boothSession;

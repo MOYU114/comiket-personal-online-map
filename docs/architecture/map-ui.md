@@ -12,7 +12,7 @@
 ## 地图上的编辑
 - **M15（以地图为主的编辑交互与点选添加）**：新增 `static/core/map_editor.js` 纯核心引擎（2×2% 空间网格索引、双级 LOD 合批 SVG 格线、`pan`/`add`/`select` 交互状态机、框选几何、平移惯性与路由调序辅助）及 `GET /api/booth-cells` 懒加载接口，与 M12 半格涂色、M1 移动端底部抽屉及 M18 粘贴识别无缝协同。
 - **M30（摊位区域标记）**：`static/core/region_cells.js` 建立真实格键索引、手势历史与分组路径，`static/core/region_editor.js` 将选择、管理、预览接到 M15 视口和 M20 灰格之上，个人半格与路线仍在上层；样式在 `static/region_editor.css`。`static/core/region_store.js` 在现有 IndexedDB meta 按用户/届次/地图保存快照及待同步变更，`backend/regions.py` 在已认证会话中校验官方键、逐 ID 合并到 `map_regions`，版本和时间由服务端生成。SW 预缓存模块，断网时读取本机副本，回网重传。区域不进入个人清单、路网或寻路输入。
-  - 已知遗留：合入 main 的是评审 R1 修改前的版本（e3f9892）。跨标签页离线保存的原子合并、启动时重放各图待发队列、区域选格与加摊表单互斥这三项修复在 `feat/m30-booth-region-annotation`（23d2341），尚未合入。
+  - **区域修复**：Web 和离线端通过 `static/core/idb_store.js` 共享读写事务。`static/core/region_store.js` 在同一 IndexedDB 事务中合并不同标签页的修改，按修订确认同步结果，保留发送期间产生的新修改；`static/app.js` 在启动时按账号和届次重放各图待发队列，无需先打开原图；`static/core/region_editor.js` 的选格与加摊表单互斥。服务端仍按区域 ID 合并，离线和在线共用同一套区域键。
 
 ## 面板与布局
 - **M39**：手机端 M24 分馆面板随固定出入口一起移除。底图切换和动线编辑仍独立可用。
