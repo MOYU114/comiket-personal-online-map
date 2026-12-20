@@ -136,13 +136,13 @@
   function splitBooth(value, fallbackHall = "") {
     const text = normalizeBoothText(value).replace(/\s+/g, "")
       .replace(/^([東西南]\d+)(?:ホ-ル|館)/, "$1")
-      .replace(/^([東西]\d+)?[【「『\[(](.+)[】」』\])]$/, "$1$2");
+      .replace(/^([東西南]\d+)?[【「『\[(](.+)[】」』\])]$/, "$1$2");
     const fallback = toHalfWidth(String(fallbackHall || "")).replace(/\s+/g, "");
     const corporate = text.match(/^(西[34])?(?:企業(?:ブ-ス)?)?No\.?(\d+)$/i);
     if (corporate) return { hall: corporate[1] || fallback, block: "", number: corporate[2], seat: "" };
-    const match = text.match(/^(?:([東西]\d*)-?)?([ア-ンあ-んA-Z])-?(\d+)(ab|a|b)?$/i);
+    const match = text.match(/^(?:([東西南]\d*)-?)?([ア-ンあ-んA-Z])-?(\d+)(ab|a|b)?$/i);
     if (!match || /^西[34]$/.test(match[1] || fallback)) return { hall: "", block: "", number: "", seat: "" };
-    return { hall: match[1] || fallback, block: match[2].toUpperCase(), number: match[3], seat: (match[4] || "").toLowerCase() };
+    return { hall: match[1] || fallback, block: (match[1] || fallback).startsWith("南") ? match[2].toLowerCase() : match[2].toUpperCase(), number: match[3], seat: (match[4] || "").toLowerCase() };
   }
 
   function validBoothNumber(number, corporate = false) {
@@ -575,7 +575,7 @@
     const group = cfg.booth_halls?.find(entry => entry.halls.includes(hall));
     if (hall.length > 1 && cfg.booth_halls && !group) return null;
     if (!block) return legacyEstimateBoothCoords(rawBooth, cfg);
-    const mapId = /[A-Z]/.test(block) ? "e7" : /[ア-ン]/.test(block) ? "e123" : "w12";
+    const mapId = /[a-z]/.test(block) ? "s12" : /[A-Z]/.test(block) ? "e7" : /[ア-ン]/.test(block) ? "e123" : "w12";
     if (group && group.map_id !== mapId) return null;
     const cell = cellsForConfig(cfg)[`${mapId}:${block}:${Number(number)}`];
     if (cell?.ab && (!hall || cell.hall.startsWith(hall[0]))) {
@@ -583,6 +583,7 @@
       if (hall.length === 2 && hall !== cell.hall) resolved.note = `官方格表显示该格在${cell.hall}，请核对展馆或摊号`;
       return resolved;
     }
+    if (mapId === "s12") return null;
     const allowed = group?.fallback_blocks?.[hall];
     if (!hall || (allowed && !allowed.includes(block))) return null;
     return legacyEstimateBoothCoords(rawBooth, cfg);

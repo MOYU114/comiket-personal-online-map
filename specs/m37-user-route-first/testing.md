@@ -1,4 +1,6 @@
 # 验证计划
+
+主动重排：Python 与 JS 各测真实 42 摊全日和非连续 14 摊，heat ≤300ms、smart ≤5s（路由提速后 ≤2s）、strict / shortest ≤2s。固定构造可改善的乱序输入，验证策略结果、完整排列、保护槽、已买/锁链及端点，确认刷新一致；有序输入不强求变动。浏览器实际点击全选、非连续选择及顺路插入，验证 3 秒提示、取消、迟到、超时、计数及真实失败。
 临时 SQLite 与 Node：默认优化计数零，幂等、跨连接与换号，增删已买、票种权重、端点、手绘和插入顺序。
 真实 42 摊读和新增各 ≤300ms，插入 ≤200ms；COMIKET_PERF_STRICT=1 python3 scripts/agent_guard.py run-tests 双环境，40 摊 shortest <500ms。
 
