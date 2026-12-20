@@ -1318,7 +1318,7 @@ def _optimize_group_geometric(
 
     if len(route) >= 3:
         # Route candidates share stops. Keep the exact clock and pending state:
-        # a walking-speed window or passage rule may change at any instant.
+        # a door may close or a walking-speed window may change at any instant.
         @lru_cache(maxsize=32768)
         def transition(previous, target, clock, known):
             cost = travel_cost(stops[previous], stops[target], config, t_min=clock,
@@ -1351,7 +1351,7 @@ def _optimize_group_geometric(
                 meters, clock, known = transition(previous, target, clock, known)
                 total += meters
                 # All remaining walks are nonnegative. Preserve the exact 1 m
-                # improvement rule and never approximate a clock or passage window.
+                # improvement rule and never approximate a clock or door window.
                 if total + 1 >= incumbent:
                     return math.inf
                 previous = target

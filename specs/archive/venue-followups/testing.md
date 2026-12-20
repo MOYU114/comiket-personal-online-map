@@ -42,9 +42,3 @@ Venue 14/14；新增两个 Provider 回归，真实 C109 配置，Web 网络失�
 R3：确认版 E1a、revision 5 临时换 W2a，检查 context_changed、重读和失败不落盘；旧 ID 同时存在时只迁移原值。R4：本地变更版本保护、队列快照与会话复核，覆盖迟到回读、连续写入、切换账号、切回原账号、空远端首次上推。
 
 `python3 -m unittest tests.test_venue_followups` 20/20；JS parity 11 对、9 站、2159 m。全量 unittest discover（模拟缺失时屏蔽 fitz、pymupdf）：安装 PyMuPDF：共 335，通过 334，跳过 1，失败 0；模拟缺失：共 335，通过 326，跳过 9，失败 0。`python3 scripts/agent_guard.py run-tests --jobs 3` 按提交记账。
-
-### 第三轮提交对照
-
-特性提交 `d9143fcb41d17f896cce7c805b7dd82444e115df`（基线 `2c0cebc2a9`）：安装 PyMuPDF：共 335，通过 334，跳过 1，失败 0；模拟缺失：共 335，通过 326，跳过 9，失败 0。Venue 20/20；JS parity 11 对、9 站、2159 m。
-
-仅集成回归（`a7001ebd03` 合入该特性提交，单独计数）：安装 PyMuPDF：共 349，通过 348，跳过 1，失败 0；模拟缺失：共 349，通过 340，跳过 9，失败 0。

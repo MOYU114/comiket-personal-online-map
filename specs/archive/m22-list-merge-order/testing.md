@@ -49,6 +49,3 @@ NODE_PATH=/private/tmp/pw/node_modules M22_SCREENSHOTS=specs/m22-list-merge-orde
 | `design/merged-list-1440.png` / `merged-list-375.png` | 合并后的单一清单表，7 个主列与可编辑顺序列 |
 | `design/merged-popover-1440.png` / `merged-popover-375.png` | 地图弹窗「第 N 位（当前）」与统一文案 |
 | `design/merged-draft-1440.png` / `merged-draft-375.png` | 插队后的 M20 草稿态：列表顺序与确认面板同步 |
-
-## 集成复测 95757ea99c8d654e100c42653668e72dbe165ccc
-特性 run-tests 双环境通过，集成 run-tests --no-record 双环境通过。两套浏览器脚本双端通过；集成版含 P3 全屏侧栏复用与 E1a/E1b 入口。

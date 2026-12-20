@@ -6,7 +6,7 @@
 
 | 文件 | 内容 | 主要模块 |
 | :--- | :--- | :--- |
-| [route-planning.md](./route-planning.md) | 路网与寻路、规划权重、动线编辑与确认、途经点、通行规则、导出、会场导航 | M4 M5 M11 M13 M16 M20 M22 M26 M29 M33 M34 M35 M37 M38 M39 |
+| [route-planning.md](./route-planning.md) | 路网与寻路、规划权重、动线编辑与确认、途经点、通行规则、导出、会场导航 | M4 M5 M11 M13 M16 M20 M22 M26 M29 M34 M35 M37 M39 |
 | [map-ui.md](./map-ui.md) | 底图与视口、路线样式与回放、地图编辑、区域标记、面板布局 | M1 M2 M9 M15 M24 M27 M30 |
 | [booth-data.md](./booth-data.md) | 官方摊位格库、半格几何、展位地址与查重、双端一致性 | M8 M12 M21 M23 |
 | [import.md](./import.md) | 粘贴识别、カタログ CSV、Web カタログ 粘贴、AI 调研 Skill | M10 M14 M18 M19 M25 |

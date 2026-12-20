@@ -643,7 +643,7 @@
         const current = () => epoch === root.ComiketStartup?.epoch && String(uid) === userId();
         const row = await root.ComiketDrafts.readPlan({ id: uid }, config, day, current);
         if (!current()) throw new Error("身份已变更");
-        const local = root.ComiketDrafts.rebuild(row, snap.booths.filter(b => !b.event_code || b.event_code === config.event_code), day, config, options.ticketType);
+        const local = root.ComiketDrafts.rebuild(row, snap.booths, day, config, options.ticketType);
         await emitStatus({ lastSyncedAt: snap.savedAt, pendingCount: snap.pending.length, offline: true });
         if (!current()) throw new Error("身份已变更");
         return local;
