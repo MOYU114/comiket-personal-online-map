@@ -26,7 +26,7 @@
 
 地图选点经路网吸附，初始图失败可按活动重新读取公开图。M35 `plan_day` / `planDay` 按连续地图分段，跨图只累计已知转场；缺 M35 时拒绝跨图。无站路径读取 `segments[].exit_pts`；M29 手绘仍按同图相邻站对保存。
 
-**待 jing 裁决，阻断相关交付**：当前分支 Web 确认路径可把泳道端点写入 `route_plans`，离线保存至 SQLite `sync_meta`，几何由路网重建。自选坐标受[宪章第 7 条](../constitution.md)约束，不得上传、写入 URL 或日志；上述 Web 行为是待整改的实现差异，不能作为同步依据。固定出入口的去留见[场馆分篇](./venue-entrances.md)，决定前不扩展相关功能。
+依据[宪章第 7 条](../constitution.md)，本人站序、路线、起止点、途经点及泳道坐标允许客户端与服务端同步。Web 确认写入 `route_plans`，离线写 SQLite `sync_meta`，几何按路网重建。按账号隔离，仓库脱敏。缺省端点仅取实际首末站，不回退到门；固定出入口、门标和门成本由 M39 删除。
 
 ## 通行规则（M20 第 4 期）
 **配置**　`data/event_config.json` 的 `passage_rules` 与 `hall_entrances` 平级，含 `event_code` 与 `rules[]`；每条规则带 `id`、`map_id`、`kind`（`one_way` / `closed`）、`from` / `to` 坐标、可选 `days` / `windows` / `status` / `evidence`。C109 尚无有据可查的单向/封路资料，配置留 `rules: []`，行为与未配置时完全一致；不新增虚构规则。规则编辑入口归 editor scope，本模块只读取与展示。
