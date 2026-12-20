@@ -43,7 +43,7 @@
     const mapGraph = navGraph?.maps?.[mapId];
     if (!mapGraph || !Array.isArray(mapGraph.nodes) || !Array.isArray(mapGraph.edges)) return [];
     const nodes = mapGraph.nodes;
-    const raw = { vertical: [], horizontal: [] };
+    const raw = { vertical: [], horizontal: [], diagonal: [] };
     for (const edge of mapGraph.edges) {
       if (!Array.isArray(edge) || edge.length < 2) continue;
       const a = nodes[edge[0]];
@@ -51,7 +51,11 @@
       if (!a || !b) continue;
       const dx = Number(b[0]) - Number(a[0]);
       const dy = Number(b[1]) - Number(a[1]);
-      if ((dx && dy) || (!dx && !dy)) continue;
+      if (!dx && !dy) continue;
+      if (dx && dy) {
+        raw.diagonal.push({ ax: Number(a[0]), ay: Number(a[1]), bx: Number(b[0]), by: Number(b[1]) });
+        continue;
+      }
       if (Math.abs(dx) >= Math.abs(dy)) {
         raw.horizontal.push({ pos: (Number(a[1]) + Number(b[1])) / 2, start: Math.min(Number(a[0]), Number(b[0])), end: Math.max(Number(a[0]), Number(b[0])) });
       } else {
@@ -89,6 +93,13 @@
         }
       }
     }
+    raw.diagonal.forEach((item, index) => {
+      const { ax, ay, bx, by } = item;
+      lanes.push({
+        id: "d:" + index + ":" + round4(ax) + "," + round4(ay) + "-" + round4(bx) + "," + round4(by),
+        map_id: mapId, axis: "diagonal", ax: round4(ax), ay: round4(ay), bx: round4(bx), by: round4(by),
+      });
+    });
     return lanes;
   }
 
@@ -108,6 +119,13 @@
     if (lane.axis === "vertical") {
       const cy = clamp(y, lane.start, lane.end);
       return { x: lane.pos, y: cy, axis: "vertical", laneId: lane.id, lane };
+    }
+    if (lane.axis === "diagonal") {
+      const dx = lane.bx - lane.ax;
+      const dy = lane.by - lane.ay;
+      const lengthSquared = dx * dx + dy * dy;
+      const t = lengthSquared ? clamp(((x - lane.ax) * dx + (y - lane.ay) * dy) / lengthSquared, 0, 1) : 0;
+      return { x: round4(lane.ax + dx * t), y: round4(lane.ay + dy * t), axis: "diagonal", laneId: lane.id, lane };
     }
     const cx = clamp(x, lane.start, lane.end);
     return { x: cx, y: lane.pos, axis: "horizontal", laneId: lane.id, lane };
@@ -144,7 +162,7 @@
           const dist = distance(projected, { x, y });
           if (dist > meshTolerance) continue;
           if (opts.cells && pointInCells(projected, opts.cells)) continue;
-          candidates.push({ ...projected, axis: Math.abs(dx) >= Math.abs(dy) ? "horizontal" : "vertical",
+          candidates.push({ ...projected, axis: dx && dy ? "diagonal" : (Math.abs(dx) >= Math.abs(dy) ? "horizontal" : "vertical"),
             laneId: `nav:${index}`, dist });
         }
       }
@@ -502,6 +520,7 @@
   function blockLabelsForLanes(blocks, lanes) {
     const result = [];
     for (const lane of lanes || []) {
+      if (lane.axis === "diagonal") continue;
       if (lane.end - lane.start < 0.6) continue;
       const mapBlocks = (blocks || []).filter(block => !lane.map_id || block.map_id === lane.map_id);
       const sides = [sideHits(mapBlocks, lane, "A"), sideHits(mapBlocks, lane, "B")];

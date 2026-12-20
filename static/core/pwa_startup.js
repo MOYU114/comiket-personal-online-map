@@ -140,7 +140,9 @@
     const ctl = new AbortController();
     const timer = setTimeout(()=>ctl.abort(),5000);
     try {
-      const url = offline ? `/data/nav_graph_${encodeURIComponent(cfg.event_code)}.json` : "/api/nav-graph";
+      const build = window.__CMK_BUILD__;
+      const version = build ? `?cmk=${encodeURIComponent(build)}` : "";
+      const url = offline ? `/data/nav_graph_${encodeURIComponent(cfg.event_code)}.json` : `/api/nav-graph${version}`;
       const res = await fetch(url,{signal:ctl.signal,cache:"no-store",credentials:"same-origin"});
       if (!res.ok) throw new Error("graph");
       return await res.json();
