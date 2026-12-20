@@ -40,7 +40,9 @@
       if (navGraph() || pendingGraph || !root.fetch || !root.document || options.provider?.isOffline) return;
       const event = currentConfig()?.event_code;
       if (!event) return;
-      pendingGraph = root.fetch(`/api/nav-graph?event=${encodeURIComponent(event)}`)
+      const build = root.__CMK_BUILD__;
+      const version = build ? `&cmk=${encodeURIComponent(build)}` : "";
+      pendingGraph = root.fetch(`/api/nav-graph?event=${encodeURIComponent(event)}${version}`, { cache: "no-cache" })
         .then(response => response.ok ? response.json() : null)
         .then(graph => {
           if (navGraph() || !graph?.maps || currentConfig()?.event_code !== event) return;
@@ -336,11 +338,18 @@
       const parts = [];
       for (const lane of lanes) {
         const vertical = lane.axis === "vertical";
-        const start = toWorld(vertical ? { x: lane.pos, y: lane.start } : { x: lane.start, y: lane.pos });
-        const end = toWorld(vertical ? { x: lane.pos, y: lane.end } : { x: lane.end, y: lane.pos });
+        const diagonal = lane.axis === "diagonal";
+        const start = toWorld(diagonal ? { x: lane.ax, y: lane.ay } : (vertical ? { x: lane.pos, y: lane.start } : { x: lane.start, y: lane.pos }));
+        const end = toWorld(diagonal ? { x: lane.bx, y: lane.by } : (vertical ? { x: lane.pos, y: lane.end } : { x: lane.end, y: lane.pos }));
+        const length = Math.hypot(end.x - start.x, end.y - start.y) || 1;
+        const nx = diagonal ? -(end.y - start.y) / length * offset : 0;
+        const ny = diagonal ? (end.x - start.x) / length * offset : 0;
         const firstDir = vertical ? (right ? "down" : "up") : (right ? "left" : "right");
         const secondDir = vertical ? (right ? "up" : "down") : (right ? "right" : "left");
-        const lines = vertical
+        const lines = diagonal
+          ? [{ dir: "diagonal", reverse: false, ax: start.x + nx, bx: end.x + nx, ay: start.y + ny, by: end.y + ny, side: "left" },
+             { dir: "diagonal-reverse", reverse: true, ax: start.x - nx, bx: end.x - nx, ay: start.y - ny, by: end.y - ny, side: "right" }]
+          : vertical
           ? [{ dir: firstDir, ax: start.x - offset, bx: end.x - offset, ay: start.y, by: end.y, side: "left" },
              { dir: secondDir, ax: start.x + offset, bx: end.x + offset, ay: start.y, by: end.y, side: "right" }]
           : [{ dir: firstDir, ax: start.x, bx: end.x, ay: start.y - offset, by: end.y - offset, side: "top" },
@@ -348,7 +357,7 @@
         for (const line of lines) {
           parts.push(`<line class="editor-lane-line editor-lane-line--${line.dir}" data-lane-id="${escapeAttr(lane.id)}" data-lane-side="${line.side}" data-lane-dir="${line.dir}" x1="${line.ax.toFixed(1)}" y1="${line.ay.toFixed(1)}" x2="${line.bx.toFixed(1)}" y2="${line.by.toFixed(1)}" vector-effect="non-scaling-stroke" />`);
           const length = Math.hypot(line.bx - line.ax, line.by - line.ay);
-          const angle = Math.atan2(line.by - line.ay, line.bx - line.ax) * 180 / Math.PI;
+          const angle = Math.atan2(line.by - line.ay, line.bx - line.ax) * 180 / Math.PI + (line.reverse ? 180 : 0);
           const spacing = 78;
           const count = Math.max(1, Math.floor(length / spacing));
           for (let step = 0; step <= count; step++) {
@@ -438,7 +447,7 @@
       }
     }
 
-    return { decorate, lanesFor, ensureCells, snapOptionsFor: snapOptions, clientPointToMapPct };
+    return { decorate, lanesFor, lanesMarkup, ensureCells, snapOptionsFor: snapOptions, clientPointToMapPct };
   }
 
   root.ComiketRouteEditorMap = {

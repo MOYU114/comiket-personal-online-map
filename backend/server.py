@@ -146,6 +146,17 @@ def reset_rate_limits() -> None:
     _RATE_LIMITER.reset()
 
 
+def _parse_pdf_bool(value: Any, *, default: bool = False) -> bool:
+    """Parse the strict 0/1 contract used by PDF layer switches."""
+    if value is None or value == "":
+        return default
+    if value is True or value in ("1", 1):
+        return True
+    if value is False or value in ("0", 0):
+        return False
+    raise ValueError("PDF 图层参数必须是 0 或 1")
+
+
 def _build_skill_bundle_zip(skill_path: Path) -> bytes:
     """Package comiket-x-research SKILL.md, scripts, and M18 parser libs into a zip bundle."""
     buf = io.BytesIO()
@@ -557,6 +568,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"markdown": markdown})
             return
         config = load_event_config()
+        for name, default in (("show_grid", False), ("show_regions", False), ("show_route", True),
+                              ("show_unselected", False), ("show_labels", False)):
+            options[name] = _parse_pdf_bool(params.get(name), default=default)
         pdf_bytes = generate_route_pdf(day=day, config=config, **options)
         event_code = re.sub(r"[^A-Za-z0-9_-]+", "", str(config.get("event_code") or "C109")) or "C109"
         day_tag = "AllDays" if day == 0 else f"Day{day}"
@@ -597,7 +611,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(
                     raw,
                     "application/json; charset=utf-8",
-                    cache="public, max-age=3600",
+                    cache="no-cache",
                     extra_headers=extra_headers,
                 )
                 return
@@ -611,7 +625,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json(
                     ng,
-                    extra_headers=[("Cache-Control", "public, max-age=3600")],
+                    extra_headers=[("Cache-Control", "no-cache"), ("Vary", "Accept-Encoding")],
                 )
                 return
 
@@ -728,12 +742,19 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 mode = (qs.get("mode") or ["smart"])[0]
                 ticket_type = (qs.get("ticket") or [None])[0]
                 cfg = load_event_config()
+                layer_options = {
+                    name: _parse_pdf_bool((qs.get(name) or [None])[0], default=default)
+                    for name, default in (("show_grid", False), ("show_regions", False),
+                                          ("show_route", True), ("show_unselected", False),
+                                          ("show_labels", False))
+                }
                 pdf_bytes = generate_route_pdf(
                     user_id=uid,
                     day=day,
                     mode=mode,
                     ticket_type=ticket_type,
                     config=cfg,
+                    **layer_options,
                 )
                 event_code = re.sub(r"[^A-Za-z0-9_-]+", "", str(cfg.get("event_code") or "C109")) or "C109"
                 day_tag = "AllDays" if day == 0 else f"Day{day}"

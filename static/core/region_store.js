@@ -22,8 +22,12 @@
     let active, owner, maps = [];
     function reset() { active = owner = null; maps = []; states.clear(); }
     function state(scope) {
-      const key = 'regions:v1:' + JSON.stringify([scope.user_id, scope.event_code, scope.map_id]);
-      if (!states.has(key)) states.set(key,{key, scope, pending:0, revision:-1});
+      const day = Number.isInteger(scope.day) ? scope.day : 1;
+      const explicitDay = Object.prototype.hasOwnProperty.call(scope, 'day');
+      const normalized = {...scope, day};
+      const key = explicitDay ? 'regions:v2:' + JSON.stringify([scope.user_id, scope.event_code, day, scope.map_id])
+        : 'regions:v1:' + JSON.stringify([scope.user_id, scope.event_code, scope.map_id]);
+      if (!states.has(key)) states.set(key,{key, legacyKey: explicitDay && day === 1 ? 'regions:v1:' + JSON.stringify([scope.user_id, scope.event_code, scope.map_id]) : null, scope:normalized, pending:0, revision:-1});
       return states.get(key);
     }
     const live = s => states.get(s.key) === s;
@@ -40,16 +44,26 @@
     }
     async function load(s, pull) {
       try {
-        const data = await store.getMeta(s.key) || blank();
+        let data = await store.getMeta(s.key);
+        if (!data && s.legacyKey) {
+          data = await store.getMeta(s.legacyKey);
+          if (data) {
+            data = {...data,
+              rows:(data.rows || []).map(row => ({...row,day:s.scope.day})),
+              pending:(data.pending || []).map(row => ({...row,day:s.scope.day}))};
+            await store.setMeta(s.key, data);
+          }
+        }
+        data = data || blank();
         publish(s,data);
         if (pull || data.pending.length) await sync(s,pull);
       } catch (e) { fail(s,e); }
     }
-    function restore(user_id,event_code,mapIds) {
+    function restore(user_id,event_code,mapIds,day) {
       if (!user_id || !event_code) return reset();
-      if (owner && owner.user_id === user_id && owner.event_code === event_code) return;
+      if (owner && owner.user_id === user_id && owner.event_code === event_code && owner.day === day) return;
       reset();
-      owner = {user_id,event_code};
+      owner = day === undefined ? {user_id,event_code} : {user_id,event_code,day};
       maps = mapIds.filter(id => id && id !== 'overview');
       return refresh();
     }

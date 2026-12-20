@@ -592,6 +592,23 @@ select:focus, input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px 
   font-size: 12px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px; line-height: 1.5;
 }
 .modal-foot { padding: 10px 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+.pdf-layer-options {
+  border: 1px solid var(--border); border-radius: 10px; margin: 8px 0 10px; padding: 10px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px;
+  min-width: 0;
+}
+.pdf-layer-options legend { padding: 0 5px; font-size: 12px; font-weight: 700; color: var(--text); }
+.pdf-layer-options label { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.pdf-layer-options input { flex: 0 0 auto; }
+.pdf-layer-options .pdf-layer-remember { grid-column: 1 / -1; color: var(--muted); padding-top: 2px; border-top: 1px dashed var(--border); }
+@media (max-width: 420px) {
+  #modalBackdrop { padding: 8px; }
+  #modalBackdrop > .modal { max-height: 92vh; }
+  .pdf-layer-options { grid-template-columns: 1fr; gap: 8px; }
+  .pdf-layer-options .pdf-layer-remember { grid-column: auto; }
+  #modalFoot { flex-wrap: wrap; }
+  #modalFoot .btn { flex: 1 1 100%; min-width: 0; }
+}
 
 #xModalBackdrop [hidden] { display: none; }
 #xModalBackdrop.open { justify-content: flex-end; background: rgb(15 23 42 / 22%); }

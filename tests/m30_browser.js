@@ -83,6 +83,23 @@ async function run(browser,width) {
   await act('adjust');await act('done'); assert.equal(await p.inputValue('#regionOpacity'),'73');
   await shot('03-properties'); await act('save');
   await p.waitForSelector('#regionLayer path[id^="region-"]');
+  // Day isolation: the day-1 region disappears on day 2 and returns intact.
+  await p.evaluate(()=>{ui.day=2;ui.mapId='e123';renderAll()});
+  await p.waitForTimeout(250);
+  assert.equal(await p.locator('#regionLayer path[id^="region-"]').count(),0);
+  await p.evaluate(()=>{ui.day=1;ui.mapId='e123';renderAll()});
+  await p.waitForSelector('#regionLayer path[id^="region-"]');
+  const diagonalSvg = await p.evaluate(async()=>{
+    const graph=await (await fetch('/api/nav-graph?event=C109')).json();
+    ui.config.nav_graph=graph;
+    const editor=window.ComiketRouteEditorMap.create({ui,render(){},mapStageWrap:null});
+    const markup=editor.lanesMarkup('e7','left');
+    const layer=document.createElementNS('http://www.w3.org/2000/svg','g');
+    layer.id='browserDiagonalRegression'; layer.innerHTML=markup; document.querySelector('#mapSvg').append(layer);
+    return {lines:layer.querySelectorAll('.editor-lane-line--diagonal,.editor-lane-line--diagonal-reverse').length, arrows:layer.querySelectorAll('.editor-lane-arrow--diagonal,.editor-lane-arrow--diagonal-reverse').length, reverse:!!layer.querySelector('.editor-lane-arrow--diagonal-reverse')};
+  });
+  assert.equal(diagonalSvg.lines,16); assert(diagonalSvg.arrows>=16); assert(diagonalSvg.reverse);
+  await p.evaluate(()=>document.querySelector('#browserDiagonalRegression')?.remove());
   await p.waitForFunction(()=>!document.querySelector('#regionPending').textContent);
   assert.deepEqual(await route(),before);
   await shot('04-saved');await checkBooth(true);
@@ -123,9 +140,9 @@ async function sharedOutbox(ctx,left){
   const right=await fresh();
   async function setup(page){
     await page.evaluate(async()=>{
-      const scope={user_id:ui.user.id,event_code:ui.config.event_code,map_id:'e123'};
+      const scope={user_id:ui.user.id,event_code:ui.config.event_code,day:1,map_id:'e123'};
       const db=ComiketIDBStore.getStore();if(db.mode!=='indexeddb') throw Error('Expected shared IDB');
-      const key='regions:v1:'+JSON.stringify([scope.user_id,scope.event_code,scope.map_id]);
+      const key='regions:v2:'+JSON.stringify([scope.user_id,scope.event_code,scope.day,scope.map_id]);
       const send=body=>api('/api/regions',{method:'POST',body:JSON.stringify(body)});
       const state=window.testRegions={scope,db,key,send,online:false};
       const client=state.client=ComiketRegionStore.create({store:db,online:()=>state.online,
@@ -148,7 +165,7 @@ async function sharedOutbox(ctx,left){
   const restart=async expected=>{
     const page=await fresh();
     await page.waitForFunction(async ids=>{
-      const key='regions:v1:'+JSON.stringify([ui.user.id,ui.config.event_code,'e123']);
+      const key='regions:v2:'+JSON.stringify([ui.user.id,ui.config.event_code,1,'e123']);
       const data=await ComiketIDBStore.getStore().getMeta(key);
       return data && !data.pending.length && JSON.stringify(data.rows.map(x=>x.id).sort())===JSON.stringify(ids);
     },expected);

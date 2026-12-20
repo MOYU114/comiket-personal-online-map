@@ -30,11 +30,11 @@
     root.addEventListener('online',store.refresh);
     root.addEventListener('focus',store.refresh);
     function mount(entry) {
-      const enabled=ui.showCellGrid && !ui.editingRoute && ui.mapId!=='overview' && ui.user?.id;
-      const identity=enabled ? JSON.stringify([ui.user.id,ui.config.event_code,ui.mapId]) : '';
+      const enabled=ui.showCellGrid && !ui.editingRoute && ui.day > 0 && ui.mapId!=='overview' && ui.user?.id;
+      const identity=enabled ? JSON.stringify([ui.user.id,ui.config.event_code,ui.day,ui.mapId]) : '';
       if (scope!==identity) {
         scope=identity; rows=[]; index=data=null; cancel();
-        if (enabled) store.open({user_id:ui.user.id,event_code:ui.config.event_code,map_id:ui.mapId});
+        if (enabled) store.open({user_id:ui.user.id,event_code:ui.config.event_code,day:ui.day,map_id:ui.mapId});
       }
       if (enabled && entry?.index && entry!==data) {
         data=entry;
@@ -113,7 +113,7 @@
     }
     function begin(row) {
       if (!index || !prepare()) return;
-      draft=row ? {...row} : {id:crypto.randomUUID(),event_code:ui.config.event_code,map_id:ui.mapId,
+      draft=row ? {...row} : {id:crypto.randomUUID(),event_code:ui.config.event_code,day:ui.day,map_id:ui.mapId,
         color:palette[5],opacity:0.65,note:'',name:'',cell_keys:[],visible:true,z:Math.max(Date.now(),(rows[0]?.z||0)+1)};
       history=cells.selection(draft.cell_keys.filter(k=>index.byKey.has(k)));
       mode='add'; tools.hidden=true; stage.classList.add('region-editing');

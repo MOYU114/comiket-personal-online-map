@@ -801,13 +801,23 @@ def reviewed_lanes(mid, cells, obs, cfg):
             line([(39.1,y),(61.6,y)])
     elif mid == 'e123':
         xs = columns('ユヤモメムミマホヘフヒハノネヌニナトテツチタソセスシサコケクキカオエウイ',6.8,94.6)
-        for i,x in enumerate(xs):
-            if i in (11,25):
-                continue
+        # Keep every seat-front vertical aisle.  The two inter-hall walls are
+        # represented by the horizontal split below, so these lanes can still
+        # meet all five transverse aisles on their own side of each wall.
+        for x in xs:
             line((x,y) for y in [25.2,34.6,45.25,56.3,65.2])
         for y in (25.2,34.6,45.25,56.3,65.2):
-            for a,b in [(0,11),(12,25),(26,len(xs))] if y in (34.6,56.3) else [(0,len(xs))]:
-                line((x,y) for x in xs[a:b] if x not in (xs[11],xs[25]))
+            # Stop at each real wall; do not bridge the gap with an edge that
+            # crosses the wall rectangle.  Include both boundary-side lanes.
+            ranges = [(0,12),(12,26),(26,len(xs))] if y in (34.6,56.3) else [(0,len(xs))]
+            for a,b in ranges:
+                line((x,y) for x in xs[a:b])
+            if y in (34.6,56.3):
+                # These two seat-front coordinates are not selected by
+                # columns(), but are the wall-side turn points on the official
+                # aisle and must close the adjacent horizontal segment.
+                line([(34.17,y),(36.95,y)])
+                line([(68.82,y),(71.06,y)])
     else:
         xs = columns('MLKJIHGFEDCB',11.4,50.6)
         mesh(xs,[16,33.8,51])
