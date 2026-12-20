@@ -102,7 +102,7 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
     const { day, booth, budget } = window.__COMIKET_UI__.booths.find(item => item.id === key);
     return { day, booth, budget };
   }, id);
-  const first = { day: 1, ids: expected, locks: [initial.slice(0, 2), initial.slice(1, 3)], ticket: "pm", entry: "E1b" };
+  const first = { day: 1, ids: expected, locks: [initial.slice(0, 2), initial.slice(1, 3)], ticket: "pm", entry: "e1_wall" };
   const locked = initial[2];
   const unlocked = initial[4];
   await page.click('.day-tab[data-day="2"]');
@@ -114,7 +114,7 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
   await click('[data-lock-index="0"]');
   await click('[data-edit-action="save"]');
   await page.waitForSelector("#routeEditControls", { state: "hidden" });
-  const second = { day: 2, ids: reversed, locks: [reversed], ticket: "early", entry: "E1a" };
+  const second = { day: 2, ids: reversed, locks: [reversed], ticket: "early", entry: "e1_galleria" };
   await checkPlan(second);
 
   await page.click('.day-tab[data-day="1"]');
@@ -252,8 +252,8 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await order(), initial);
     await page.selectOption("#ticketSelect", "pm");
     await page.waitForFunction(() => window.__COMIKET_UI__.route.start_clock === "12:30");
-    await setSelectValue("#entrySelect", "E1b");
-    await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "E1b");
+    await setSelectValue("#entrySelect", "e1_wall");
+    await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "e1_wall");
     if (!mobile) {
       await page.locator('.route-step[data-idx="0"]').dragTo(page.locator('.route-step[data-idx="2"]'));
       await wait();
@@ -300,7 +300,7 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await order(), expected);
     assert.equal(await page.locator(".is-locked").count(), 2);
     assert.equal(await page.inputValue("#ticketSelect"), "pm");
-    assert.equal(await page.inputValue("#entrySelect"), "E1b");
+    assert.equal(await page.inputValue("#entrySelect"), "e1_wall");
     assert.match(await page.textContent("#routePlanLabel"), /右行优先/);
     if (!mobile) assert.equal(commits, 2);
     await exerciseBoothMoves(page, { mobile, click, order, initial, expected });

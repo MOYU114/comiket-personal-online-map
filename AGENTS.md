@@ -1,6 +1,8 @@
 # AGENTS.md — Comiket Planner 研发共识与多 Agent 协作约束
 
 > **强制生效声明**：所有参与本仓库的 AI Agent（Antigravity / Swarm Workers / Claude Reviewer / Release Agent）与自动化脚本在读写代码、建分支、提审、合并、发布前，**必须完整遵守本文件全部约束**。门禁脚本 `scripts/agent_guard.py` 对核心规则执行程序级强制校验。
+>
+> **产品宪章**：[docs/constitution.md](docs/constitution.md) 记录产品原则和已定决策。需求单和设计不得违背宪章；有冲突时先问 jing，由 jing 决定后改宪章，不得自行绕过。
 
 ---
 
@@ -57,7 +59,8 @@ comiket-planner/
 ├── AGENTS.md                        # 本文件：全局协作与研发约束
 ├── scripts/agent_guard.py           # 自动化门禁校验脚本
 ├── docs/
-│   ├── design/                      # 跨模块整体架构图与交互设计稿
+│   ├── constitution.md              # 产品宪章：产品原则与已定决策（简短）
+│   ├── architecture/                # 架构总览 README.md + 按领域分篇的设计说明
 │   └── reviews/                     # Claude ↔ Antigravity 同步评审文档（phase-N-review.md）
 └── specs/
     ├── README.md                    # 全局 Spec 索引与多阶段进度总表
@@ -72,6 +75,8 @@ comiket-planner/
 ```
 
 - **强制要求**：
+  - **需求单须符合宪章。** 写 `requirements.md` 前先读 [docs/constitution.md](docs/constitution.md)；需求与宪章冲突时先问 jing，不得在需求单里另立相反的规则。
+  - **架构说明写进分篇。** 新增或改动模块时，在 `docs/architecture/` 对应分篇补一段（文件、数据流、双端做法）；不要再写 `docs/design/architecture.md`（已改为迁移说明）。
   - **计划书随实现提审和合入。** 新功能直接在对应的 `feat/*` 分支维护 `specs/<feature>/` 四件套和总索引。写代码前完成 `requirements.md`、`design.md`、`roadmap.md`，并在 `testing.md` 记录测试计划。
   - 仅做规划时，提交并推送到该特性分支即可。不开独立计划分支，不为计划书单独建评审单、合入 `test/integration` 或合入 `main`。实现和自测完成后，规格、实现和测试一起集成、提审和合入。分期交付时，每期规格随对应实现提审。
   - 每次向 `test/integration` 提审或修复后，必须同步更新对应模块的 `testing.md`（写明最新 commit、测试命令、通过项数与新增回归用例）；
@@ -118,6 +123,10 @@ updated_at: 2026-12-18T20:20:00+08:00
 | `FIXED_READY_FOR_REVERIFY` | Antigravity | 已逐条修复、补测、更新 `testing.md` 与修复回复区，推至 `test/integration` 等 Claude 复审 |
 | `APPROVED_TERMINATE` | **仅限 Claude** | 审查全部通过；必须同时在正文**独占一行**写入终止指令（格式：`<!-- TERMINATE_REVIEW_LOOP: APPROVED -->`，说明注释中禁止内嵌完整标记以免误匹配） |
 
+> **审核方不限模型（jing 2026-12-20 定）**：本文件里写的“Claude”都指当前审核方（评审单 `reviewer:` 填的模型），Claude 额度用完时可换 Codex、Gemini、Astra 等，门禁只认状态不认模型。换法见 `docs/reviews/README.md`「切换审核模型」。
+
+> **合入 main 走 GitHub PR（jing 2026-12-20 定）**：审核通过后，由看板合入脚本把审过版本做成 PR（分支 `merge/<phase>`）开到 `main`，jing 在 GitHub 上看完点合并即为终审签字；下文“在看板点「同意合入 main」”都按此理解。做法见 `docs/reviews/README.md`「合入走 GitHub PR」。
+
 > **角色写权限硬隔离与评审单绑定红线（jing 拍板）**：
 > - **Antigravity（implementer / AG）职责边界**：仅负责特性/修复分支开发 → 合入 `test/integration` → 测试全绿并更新 `testing.md` → **在同一次推送里带上对应的 `docs/reviews/phase-*-review.md`（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）** → 若收到 `CHANGES_REQUESTED` 则按意见修复并标 `FIXED_READY_FOR_REVERIFY`。**AG 任何情况下都不推 `main`、不改 `supervisor_signoff`、不写 `APPROVED_TERMINATE`**。
 > - **一单对一基线**：一张评审单只对应它的 `reviewed_commit`（**必须填该功能/修复分支的最新提交，不填 `test/integration` 合并提交**；若有前置未合入依赖则基于依赖分支切出并在评审单写明依赖，确保各单独立合入 `main` 互不阻塞）；审核期间如果再往 `test/integration` 合入新功能，必须**另开新的评审单**，**严禁修改已提审评审单的 `reviewed_commit`**。没有对应评审单的 `test/integration` 改动会被视作未审核，阻止后续合入。
@@ -133,7 +142,7 @@ updated_at: 2026-12-18T20:20:00+08:00
   3. `reviewed_commit` 必须是 `<target_ref>` 的祖先提交（`git merge-base --is-ancestor`）；
   4. 执行 `git diff --no-renames --name-only <reviewed_commit>..<target_ref>`（显式关闭重命名检测，防止 `git mv code.py docs/reviews/` 绕过），过滤掉 `docs/reviews/` 前缀后，**剩余非评审文件列表必须为空**；
   5. **看板合入文档完整性门禁**：合入 `main` 前，看板合入脚本会校验代码改动与核心文档的同步性，出现以下任一遗漏将**拒绝合入**：
-     - 新增 `backend/*.py`、`static/core/*.js` 或 `scripts/*.py` 文件，但未更新 `docs/design/architecture.md`；
+     - 新增 `backend/*.py`、`static/core/*.js` 或 `scripts/*.py` 文件，但未在 `docs/architecture/` 下任一文件中写明；
      - 新增 `/api/...` 接口路径，但未更新 `docs/api.md`；
      - 修改依赖配置（`requirements*.txt`、`Dockerfile`、`package.json`），但未更新 `docs/deployment.md`。
      - 若本次改动确实无需更新上述文档，须在评审单 frontmatter 中填写 `docs_exempt: <理由>`，由 Claude 在评审阶段审核确认；

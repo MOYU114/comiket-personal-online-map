@@ -56,6 +56,52 @@ async function main(){
   });
   assert.deepEqual(await p.evaluate(()=>[ComiketStartup.graphStatus("w12").state,ComiketStartup.graphStatus("e123").state,ui.route.steps.length]),["error","ready",2]);
   assert.equal(plans,2);
+  await p.evaluate(()=>Promise.all([1,2].map(()=>boothData.planRoute({day:1,orderedIds:ui.booths.filter(b=>b.day===1 && b.priority!=="NONE").map(b=>b.id)}))));
+  assert.equal(plans,3);
+  await p.evaluate(async()=>{
+    const original=boothData.planRoute, day=ui.day, saved=ui.route;
+    let release;
+    boothData.planRoute=()=>new Promise(resolve=>{release=resolve;});
+    const pending=refreshRouteAndRender();
+    ui.day=2;
+    release({steps:[]});
+    if(await pending || ui.route!==saved) throw Error('late day');
+    boothData.planRoute=original; ui.day=day;
+  });
+  const routePattern=/\/api\/route\?/;
+  for (const delay of [11000,20000]) {
+    const before=plans;
+    await p.route(routePattern,async r=>{
+      const json=await (await r.fetch()).json();
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      await r.fulfill({json:{...json,serverDelay:delay}});
+    });
+    await p.reload({waitUntil:'domcontentloaded'});
+    await p.waitForFunction(()=>window.__COMIKET_UI__?.routeLoading && document.querySelector('#startupRoute:disabled'));
+    await p.evaluate(()=>{
+      window.localCalls=0;
+      const original=ComiketRouter.planRoute;
+      ComiketRouter.planRoute=(...args)=>{localCalls++;return original(...args);};
+      window.firstToken=routeRefresh;
+      void boothData.planRoute({day:ui.day,entryId:ui.entryByDay[ui.day],ticketType:ui.ticketByDay[ui.day]});
+    });
+    await p.waitForTimeout(10200);
+    assert.ok(await p.evaluate(()=>firstToken===routeRefresh && ui.routeLoading && !ui.route && document.querySelector('#startupRoute:disabled')?.textContent.includes('计算中') && document.querySelector('#listContainer').textContent.includes('架空')));
+    await p.waitForFunction(ms=>ui.route?.serverDelay===ms && ui.route.steps.length===2,delay,{timeout:16000});
+    assert.equal(plans-before,1);
+    assert.equal(await p.evaluate(()=>localCalls),0);
+    await p.unroute(routePattern);
+    console.log(delay,'single server response OK');
+  }
+  await p.evaluate(async()=>{
+    const cfg=ui.config, original=ui.booths;
+    cfg.maps.s12 ||= {};
+    await ComiketStartup.startRoute(boothData);
+    if(ComiketStartup.graphStatus('s12').state==='ready' || !ComiketStartup.canPlan()) throw Error('partial graph');
+    ui.booths=[{...original[0],day:ui.day||1,map_id:'s12',priority:'HIGH'}];
+    if(ComiketStartup.canPlan()) throw Error('missing graph');
+    ui.booths=original;
+  });
   for(const fail of [false,true]) {
     assert.equal(await p.evaluate(async fail=>{
       const original=boothData.planRoute, owner=ui.user, route=ui.route;

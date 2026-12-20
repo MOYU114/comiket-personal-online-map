@@ -925,7 +925,7 @@ function displayConfirmedRoute(route) {
   renderAll();
 }
 
-async function refreshRouteAndRender() {
+async function refreshRouteAndRender(startup = false) {
   if (!ui.config) return false;
   if (!boothData.isOffline && window.ComiketStartup?.canPlan?.() === false) {
     window.ComiketStartup.startRoute(boothData);
@@ -935,20 +935,27 @@ async function refreshRouteAndRender() {
   const owner = ui.user, epoch = window.ComiketStartup?.epoch;
   const token = ++routeRefresh;
   const day = ui.day || 1;
+  const selected = ui.day;
+  const current = () => owner===ui.user && epoch===window.ComiketStartup?.epoch && token===routeRefresh && selected===ui.day && !ui.routeDraft;
+  const finish = startup || boothData.isOffline ? null : window.ComiketStartup?.calculating?.(()=>{
+    if (current()) refreshRouteAndRender().catch(()=>{});
+  });
+  let failed=false;
   ui.routeLoading = true;
   document.getElementById("btnAnimate").disabled = true;
   try {
     const route = await boothData.planRoute({ day, entryId: ui.entryByDay[day], ticketType: ui.ticketByDay[day] });
-    if (owner !== ui.user || epoch !== window.ComiketStartup?.epoch || token !== routeRefresh || day !== (ui.day || 1)) return false;
+    if (!current()) return false;
     displayConfirmedRoute(route);
     return true;
   } catch (error) {
-    if (owner !== ui.user || epoch !== window.ComiketStartup?.epoch || token !== routeRefresh || day !== (ui.day || 1)) return false;
+    if (!current()) return false;
     ui.routeLoading = false;
     switchGuidanceRoute(null);
     renderAll();
+    failed=true;
     throw error;
-  }
+  } finally { finish?.(failed); }
 }
 
 const PFILTER_LABELS = {
@@ -1062,13 +1069,15 @@ function buildDayTabs() {
       if (pickingForForm) return showToast("请先结束点选，在表单中修改日期");
       if (!routeEditor.leave()) return;
       ui.day = Number(btn.dataset.day);
+      ui.route = null;
+      ui.routeLoading = false;
       ui.selectedBoothId = null;
       switchGuidanceRoute(null);
       document.getElementById("mapPopover").classList.remove("open");
       ui.mapId = ui.day === 1 ? "e123" : "overview";
       resetZoom();
       renderAll();
-      await refreshRouteAndRender();
+      await refreshRouteAndRender().catch(()=>showToast("动线加载失败"));
     });
   });
 }

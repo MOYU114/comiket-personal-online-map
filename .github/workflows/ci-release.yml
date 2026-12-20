@@ -77,9 +77,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Enforce Claude Review & Supervisor Sign-Off Before Merge to main
+      - name: Enforce Reviewer Approval & Supervisor Sign-Off Before Merge to main
         run: |
-          REVIEW_FILE=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'docs/reviews/phase-*-review.md' | sort -V | tail -n 1)
+          # jing 2026-12-20: the dashboard opens merge PRs from `merge/<phase>`; check that phase's review doc.
+          HEAD_REF="${{ github.head_ref }}"
+          REVIEW_FILE=""
+          case "$HEAD_REF" in
+            merge/*) REVIEW_FILE="docs/reviews/${HEAD_REF#merge/}-review.md" ;;
+          esac
+          if [ -z "$REVIEW_FILE" ]; then
+            REVIEW_FILE=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'docs/reviews/phase-*-review.md' | sort -V | tail -n 1)
+          fi
           if [ -z "$REVIEW_FILE" ]; then
             REVIEW_FILE=$(ls -1 docs/reviews/phase-*-review.md 2>/dev/null | sort -V | tail -n 1 || true)
           fi
@@ -88,7 +96,9 @@ jobs:
             exit 1
           fi
           echo "[main-merge-gate] Checking $REVIEW_FILE against HEAD..."
-          python3 scripts/agent_guard.py check-review "$REVIEW_FILE" --require-supervisor --target-ref HEAD
+          git fetch -q origin "${{ github.base_ref }}"
+          # jing 2026-12-20: merges to main go through a PR (head = latest main + reviewed commit + spec archive).
+          python3 scripts/agent_guard.py check-pr "$REVIEW_FILE" --base "origin/${{ github.base_ref }}" --target-ref HEAD
 
   android-apk:
     if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || github.event_name == 'workflow_dispatch'

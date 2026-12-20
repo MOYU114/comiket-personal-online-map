@@ -10,8 +10,13 @@ Subcommands:
         Verify Spec Coding four-piece files exist and are non-empty:
         requirements.md, design.md, roadmap.md, testing.md.
     check-review <review_md> [--require-supervisor]
-        Verify Claude review sign-off (`status: APPROVED_TERMINATE`, termination marker,
+        Verify the reviewer's sign-off (`status: APPROVED_TERMINATE`, termination marker,
         `tests_synced: true`, and ZERO code changes outside `docs/reviews/` since `reviewed_commit`).
+    check-pr <review_md> --base <ref> [--target-ref HEAD]
+        Same sign-off checks as check-review --require-supervisor, for a merge PR to main
+        (jing 2026-12-20: jing approves by merging the PR on GitHub). The PR head may carry the
+        merge with latest main plus the auto spec archive; every non-review file the PR changes
+        against <base> must be one the reviewed_commit changed, or that spec's archive move.
     check-merge <review_md> [--skip-tests]
         Full pre-merge gate: check-privacy + check-review --require-supervisor + unittest suite.
     run-tests [--env both|with-pymupdf|without-pymupdf|current] [--no-record]
@@ -22,7 +27,7 @@ Subcommands:
         Pre-submission self-check the implementer MUST run before asking for review:
         pushed branch, complete review frontmatter, reviewed_commit on the feature branch
         (not a test/integration merge), based on latest origin/main, clean worktree,
-        scope and mobile/desktop screenshots (both reported as notes only),
+        scope, mobile/desktop screenshots and reviewer identity (all reported as notes only),
         and both test environments green (local record or GitHub CI).
     install-hooks
         Install local git pre-commit and pre-push hooks protecting `main` / `master`.
@@ -263,6 +268,7 @@ def check_review(
     require_supervisor: bool = False,
     target_ref: str = "HEAD",
     cwd: Path = ROOT_DIR,
+    pr_base: str | None = None,
 ) -> list[str]:
     rel_posix = _repo_rel_posix(review_path, cwd)
 
@@ -306,11 +312,50 @@ def check_review(
             errors.extend(check_spec_dir(Path(sp), cwd=cwd))
 
     reviewed_commit = str(meta.get("reviewed_commit", "")).strip()
+    if pr_base:
+        errors.extend(pr_diff_errors(reviewed_commit, specs, pr_base, target_ref, cwd=cwd))
+        return errors
     ok_diff, _, diff_err = non_review_diff_since(reviewed_commit, target_ref=target_ref, cwd=cwd)
     if not ok_diff:
         errors.append(diff_err)
 
     return errors
+
+
+def pr_diff_errors(reviewed_commit: str, specs: list[str], base: str, target_ref: str = "HEAD", cwd: Path = ROOT_DIR) -> list[str]:
+    """Anti-smuggling check for a merge PR (head = latest main + merge of reviewed_commit + spec archive).
+
+    Every non-review file changed in `base...target_ref` must be changed by the reviewed version
+    itself (merge-base(base, reviewed_commit)..reviewed_commit), or be the automatic archive move
+    of one of the review's specs (specs/<name>/ -> specs/archive/<name>/, specs/README.md).
+    """
+    if not reviewed_commit:
+        return ["评审文档缺少 reviewed_commit 字段"]
+    v = _run_git(["rev-parse", "--verify", f"{reviewed_commit}^{{commit}}"], cwd=cwd, check=False)
+    if v.returncode != 0:
+        return [f"reviewed_commit `{reviewed_commit}` 在当前仓库中不存在"]
+    rc = v.stdout.strip()
+    if _run_git(["merge-base", "--is-ancestor", rc, target_ref], cwd=cwd, check=False).returncode != 0:
+        return [f"reviewed_commit `{reviewed_commit}` 不在 PR 里（不是 `{target_ref}` 的祖先提交）"]
+    mb = _run_git(["merge-base", base, rc], cwd=cwd, check=False).stdout.strip()
+
+    def _names(spec: str) -> set[str]:
+        out = _run_git(["diff", "--no-renames", "--name-only", spec], cwd=cwd, check=False).stdout
+        return {x.strip().replace("\\", "/") for x in out.splitlines() if x.strip()}
+
+    allowed = _names(f"{mb}..{rc}") if mb else set()
+    changed = _names(f"{base}...{target_ref}")
+    names = {Path(str(sp)).name for sp in specs if str(sp).strip() and str(sp).strip() != "[]"}
+    archive_ok = {"specs/README.md"}
+    archive_prefixes = tuple(p for n in names for p in (f"specs/{n}/", f"specs/archive/{n}/"))
+    unexpected = sorted(
+        f for f in changed
+        if not f.startswith("docs/reviews/") and f not in allowed and f not in archive_ok
+        and not (archive_prefixes and f.startswith(archive_prefixes))
+    )
+    if unexpected:
+        return [f"PR 里有审过版本（{rc[:10]}）之外的改动，不能合入：{', '.join(unexpected[:20])}"]
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -595,6 +640,21 @@ def check_screenshots(meta: dict[str, Any], body: str, review_where: str, cwd: P
     return errors, ([f"截图：手机端 {mobile} 张、桌面端 {desktop} 张"] if not errors else [])
 
 
+def reviewer_notes(meta: dict[str, Any]) -> list[str]:
+    """Reviewer is any model (claude / codex / gemini / astra ...), named in `reviewer:`.
+
+    jing 2026-12-20: nothing may hard-code Claude as the reviewer, so a model whose quota
+    ran out can be swapped. Only reported as notes; never blocks submission.
+    """
+    reviewer = str(meta.get("reviewer", "") or "").split(" #")[0].strip()
+    implementer = str(meta.get("implementer", "") or "").split(" #")[0].strip()
+    if not reviewer:
+        return ["评审单没写 `reviewer:`；请填审核模型名（如 claude、codex、gemini、astra），见 docs/reviews/README.md「切换审核模型」"]
+    if implementer and reviewer.lower() == implementer.lower():
+        return [f"reviewer 与 implementer 都是 `{reviewer}`：建议换另一个模型审核（不拦提审）"]
+    return [f"审核方：{reviewer}"]
+
+
 def check_submit(
     review_path: Path,
     cwd: Path = ROOT_DIR,
@@ -642,6 +702,7 @@ def check_submit(
     # jing 2026-12-19 (later): screenshots are recommended, not required. Report gaps as notes.
     notes.extend(f"截图提醒（不拦提审）：{x}" for x in shot_errors)
     notes.extend(shot_notes)
+    notes.extend(reviewer_notes(meta))
     for key in ("phase", "scope", "status", "reviewed_commit"):
         if not str(meta.get(key, "") if not isinstance(meta.get(key), list) else " ".join(meta.get(key))).strip():
             errors.append(f"评审单 frontmatter 缺少 `{key}`")
@@ -780,10 +841,15 @@ def main(argv: list[str] | None = None) -> int:
     p_spec = sub.add_parser("check-spec", help="Verify Spec Coding four-piece files exist")
     p_spec.add_argument("spec_dirs", nargs="+", help="One or more spec directories (e.g. specs/m1-mobile-ui)")
 
-    p_rev = sub.add_parser("check-review", help="Verify Claude review approval & code-only commit parity")
+    p_rev = sub.add_parser("check-review", help="Verify reviewer approval & code-only commit parity")
     p_rev.add_argument("review_file", help="Path to docs/reviews/phase-N-review.md")
     p_rev.add_argument("--require-supervisor", action="store_true", help="Also require supervisor_signoff: APPROVED")
     p_rev.add_argument("--target-ref", default="HEAD", help="Git ref to verify against reviewed_commit (default: HEAD)")
+
+    p_pr = sub.add_parser("check-pr", help="Verify a merge PR to main: reviewer approval, signoff, no smuggled changes")
+    p_pr.add_argument("review_file", help="Path to docs/reviews/phase-N-review.md")
+    p_pr.add_argument("--base", required=True, help="PR base ref, e.g. origin/main")
+    p_pr.add_argument("--target-ref", default="HEAD", help="PR head ref (default: HEAD)")
 
     p_merge = sub.add_parser("check-merge", help="Full pre-merge gate before merging test/integration -> main")
     p_merge.add_argument("review_file", help="Path to docs/reviews/phase-N-review.md")
@@ -816,6 +882,9 @@ def main(argv: list[str] | None = None) -> int:
             errors.extend(check_spec_dir(Path(sd)))
     elif args.cmd == "check-review":
         errors = check_review(Path(args.review_file), require_supervisor=args.require_supervisor, target_ref=args.target_ref)
+    elif args.cmd == "check-pr":
+        errors = check_review(Path(args.review_file), require_supervisor=True, target_ref=args.target_ref,
+                              pr_base=args.base)
     elif args.cmd == "check-merge":
         errors.extend(check_privacy())
         errors.extend(check_review(Path(args.review_file), require_supervisor=True, target_ref=args.target_ref))
