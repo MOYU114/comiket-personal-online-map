@@ -3,7 +3,7 @@ phase: phase-m40
 specs:
   - specs/m40-panel-resizer
 scope: offline
-scope_exempt: static/core/panel_resizer.js is the feature independent UI module and tests/m40_panel_resizer_browser.js is the browser regression harness
+scope_exempt: static/core/panel_resizer.js and static/panel_resizer.css are the feature independent UI module and style, tests/m40_panel_resizer_browser.js is the browser regression harness
 branch: test/integration
 reviewed_commit: 474cfd0720378cc04df88984a8ca5911129e03f8
 round: 1
