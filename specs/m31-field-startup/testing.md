@@ -1,5 +1,7 @@
 # M31 现场启动 · testing
 
+第二轮计划：M28/M31 全组；11s 成功、20s 失败各一次，无离线重算，手动恢复；切日换号、缺图隔离；严格 40 摊 <500ms、双环境、隐私及提交门禁。
+
 ## 原提交 8eb0bf53afb2ce934a475b1b7a651eb43a53a6f0 验收
 
 开发者交接：`NODE_PATH=$HOME/.cache/comiket-playwright/node_modules node tests/m28_browser.js` 和同环境 `node tests/m31_browser.js` 两组完整通过，覆盖项见下；本地非严格双环境各 46 模块通过。独立严格 performance_benchmark 的 40 摊用例两次超限（569.53、668.52 ms，均未满足 <500 ms）。此前存在多模块并发，尚不能确定超限原因。原 SHA 的 CI 50534098940 两个 verify 均成功。
