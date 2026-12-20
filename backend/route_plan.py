@@ -313,10 +313,19 @@ def _plan(booths, *, endpoints=None, allow_empty=False, **opts):
     request = dict(day=day, start=start, end=end, ordered_ids=ids)
     if hasattr(route_groups, 'plan_day'):
         parts = route_groups.plan_day(request, list(targets.values()), cfg)
-    elif len(maps) == 1:
-        parts = dict(segments=[dict(map_id=next(iter(maps)), ordered_ids=ids)], transfers=[])
     else:
-        raise ValueError('跨图行程模块尚未就绪，请稍后重试')
+        segments = []
+        def segment(mid):
+            if not segments or segments[-1]['map_id'] != mid:
+                segments.append(dict(map_id=mid, ordered_ids=[]))
+            return segments[-1]
+        if start:
+            segment(start['map_id'])
+        for key in ids:
+            segment(targets[key]['map_id'])['ordered_ids'].append(key)
+        if end:
+            segment(end['map_id'])
+        parts = dict(segments=segments, transfers=[dict(duration_sec=None) for _ in segments[1:]])
     legs = opts['editor_legs'](ids) if opts.get('editor_legs') else {}
     clock = initial = router.TICKET_META[opts['ticket_type']]['start_min']
     steps, warnings = [], []
@@ -385,32 +394,29 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     stale = []
     if endpoints is None and ('start' in saved or 'end' in saved):
         endpoints = {k: saved.get(k) for k in ('start', 'end')}
-        for side, point in endpoints.items():
+        for endpoint_side, point in endpoints.items():
             if point and point.get('kind') == 'booth':
                 b = targets.get(point.get('booth_id'))
                 if not b or b['bought'] or b['map_id'] != point['map_id']:
-                    endpoints[side] = None
-                    stale.append(side)
-    saved_entry = saved.get("entry")
-    if endpoints is None and entry == '__route__':
-        endpoints = {}
-    raw_entry = '__route__' if endpoints is not None else entry if entry not in (None, "") else (saved_entry or default_entry_id(config, day))
-    if _has_hall_rules(config) and isinstance(saved_entry, str):
-        migrated = normalize_entry_id(config, saved_entry)
-        if migrated != saved_entry:
-            saved = {**saved, "entry": migrated}
-            conn.execute("UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?",
-                         (json.dumps(saved, ensure_ascii=False), uid, event, day))
-    if ticket is None or ticket == "":
-        ticket = saved.get("ticket") or "early"
-    try:
-        entry = '__route__' if endpoints is not None else resolve_day_entry(config, raw_entry, day)["id"]
-    except ValueError:
-        raise ValueError("该日入口或票种无效") from None
-    if not isinstance(entry, str) or not isinstance(ticket, str) or ticket not in router.TICKET_META:
-        raise ValueError("该日入口或票种无效")
-    legacy = not saved and any(booth["route_order"] > 0 for booth in targets.values())
-    fixed = bool(saved) or legacy
+                    endpoints[endpoint_side] = None
+                    stale.append(endpoint_side)
+    endpoints = endpoints or {}
+    entry = '__route__'
+    ticket = ticket or saved.get('ticket') or 'early'
+    if not isinstance(ticket, str) or ticket not in router.TICKET_META:
+        raise ValueError('票种无效')
+    legacy = not saved and any(b['route_order'] > 0 for b in targets.values())
+    fixed = bool(targets or saved)
+    ids = sorted(targets, key=lambda k: targets[k]['route_order'] if targets[k]['route_order'] > 0 else math.inf)
+    if fixed and saved.get('ordered_ids') != ids:
+        previous = set(saved.get('ordered_ids', []))
+        added = [k for k in ids if k not in previous]
+        saved = dict(saved, ordered_ids=ids, entry=entry, ticket=saved.get('ticket', ticket),
+                     locked_legs=saved.get('locked_legs', []), manual_paths=saved.get('manual_paths', []),
+                     revision=saved.get('revision', 0)+1, insert_id=added[-1] if saved and added else None)
+        conn.execute('INSERT OR REPLACE INTO route_plans VALUES (?, ?, ?, ?)',
+                     (uid, event, day, json.dumps(saved, allow_nan=False)))
+    db.project_route_order(booths, day, dict(ordered_ids=ids))
     options = dict(day=day, entry_id=entry, ticket_type=ticket, config=config,
                    planner_weights=weights, keep_completed=True)
     paths, dropped = [], []
@@ -447,7 +453,7 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
         route["warnings"].append({"level": "warn", "code": "invalid_manual_path",
                                  "message": f"{where}手绘路线已失效（站点或路网变动），已恢复为最短路径。"})
     route["edit"] = {
-        "fixed": fixed, "legacy": legacy, "revision": saved.get("revision", 0),
+        "insert_id": saved.get("insert_id"), "fixed": fixed, "legacy": legacy, "revision": saved.get("revision", 0),
         "context_changed": bool(saved) and (entry != saved["entry"] or ticket != saved["ticket"]),
         "version": _version(uid, event, day, saved, entry, ticket, targets, weights, heat, mesh),
         "side_version": _version(uid, pref[1] if pref else 0), "mesh": mesh,
@@ -466,7 +472,7 @@ def _check_export(route):
 def read_route(uid, day=1, entry=None, ticket=None, mode="smart", *, db_path=None, weights=None, export=False, endpoints=None):
     db.init_db(db_path)
     with db.get_conn(db_path) as conn:
-        conn.execute("BEGIN")
+        conn.execute("BEGIN IMMEDIATE")
         route = _read(conn, uid, load_event_config(), day, entry, ticket, mode, weights, endpoints=endpoints)[-1]
     if export:
         _check_export(route)
@@ -496,7 +502,7 @@ def export_routes(config, days, entries, ticket, mode, *, booths=None, user_id=N
 
     db.init_db(db_path)
     with db.get_conn(db_path) as conn:
-        conn.execute("BEGIN")
+        conn.execute("BEGIN IMMEDIATE")
         snapshot = db.read_booths_and_plans(conn, user_id, config)
         routes = {}
         for day in days:
@@ -504,6 +510,36 @@ def export_routes(config, days, entries, ticket, mode, *, booths=None, user_id=N
             _check_export(route)
             routes[day] = route
         return snapshot[0], routes
+
+
+def _insert_one(body, current, targets, config):
+    key = body['insert_id']
+    ids = [step['booth_id'] for step in current['steps']]
+    if (not key or key != current['edit']['insert_id'] or key not in ids or targets[key]['bought']
+            or ids != body['ordered_ids'] or 'strategy' in body):
+        raise ValueError('请选择新增摊位')
+    protected = current['edit']['locks'] + [p['pair'] for p in current['manual_paths']]
+    if any(key in pair for pair in protected):
+        raise ValueError('新增站已锁定或有手绘路线')
+    old = ids.index(key)
+    ids.remove(key)
+    def distance(a, b):
+        if not a or not b:
+            return 0
+        path = _trace((a, b), targets, config)
+        return path['meters'] if path else math.inf
+    best = (math.inf, old)
+    for i in range(len(ids)+1):
+        a, b = ids[i-1] if i else None, ids[i] if i < len(ids) else None
+        if ([a, b] in protected or any(targets[k]['bought'] for k in ids[min(i, old):max(i, old)])
+                or (not a and (current.get('start') or {}).get('kind') == 'booth')
+                or (not b and (current.get('end') or {}).get('kind') == 'booth')):
+            continue
+        delta = distance(a, key) + distance(key, b) - distance(a, b)
+        if delta < best[0]:
+            best = delta, i
+    ids.insert(best[1], key)
+    return ids
 
 
 def _draft(body, booths, targets, options, current):
@@ -530,6 +566,8 @@ def _draft(body, booths, targets, options, current):
         raise ValueError("不能新增涉及已买站的锁定路段")
     reports = []
     reorder = None
+    if 'insert_id' in body:
+        ids = _insert_one(body, current, targets, options['config'])
     if "strategy" in body:
         strategy = body["strategy"]
         selection = body.get("selected_ids", ids)
@@ -572,7 +610,7 @@ def _draft(body, booths, targets, options, current):
 
 def edit_route(uid, body, *, confirm=False, db_path=None):
     fields = {"start", "end", "day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "manual_paths", "request_id"}
-    fields.update(("preferred_side", "side_version") if confirm else ("strategy", "selected_ids"))
+    fields.update(("preferred_side", "side_version") if confirm else ("strategy", "selected_ids", "insert_id"))
     if not isinstance(body, dict) or set(body) - fields or type(body.get("request_id", 0)) is not int:
         raise ValueError("无效的动线编辑字段")
     changing = "ordered_ids" in body

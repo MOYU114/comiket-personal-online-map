@@ -225,7 +225,7 @@
       <div class="itinerary-header">
         <div class="panel-title">
           <span id="routePlanLabel">动线规划</span>
-          <button type="button" class="btn btn-sm" id="btnResetOrder">重置为热度建议</button>
+          <button type="button" class="btn btn-sm" id="btnResetOrder">重新规划</button>
         </div>
         <div class="itinerary-stats" id="itineraryStats"></div>
       </div>
@@ -251,9 +251,10 @@
         </div>
         <div class="route-edit-row">
           <strong>生成一次</strong>
-          <button type="button" class="btn btn-sm" data-strategy="smart">实战热度优先</button>
+          <button type="button" class="btn btn-sm" data-strategy="smart">重新规划 · 热度</button>
+          <button type="button" class="btn btn-sm" id="btnInsertAlong">插到顺路位置</button>
           <button type="button" class="btn btn-sm" data-strategy="strict">严格 S→A→B→C</button>
-          <button type="button" class="btn btn-sm" data-strategy="shortest">最短步行</button>
+          <button type="button" class="btn btn-sm" data-strategy="shortest">重新规划 · 最短步行</button>
         </div>
         <div id="routeDraftDiff" role="status" aria-live="polite"></div>
         <div id="routeDraftNotice" role="alert"></div>

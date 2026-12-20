@@ -596,7 +596,7 @@ def project_route_order(booths, day, plan):
 def read_booths_and_plans(conn, user_id, config, *, include_unassigned=False):
     event = config["event_code"]
     rows = conn.execute(
-        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, id",
+        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, rowid",
         (user_id, event, include_unassigned),
     )
     booths = [_row_to_booth(row, config) for row in rows]
@@ -903,6 +903,9 @@ def _update_route_membership(conn, before, after):
             )
             ordered.extend(other["id"] for other in others if other["id"] not in known)
             ordered.append(booth_id)
+            plan['insert_id'] = booth_id
+        elif plan.get('insert_id') == booth_id:
+            plan.pop('insert_id')
         if ordered != plan["ordered_ids"]:
             plan["ordered_ids"] = ordered
             plan["revision"] += 1

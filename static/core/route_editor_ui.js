@@ -556,7 +556,17 @@
 
     byId("btnRouteEdit").addEventListener("click", showPanel);
     byId("btnDraftPanel").addEventListener("click", showPanel);
-    byId("btnResetOrder").addEventListener("click", () => { if (open()) editor.preview({ strategy: "smart" }); });
+    function replan(strategy) {
+      const route = editor.visible();
+      if ((route.edit.locks.length || route.manual_paths?.length) &&
+          !window.confirm('重新规划保留锁定段，可能覆盖手绘路线。继续预览？确认动线后才会保存。')) return;
+      editor.preview({ strategy });
+    }
+    byId('btnInsertAlong')?.addEventListener('click', () => {
+      if (!editor.visible()?.edit?.insert_id) return window.alert('请先添加一个新摊位');
+      editor.preview({ insert:true });
+    });
+    byId("btnResetOrder").addEventListener("click", () => { if (open()) replan('smart'); });
     byId("btnDraftOriginal").addEventListener("click", () => {
       const base = editor.state.base;
       editor.preview({ order: base.steps.map(step => step.booth_id), locks: base.edit.locks });
@@ -581,7 +591,7 @@
       const { routeSide, routeScope, strategy } = button.dataset;
       if (routeSide) editor.prefer(routeSide);
       if (routeScope) editor.select(routeScope === "all" ? null : routeScope === "clear" ? new Set() : editor.state.selected || new Set());
-      if (strategy) editor.preview({ strategy });
+      if (strategy) replan(strategy);
     });
     pathEditor?.addEventListener("click", event => {
       const item = event.target.closest("[data-path-pair]");

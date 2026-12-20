@@ -224,21 +224,6 @@ const routeEditor = window.ComiketRouteEditorUI.create({
       if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
       showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
     };
-    const hall = window.__COMIKET_HALL_ENTRANCES__;
-    const day = result.route?.day;
-    if (hall && (hall.hasStarts(day) || hall.hasEnds(day))) {
-      hall.syncRoute(result.route);
-      boothData.planRoute({ day, entryId: result.route.entry.id, ticketType: result.route.ticket_type,
-        mode: result.route.mode }).then((route) => {
-          if (route?.day === day) displayConfirmedRoute(route);
-          else displayConfirmedRoute(result.route);
-          finish();
-        }).catch(() => {
-          displayConfirmedRoute(result.route);
-          finish();
-        });
-      return;
-    }
     displayConfirmedRoute(result.route);
     finish();
   },

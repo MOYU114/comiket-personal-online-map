@@ -313,8 +313,17 @@
     const request = { day, start, end, ordered_ids:ids };
     let parts;
     if (groups.planDay) parts = groups.planDay(request,[...targets.values()],config);
-    else if (maps.size === 1) parts = { segments:[{ map_id:[...maps][0], ordered_ids:ids }], transfers:[] };
-    else throw new Error('跨图行程模块尚未就绪，请稍后重试');
+    else {
+      const segments = [];
+      function segment(map_id) {
+        if (segments.at(-1)?.map_id !== map_id) segments.push({ map_id, ordered_ids:[] });
+        return segments.at(-1);
+      }
+      if (start) segment(start.map_id);
+      for (const id of ids) segment(targets.get(id).map_id).ordered_ids.push(id);
+      if (end) segment(end.map_id);
+      parts = { segments, transfers:segments.slice(1).map(() => ({ duration_sec:null })) };
+    }
     const legs = editorLegs?.(ids) || new Map();
     const initial = router.TICKET_META[ticketType].start_min, steps = [], warnings = [];
     let clock = initial, meters = 0, walk = 0, stay = 0, queue = 0, entry, exit, part;
@@ -365,7 +374,7 @@
   function draft(body, { booths, targets, options, route: current }) {
     const edit = current.edit;
     if (body.version !== edit.version) conflict("清单、动线或路网已变更");
-    const ids = body.ordered_ids;
+    const ids = body.ordered_ids?.slice();
     if (!Array.isArray(ids) || (!ids.length && !edit.invalid_locks.length && !body.start && !body.end) || ids.length !== targets.size || new Set(ids).size !== ids.length ||
       !ids.every(key => targets.has(key))) throw new Error("当天已选站点须完整且不重复");
     current.steps.forEach(({ booth }, index) => {
@@ -393,6 +402,25 @@
         throw new Error("无效的策略或选区");
       }
       reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
+    }
+    if ('insert_id' in body) {
+      const key = body.insert_id, old = ids.indexOf(key);
+      if (!key || key !== edit.insert_id || old < 0 || targets.get(key).bought || 'strategy' in body ||
+          ids.some((id,i) => current.steps[i].booth_id !== id)) throw new Error('请选择新增摊位');
+      const protectedPairs = [...edit.locks, ...current.manual_paths.map(p => p.pair)];
+      if (protectedPairs.some(pair => pair.includes(key))) throw new Error('新增站已锁定或有手绘路线');
+      ids.splice(old,1);
+      const distance = (a,b) => !a || !b ? 0 : router.traceLeg(targets.get(a),targets.get(b),options.config)?.meters ?? Infinity;
+      let best = Infinity, position = old;
+      for (let i=0; i<=ids.length; i++) {
+        const a=ids[i-1], b=ids[i];
+        if (protectedPairs.some(([x,y]) => x===a && y===b) ||
+            ids.slice(Math.min(i,old),Math.max(i,old)).some(id => targets.get(id).bought) ||
+            (!a && current.start?.kind==='booth') || (!b && current.end?.kind==='booth')) continue;
+        const delta = distance(a,key)+distance(key,b)-distance(a,b);
+        if (delta < best) { best = delta; position = i; }
+      }
+      ids.splice(position,0,key);
     }
     const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets, options.config);
     const endpoints = 'start' in body || 'end' in body ? { start:'start' in body ? body.start : current.start, end:'end' in body ? body.end : current.end } : options.endpoints;
@@ -433,7 +461,7 @@
         if (!saved.ordered_ids) continue;
         const targets = new Map(booths.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => [booth.id, booth]));
         const ids = new Set(saved.ordered_ids.filter(id => targets.has(id)));
-        for (const id of [...targets.keys()].sort()) ids.add(id);
+        for (const id of targets.keys()) ids.add(id);
         let rank = 0;
         for (const id of ids) targets.get(id).route_order = ++rank;
       }
@@ -448,10 +476,8 @@
       const pref = await readMeta(sideKey);
       const booths = await listBooths();
       const targets = new Map(booths.filter(booth => booth.day === day && booth.priority !== "NONE").map(booth => [booth.id, booth]));
-      const rawEntryId = entry || saved.entry || null;
-      const ticketType = ticket || saved.ticket || "early";
-      const auto = entry === '__route__';
-      const endpoints = 'start' in saved || 'end' in saved ? { start:saved.start, end:saved.end } : auto ? {} : null;
+      const ticketType = ticket || saved.ticket || 'early';
+      const endpoints = { start:saved.start ?? null, end:saved.end ?? null };
       let stale = false;
       for (const side of ['start','end']) {
         const point = endpoints?.[side];
@@ -462,30 +488,23 @@
           stale = true;
         }
       }
-      let entryId;
-      try {
-        entryId = endpoints ? '__route__' : router.resolveDayEntry(config, rawEntryId, day).id;
-      } catch (_) {
-        throw new Error("该日入口或票种无效");
-      }
-      const aliases = config.hall_entrances?.legacy_entries;
-      let migrateEntry = false;
-      if (typeof saved.entry === "string" && aliases && Object.prototype.hasOwnProperty.call(aliases, saved.entry)) {
-        const canonical = router.resolveDayEntry(config, saved.entry, day).id;
-        if (canonical !== saved.entry && canonical === aliases[saved.entry]) {
-          saved.entry = canonical;
-          migrateEntry = true;
-        }
-      }
+      const entryId = '__route__';
       if (typeof entryId !== "string" || typeof ticketType !== "string" ||
           !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
         throw new Error("该日入口或票种无效");
       }
       const legacy = !saved.ordered_ids && [...targets.values()].some(booth => booth.route_order > 0);
-      const fixed = !!saved.ordered_ids || legacy;
-      if (saved.ordered_ids && orderedIds != null && encode(orderedIds) !== encode([...targets.keys()])) {
-        throw new Error("站序与已确认动线不符，请重新载入后再选择入口");
+      const fixed = !!(targets.size || saved.ordered_ids);
+      const rank = id => targets.get(id).route_order > 0 ? targets.get(id).route_order : Infinity;
+      const order = [...targets.keys()].sort((a,b) => rank(a)-rank(b));
+      const changed = fixed && encode(order) !== encode(saved.ordered_ids);
+      if (changed) {
+        const previous = new Set(saved.ordered_ids);
+        const added = order.filter(id => !previous.has(id));
+        Object.assign(saved, { insert_id:saved.ordered_ids ? added.at(-1) ?? null : null,
+          ordered_ids:order, entry:entryId, ticket:saved.ticket || ticketType, revision:(saved.revision || 0)+1 });
       }
+      order.forEach((id,i) => { targets.get(id).route_order = i+1; });
       const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
       const dropped = [];
       let paths = [];
@@ -494,7 +513,7 @@
         return walkLegs(paths, config);
       };
       options.endpoints = endpoints;
-      const route = planEndpoints(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs, allowEmpty:true });
+      const route = planEndpoints(booths, { ...options, mode: "custom", editorLegs, allowEmpty:true });
       if (stale) route.warnings.push({ level:'warn', code:'inactive_endpoint', message:'已购或失效的摊位端点已恢复自动选择' });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
@@ -521,7 +540,7 @@
           message: `${where}手绘路线已失效（站点或路网变动），已恢复为最短路径。` });
       }
       route.edit = {
-        fixed, legacy, revision: saved.revision || 0, mesh,
+        insert_id:saved.insert_id, fixed, legacy, revision: saved.revision || 0, mesh,
         context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
         version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat,
           route.entry, config.hall_entrances),
@@ -529,14 +548,13 @@
         manual_paths: paths, invalid_manual_paths: dropped,
       };
       route.manual_paths = paths;
-      // Persist only a verified alias conversion after all read-time checks succeed.
-      if (migrateEntry) await setMeta(key, encode(saved));
+      if (changed) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };
     }
 
     async function edit(body, confirm) {
       const fields = ["start", "end", "day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "manual_paths", "request_id",
-        ...(confirm ? ["preferred_side", "side_version"] : ["strategy", "selected_ids"])];
+        ...(confirm ? ["preferred_side", "side_version"] : ["strategy", "selected_ids", "insert_id"])];
       if (!body || Object.keys(body).some(key => !fields.includes(key)) ||
           ("request_id" in body && !Number.isInteger(body.request_id))) throw new Error("无效的动线编辑字段");
       const changing = "ordered_ids" in body;

@@ -196,7 +196,7 @@
       onError(error.message);
     }
 
-    async function preview({ order, locks, paths, strategy, all = false, endpoints } = {}) {
+    async function preview({ order, locks, paths, strategy, insert = false, all = false, endpoints } = {}) {
       if (!updating()) return;
       if (!checkBase()) return render();
       const { route, selected } = session;
@@ -206,6 +206,7 @@
       }
       const body = payload(order || ids(route), locks || route.edit.locks, paths);
       if (endpoints) Object.assign(body, endpoints);
+      if (insert) body.insert_id = route.edit.insert_id;
       if (strategy) {
         body.strategy = strategy;
         if (selected && !all) body.selected_ids = [...selected];
