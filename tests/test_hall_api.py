@@ -71,6 +71,17 @@ class HallApiTests(unittest.TestCase):
         self.assertIn('首站', text)
         self.assertNotRegex(text, '入口|出馆步行|自选起点')
 
+    def test_reads_ignore_old_gate_without_optimizing(self):
+        db.upsert_user_booth(self.uid, {
+            'artist': '模拟乙', 'day': 2, 'priority': 'S', 'booth': '東1 シ-30b',
+        })
+        ids = [b['id'] for b in db.list_user_booths(self.uid) if b['day'] == 2 and b['priority'] != 'NONE']
+        with mock.patch('backend.router._optimize_time_aware', side_effect=AssertionError('unexpected reorder')):
+            route = self.post('/api/route', {'day': 2, 'entry': 'removed', 'visit_starts': self.inside})
+        self.assertEqual([s['booth_id'] for s in route['steps']], ids)
+        self.assertEqual(route['entry']['id'], ids[0])
+        self.assertEqual(route['exit']['id'], ids[-1])
+
     def test_pdf_ignores_removed_start(self):
         try:
             import fitz

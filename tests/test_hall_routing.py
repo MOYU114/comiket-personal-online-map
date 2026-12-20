@@ -71,6 +71,24 @@ class TestHallRouting(unittest.TestCase):
             self.assertEqual((route['total_meters'], route['total_walk_mins'], route['transfers']), (0, 0, 0))
             self.assertFalse({'arrival', 'departure', 'visit_key'} & route['steps'][0].keys())
 
+    def test_missing_south_before_first_half_cell(self):
+        self.config = json.loads((ROOT / 'data/event_config.json').read_text())
+        self.assertFalse({'hall_entrances', 'default_entries', 'entrances'} & self.config.keys())
+        south = self.booth('s', '南1 t-44a')
+        first = self.booth('a', '東1 シ-30b')
+        if 's12' in load_nav_graph()['maps']:
+            self.config['nav_graph'] = {**load_nav_graph(), 'maps': {
+                k: v for k, v in load_nav_graph()['maps'].items() if k != 's12'}}
+        route = self.plan([south, first], ordered_ids=['s', 'a'])
+        self.assertEqual(route['entry'], first)
+        self.assertEqual(route['exit'], first)
+        self.assertEqual(route['steps'][0]['corridor_pts'], [{'x': first['ax'], 'y': first['ay']}] * 2)
+        self.assertEqual((route['total_meters'], route['transfers']), (0, 0))
+        self.assertTrue(route['warnings'])
+        empty = self.plan([south], ordered_ids=['s'])
+        self.assertTrue(empty['warnings'])
+        self.assertEqual((empty['steps'], empty['entry'], empty['exit']), ([], None, None))
+
     def test_same_map_and_round_trip(self):
         stops = [self.booth('a', '東1 シ-30a'), self.booth('b', '東2 ス-30b'), self.target, self.booth('c', '東1 シ-31a')]
         route = self.plan(stops, ordered_ids=[b['id'] for b in stops])

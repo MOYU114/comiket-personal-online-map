@@ -515,8 +515,10 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         day = params.get("day", 1)
         if type(day) is not int or day not in (0, 1, 2, 3):
             raise ValueError("无效的规划日期")
-        if day == 0 and (params.get("ordered_ids")):
-            raise ValueError("请先选择具体日期")
+        if day == 0:
+            if params.get("ordered_ids") is not None:
+                raise ValueError("请先选择具体日期")
+            day = 1  # Match GET and offline reads; never optimize on a summary refresh.
         mode = str(params.get("mode") or "smart")
         ticket = str(params.get("ticket") or "early")
         if mode not in ("smart", "shortest", "strict", "custom") or ticket not in ("early", "am", "pm"):

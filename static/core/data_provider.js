@@ -635,14 +635,14 @@
       const day = options.day || 1;
       const mode = options.mode || "smart";
       const ticketType = options.ticketType || "early";
-      const route = router.planRoute(snap.booths, {
+      const booths = snap.booths.filter(b => !b.event_code || b.event_code === config.event_code);
+      const route = router.planRoute(booths, {
         day,
         mode,
         ticketType,
         config,
         keepCompleted: true,
-        orderedIds: options.orderedIds ?? snap.booths.filter(b => b.day === day && b.priority !== "NONE" &&
-          (!b.event_code || b.event_code === config.event_code)).sort((a, b) =>
+        orderedIds: options.orderedIds ?? booths.filter(b => b.day === day && b.priority !== "NONE").sort((a, b) =>
           (a.route_order || Infinity) - (b.route_order || Infinity)).map(b => b.id),
       });
       route.offline = true;
