@@ -20,7 +20,7 @@ class M26LaneSnapFixTests(unittest.TestCase):
 
     def test_each_island_front_has_a_visible_lane(self):
         from backend.router import _segment_hits_any_obstacle
-        count = 0
+        counts = {}
         for mid, mesh in self.graph["maps"].items():
             lines = {}
             for u, v, *_ in mesh["edges"]:
@@ -30,7 +30,7 @@ class M26LaneSnapFixTests(unittest.TestCase):
             for key, c in self.cells.items():
                 if c["map_id"] != mid or c["tier"] not in ("island", "corner"):
                     continue
-                count += 1
+                counts[mid] = counts.get(mid, 0) + 1
                 x, y = c["aisle_xy"]
                 right = c["facing_aisle"] == "right"
                 face = c["x1"] if right else c["x0"]
@@ -40,9 +40,9 @@ class M26LaneSnapFixTests(unittest.TestCase):
                     sy = c[seat][1]
                     self.assertTrue(any(lo <= sy <= hi for lo, hi in lines.get(x, [])), key)
                     self.assertFalse(_segment_hits_any_obstacle(face, sy, x, sy, mesh["obstacles"]), key)
-        self.assertEqual(count, 4430)
+        self.assertEqual(counts, {"e123": 2096, "e7": 966, "w12": 1368, "s12": 846})
 
-    def test_three_hall_random_snap(self):
+    def test_four_hall_random_snap(self):
         script = r"""
 const assert = require('node:assert/strict');
 const m = require('./static/core/manual_route_editor.js');
@@ -50,7 +50,7 @@ const graph = require('./data/nav_graph_C109.json');
 const raw = Object.values(require('./data/booth_cells_C109.json').cells);
 let seed = 260109;
 const random = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
-for (const mapId of ['e123','e7','w12']) {
+for (const mapId of ['e123','e7','w12','s12']) {
   const lanes = m.lanesFromNavGraph(graph, mapId);
   const cells = raw.filter(c => c.map_id === mapId);
   for (const c of cells.filter(c => ['island','corner'].includes(c.tier))) {

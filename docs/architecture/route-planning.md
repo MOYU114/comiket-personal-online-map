@@ -7,6 +7,8 @@
 ## 路网与寻路
 - **M13（官方通道导航图与零穿墙路径规划）**：由 `scripts/build_nav_graph.py` 结合 `data/booth_cells_C109.json` 与 `data/nav_obstacles_C109.json` 生成 `data/nav_graph_C109.json`（并由 `scripts/verify_nav_graph.py` 生成叠图自检），`backend/router.py` 与 `static/core/router.js` 同构执行朝向感知无碰撞边挂载与 Dijkstra 寻路，并经 `GET /api/nav-graph` 与 `scripts/sync_mobile_assets.py` 同步至 Web 与 Android 离线端。
 - **M26（岛间过道与吸附修复）**：`scripts/build_nav_graph.py` 只用 `data/booth_cells_C109.json` 的真实摊位格聚合岛障碍，不再用渲染用的灰色分隔带生成障碍；补齐岛间中心线，并用 `--sync-aisles` 把每格的 `aisle_xy` 写回格表。终点接入按 `facing_aisle` 与 `aisle_xy`，半格按 M23 方向保持同侧。单次最短规划内按有向对象和精确到达状态复用路段代价，对接入投影按距离下界剪枝。
+- **M33（C109 四图双向路网）**：`scripts/build_nav_graph.py --cells <M32摊格> --verify` 以 M32 的官方格表、审图主道和摊面吸附坐标为输入，在交点分割通道，输出 `data/nav_graph_C109.json`（schema 2）。`graph_version` 取地图内容摘要。西馆上部隔墙不连通，只经中庭 A–B、C–D、A–C、B–D 四条双向道路换馆，各交点可转弯。南馆缺少比例尺，按约 1.8 米摊宽及页面纵横比**估算，待标定**。
+  - Web 从 `GET /api/nav-graph` 获取图，离线端读打包副本。`backend/router.py` 与 `static/core/router.js` 逐图校验就绪状态，吸附时校验投影与障碍；跨图分段，无可达通道时报错。馆内通道和固定场馆出入口是两套规则，后者的产品去留见 [场馆分篇](./venue-entrances.md)。
 - **性能底线**：40 个摊位的最短规划须在 500 ms 内完成（`tests/test_nav_mesh_routing.py`）。
 
 ## 规划与权重

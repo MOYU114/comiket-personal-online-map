@@ -29,6 +29,8 @@ const PAIR_CASES = [
   ["w12", "西1 つ-14a", "西2 ち-14b"],
   ["w12", "西1 め-01a", "西1 め-57b"],
   ["w12", "西2 あ-01a", "西2 あ-57b"],
+  ["s12", "南1 t-01a", "南2 b-20b"],
+  ["s12", "南2 a-01b", "南1 t-44a"],
 ];
 
 const BOOTH_SPECS = [
@@ -84,7 +86,7 @@ const pyOut = execFileSync(
 );
 const expected = JSON.parse(pyOut);
 
-// 1. Check all 11 pairwise corridor paths
+// 1. Check all four halls’ pairwise corridor paths
 for (let i = 0; i < PAIR_CASES.length; i++) {
   const [mid, aCode, bCode] = PAIR_CASES[i];
   const ra = coords.resolveBoothCoords(aCode, cfg);

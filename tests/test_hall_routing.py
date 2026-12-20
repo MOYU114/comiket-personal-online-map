@@ -208,7 +208,7 @@ class TestHallRouting(unittest.TestCase):
     def test_inside_rejects_booth_wall_atrium_facility_and_off_map(self):
         for code, map_id, point_x, point_y in [
             ("東7 W-48a", "e7", 13.15, 83.74), ("東7 W-48a", "e7", 49, 80),
-            ("東7 W-48a", "e7", 30, 87), ("西1 む-52a", "w12", 40, 42.5),
+            ("東7 W-48a", "e7", 30, 87), ("西1 む-52a", "w12", 40, 60),
             ("東2 ス-30b", "e123", 68.52, 30), ("東2 ス-30b", "e123", 33.75, 32),
         ]:
             with self.subTest(map_id=map_id, point_x=point_x):
@@ -253,7 +253,7 @@ class TestHallRouting(unittest.TestCase):
         changed, after = updated["steps"]
         self.assertEqual(changed["arrival"]["mode"], "manual")
         self.assertEqual([item["id"] for item in changed["arrival"]["candidates"]], ["west-a", "west-b", "west-c", "west-d"])
-        self.assertEqual(changed["approach_meters"], 137)
+        self.assertEqual(changed["approach_meters"], 125)  # R3
         self.assertEqual(changed["corridor_pts"][0], {"x": 40, "y": 41})
         self.assertGreater(after["eta_min"], following["eta_min"])
         self.assertEqual(after["corridor_pts"], following["corridor_pts"])
