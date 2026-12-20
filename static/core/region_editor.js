@@ -221,7 +221,7 @@
       if (!selecting() || !(e.ctrlKey || e.metaKey) || !['z','y'].includes(e.key.toLowerCase())) return;
       e.preventDefault(); e.stopImmediatePropagation(); action(e.shiftKey || e.key.toLowerCase()==='y'?'redo':'undo');
     },true);
-    return {mount,link,active:()=>!!draft,
+    return {mount,link,restore:store.restore,active:()=>!!draft,
       reset(){ store.reset(); rows=[]; index=data=null; scope=''; cancel(); },
       inspect(hit){ if (!draft && ui.mapMode==='pan' && belongs(hit)) { listPanel(hit); return true; } return false; }};
   }
