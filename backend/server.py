@@ -520,11 +520,15 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 raise ValueError("请先选择具体日期")
             day = 1  # Match GET and offline reads; never optimize on a summary refresh.
         mode = str(params.get("mode") or "smart")
-        ticket = str(params.get("ticket") or "early")
-        if mode not in ("smart", "shortest", "strict", "custom") or ticket not in ("early", "am", "pm"):
+        raw_ticket = params.get("ticket")
+        ticket = str(raw_ticket).strip() if raw_ticket not in (None, "") else None
+        if mode not in ("smart", "shortest", "strict", "custom") or (ticket is not None and ticket not in ("early", "am", "pm")):
             raise ValueError("无效的规划模式或票种")
         endpoints = {k: params.get(k) for k in ("start", "end")} if "start" in params or "end" in params else None
-        return read_route(uid, day, ticket=params.get("ticket"), mode=mode, weights=weights,
+        # Keep the exact effective context in one call. An omitted ticket is
+        # resolved by read_route from the saved plan, so it must not be
+        # replaced with the early-entry default used only for validation.
+        return read_route(uid, day, ticket=ticket, mode=mode, weights=weights,
                           endpoints=endpoints, ordered_ids=params.get("ordered_ids"))
 
     def _export_route(self, uid: str, path: str, params: dict[str, Any]) -> None:
@@ -691,7 +695,8 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/route":
                 day = int((qs.get("day") or ["1"])[0])
                 mode = (qs.get("mode") or ["smart"])[0]
-                ticket_type = (qs.get("ticket") or [None])[0]
+                raw_ticket = (qs.get("ticket") or [None])[0]
+                ticket_type = raw_ticket.strip() if isinstance(raw_ticket, str) and raw_ticket.strip() else None
                 route = read_route(uid, day or 1, None, ticket_type, mode)
                 self._send_json(route)
                 return

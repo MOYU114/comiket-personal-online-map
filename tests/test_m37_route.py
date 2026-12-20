@@ -13,6 +13,41 @@ else:
 
 
 class UserOrder(unittest.TestCase):
+    def test_saved_am_route_edit_with_empty_ticket_keeps_one_context(self):
+        t = m.RouteEditorTests()
+        self.addCleanup(t.doCleanups)
+        t.setUp()
+        route = route_plan.read_route(t.uid, ticket="am")
+        # Confirm once with the non-default ticket so subsequent empty-ticket
+        # reads exercise the saved-plan fallback used by the web APIs.
+        route = t.edit(m.payload(route), True)["route"]
+        pair_index = next(i for i, (a, b) in enumerate(zip(route["steps"], route["steps"][1:]))
+                          if a["booth"]["map_id"] == b["booth"]["map_id"] and a.get("corridor_pts"))
+        pair = [route["steps"][pair_index]["booth_id"], route["steps"][pair_index + 1]["booth_id"]]
+        step = route["steps"][pair_index + 1]
+        point = step["corridor_pts"][len(step["corridor_pts"]) // 2]
+        path = {
+            "pair": pair,
+            "map_id": step["booth"]["map_id"],
+            "pts": step["corridor_pts"],
+            "controls": [{"x": point["x"], "y": point["y"], "slot": 0}],
+            "visits": [{"id": "saved-am-visit", "event_code": "C109", "day": 1,
+                        "map_id": step["booth"]["map_id"], "pair": pair, "order": 1,
+                        "name": "集合", "note": "回归", "stay_mins": 3,
+                        "x": point["x"], "y": point["y"]}],
+        }
+        call = t.start_http()
+        remote = call("route", method="GET")
+        self.assertEqual(remote["ticket_type"], "am")
+        body = m.payload(remote, ticket="", manual_paths=[path], request_id=41)
+        preview = call("route/preview", body)["route"]
+        self.assertEqual(preview["ticket_type"], "am")
+        self.assertEqual(preview["edit"]["version"], route["edit"]["version"])
+        confirmed = call("route/confirm", body)["route"]
+        self.assertEqual(confirmed["ticket_type"], "am")
+        self.assertEqual(confirmed["manual_paths"][0]["visits"][0]["id"], "saved-am-visit")
+        self.assertEqual(route_plan.read_route(t.uid)["ticket_type"], "am")
+
     def test_return_to_hall_and_export(self):
         t = m.RouteEditorTests()
         self.addCleanup(t.doCleanups)

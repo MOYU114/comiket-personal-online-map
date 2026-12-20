@@ -436,7 +436,10 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
     route["edit"] = {
         "insert_id": saved.get("insert_id"), "fixed": fixed, "legacy": legacy, "revision": saved.get("revision", 0),
         "context_changed": fixed and not legacy and (ticket != saved["ticket"]),
-        "version": _version(uid, event, day, saved, ticket, targets, weights, heat, mesh),
+        # Endpoint choices are part of the editing context just like the
+        # saved ticket and order. Include the canonical route values so every
+        # route-producing API hashes the same source it returns.
+        "version": _version(uid, event, day, saved, ticket, route.get("start"), route.get("end"), targets, weights, heat, mesh),
         "side_version": _version(uid, pref[1] if pref else 0), "mesh": mesh,
         "locks": [leg["pair"] for leg in legs], "invalid_locks": invalid,
         "manual_paths": paths, "invalid_manual_paths": dropped,
@@ -610,8 +613,23 @@ def edit_route(uid, body, *, confirm=False, db_path=None):
     db.init_db(db_path)
     with db.get_conn(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE" if confirm else "BEGIN")
-        context = (conn, uid, config, day, body.get("entry"), body.get("ticket"), "smart")
+        endpoints = {k: body.get(k) for k in ("start", "end")} if "start" in body or "end" in body else None
+        context = (conn, uid, config, day, body.get("entry"), body.get("ticket") or None, "smart")
+        if endpoints is not None:
+            # _read accepts endpoints as a keyword-only argument. Keeping it
+            # beside the body ticket makes preview and confirm hash one
+            # effective context before _draft validates the submitted version.
+            context_kwargs = {"endpoints": endpoints}
+        else:
+            context_kwargs = {}
+        # A client may start from a route without endpoints and add them in
+        # the same edit. Accept that original baseline, while also accepting
+        # a route fetched with endpoints whose version includes those values.
         booths, targets, options, current = _read(*context)
+        if endpoints is not None:
+            candidate = _read(*context, **context_kwargs)
+            if body.get("version") == candidate[3]["edit"]["version"]:
+                booths, targets, options, current = candidate
         if "preferred_side" in body:
             if body["preferred_side"] not in ("left", "right"):
                 raise ValueError("无效的通行偏好")
@@ -633,5 +651,5 @@ def edit_route(uid, body, *, confirm=False, db_path=None):
         if "preferred_side" in body:
             conn.execute("""INSERT INTO route_preferences VALUES (?, ?, 1) ON CONFLICT(user_id) DO UPDATE SET
                             preferred_side=excluded.preferred_side, revision=revision+1""", (uid, body["preferred_side"]))
-        booths, _, _, route = _read(*context)
+        booths, _, _, route = _read(*context, **context_kwargs)
         return {"route": route, "booths": booths, "request_id": body.get("request_id")}
