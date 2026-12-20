@@ -125,6 +125,8 @@ updated_at: 2026-12-18T20:20:00+08:00
 
 > **审核方不限模型（jing 2026-12-20 定）**：本文件里写的“Claude”都指当前审核方（评审单 `reviewer:` 填的模型），Claude 额度用完时可换 Codex、Gemini、Astra 等，门禁只认状态不认模型。换法见 `docs/reviews/README.md`「切换审核模型」。
 
+> **合入 main 走 GitHub PR（jing 2026-12-20 定）**：审核通过后，由看板合入脚本把审过版本做成 PR（分支 `merge/<phase>`）开到 `main`，jing 在 GitHub 上看完点合并即为终审签字；下文“在看板点「同意合入 main」”都按此理解。做法见 `docs/reviews/README.md`「合入走 GitHub PR」。
+
 > **角色写权限硬隔离与评审单绑定红线（jing 拍板）**：
 > - **Antigravity（implementer / AG）职责边界**：仅负责特性/修复分支开发 → 合入 `test/integration` → 测试全绿并更新 `testing.md` → **在同一次推送里带上对应的 `docs/reviews/phase-*-review.md`（`status: READY_FOR_REVIEW`，写明 `reviewed_commit`）** → 若收到 `CHANGES_REQUESTED` 则按意见修复并标 `FIXED_READY_FOR_REVERIFY`。**AG 任何情况下都不推 `main`、不改 `supervisor_signoff`、不写 `APPROVED_TERMINATE`**。
 > - **一单对一基线**：一张评审单只对应它的 `reviewed_commit`（**必须填该功能/修复分支的最新提交，不填 `test/integration` 合并提交**；若有前置未合入依赖则基于依赖分支切出并在评审单写明依赖，确保各单独立合入 `main` 互不阻塞）；审核期间如果再往 `test/integration` 合入新功能，必须**另开新的评审单**，**严禁修改已提审评审单的 `reviewed_commit`**。没有对应评审单的 `test/integration` 改动会被视作未审核，阻止后续合入。
