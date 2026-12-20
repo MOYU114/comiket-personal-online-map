@@ -31,6 +31,7 @@ const ui = {
   mapMode: "pan",
   batchSelectedIds: [],
   selectedBoothId: null,
+  hoveredBoothId: null,
 };
 window.__COMIKET_UI__ = ui;
 
@@ -1000,6 +1001,58 @@ function resetListFilters(rerender = false) {
   if (rerender) renderList();
 }
 
+function setCrossHover(id, active) {
+  if (active) ui.hoveredBoothId = id;
+  else if (ui.hoveredBoothId === id) ui.hoveredBoothId = null;
+  document.querySelectorAll(".map-pin").forEach(node => {
+    node.classList.toggle("is-hovered", active && node.dataset.id === id);
+  });
+  document.querySelectorAll("#listContainer .booth-row[data-id], #listContainer .route-step[data-id], #listContainer .booth-card[data-id]")
+    .forEach(node => node.classList.toggle("is-hovered", active && node.dataset.id === id));
+}
+
+function selectedListItem(id) {
+  return Array.from(document.querySelectorAll("#listContainer .booth-row[data-id], #listContainer .route-step[data-id], #listContainer .booth-card[data-id]"))
+    .find(node => node.dataset.id === id) || null;
+}
+
+function revealSelectedListItem(id, pulse = true) {
+  requestAnimationFrame(() => {
+    const container = document.getElementById("listContainer");
+    const item = selectedListItem(id);
+    if (!container || !item) return;
+    const containerRect = container.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    const target = container.scrollTop + itemRect.top - containerRect.top -
+      Math.max(0, (container.clientHeight - itemRect.height) / 2);
+    const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    container.scrollTo({ top: Math.max(0, Math.min(maxTop, target)), behavior: "smooth" });
+    if (!pulse) return;
+    item.classList.remove("is-pulsing");
+    void item.offsetWidth;
+    item.classList.add("is-pulsing");
+    setTimeout(() => item.classList.remove("is-pulsing"), 800);
+  });
+}
+
+function updateSelectedHiddenNotice(rows, orderMap) {
+  const notice = document.getElementById("selectedHiddenNotice");
+  const text = document.getElementById("selectedHiddenNoticeText");
+  if (!notice || !text) return;
+  const selected = ui.booths.find(b => b.id === ui.selectedBoothId);
+  const currentDay = visibleDayBooths().some(b => b.id === ui.selectedBoothId);
+  const isHidden = selected && currentDay && !rows.some(b => b.id === selected.id);
+  if (!isHidden) {
+    notice.hidden = true;
+    text.textContent = "";
+    return;
+  }
+  const order = orderMap.get(selected.id);
+  const label = (order ? "#" + order + " " : "") + (selected.artist || selected.circle || "该画师");
+  text.textContent = "当前选中「" + label + "」被筛选隐藏";
+  notice.hidden = false;
+}
+
 function clearAutofilledSearchIfNeeded() {
   const searchEl = document.getElementById("searchInput");
   const userEmail = ((ui.user && ui.user.email) || "").trim().toLowerCase();
@@ -1507,6 +1560,8 @@ function renderMap() {
   }
 
   svg.querySelectorAll(".map-pin").forEach(el => {
+    el.addEventListener("pointerenter", () => setCrossHover(el.dataset.id, true));
+    el.addEventListener("pointerleave", () => setCrossHover(el.dataset.id, false));
     el.addEventListener("click", (e) => {
       e.stopPropagation();
       const record = ui.booths.find(booth => booth.id === el.dataset.id);
@@ -1796,6 +1851,8 @@ function renderList() {
     return a.day - b.day || a.booth.localeCompare(b.booth, "ja");
   });
 
+  if (typeof updateSelectedHiddenNotice === "function") updateSelectedHiddenNotice(rows, orderMap);
+
   if (rows.length === 0) {
     if (ui.booths.length === 0) {
       container.innerHTML = `<div class="list-empty-state">你的参展清单还是空的，点击顶部「➕ 添加摊位」或「📤 导入 CSV」即可开始规划！</div>`;
@@ -1981,13 +2038,22 @@ function renderList() {
   container.querySelectorAll("[data-edit]").forEach(el => {
     el.addEventListener("click", (e) => { e.stopPropagation(); openXModalForEdit(el.dataset.edit); });
   });
+
+  container.querySelectorAll(".booth-table tr[data-id], .booth-card[data-id]").forEach(row => {
+    row.addEventListener("click", event => {
+      if (event.target.closest("button, input, select, textarea, a, [data-focus], [data-edit]")) return;
+      focusBooth(row.dataset.id);
+    });
+    row.addEventListener("pointerenter", () => setCrossHover(row.dataset.id, true));
+    row.addEventListener("pointerleave", () => setCrossHover(row.dataset.id, false));
+  });
 }
 
 function addMoveDestinations(select, route, index) {
   mergedList.fillMoveSelect(select, route, index);
 }
 
-function openBoothPopover(id) {
+function openBoothPopover(id, { revealList = true } = {}) {
   const b = ui.booths.find(x => x.id === id);
   if (!b) return;
   ui.selectedBoothId = id;
@@ -2112,6 +2178,7 @@ function openBoothPopover(id) {
     },
   });
   renderAll();
+  if (revealList) revealSelectedListItem(id, true);
 }
 
 function focusBooth(id) {
@@ -2127,7 +2194,7 @@ function focusBooth(id) {
     renderAll();
     focusPointOnMap(b.x, b.y, 2.4);
   }
-  openBoothPopover(id);
+  openBoothPopover(id, { revealList: false });
 }
 
 function _simTargetScale() {
@@ -3402,6 +3469,21 @@ function onSearchInputChange(e) {
 const searchInputEl = document.getElementById("searchInput");
 searchInputEl.addEventListener("input", onSearchInputChange);
 searchInputEl.addEventListener("search", onSearchInputChange);
+document.getElementById("btnRevealSelected")?.addEventListener("click", () => {
+  const id = ui.selectedBoothId;
+  resetListFilters(true);
+  if (id) revealSelectedListItem(id, true);
+});
+document.getElementById("listContainer")?.addEventListener("pointerover", event => {
+  const item = event.target.closest?.(".booth-row[data-id], .route-step[data-id], .booth-card[data-id]");
+  if (!item || (event.relatedTarget instanceof Node && item.contains(event.relatedTarget))) return;
+  setCrossHover(item.dataset.id, true);
+});
+document.getElementById("listContainer")?.addEventListener("pointerout", event => {
+  const item = event.target.closest?.(".booth-row[data-id], .route-step[data-id], .booth-card[data-id]");
+  if (!item || (event.relatedTarget instanceof Node && item.contains(event.relatedTarget))) return;
+  setCrossHover(item.dataset.id, false);
+});
 document.getElementById("hallFilter").addEventListener("change", (e) => { ui.hallFilter = e.target.value; renderList(); });
 document.getElementById("sortSelect").addEventListener("change", (e) => { ui.sortBy = e.target.value; renderList(); });
 

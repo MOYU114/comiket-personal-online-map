@@ -78,3 +78,4 @@
 - 评审协作协议与记录索引：[docs/reviews/README.md](../docs/reviews/README.md)
 
 - [M26 岛间过道与吸附修复](m26-lane-snap-fix/requirements.md) · editor
+- [M42 桌面齐屏三区布局与地图/清单双向联动](m42-viewport-sync-layout/requirements.md) · desktop layout · checklist/map sync

@@ -151,7 +151,7 @@
     }
 
     function row(ctx) {
-      const { b, safeId, hit, ord, total, disabled, controls, ui, full } = ctx;
+      const { b, safeId, hit, ord, total, disabled, controls, ui, full, editing } = ctx;
       const index = hit ? hit.index : -1;
       const isSel = b.priority !== "NONE";
       const m = hit?.step;
@@ -200,13 +200,14 @@
           <div class="circle-sub">${b.budget_confirmed ? "✅确认" : "预估"}</div>
         </td>
         <td class="col-extra col-links">${helpers.renderSafeLinks(b.links, "", " ↗", true)}</td>` : ""}
-        <td class="col-edit list-interactive">${controls.checkbox}${controls.lock}</td>`;
+        ${editing ? `<td class="col-edit list-interactive">${controls.checkbox}${controls.lock}</td>` : ""}`;
       const classes = [hit ? "route-step" : "booth-row", b.bought ? "bought" : "", hit ? controls.classes : "",
         ui.selectedBoothId === b.id ? "selected-row" : "", isSel ? "" : "dimmed",
         !hit ? "data-other-day" : ""].filter(Boolean).join(" ");
-      let transfer = (hit && m?.visits || []).map(v => `<tr class="visit-summary"><td colspan="9">◆ ${esc(v.name || `途经点 ${v.order}`)} · ${Number(v.stay_mins)} 分钟${v.note ? `<br>${esc(v.note)}` : ""}</td></tr>`).join("");
+      const colCount = (full ? 8 : 5) + (editing ? 1 : 0);
+      let transfer = (hit && m?.visits || []).map(v => `<tr class="visit-summary"><td colspan="${colCount}">◆ ${esc(v.name || `途经点 ${v.order}`)} · ${Number(v.stay_mins)} 分钟${v.note ? `<br>${esc(v.note)}` : ""}</td></tr>`).join("");
       if (hit && m?.cross_hall) {
-        transfer = `<tr class="route-transfer"><td colspan="9">🚶 跨馆移动：${esc(m.via)}（约 ${Number(m.leg_meters)}m / ${Number(m.leg_mins)}分钟）</td></tr>`;
+        transfer = `<tr class="route-transfer"><td colspan="${colCount}">🚶 跨馆移动：${esc(m.via)}（约 ${Number(m.leg_meters)}m / ${Number(m.leg_mins)}分钟）</td></tr>`;
       }
       return transfer + `<tr class="${classes}" data-id="${safeId}" data-idx="${index}" draggable="${!b.bought && !!hit}">${cells}</tr>`;
     }
@@ -219,21 +220,22 @@
       const hitById = new Map(steps.map((step, index) => [step.booth_id, { step, index }]));
       const ordered = orderRows(rows, route);
       const full = ui.viewMode === "table";
+      const editing = Boolean(ui.editingRoute);
       const body = ordered.map(b => {
         const safeId = esc(b.id);
         const hit = b.day === route?.day ? hitById.get(b.id) : undefined;
         const controls = hit && actions.stationControls ? actions.stationControls(route, hit.index) : { checkbox: "", lock: "", classes: "" };
         return row({ b, safeId, route, hit, ord: hit ? hit.index + 1 : null, total,
-          disabled: busy || !!b.bought ? "disabled" : "", controls, ui, full });
+          disabled: busy || !!b.bought ? "disabled" : "", controls, ui, full, editing });
       }).join("");
-      const cols = full ? 9 : 6;
+      const cols = (full ? 8 : 5) + (editing ? 1 : 0);
       target.classList.toggle("is-compact", !full);
       target.innerHTML = `<table class="booth-table merged-list-table">
         <thead><tr>
           <th class="col-order">顺序</th><th class="col-who">画师 / 展位</th>
           <th class="col-prio">优先级</th><th class="col-bought">已买</th><th class="col-memo">备注</th>
           ${full ? '<th class="col-extra">信息</th><th class="col-extra">预算</th><th class="col-extra">链接</th>' : ""}
-          <th class="col-edit">动线</th>
+          ${editing ? '<th class="col-edit">动线</th>' : ""}
         </tr></thead>
         <tbody>
           ${total ? `<tr class="route-start"><td colspan="${cols}">${esc(route.start_clock || "10:30")} 起点：${esc(route.entry?.booth || route.entry?.label || "—")} · 按访问顺序排列（即优先级顺序），顺序列可直接改数字，改完在草稿面板确认生效</td></tr>` : ""}
@@ -255,8 +257,8 @@
         const idx = Number(button.dataset.idx);
         return actions.move(idx, idx + (button.dataset.move === "up" ? -1 : 1), true);
       }
-      const rowEl = closest(event, ".route-step");
-      if (rowEl && !closest(event, ".route-select, .route-lock, .list-interactive, [data-lock-index]")) {
+      const rowEl = closest(event, ".route-step, .booth-row");
+      if (rowEl && !closest(event, "button, input, select, textarea, a, .route-select, .route-lock, [data-lock-index], [data-edit], [data-focus]")) {
         actions.focus(rowEl.dataset.id);
       }
     });
