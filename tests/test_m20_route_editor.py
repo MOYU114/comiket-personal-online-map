@@ -478,7 +478,7 @@ class RouteEditorTests(unittest.TestCase):
             stale = call("route/confirm", payload(locked), status=409)
             self.assertEqual(stale["code"], "ROUTE_CONFLICT")
             body = payload(current)
-            del body["entry"], body["ticket"]
+            del body["ticket"]
             draft = call("route/preview", body)["route"]
             for route in (current, draft):
                 self.assertEqual(ids(route), self.ids)

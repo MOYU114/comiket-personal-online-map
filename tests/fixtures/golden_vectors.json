@@ -883,7 +883,7 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": null
+            "corridor_pts": [{"x": 60.6, "y": 24.5}, {"x": 60.6, "y": 24.5}]
           },
           {
             "order": 2,
@@ -1592,7 +1592,7 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": null
+            "corridor_pts": [{"x": 28.33, "y": 49.05}, {"x": 28.33, "y": 49.05}]
           },
           {
             "order": 2,
@@ -2283,7 +2283,7 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": null
+            "corridor_pts": [{"x": 94.6, "y": 59.43}, {"x": 94.6, "y": 59.43}]
           },
           {
             "order": 2,
@@ -2960,7 +2960,7 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": null
+            "corridor_pts": [{"x": 60.6, "y": 24.5}, {"x": 60.6, "y": 24.5}]
           },
           {
             "order": 2,
@@ -3632,7 +3632,7 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": null
+            "corridor_pts": [{"x": 65.97, "y": 31.35}, {"x": 65.97, "y": 31.35}]
           },
           {
             "order": 2,
