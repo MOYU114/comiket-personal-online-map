@@ -42,6 +42,47 @@ def _count_polyline_collisions(
     return hits
 
 
+class TestM32South(unittest.TestCase):
+    def test_m32_south_parity(self):
+        south = [dict(resolve_booth_coords(addr), day=1, priority="A", id=addr, booth=addr)
+                 for addr in ("南2b1", "南2b20")]
+        east = dict(resolve_booth_coords("東7 A-10b"), day=1, priority="A", id="east", booth="東7 A-10b")
+        mesh = dict(nodes=[[91.8, 20], [91.8, 70]], edges=[[0, 1, 50, 1]], scale_x=1, scale_y=1)
+        cases = [(south, 1, None, []), (south + [east], 1, None, ["east"]),
+                 (south + [dict(east, day=2)], 2, None, ["east"]),
+                 (south, 1, dict(mesh, scale_y=0), []), (south, 1, mesh, [b["id"] for b in south])]
+        js = '''
+        const r = require('./static/core/router.js'), assert = require('node:assert/strict');
+        const config = require('./data/event_config.json');
+        const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+        const results = cases.map(([rows, day, mesh]) => {
+          config.nav_graph = {maps: {...require('./data/nav_graph_C109.json').maps, s12: mesh}};
+          if (!mesh) assert.throws(() => r.travelCost(rows[0], rows[1], config), /南馆路线暂不可用/);
+          const route = r.planRoute(rows, {config, day});
+          JSON.stringify(route, (_, v) => {if (typeof v === 'number') assert(Number.isFinite(v)); return v;});
+          return [route.steps.map(s => s.booth_id), route.warnings, route.total_meters];
+        });
+        console.log(JSON.stringify(results));
+        '''
+        results = json.loads(subprocess.check_output(["node", "-e", js], cwd=ROOT,
+                                                     text=True, input=json.dumps(cases)))
+        for (rows, day, graph, ids), actual in zip(cases, results, strict=True):
+            cfg = dict(load_event_config(), nav_graph={"maps": {**load_nav_graph()["maps"], "s12": graph}})
+            route = plan_route(rows, day=day, config=cfg)
+            json.dumps(route, allow_nan=False)
+            keys = [s["booth_id"] for s in route["steps"]]
+            self.assertCountEqual(keys, ids)
+            self.assertEqual(actual, [keys, route["warnings"], route["total_meters"]])
+            if day == 1 and graph != mesh:
+                self.assertIn("南馆路线暂不可用", route["warnings"][0]["message"])
+                with self.assertRaisesRegex(ValueError, "南馆路线暂不可用"):
+                    travel_cost(*south, cfg)
+            else:
+                self.assertNotIn("南馆路线暂不可用", str(route["warnings"]))
+            if graph == mesh:
+                self.assertTrue(route["steps"][1]["corridor_pts"])
+
+
 class TestM13NavMeshRouting(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -100,8 +141,13 @@ class TestM13NavMeshRouting(unittest.TestCase):
 
     def test_tc_m13_02_all_4701_booths_attach_collision_free(self) -> None:
         assert self.nav_graph is not None
-        self.assertEqual(len(self.cells), 4701)
-        for mid, map_cells in self.cells_by_map.items():
+        self.assertEqual(len(self.cells), 5601)
+        self.assertEqual({m: len(cs) for m, cs in self.cells_by_map.items()},
+                         {"e123": 2187, "e7": 1014, "w12": 1500, "s12": 900})
+        legacy = ("e123", "e7", "w12")
+        self.assertEqual(sum(len(self.cells_by_map[m]) for m in legacy), 4701)
+        for mid in (*legacy, "s12") if "s12" in self.nav_graph["maps"] else legacy:
+            map_cells = self.cells_by_map[mid]
             mdata = self.nav_graph["maps"][mid]
             obstacles = mdata["obstacles"]
             for c in map_cells:

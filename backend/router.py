@@ -61,6 +61,16 @@ def _get_map_nav_graph(map_id: str, config: dict[str, Any]) -> dict[str, Any] | 
     return None
 
 
+_SOUTH_MESSAGE = "南馆路线暂不可用，南馆摊位已保留在清单中。"
+
+
+def _south_ready(config):
+    graph = _get_map_nav_graph("s12", config)
+    return bool(graph and graph["nodes"] and graph["edges"] and all(
+        type(scale) in (int, float) and math.isfinite(scale) and scale > 0
+        for scale in (graph.get("scale_x"), graph.get("scale_y"))))
+
+
 def _segment_intersects_rect(
     x1: float,
     y1: float,
@@ -969,6 +979,8 @@ def find_corridor_path(
     """Do not substitute straight lines or grid routes for unavailable lanes."""
     if any(p.get('map_id', map_id) != map_id for p in (start_pt, end_pt)):
         raise ValueError('跨图路径需要分段')
+    if map_id == "s12" and not _south_ready(config):
+        raise ValueError(_SOUTH_MESSAGE)
     nav = config.get('nav_graph') or load_nav_graph(config.get('event_code') or 'C109')
     if nav and nav.get('schema_version') == 2 and graph_status(nav, map_id)['state'] != 'ready':
         raise ValueError('路网不可用')
@@ -1140,6 +1152,8 @@ def travel_cost(
     if halls and (a is halls.entry or a["map_id"] != b["map_id"]):
         return halls.leg(a, b, t_min, time_known)
     if a["map_id"] == b["map_id"]:
+        if a["map_id"] == "s12" and not _south_ready(config):
+            raise ValueError(_SOUTH_MESSAGE)
         mid = a["map_id"]
         cached_m: float | None = None
         if dist_cache is not None:
@@ -1674,6 +1688,13 @@ def plan_route(
         if b["day"] == effective_day and b["priority"] != "NONE" and (not exclude_bought or not b.get("bought"))
     ]
     fixed_order = _validated_order(selected, ordered_ids, day)
+    unavailable = any(b["map_id"] == "s12" for b in selected) and not _south_ready(cfg)
+    notices = []
+    if unavailable:
+        notices.append({"level": "warn", "message": _SOUTH_MESSAGE})
+        selected = [b for b in selected if b["map_id"] != "s12"]
+        if fixed_order is not None:
+            fixed_order = [b for b in fixed_order if b["map_id"] != "s12"]
     if len(starts) > len(selected) or len(ends) > len(selected):
         raise ValueError("到访已失效，请按当前行程重新选择")
     if not selected:
@@ -1686,7 +1707,7 @@ def plan_route(
             "finish_clock": format_clock(start_min),
             "entry": entry,
             "steps": [],
-            "warnings": [],
+            "warnings": notices,
             "total_meters": 0,
             "total_mins": 0,
             "total_walk_mins": 0,
@@ -1811,7 +1832,7 @@ def plan_route(
             peak_w2e = bool(tc.get("peak_west_to_east"))
             if cross_hall:
                 transfers += 1
-        elif prev["map_id"] == b["map_id"] and (strict_mesh or b["map_id"] in cfg["corridor_grids"]):
+        elif prev["map_id"] == b["map_id"] and (strict_mesh or b["map_id"] == "s12" or b["map_id"] in cfg["corridor_grids"]):
             if strict_mesh:
                 graph = _get_map_nav_graph(b["map_id"], cfg)
                 cp = graph and _find_nav_mesh_path(graph, prev, b, cfg, map_id=b["map_id"], day=effective_day,
@@ -1915,7 +1936,7 @@ def plan_route(
         "finish_clock": display_time(cur_min) if known else "待定",
         "entry": entry,
         "steps": steps,
-        "warnings": warnings,
+        "warnings": notices + warnings,
         **({"total_stay_mins": total_stay} if editor_legs else {}),
         "total_meters": round(total_meters),
         "total_mins": total_mins,

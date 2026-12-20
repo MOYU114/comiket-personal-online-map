@@ -10,9 +10,36 @@
     { "day": 3, "date": "2026-12-31", "label": "3日目 12/31", "full_label": "3日目：2026年12月31日（木）" }
   ],
   "maps": {
-    "e123": { "id": "e123", "label": "東1・2・3", "image": "/maps/e123.svg", "width": 1800, "height": 1270 },
-    "e7":   { "id": "e7",   "label": "東7",       "image": "/maps/e7.svg",   "width": 1800, "height": 1270 },
-    "w12":  { "id": "w12",  "label": "西1・2",    "image": "/maps/w12.svg",  "width": 1800, "height": 1270 }
+    "e123": {
+      "id": "e123",
+      "label": "東1・2・3",
+      "image": "/maps/e123.svg",
+      "width": 1031.81,
+      "height": 728.504
+    },
+    "e7": {
+      "id": "e7",
+      "label": "東7",
+      "image": "/maps/e7.svg",
+      "width": 1031.81,
+      "height": 728.504
+    },
+    "w12": {
+      "id": "w12",
+      "label": "西1・2",
+      "image": "/maps/w12.svg",
+      "width": 1031.81,
+      "height": 728.504
+    },
+    "s12": {
+      "id": "s12",
+      "route_optional_when_missing": true,
+      "route_unavailable_message": "南馆路线暂不可用，南馆摊位已保留在清单中。",
+      "label": "南1・2",
+      "image": "/maps/s12.svg",
+      "width": 1031.81,
+      "height": 728.504
+    }
   },
   "booth_halls": [
     {
@@ -27,7 +54,9 @@
       "map_id": "w12", "halls": ["西1", "西2"], "keyboard": "hiragana",
       "fallback_blocks": { "西1": "つてとなにぬねのはひふへほまみむめ", "西2": "あいうえおかきくけこさしすせそたち" }
     },
-    { "map_id": "w3", "halls": ["西3", "西4"], "keyboard": "corporate" }
+    { "map_id": "w3", "halls": ["西3", "西4"], "keyboard": "corporate" },
+    { "map_id": "s12", "halls": ["南1", "南2"], "keyboard": "south",
+      "fallback_blocks": { "南1": "aklmnopqrst", "南2": "abcdefghij" } }
   ],
   "hall_entrances": {
     "event_code": "C109",

@@ -127,7 +127,9 @@ def parse_checklist(text, event_config, cells, overrides=None):
                 if sanitize_http_url(url) and link not in row['links']:
                     row['links'].append(link)
         area, block, number = [to_half_width(value).strip().upper() for value in fields[6:9]]
-        maps = {'東': ('e123', 'e7'), '西': ('w12',)}.get(area, ())
+        if area == '南':
+            block = block.lower()
+        maps = {'東': ('e123', 'e7'), '西': ('w12',), '南': ('s12',)}.get(area, ())
         half = {'0': 'a', '1': 'b'}.get(fields[21].strip(), 'ab')
         space = int(number) if re.fullmatch('[0-9]{1,3}', number) else 0
         cell = next((cells[f'{zone}:{block}:{space}'] for zone in maps if f'{zone}:{block}:{space}' in cells), None)
