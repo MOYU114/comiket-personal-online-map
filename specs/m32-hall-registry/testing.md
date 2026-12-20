@@ -15,3 +15,7 @@ R1 计划：双端同日南2b1、b20，混排東7，跨日、补图恢复及 API
 启动联验计划：真实 Chrome 登录、清单、路网、动线 API、SVG；缺南图、混馆、损坏東7、M33 真图。
 
 `git merge-tree --write-tree f313784 8f508b6` 得 27fd3811；临时 git archive 覆盖本轮配置及测试，`NODE_PATH=$HOME/.cache/comiket-playwright/node_modules node tests/m32_startup_browser.js`。Chrome 实测纯東7 621m、3 条 SVG；损坏東7无路线；纯南保留2条但提示为 s12 路网缺失或损坏，混馆保留4条却无路线，联验未通过。覆盖 23e37b7 的 data/nav_graph_C109.json 后加 real 参数观察到南馆 441m、1 条 SVG。初跑步骤馆号取值错误，已改为 s.booth.map_id，复测中断。待 M31 闭包 canPlan 读取缺图配置后重跑，两组须全绿。
+
+R1 计划：Node VM 驱动真实 startRoute/canPlan，断言配置开关、仅南、混排、异常图与恢复；双端专项及严格全量各一次。浏览器不重试。
+
+Node VM 启动断言通过（另以 23e37b7 真图 s12 验证 ready），收录为 `node tests/test_m32_startup.js [可选路网文件]`。`python3 -m unittest discover -s tests -k test_m32_south` 2/2 通过，含 Python/JS 与 HTTP 200 两次。
