@@ -1,7 +1,7 @@
-// M28: only the four idempotent startup reads have a retry budget.
+// M28: only the three idempotent startup reads have a retry budget.
 (() => {
   const labels = {core:'核心资源', config:'活动配置', identity:'验证登录状态', booths:'展位清单', route:'动线', map:'地图', idb:'离线存储'};
-  const paths = {'/api/config':'config','/api/auth/me':'identity','/api/booths':'booths','/api/route':'route'};
+  const paths = {'/api/config':'config','/api/auth/me':'identity','/api/booths':'booths'};
   const active = new Set();
   const events = [];
   let phase = 'core', slow = false, finished = false;
@@ -81,6 +81,9 @@
   }
   function revoke() {
     generation++;
+    flights.clear();
+    graphStates.clear();
+    document.getElementById("startupRoute")?.remove();
     clearTimeout(retryTimer);
     dirty=false;
     local=false; bind(null); document.getElementById("cmkConnection")?.remove();
@@ -107,6 +110,102 @@
       return {...me, offline:true};
     } catch (_) { return null; }
   }
+  // M31: only the list is critical. Never await routing in the boot chain.
+  let graphStates = new Map();
+  function graphStatus(map_id) {
+    return graphStates.get(map_id) || {state:"loading",map_id,graph_version:null,reason:null};
+  }
+  function inspect(nav, id, cfg) {
+    const version = nav?.graph_version ?? null;
+    const result = (state,reason) => ({state,map_id:id,graph_version:version,reason});
+    if (!nav || nav.event !== cfg.event_code) return result("error","活动路网不可用");
+    if (window.ComiketRouter?.graphStatus) return window.ComiketRouter.graphStatus(nav,id,cfg.graph_version);
+    if (cfg.graph_version && cfg.graph_version !== version) return result("stale","路网版本过期");
+    const {nodes,edges} = nav.maps?.[id] || {};
+    const index = n => Number.isInteger(n) && n >= 0 && n < nodes.length;
+    if (!Array.isArray(nodes) || !nodes.length || !nodes.every(n=>Array.isArray(n) && n.length>=2 && n.every(Number.isFinite)) ||
+        !Array.isArray(edges) || !edges.length || !edges.every(e=>Array.isArray(e) && index(e[0]) && index(e[1]) &&
+          e[0]!==e[1] && Number.isFinite(e[2]) && e[2]>0 && Number.isFinite(e[3]) && e[3]>0)) return result("error","路网缺失或损坏");
+    return result("ready",null);
+  }
+  async function readGraph(cfg, offline) {
+    const ctl = new AbortController();
+    const timer = setTimeout(()=>ctl.abort(),5000);
+    try {
+      const url = offline ? `/data/nav_graph_${encodeURIComponent(cfg.event_code)}.json` : "/api/nav-graph";
+      const res = await fetch(url,{signal:ctl.signal,cache:"no-store",credentials:"same-origin"});
+      if (!res.ok) throw new Error("graph");
+      return await res.json();
+    } finally { clearTimeout(timer); }
+  }
+  function canPlan() {
+    return ui.booths.filter(b=>b.day===(ui.day || 1) && b.priority!=="NONE" && b.map_id)
+      .every(b=>graphStatus(b.map_id).state==="ready") && [...graphStates.values()].some(s=>s.state==="ready");
+  }
+  async function bounded(task) {
+    let timer;
+    try { return await Promise.race([task,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("timeout")),10000);})]); }
+    finally { clearTimeout(timer); }
+  }
+  async function startRoute(provider) {
+    const {user,config:cfg,day} = ui;
+    const epoch = generation;
+    let token = ++routeRefresh;
+    const current = () => epoch===generation && user===ui.user && day===ui.day && cfg===ui.config && token===routeRefresh;
+    document.getElementById("startupRoute")?.remove();
+    const bar = document.createElement("button");
+    bar.id="startupRoute";
+    bar.type="button";
+    bar.style.cssText="position:fixed;top:8px;right:8px;z-index:1600;padding:8px;background:white;color:#164598;border:1px solid;border-radius:8px";
+    bar.disabled=true;
+    bar.textContent="路网加载中，清单可用";
+    document.body.append(bar);
+    bar.addEventListener("click",()=>{
+      if (user===ui.user && epoch===generation && !ui.routeDraft) startRoute(provider);
+      else if (ui.routeDraft) showToast("请先完成动线编辑");
+      else bar.remove();
+    });
+    const ids = Object.keys(cfg.maps || {});
+    let failure="路网加载失败";
+    try {
+      const nav = await readGraph(cfg,ui.authState==="offline").catch(()=>null);
+      if (!current() || ui.routeDraft) return;
+      graphStates = new Map(ids.map(id=>{
+        try { return [id,inspect(nav,id,cfg)]; }
+        catch (_) { return [id,{state:"error",map_id:id,graph_version:null,reason:"路网损坏"}]; }
+      }));
+      const ready = ids.filter(id=>graphStatus(id).state==="ready");
+      const bad = ids.filter(id=>graphStatus(id).state!=="ready");
+      if (!ready.length) {
+        window.ComiketRouter?.setNavGraph(null);
+        window.__COMIKET_NAV_GRAPH__=null;
+      } else {
+        const valid = {...nav,maps:Object.fromEntries(ready.map(id=>[id,nav.maps[id]]))};
+        window.ComiketRouter.setNavGraph(valid,cfg.event_code);
+        window.__COMIKET_NAV_GRAPH__=valid;
+      }
+      if (bad.length) failure=`${bad.join("、")} ${graphStatus(bad[0]).reason || "路网不可用"}`;
+      if (!canPlan()) return;
+      bar.textContent="动线计算中，清单可用";
+      if (!bad.length) failure="动线恢复失败";
+      if (ui.authState==="offline") {
+        const route = await bounded(provider.localRoute({day},user.id));
+        if (!current() || !(await authorizedLocal(ComiketIDBStore.getStore(),user.id,epoch)) || !current()) return;
+        displayConfirmedRoute(route);
+      } else {
+        const refresh = refreshRouteAndRender(true);
+        token = routeRefresh;
+        if (!await refresh) return;
+      }
+      if (!bad.length) failure=null;
+    } catch (_) {
+      if (current()) { token = ++routeRefresh; ui.routeLoading=false; emit("route","unavailable"); }
+    }
+    finally {
+      if (!current() || !failure) bar.remove();
+      else { bar.disabled=false; bar.textContent=`${failure} · 点击重试`; }
+    }
+  }
   async function restore(provider, epoch) {
     const store = ComiketIDBStore.getStore();
     const id = sessionStorage.getItem(binding);
@@ -119,16 +218,12 @@
     const user = grant.user;
     const [snapshot,ops] = await Promise.all([store.getSnapshot(id),store.listPending(id)]);
     if (String(snapshot?.userId)!==id || !Array.isArray(snapshot.booths) || !(await authorizedLocal(store,id,epoch))) return;
-    const day = ui.day;
-    let route;
-    try { route = await provider.localRoute({day},id); } catch (_) { /* Keep the authorized list visible. */ }
+
     if (finished || ui.user || sessionStorage.getItem(binding)!==id || !(await authorizedLocal(store,id,epoch))) return;
-    if (generation !== epoch || finished || ui.user || ui.config?.event_code !== cfg.event_code) return;
+    if (generation !== epoch || finished || ui.user || ui.config !== cfg) return;
     local=true; ui.user=user; ui.authState="offline";
     ui.booths=ComiketIDBStore.applyPendingOps(snapshot.booths,ops);
-    renderUserArea(); buildDayTabs();
-    if (route && route.day === day && ui.day === day && !ui.routeDraft) displayConfirmedRoute(route);
-    else renderAll();
+    renderUserArea(); buildDayTabs(); renderAll(); startRoute(provider);
     window.ComiketOffline?.refreshStatus?.().catch(()=>{});
     emit("offline","restored");
     document.getElementById("startupStage")?.remove();
@@ -181,8 +276,39 @@
     document.getElementById('startupStage')?.remove();
     emit('interactive','ready');
   }
+  const flights = new Map();
+  function routeRequest(url, options) {
+    const {user, config, day, booths} = window.__COMIKET_UI__ || {};
+    const key = JSON.stringify([generation,user?.id,config?.event_code,day,booths,
+      options.method || 'GET',url,options.body,options.headers]);
+    if (!options.signal && flights.has(key)) return flights.get(key);
+    const start = performance.now();
+    const pending = fetch(url,{...options,cache:'no-store'}).then(async res=>{
+      const data = await res.json().catch(error=>{if (res.ok) throw error; return {};});
+      if (res.ok && !Array.isArray(data?.steps)) throw new SyntaxError('invalid route');
+      emit('route',res.ok ? 'ok' : `http_${res.status}`,start);
+      return [res,data];
+    }).finally(()=>{ if (flights.get(key)===pending) flights.delete(key); });
+    if (!options.signal) flights.set(key,pending);
+    return pending;
+  }
+  function calculating(retry) {
+    document.getElementById('startupRoute')?.remove();
+    const bar=document.createElement('button');
+    bar.id='startupRoute'; bar.type='button'; bar.disabled=true;
+    bar.style.cssText='position:fixed;top:8px;right:8px;z-index:1600;padding:8px;background:white;color:#164598;border:1px solid;border-radius:8px';
+    bar.textContent='动线计算中，清单可用';
+    document.body.append(bar);
+    bar.addEventListener('click',retry,{once:true});
+    return failed=>{
+      if (!failed) return bar.remove();
+      bar.disabled=false;
+      bar.textContent='动线恢复失败 · 点击重试';
+    };
+  }
   async function request(url, options) {
     const path = url.split('?')[0];
+    if (path==='/api/route' && ['GET','POST'].includes(options.method || 'GET')) return routeRequest(url,options);
     const stage = (options.method || 'GET') === 'GET' && paths[path];
     if (!stage || options.signal) {
       const res = await fetch(url,options);
@@ -200,7 +326,7 @@
           const res = await fetch(url,{...options,signal:ctl.signal,cache:'no-store'});
           const data = await res.json().catch(err=>{ if (res.ok || ctl.signal.aborted) throw err; return {}; });
           if (res.ok && (!data || (stage==='identity' && !(data.authenticated===false || (data.authenticated===true && data.user?.id))) ||
-              (stage==='booths' && !Array.isArray(data.booths)) || (stage==='config' && !data.event_code) || (stage==='route' && !Array.isArray(data.steps)))) throw new SyntaxError('invalid payload');
+              (stage==='booths' && !Array.isArray(data.booths)) || (stage==='config' && !data.event_code))) throw new SyntaxError('invalid payload');
           emit(stage,res.ok ? 'ok' : `http_${res.status}`,start);
           return [res,data];
         } catch(err) {
@@ -236,5 +362,5 @@
       actions.append(btn);
     } catch (_) { emit('idb','unavailable'); }
   }
-  window.ComiketStartup = { authorizedLocal, get epoch(){return generation;}, begin, bind, revoke, announce, request, emit, stop, offerOffline, description, snapshot:()=>events.slice() };
+  window.ComiketStartup = { calculating, startRoute, canPlan, graphStatus, authorizedLocal, get epoch(){return generation;}, begin, bind, revoke, announce, request, emit, stop, offerOffline, description, snapshot:()=>events.slice() };
 })();

@@ -226,6 +226,19 @@ const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.Com
       if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
       showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
     };
+    const hall = window.__COMIKET_HALL_ENTRANCES__;
+    const day = result.route?.day;
+    if (hall && (hall.hasStarts(day) || hall.hasEnds(day))) {
+      hall.syncRoute(result.route);
+      const epoch = window.ComiketStartup?.epoch;
+      boothData.planRoute({ day, entryId: result.route.entry?.id, ticketType: result.route.ticket_type,
+        mode: result.route.mode }).catch(() => null).then(route => {
+          if (token !== routeRefresh || owner !== ui.user || day !== ui.day || epoch !== window.ComiketStartup?.epoch || ui.routeDraft) return;
+          displayConfirmedRoute(route?.day === day ? route : result.route);
+          finish();
+        });
+      return;
+    }
     displayConfirmedRoute(result.route);
     finish();
   },
@@ -903,46 +916,55 @@ function displayConfirmedRoute(route) {
   renderAll();
 }
 
-async function refreshRouteAndRender() {
+async function refreshRouteAndRender(startup = false) {
   if (!ui.config) return false;
+  if (!boothData.isOffline && window.ComiketStartup?.canPlan?.() === false) {
+    window.ComiketStartup.startRoute(boothData);
+    return false;
+  }
   stopRouteSimulation(true);
+  const owner = ui.user, epoch = window.ComiketStartup?.epoch;
   const token = ++routeRefresh;
   const day = ui.day || 1;
-  const owner=ui.user, cfg=ui.config, selected=ui.day, epoch=window.ComiketStartup?.epoch;
-  const current=()=>token===routeRefresh && owner===ui.user && selected===ui.day && cfg===ui.config && epoch===window.ComiketStartup?.epoch && !ui.routeDraft;
-  let local;
-  if (!boothData.isOffline && owner && selected) {
-    ui.routeLoading = true;
-    const row=await ComiketDrafts.readPlan(owner,cfg,day,current);
-    if (!current()) return false;
-    await boothData.ensureNavGraphOffline(cfg).catch(()=>null);
-    if (!current()) return false;
-    try { local=ComiketDrafts.rebuild(row,ui.booths,day,cfg); } catch (_) {}
-    if (local) displayConfirmedRoute(local);
-    if (!navigator.onLine || ui.authState==='offline') {
-      ui.routeLoading=false;
-      return !!local;
-    }
-  }
-  ui.routeLoading = !local;
+  const selected = ui.day, cfg = ui.config, booths = ui.booths;
+  const current = () => owner===ui.user && cfg===ui.config && booths===ui.booths && epoch===window.ComiketStartup?.epoch && token===routeRefresh && selected===ui.day && !ui.routeDraft && !ui.editingRoute;
+  const finish = startup || boothData.isOffline ? null : window.ComiketStartup?.calculating?.(()=>{
+    if (current()) refreshRouteAndRender().catch(()=>{});
+  });
+  let failed=false;
+  ui.routeLoading = true;
   document.getElementById("btnAnimate").disabled = true;
+  let local;
   try {
-    const route = await boothData.planRoute({ day, entryId: '__route__', ticketType: ui.ticketByDay[day] });
-    if (token !== routeRefresh || day !== (ui.day || 1)) return false;
-    if (!current() || route.day!==day) return false;
+    const ticketType = ui.ticketByDay[day];
+    if (!boothData.isOffline && owner && selected) {
+      const row = await ComiketDrafts.readPlan(owner,cfg,day,current);
+      if (!current()) return false;
+      try { local = ComiketDrafts.rebuild(row,booths,day,cfg,ticketType); }
+      catch (_) { window.ComiketStartup?.emit('route','local-unavailable'); }
+      if (local) displayConfirmedRoute(local);
+      if (!current()) return false;
+      if (!navigator.onLine || ui.authState==='offline') return !!local;
+    }
+    const route = await boothData.planRoute({ day, entryId: '__route__', mode:'custom', ticketType });
+    if (!current()) return false;
+    if (route?.day!==day || !Array.isArray(route.steps)) throw new Error('动线数据不完整');
     if (local && route.offline) return true;
-    void ComiketDrafts.remember(ui,route,current);
-    if (local && JSON.stringify({...local,offline:undefined})===JSON.stringify(route)) {
-      delete local.offline;
-    } else displayConfirmedRoute(route);
+    if (!boothData.isOffline) void ComiketDrafts.remember(ui,route,current);
+    if (local && JSON.stringify({...local,offline:undefined})===JSON.stringify(route)) delete local.offline;
+    else displayConfirmedRoute(route);
     return true;
   } catch (error) {
     if (!current()) return false;
-    if (local) return true;
-    switchGuidanceRoute(null);
+    ui.routeLoading = false;
+    if (!local) switchGuidanceRoute(null);
     renderAll();
+    failed=true;
     throw error;
-  } finally { if (current()) ui.routeLoading=false; }
+  } finally {
+    if (current()) ui.routeLoading = false;
+    finish?.(failed);
+  }
 }
 
 const PFILTER_LABELS = {
@@ -999,7 +1021,8 @@ async function loadUserData() {
   clearAutofilledSearchIfNeeded();
   buildDayTabs();
   if (!ui.route) renderAll();
-  await refreshRouteAndRender();
+  if (window.ComiketStartup && !boothData.isOffline) window.ComiketStartup.startRoute(boothData);
+  else await refreshRouteAndRender();
   if (clearAutofilledSearchIfNeeded()) {
     renderList();
   }
@@ -1054,14 +1077,15 @@ function buildDayTabs() {
       if (pickingForForm) return showToast("请先结束点选，在表单中修改日期");
       if (!routeEditor.leave()) return;
       ui.day = Number(btn.dataset.day);
-      ui.route=null;
+      ui.route = null;
+      ui.routeLoading = false;
       ui.selectedBoothId = null;
       switchGuidanceRoute(null);
       document.getElementById("mapPopover").classList.remove("open");
       ui.mapId = ui.day === 1 ? "e123" : "overview";
       resetZoom();
       renderAll();
-      await refreshRouteAndRender();
+      await refreshRouteAndRender().catch(()=>showToast("动线加载失败"));
     });
   });
 }
@@ -5355,17 +5379,6 @@ async function boot() {
   if (!startup) return window.ComiketStartupGuard?.markBooted?.();
   const [cfg, me] = startup;
   applyConfig(cfg);
-  // Best-effort preload of M13 corridor nav-mesh for client-side realtime reroute parity
-  if (window.ComiketRouter && typeof window.ComiketRouter.setNavGraph === "function") {
-    api("/api/nav-graph", { skipAuthRedirect: true })
-      .then((ng) => {
-        if (ng && ng.maps) {
-          window.ComiketRouter.setNavGraph(ng, cfg && cfg.event_code);
-          window.__COMIKET_NAV_GRAPH__ = ng;
-        }
-      })
-      .catch(() => {});
-  }
   ui.authConfig = {
     google_client_id: (me && me.google_client_id !== undefined) ? me.google_client_id : (cfg.google_client_id || ""),
     allow_registration: (me && me.allow_registration !== undefined) ? me.allow_registration : (cfg.allow_registration !== false),

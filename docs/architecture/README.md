@@ -10,8 +10,8 @@
 | [map-ui.md](./map-ui.md) | 底图与视口、路线样式与回放、地图编辑、区域标记、面板布局 | M1 M2 M9 M15 M24 M27 M30 |
 | [booth-data.md](./booth-data.md) | 官方摊位格库、半格几何、展位地址与查重、双端一致性 | M8 M12 M21 M23 |
 | [import.md](./import.md) | 粘贴识别、カタログ CSV、Web カタログ 粘贴、AI 调研 Skill | M10 M14 M18 M19 M25 |
-| [offline-sync.md](./offline-sync.md) | Android 离线端、PWA 离线、启动可靠性、账号与云端同步 | M3 M6 M17 M28 M36 |
-| [venue-entrances.md](./venue-entrances.md) | 入口、出口与馆间转场（**待定**） | fix-hall-entrances、venue-followups、M27 |
+| [offline-sync.md](./offline-sync.md) | Android 离线端、PWA 离线、启动可靠性、账号与云端同步 | M3 M6 M17 M28 M31 M36 |
+| [venue-entrances.md](./venue-entrances.md) | 入口、出口与馆间转场（**已取消**，M39 移除） | fix-hall-entrances、venue-followups、M27 |
 
 新增模块时，在对应分篇加一段，写清文件、数据流和双端做法；跨领域的改动，在本页「模块边界」补一句。合入脚本的文档门禁会检查新增的 `backend/*.py`、`static/core/*.js`、`scripts/*.py` 是否在本目录任一文件中出现。
 
