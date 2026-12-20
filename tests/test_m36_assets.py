@@ -54,7 +54,7 @@ class MobileDraftAssets(unittest.TestCase):
             self.assertIn('src="./core/idb_drafts.js"', html)
             self.assertNotRegex(html, r'(src|href)="/[^/"]+\.(css|js)"')
             sw = (dest / "sw.js").read_text()
-            for path in ["core/idb_drafts.js", "data/nav_graph_C109.json", "maps/e123.svg", "maps/e7.svg", "maps/w12.svg"]:
+            for path in ["core/idb_drafts.js", "data/nav_graph_C109.json", "maps/e123.svg", "maps/e7.svg", "maps/w12.svg", "maps/s12.svg"]:
                 self.assertIn("/" + path, sw)
                 self.assertTrue((dest / path).is_file())
             source = Path(tmp) / "fixture"

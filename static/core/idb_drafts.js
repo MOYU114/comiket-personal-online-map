@@ -161,11 +161,14 @@
     const row=await plans(key({user,config,day}),null,current).catch(()=>null);
     return current() && Array.isArray(row?.ordered_ids) && row.route?.day===day ? row : null;
   }
-  function rebuild(row,booths,day,config) {
+  function rebuild(row,booths,day,config,ticketType) {
     const graph=graphId(config);
-    if (graph && graph===row?.graph_version && row.booths===JSON.stringify(booths)) return {...row.route,offline:true};
+    const maps=root.__COMIKET_NAV_GRAPH__?.maps;
+    if (graph && graph===row?.graph_version && row.booths===JSON.stringify(booths) &&
+        (!ticketType || ticketType===row.route.ticket_type) &&
+        row.route.steps?.every(step=>maps?.[step.booth?.map_id])) return {...row.route,offline:true};
     const options={day,config,mode:'custom',keepCompleted:true,orderedIds:order(booths,day,row?.ordered_ids),
-      start:row?.start ?? null,end:row?.end ?? null,ticketType:row?.route.ticket_type || 'early'};
+      start:row?.start ?? null,end:row?.end ?? null,ticketType:ticketType || row?.route.ticket_type || 'early'};
     const intent = row ? restore(row, graph).draft.manual_paths : [];
     const replay = root.ComiketRoutePlan.replayPaths(intent, booths, options.orderedIds, config);
     const args = {...options, editorLegs: replay.editorLegs};

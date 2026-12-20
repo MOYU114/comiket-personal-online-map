@@ -20,6 +20,7 @@ const PRECACHE_URLS = [
   "/maps/e123.svg",
   "/maps/e7.svg",
   "/maps/w12.svg",
+  "/maps/s12.svg",
   "/data/event_config.json",
   "/data/booth_cells_C109.json",
   "/data/nav_graph_C109.json",

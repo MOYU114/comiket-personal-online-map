@@ -18,7 +18,7 @@ Android 离线端、iOS 与浏览器 PWA 离线、页面启动的可靠性，以
 
 ## M36 本人计划
 
-`static/core/idb_drafts.js` 按用户、活动、日期分别存储确认计划与编辑草稿。Web/PWA 的 `static/app.js` 在清单首画后回放本人计划，再沿用 M31 原请求核对。离线启动由 `static/core/pwa_startup.js` 复核身份，`static/core/data_provider.js` 读取快照，按原站序追加新站，`static/core/route_plan.js` 按 M29 重建手绘和停留。原生确认仍走 SQLite；M37 端点能力未就绪时保留原稿。
+`static/core/idb_drafts.js` 按用户、活动、日期分别存储确认计划与编辑草稿。Web/PWA 的 `static/app.js` 在清单首画后回放本人计划，再沿用 M31 原请求核对。离线启动由 `static/core/pwa_startup.js` 复核身份，`static/core/data_provider.js` 读取快照，按原站序追加新站，`static/core/route_plan.js` 按 M29 重建手绘和停留。原生确认仍走 SQLite；M37 端点能力未就绪时保留原稿。`static/sw.js` 和 `scripts/sync_mobile_assets.py` 分别预缓存和复制四张官方 SVG；底图不等于路网。票种改变或缓存站点缺图时重建可用馆路线，不回放缺图站点的旧折线，原清单不变。
 
 ## M31-A 动线等待
 
