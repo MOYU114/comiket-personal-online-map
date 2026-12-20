@@ -631,13 +631,22 @@
 
     async function offlinePlanRoute(options = {}, localId = null) {
       const router = localRouter();
+      const uid = localId || userId(), epoch = root.ComiketStartup?.epoch;
       const config = await ensureConfigOffline();
-      const uid = localId || userId();
       if (!router || !config) throw new Error("离线缺少路线规划配置，请先联网预热离线包");
       const snap = uid ? await offlineSnapshotData(uid) : null;
       if (!snap) throw new Error("离线尚无可用清单快照，请先联网同步一次");
       await ensureNavGraphOffline(config);
       const day = options.day || 1;
+      if (root.ComiketDrafts && !options.orderedIds) {
+        const current = () => epoch === root.ComiketStartup?.epoch && String(uid) === userId();
+        const row = await root.ComiketDrafts.readPlan({ id: uid }, config, day, current);
+        if (!current()) throw new Error("身份已变更");
+        const local = root.ComiketDrafts.rebuild(row, snap.booths, day, config, options.ticketType);
+        await emitStatus({ lastSyncedAt: snap.savedAt, pendingCount: snap.pending.length, offline: true });
+        if (!current()) throw new Error("身份已变更");
+        return local;
+      }
       const mode = options.mode || "smart";
       const entryId = options.entryId || null;
       const ticketType = options.ticketType || "early";
@@ -999,6 +1008,11 @@
         });
       },
       async previewRoute(body) {
+        const ui = root.__COMIKET_UI__;
+        if ((isBrowserOffline() || ui?.authState === "offline") && routePlans?.previewLocal) {
+          if (!ui?.user || !ui.route || ui.day !== body.day || ui.route.day !== body.day) throw new Error("请先加载当天动线");
+          return routePlans.previewLocal(body, ui.booths, ui.route, ui.config);
+        }
         return req("/api/route/preview", { method: "POST", body: JSON.stringify(body) });
       },
       async confirmRoute(body) {

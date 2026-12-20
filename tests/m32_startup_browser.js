@@ -5,7 +5,13 @@ const { once } = require("node:events");
 const assert = require("node:assert/strict");
 const seed = `
 import sys, runpy, json
-from backend import db
+from backend import db, router, server
+if sys.argv[2] != 'real':
+    load = router.load_nav_graph
+    def no_south(*args, **kw):
+        nav = load(*args, **kw)
+        return dict(nav, maps={k: g for k, g in nav['maps'].items() if k != 's12'})
+    server.load_nav_graph = router.load_nav_graph = no_south
 replace = db.replace_user_booths
 def seed(uid, rows, **kw):
     if kw: return replace(uid, rows, **kw)
@@ -15,7 +21,7 @@ db.replace_user_booths = seed
 runpy.run_path('tests/m17_offline_fixture.py', run_name='__main__')`;
 const south = ["南2b1", "南2b20"], east = ["東7 A-10b", "東7 A-20b"];
 async function check(browser, mode, rows) {
-  const server = spawn("python3", ["-c", seed, JSON.stringify(rows)], {stdio:["pipe","pipe","inherit"]});
+  const server = spawn("python3", ["-c", seed, JSON.stringify(rows), mode], {stdio:["pipe","pipe","inherit"]});
   const p = await browser.newPage({serviceWorkers:"block"});
   try {
     const {port} = JSON.parse((await once(server.stdout,"data", {signal:AbortSignal.timeout(8000)}))[0]);
@@ -27,10 +33,11 @@ async function check(browser, mode, rows) {
       await r.fulfill({json:nav});
     });
     await p.goto(`http://127.0.0.1:${port}/`);
+    await p.waitForFunction(() => window.ComiketStartupGuard?.state.booted);
     await p.fill("#authEmail", "fixture.m17@example.test");
     await p.fill("#authPassword", "FixturePass123");
     await p.click("#btnAuthSubmit");
-    await p.waitForFunction(() => document.querySelector("#startupRoute:enabled") || window.__COMIKET_UI__?.route);
+    await p.waitForFunction(() => document.querySelector("#startupRoute:enabled") || (window.__COMIKET_UI__?.route && !document.querySelector("#startupRoute")));
     const result = await p.evaluate(id => {
       const list = document.querySelector("#listContainer").textContent;
       ui.mapId = id;
