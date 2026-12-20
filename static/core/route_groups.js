@@ -3,7 +3,7 @@
   const router = typeof module !== "undefined" ? require("./router.js") : root.ComiketRouter;
   const rank = booth => router.PRIO_META[booth.priority].rank;
 
-  function splitGroups(ordered, pairs, selected) {
+  function splitGroups(ordered, pairs, selected, fixed = new Set()) {
     const links = new Map(pairs);
     const groups = [];
     let index = 0;
@@ -14,7 +14,8 @@
       const count = block.filter(booth => !selected || selected.has(booth.id)).length;
       if (!count) continue;
       let reason = "";
-      if (block.some(booth => booth.bought)) reason = "已买站或相连锁链保持原位";
+      if (block.some(b => fixed.has(b.id))) reason = '显式端点或相连锁链保持原位';
+      else if (block.some(booth => booth.bought)) reason = "已买站或相连锁链保持原位";
       else if (count !== block.length) reason = "此段部分在选区外";
       const previous = groups[groups.length - 1];
       if (!reason && previous && !previous.reason && previous.end === start) {
@@ -67,7 +68,8 @@
       if (value < score) { best = candidate; score = value; }
     }
     const size = blocks.length;
-    const radius = size <= 32 ? size : 3;
+    const radius = 3;
+    const deadline = Date.now() + 3000;
     for (let pass = 0; pass < 2; pass++) {
       const previous = score;
       for (let source = 0; source < size; source++) {
@@ -75,6 +77,7 @@
         const [moving] = base.splice(source, 1);
         for (let target = Math.max(0, source - radius); target < Math.min(size, source + radius + 1); target++) {
           if (source === target) continue;
+          if (Date.now() >= deadline) throw new Error('局部重排超出 3 秒预算，请缩小选区');
           const candidate = base.slice();
           candidate.splice(target, 0, moving);
           const value = cost(candidate);
@@ -87,7 +90,7 @@
     return [best, ""];
   }
 
-  function generator(strategy, pairs, selected, reports) {
+  function legacy(strategy, pairs, selected, reports) {
     return (ordered, entry, minute, heat, config, cache) => {
       const active = [];
       for (const { start, end, blocks, reason } of splitGroups(ordered, pairs, selected)) {
@@ -147,6 +150,174 @@
         }
       }
       return ordered;
+    };
+  }
+
+  const lane = p => p?.kind === 'lane' ? {...p, ax:p.x, ay:p.y} : null;
+  const cmp = (a,b) => a < b ? -1 : a > b ? 1 : 0;
+  function near(a,b) {
+    if (!a || a.map_id !== b.map_id) return Infinity;
+    const dx = (a.ax ?? a.x)-(b.ax ?? b.x), dy = (a.ay ?? a.y)-(b.ay ?? b.y);
+    return dx*dx+dy*dy;
+  }
+
+  function heatOrder(blocks, ordered, slots, origin, heat) {
+    const pool = blocks.slice(), result = [];
+    let prev = origin, cursor = 0;
+    while (pool.length) {
+      for (let i = slots[cursor]-1; i >= 0 && i !== slots[cursor-1]; i--) {
+        if (!ordered[i].bought) { prev = ordered[i]; break; }
+      }
+      const compare = ([a],[b]) => heat[b.id].heat_score-heat[a.id].heat_score || rank(a)-rank(b)
+        || cmp(near(prev,a),near(prev,b)) || cmp(String(a.id),String(b.id));
+      const best = pool.reduce((a,b) => compare(a,b) <= 0 ? a : b);
+      pool.splice(pool.indexOf(best),1);
+      result.push(best);
+      prev = best[best.length-1];
+      cursor += best.length;
+    }
+    return result;
+  }
+
+  function wholeDay(strategy, stops, origin, minute, heat, config, cache) {
+    const result = [];
+    for (const tier of strategy === 'strict' ? ['S','A','B','C'] : [null]) {
+      const group = stops.filter(b => !tier || b.priority === tier);
+      if (!group.length) continue;
+      if (!origin) {
+        const compare = strategy === 'shortest'
+          ? (a,b) => cmp(a.map_id,b.map_id) || a.ax-b.ax || a.ay-b.ay
+          : (a,b) => heat[b.id].urgency-heat[a.id].urgency || heat[a.id].soft_deadline_min-heat[b.id].soft_deadline_min;
+        origin = group.reduce((a,b) => (compare(a,b) || cmp(String(a.id),String(b.id))) <= 0 ? a : b);
+        group.splice(group.indexOf(origin),1);
+        result.push(origin);
+        minute = router.afterStop(minute,0,heat[origin.id],true);
+      }
+      if (strategy === 'shortest') {
+        result.push(...router.optimizeGeometric(origin,group,config,cache,null,null,minute));
+      } else {
+        const part = router.optimizeTimeAware(origin,group,heat,minute,config,cache,true);
+        result.push(...part);
+        if (tier) for (const b of part) {
+          const walk = router.travelCost(origin,b,config,minute,cache).mins;
+          minute = router.afterStop(minute,walk,heat[b.id],true);
+          origin = b;
+        }
+      }
+    }
+    return result;
+  }
+
+  function generator(strategy, pairs, selected, reports, options = null) {
+    if (!options && strategy !== 'heat') return legacy(strategy,pairs,selected,reports);
+    const {start,end} = options || {};
+    const fixed = new Set([start,end].filter(p => p?.booth_id != null).map(p => p.booth_id));
+    return (ordered, entry, minute, heat, config, cache) => {
+      const now = () => globalThis.performance?.now() ?? Date.now();
+      const deadline = now()+3000, origin = lane(start), dest = lane(end), active = [];
+      let slots = [], blocks = [];
+      for (const g of splitGroups(ordered,pairs,selected,fixed)) {
+        const report = {first:g.start+1,last:g.end,reason:g.reason,boundaries:[]};
+        reports.push(report);
+        if (!g.reason) {
+          active.push(report);
+          for (let i=g.start; i<g.end; i++) slots.push(i);
+          blocks.push(...g.blocks);
+        }
+      }
+      const whole = blocks.length === ordered.length && !dest;
+      function check() {
+        if (!whole && now() >= deadline) throw new Error('局部重排超出 3 秒预算，请缩小选区');
+      }
+      function project(candidate) {
+        const route = ordered.slice();
+        let k = 0;
+        for (const block of candidate) {
+          if (slots[k+block.length-1] !== slots[k]+block.length-1) return null;
+          for (const b of block) route[slots[k++]] = b;
+        }
+        return route;
+      }
+      function cost(route) {
+        check();
+        const stops = route.filter(b => !b.bought);
+        let cur = origin, clock = minute;
+        if (!cur) {
+          cur = stops.shift();
+          clock = router.afterStop(clock,0,heat[cur.id],true);
+        }
+        let score = strategy === 'shortest' ? 0 : router.evaluateRouteCost(cur,stops,heat,clock,config,cache,true);
+        if (strategy !== 'shortest' && !origin) {
+          const head = heat[cur.id];
+          score += 2.4*head.urgency*Math.max(0,minute-head.soft_deadline_min);
+          for (const b of stops) {
+            const h = heat[b.id];
+            score += 1.6*h.urgency*(h.heat_score*.01)**2*(clock-minute);
+          }
+        }
+        if (strategy !== 'shortest' && !dest) return score;
+        for (const b of stops) {
+          check();
+          const leg = router.travelCost(cur,b,config,clock,cache);
+          if (!Number.isFinite(leg.mins)) return Infinity;
+          if (strategy === 'shortest') score += leg.meters;
+          clock = router.afterStop(clock,leg.mins,heat[b.id],true);
+          cur = b;
+        }
+        if (dest) score += router.travelCost(cur,dest,config,clock,cache)[strategy === 'shortest' ? 'meters' : 'mins'];
+        return score;
+      }
+      let reason = '', result = ordered;
+      if (blocks.length < 2) {
+        reason = slots.length > 1 ? '整段已锁定' : '没有其他可交换的选中站';
+      } else if (strategy === 'heat') {
+        result = project(heatOrder(blocks,ordered,slots,origin,heat));
+        if (!result) {
+          const singles = blocks.filter(b => b.length === 1), keys = new Set(singles.map(([b]) => b.id));
+          slots = slots.filter(i => keys.has(ordered[i].id));
+          result = project(heatOrder(singles,ordered,slots,origin,heat));
+          reason = '锁链不能跨越未选槽位，保持链原位';
+        }
+      } else if (whole) {
+        const candidate = wholeDay(strategy,ordered,origin,minute,heat,config,cache);
+        const value = cost(candidate);
+        if (!Number.isFinite(value)) reason = '没有可达的重排方案，保留原序';
+        else if ((strategy === 'strict' && candidate.some((b,i) => rank(b) !== rank(ordered[i]))) || value < cost(ordered)-1e-8) result = candidate;
+      } else {
+        const strict = strategy === 'strict';
+        if (strict) blocks.sort((a,b) => rank(a[0])-rank(b[0]) || rank(a[a.length-1])-rank(b[b.length-1]));
+        const ranks = blocks.flat().map(rank).sort((a,b) => a-b);
+        const conflicts = trial => strict && trial.flat().some((b,i) => rank(b) !== ranks[i]);
+        let best = project(blocks);
+        if (!best || conflicts(blocks)) reason = '锁链与严格等级或选中槽位冲突，保留原序';
+        else {
+          let score = cost(best);
+          for (let i=0; i<blocks.length; i++) {
+            for (let j=Math.max(0,i-3); j<Math.min(i+4,blocks.length); j++) {
+              if (i === j) continue;
+              check();
+              const trial = blocks.slice();
+              trial.splice(j, 0, ...trial.splice(i, 1));
+              if (conflicts(trial)) continue;
+              const route = project(trial);
+              if (route) {
+                const value = cost(route);
+                if (value < score-1e-8) { score = value; blocks = trial; best = route; }
+              }
+            }
+          }
+          if (Number.isFinite(score)) result = best;
+          else reason = '没有可达的重排方案，保留原序';
+        }
+      }
+      check();
+      for (const report of active) {
+        const a = report.first-1, b = report.last;
+        if (ordered[a] !== result[a]) report.boundaries.push('入口衔接');
+        if (ordered[b-1] !== result[b-1] && (dest || ordered.slice(b).some(x => !x.bought))) report.boundaries.push('出口衔接');
+        report.reason = reason || (ordered.slice(a,b).every((x,i) => x === result[a+i]) ? '当前策略下未找到更优顺序' : '');
+      }
+      return result;
     };
   }
 

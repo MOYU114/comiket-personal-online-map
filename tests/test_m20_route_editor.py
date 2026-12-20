@@ -135,8 +135,13 @@ class RouteEditorTests(unittest.TestCase):
             self.assertEqual(result["request_id"], 9)
             self.assertEqual([(group["first"], group["last"]) for group in result["groups"]], [(3, 5), (10, 12), (17, 18)])
             steps = result["route"]["steps"]
-            for start, end in ((2, 5), (9, 12), (16, 18)):
-                self.assertCountEqual(ids(result["route"])[start:end], self.ids[start:end])
+            slots = [i for i, key in enumerate(self.ids) if key in selection]
+            planned = ids(result['route'])
+            self.assertCountEqual([planned[i] for i in slots], set(selection))
+            if strategy == 'strict':
+                ranks = ['SABC'.index(steps[i]['booth']['priority']) for i in slots]
+                self.assertEqual(ranks, sorted(ranks))
+                self.assertNotEqual(set(planned[2:5]), set(self.ids[2:5]))
             for start, end in ((0, 2), (5, 9), (12, 16), (18, 19)):
                 self.assertEqual(ids(result["route"])[start:end], self.ids[start:end])
                 for index in range(start + 1, end):
@@ -145,8 +150,12 @@ class RouteEditorTests(unittest.TestCase):
                 current = self.edit(payload(self.route, strategy=strategy, selected_ids=chosen))["route"]
                 self.assertCountEqual(ids(current), self.ids)
         selection.remove(self.ids[10])
-        split = self.edit(payload(self.route, strategy="strict", selected_ids=selection))["groups"]
-        self.assertEqual([item["first"] for item in split if "没有相邻" in item["reason"]], [10, 12])
+        split = self.edit(payload(self.route, strategy="strict", selected_ids=selection))
+        self.assertFalse(any('没有相邻' in item['reason'] for item in split['groups']))
+        self.assertEqual(ids(split['route'])[10], self.ids[10])
+        sparse_ranks = ['SABC'.index(step['booth']['priority']) for step in split['route']['steps']
+                        if step['booth_id'] in selection]
+        self.assertEqual(sparse_ranks, sorted(sparse_ranks))
         self.assertFalse(self.saved())
         self.assertEqual(self.route, route_plan.read_route(self.uid))
 
