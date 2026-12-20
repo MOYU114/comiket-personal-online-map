@@ -6,4 +6,4 @@
 
 ## v3 扩展
 
-Chrome 验证本机先画、身份隔离、变图重拼、断网清单顺序与版本保护。严格 500ms 与双环境全量回归。
+9f36860 后续：`python3 -m unittest discover -s tests -p test_m36_assets.py` 2 项通过（SQLite ResourceWarning）：资源复制、真实路网手绘控制点与途经点 7 分钟停留、旧几何弃用、新站追加、隔离键与未来版。`node --check` 六个变动 JS 通过。浏览器专项被 Hook 取消，未重试；375/1440、真实 IDB 冷启动、切号迟到、缺图和 M37 联调未验。严格性能及本地全量另行安排。

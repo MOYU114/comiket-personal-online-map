@@ -108,10 +108,12 @@
         if (stale || draft.version !== base.edit.version) {
           if (!root.confirm("路网或计划版本变化或未知。保留草稿意图并重新规划？")) return;
         }
+        const replay = root.ComiketRoutePlan.replayPaths(draft.manual_paths, ui.booths, draft.ordered_ids, ui.config);
+        if (replay.invalid.length) return toast("部分手绘路径无法恢复，已保留原稿");
         document.getElementById("btnRouteEdit").click();
         const session = editor.state;
         if (!session || session.base !== base) return;
-        await editor.preview({ order: draft.ordered_ids, locks: draft.locks || [], paths: draft.manual_paths,
+        await editor.preview({ order: draft.ordered_ids, locks: draft.locks || [], paths: replay.paths,
           start: draft.start, end: draft.end });
         if (!current() || editor.state !== session || session.error || session.previewing) return;
         if ((draft.start || draft.end) && (!session.route.start && !session.route.end)) {
@@ -148,8 +150,10 @@
     if (!id) return;
     const ids=route.steps.map(s=>s.booth_id);
     if (!route.edit.fixed && JSON.stringify(ids)!==JSON.stringify(order(ui.booths,ui.day))) return;
-    const row={ordered_ids:ids,graph_version:route.graph_version || graphId(ui.config),
-      start:route.start ?? null,end:route.end ?? null,manual_paths:route.manual_paths || [],
+    const manual_paths = route.manual_paths?.length ? route.manual_paths : route.edit.manual_paths || [];
+    if (route.edit.invalid_manual_paths?.length || route.steps.some(s=>s.manual_path) && !manual_paths.length) return;
+    const row={ordered_ids:ids,graph_version:version(route.graph_version) || graphId(ui.config),
+      start:route.start ?? null,end:route.end ?? null,manual_paths,
       locks:route.edit.locks || [],route,booths:JSON.stringify(ui.booths)};
     await plans(id,row,()=>current() && id===key(ui)).catch(()=>{});
   }
@@ -162,10 +166,26 @@
     if (graph && graph===row?.graph_version && row.booths===JSON.stringify(booths)) return {...row.route,offline:true};
     const options={day,config,mode:'custom',keepCompleted:true,orderedIds:order(booths,day,row?.ordered_ids),
       start:row?.start ?? null,end:row?.end ?? null,ticketType:row?.route.ticket_type || 'early'};
-    if (row) options.manualPaths=restore(row,graph).draft.manual_paths;
-    const route=root.ComiketRouter.planRoute(booths,options);
-    route.offline=true;
-    route.edit ||= {fixed:!!row,version:'offline',side_version:'offline',locks:[],invalid_locks:[],manual_paths:[]};
+    const intent = row ? restore(row, graph).draft.manual_paths : [];
+    const replay = root.ComiketRoutePlan.replayPaths(intent, booths, options.orderedIds, config);
+    const args = {...options, editorLegs: replay.editorLegs};
+    let route;
+    if (root.ComiketRoutePlan.planEndpoints) {
+      const ranks = new Map(options.orderedIds.map((id,i)=>[id,i+1]));
+      const ranked = booths.map(b=>({...b,route_order:ranks.get(b.id)}));
+      try {
+        route = root.ComiketRoutePlan.planEndpoints(ranked, {...args, allowEmpty:true,
+          endpoints:{start:options.start,end:options.end}});
+      } catch (_) { /* Missing maps must not hide the checklist or other halls. */ }
+    }
+    route ||= root.ComiketRouter.planRoute(booths,args);
+    route.offline = true;
+    route.start ??= options.start;
+    route.end ??= options.end;
+    route.manual_paths = replay.paths;
+    route.preferred_side = row?.route.preferred_side ?? route.preferred_side;
+    route.edit = {fixed:!!row?.route.edit?.fixed, version:'offline', side_version:'offline',
+      locks:[], invalid_locks:row?.locks || [], manual_paths:replay.paths, invalid_manual_paths:replay.invalid};
     return route;
   }
   const api = { restore, store, key, connect, order, remember, readPlan, rebuild };

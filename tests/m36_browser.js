@@ -18,6 +18,28 @@ async function main(){
   await p.click("#btnAuthSubmit");
   const ready=()=>p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2);
   await ready();
+  await p.waitForFunction(()=>ui.route?.edit && !ui.route.offline);
+  for (const width of [375,1440]) {
+    await p.setViewportSize({width,height:812});
+    await p.evaluate(async()=>{
+      const original=boothData.planRoute, server=ui.route;
+      let deliver;
+      const started=new Promise(resolve=>{
+        boothData.planRoute=opts=>new Promise(done=>{deliver=done;resolve(opts);});
+      });
+      try {
+        const pending=refreshRouteAndRender();
+        const opts=await started;
+        if (!ui.route.offline || opts.mode!=='custom') throw Error('local first');
+        const visible=ui.route;
+        ui.routeDraft={...visible};
+        deliver({...server,late:true});
+        if (await pending || ui.route!==visible) throw Error('late refresh');
+      } finally {ui.routeDraft=null;boothData.planRoute=original;}
+      await refreshRouteAndRender();
+      if (ui.route.offline) throw Error('server refresh');
+    });
+  }
   await p.evaluate(async()=>{
     const {readPlan,remember,rebuild,order}=ComiketDrafts;
     await remember(ui,{...ui.route,edit:{...ui.route.edit,fixed:true}},()=>true);

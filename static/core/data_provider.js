@@ -899,6 +899,7 @@
 
     const provider = {
       mode: "web",
+      ensureNavGraphOffline,
       localRoute: offlinePlanRoute,
       isOffline: false,
       async init() { return { mode: "web", offline: !!store }; },
@@ -1013,6 +1014,10 @@
         return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
       },
       async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "", visitStarts, visitEnds, orderedIds } = {}) {
+        if (entryId === '__route__') {
+          mode = 'custom';
+          if (!root.ComiketRoutePlan?.planEndpoints) entryId = '';
+        }
         try {
           if (visitStarts || visitEnds || orderedIds) {
             return await req("/api/route", {

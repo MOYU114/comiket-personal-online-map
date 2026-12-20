@@ -466,4 +466,26 @@
   const api = { create };
   if (typeof module !== "undefined") module.exports = api;
   root.ComiketRoutePlan = api;
+  api.replayPaths = replayPaths;
+
+  // Recreate submitted points from intent before running the normal M29 validator.
+  function replayPaths(intent, booths, ids, config) {
+    const targets = new Map(booths.map(b => [b.id, b]));
+    const invalid = [], paths = [];
+    for (const item of intent) {
+      try {
+        const [a, b] = item.pair;
+        const controls = item.controls || item.waypoints || [], visits = item.visits || [];
+        const points = [];
+        for (let slot = 0; slot <= visits.length; slot++) {
+          points.push(...controls.filter(p => (p.slot ?? 0) === slot));
+          if (visits[slot]) points.push(visits[slot]);
+        }
+        const pts = regeneratePath(targets.get(a), points, targets.get(b), config);
+        paths.push({ ...item, pts });
+      } catch (_) { invalid.push(item.pair); }
+    }
+    const valid = manualPaths(paths, ids, targets, config, invalid);
+    return { paths: valid, invalid, editorLegs: () => walkLegs(valid, config) };
+  }
 })(typeof window !== "undefined" ? window : globalThis);

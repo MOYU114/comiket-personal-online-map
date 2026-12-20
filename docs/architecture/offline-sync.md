@@ -18,4 +18,4 @@ Android 离线端、iOS 与浏览器 PWA 离线、页面启动的可靠性，以
 
 ## M36 本人计划
 
-`static/core/idb_drafts.js` 将确认路线和编辑草稿分库，按本人、活动、日期分键。`static/app.js` 在切日及加载时先读本地，再检查服务器；`static/core/data_provider.js` 离线恢复按原站序追加新站，图变化仅重用意图。Web/PWA 共用该路径，原生端继续用 SQLite。端点和重拼接口由 M34/M37 提供。
+`static/core/idb_drafts.js` 将确认路线和编辑草稿分库，按本人、活动、日期分键。`static/app.js` 在切日及加载时先读本地，再检查服务器；`static/core/data_provider.js` 离线恢复按原站序追加新站，图变化仅重用意图。Web/PWA 共用该路径，原生端继续用 SQLite。`static/core/pwa_startup.js` 在本地授权复核后展示清单，路线恢复失败仍可查看清单。`static/core/route_plan.js` 用 M29 校验重新生成控制点与停留段；有 M37 时传 `endpoints` 与副本站序给 `planEndpoints`，缺图则尝试普通顺序路线，保留原稿。

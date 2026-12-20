@@ -119,12 +119,16 @@
     const user = grant.user;
     const [snapshot,ops] = await Promise.all([store.getSnapshot(id),store.listPending(id)]);
     if (String(snapshot?.userId)!==id || !Array.isArray(snapshot.booths) || !(await authorizedLocal(store,id,epoch))) return;
-    const route = await provider.localRoute({day:ui.day},id);
+    const day = ui.day;
+    let route;
+    try { route = await provider.localRoute({day},id); } catch (_) { /* Keep the authorized list visible. */ }
     if (finished || ui.user || sessionStorage.getItem(binding)!==id || !(await authorizedLocal(store,id,epoch))) return;
-    if (generation !== epoch || finished || ui.user || !route) return;
+    if (generation !== epoch || finished || ui.user || ui.config?.event_code !== cfg.event_code) return;
     local=true; ui.user=user; ui.authState="offline";
     ui.booths=ComiketIDBStore.applyPendingOps(snapshot.booths,ops);
-    renderUserArea(); buildDayTabs(); displayConfirmedRoute(route);
+    renderUserArea(); buildDayTabs();
+    if (route && route.day === day && ui.day === day && !ui.routeDraft) displayConfirmedRoute(route);
+    else renderAll();
     window.ComiketOffline?.refreshStatus?.().catch(()=>{});
     emit("offline","restored");
     document.getElementById("startupStage")?.remove();

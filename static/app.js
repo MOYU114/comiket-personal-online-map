@@ -220,12 +220,12 @@ const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.Com
   saved(result, changedOrder) {
     routeRefresh++;
     ui.booths = result.booths;
+    const owner=ui.user, token=routeRefresh;
+    void ComiketDrafts.remember(ui,result.route,()=>owner===ui.user && token===routeRefresh);
     const finish = () => {
       if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
       showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
     };
-    const owner=ui.user, token=routeRefresh;
-    void ComiketDrafts.remember(ui,result.route,()=>owner===ui.user && token===routeRefresh);
     displayConfirmedRoute(result.route);
     finish();
   },
@@ -895,7 +895,7 @@ function switchGuidanceRoute(route) {
 
 function displayConfirmedRoute(route) {
   ui.routeLoading = false;
-  ui.entryByDay[route.day] = route.entry.id;
+  if (route.entry?.id) ui.entryByDay[route.day] = route.entry.id;
   ui.ticketByDay[route.day] = ui.ticketType = route.ticket_type;
   ui.routeMode = route.edit?.fixed ? "custom" : "smart";
   switchGuidanceRoute(route);
@@ -908,22 +908,27 @@ async function refreshRouteAndRender() {
   stopRouteSimulation(true);
   const token = ++routeRefresh;
   const day = ui.day || 1;
-  ui.routeLoading = true;
-  document.getElementById("btnAnimate").disabled = true;
   const owner=ui.user, cfg=ui.config, selected=ui.day, epoch=window.ComiketStartup?.epoch;
   const current=()=>token===routeRefresh && owner===ui.user && selected===ui.day && cfg===ui.config && epoch===window.ComiketStartup?.epoch && !ui.routeDraft;
   let local;
-  try {
-    if (!boothData.isOffline && owner && selected) {
-      const row=await ComiketDrafts.readPlan(owner,cfg,day,current);
-      if (!current()) return false;
-      if (row || !navigator.onLine || ui.authState==='offline') {
-        try { local=ComiketDrafts.rebuild(row,ui.booths,day,cfg); } catch (_) {}
-        if (local) displayConfirmedRoute(local);
-        if (!navigator.onLine || ui.authState==='offline') return !!local;
-      }
+  if (!boothData.isOffline && owner && selected) {
+    ui.routeLoading = true;
+    const row=await ComiketDrafts.readPlan(owner,cfg,day,current);
+    if (!current()) return false;
+    await boothData.ensureNavGraphOffline(cfg).catch(()=>null);
+    if (!current()) return false;
+    try { local=ComiketDrafts.rebuild(row,ui.booths,day,cfg); } catch (_) {}
+    if (local) displayConfirmedRoute(local);
+    if (!navigator.onLine || ui.authState==='offline') {
+      ui.routeLoading=false;
+      return !!local;
     }
-    const route=await boothData.planRoute({day,mode:'custom',ticketType:ui.ticketByDay[day]});
+  }
+  ui.routeLoading = !local;
+  document.getElementById("btnAnimate").disabled = true;
+  try {
+    const route = await boothData.planRoute({ day, entryId: '__route__', ticketType: ui.ticketByDay[day] });
+    if (token !== routeRefresh || day !== (ui.day || 1)) return false;
     if (!current() || route.day!==day) return false;
     if (local && route.offline) return true;
     void ComiketDrafts.remember(ui,route,current);
