@@ -29,6 +29,7 @@
   .route-bar > .ctrl-group, .map-mode-group { flex-wrap: wrap; max-width: 100%; }
   .route-bar > button, .route-bar > .ctrl-group button, .map-tab { white-space: nowrap; }
   #mapPanel > #mapStageWrap { height: var(--map-height, auto); min-height: 280px; max-height: max(480px, 100vh); }
+  #mapPanel.has-custom-map-height > #mapStageWrap { aspect-ratio: auto; }
   .workspace > [data-panel="list"] { align-self: stretch; display: flex; flex-direction: column; }
   .workspace .list-scroll { flex: 1 0 240px; min-height: 0; max-height: none; overflow: hidden; display: flex; flex-direction: column; }
   #listContainer { flex: 1 1 auto; min-height: 0; margin-top: 6px; overflow: auto; }

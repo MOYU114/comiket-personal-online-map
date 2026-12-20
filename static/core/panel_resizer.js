@@ -16,7 +16,10 @@
     let frame = 0;
 
     function apply(value) {
-      if (height) host.style.setProperty("--map-height", value === null ? "" : value + "px");
+      if (height) {
+        host.style.setProperty("--map-height", value === null ? "" : value + "px");
+        host.classList.toggle("has-custom-map-height", value !== null);
+      }
       else {
         host.style.setProperty("--map-track", value === null ? "" : value + "fr");
         host.style.setProperty("--side-track", value === null ? "" : (1 - value) + "fr");
@@ -40,7 +43,11 @@
     }
 
     function adjusted(size, bounds) {
-      const pixels = clamp(size, bounds.min, bounds.max);
+      const min = Number.isFinite(bounds.min) ? bounds.min : 0;
+      const max = Number.isFinite(bounds.max) && bounds.max >= min ? bounds.max : min;
+      if (!height && (!Number.isFinite(bounds.total) || bounds.total <= 0)) return null;
+      const safeSize = Number.isFinite(size) ? size : min;
+      const pixels = clamp(safeSize, min, max);
       return height ? Math.round(pixels) : pixels / bounds.total;
     }
 
@@ -76,7 +83,7 @@
     handle.addEventListener("pointermove", event => {
       if (event.pointerId !== drag?.id) return;
       const delta = event[axis] - drag.start;
-      drag.value = delta ? adjusted(drag.bounds.size + delta, drag.bounds) : preference;
+      drag.value = delta ? (adjusted(drag.bounds.size + delta, drag.bounds) ?? preference) : preference;
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; apply(drag.value); });
     });
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
@@ -95,7 +102,8 @@
       else return;
       event.preventDefault();
       event.stopPropagation();
-      save(adjusted(size, bounds));
+      const next = adjusted(size, bounds);
+      if (next !== null) save(next);
     });
 
     try {
