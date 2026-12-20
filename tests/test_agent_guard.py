@@ -600,5 +600,61 @@ class TestReviewerNotes(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertTrue(any("换另一个模型" in n for n in notes), notes)
 
+
+class TestCheckPr(unittest.TestCase):
+    """jing 2026-12-20: approval = jing merging a GitHub PR whose head is latest main + the reviewed commit."""
+
+    def _build(self, td: str) -> tuple[Path, str]:
+        repo = _init_temp_repo(Path(td))
+        _git(repo, "checkout", "-q", "-b", "feat/m1-demo")
+        (repo / "app.py").write_text("print('feature')\n", encoding="utf-8")
+        _git(repo, "commit", "-qam", "feat: demo")
+        rc = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "checkout", "-q", "main")
+        (repo / "other.py").write_text("print('main moved on')\n", encoding="utf-8")
+        _git(repo, "add", "other.py")
+        _git(repo, "commit", "-qm", "main: other work")
+        _git(repo, "checkout", "-q", "-b", "merge/phase-m1-demo")
+        _git(repo, "merge", "-q", "--no-ff", "--no-edit", rc)
+        rev = repo / "docs" / "reviews" / "phase-m1-demo-review.md"
+        rev.parent.mkdir(parents=True)
+        rev.write_text(
+            f"---\nphase: phase-m1-demo\nspecs:\n  - specs/m1-demo\nreviewed_commit: {rc}\n"
+            "status: APPROVED_TERMINATE\ntests_synced: true\nsupervisor_signoff: APPROVED\nreviewer: codex\n---\n\n"
+            "<!-- TERMINATE_REVIEW_LOOP: APPROVED -->\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", "review: signed")
+        (repo / "specs" / "archive").mkdir()
+        _git(repo, "mv", "specs/m1-demo", "specs/archive/m1-demo")
+        (repo / "specs" / "README.md").write_text("| archive/m1-demo |\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", "chore(specs): archive m1-demo")
+        return repo, rc
+
+    def _check(self, repo: Path) -> list[str]:
+        return agent_guard.check_review(Path("docs/reviews/phase-m1-demo-review.md"), require_supervisor=True,
+                                        cwd=repo, pr_base="main")
+
+    def test_merge_pr_with_archive_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, _ = self._build(td)
+            self.assertEqual(self._check(repo), [])
+
+    def test_smuggled_file_in_pr_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, _ = self._build(td)
+            (repo / "other.py").write_text("print('sneaky')\n", encoding="utf-8")
+            _git(repo, "commit", "-qam", "sneak")
+            errs = self._check(repo)
+            self.assertTrue(any("other.py" in e for e in errs), errs)
+
+    def test_unsigned_pr_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, _ = self._build(td)
+            doc = repo / "docs" / "reviews" / "phase-m1-demo-review.md"
+            doc.write_text(doc.read_text(encoding="utf-8").replace("APPROVED_TERMINATE", "READY_FOR_REVIEW"), encoding="utf-8")
+            _git(repo, "commit", "-qam", "unsign")
+            self.assertTrue(any("APPROVED_TERMINATE" in e for e in self._check(repo)))
+
 if __name__ == "__main__":
     unittest.main()

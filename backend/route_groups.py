@@ -6,6 +6,57 @@ import math
 from . import router
 
 
+def plan_day(request, targets, config):
+    """Partition a day without changing station order or deriving geometry."""
+    day = request['day']
+    by_id = {b['id']: b for b in targets if b.get('day', day) == day}
+    segments, transfers = [], []
+    seen = set()
+
+    def append(map_id, booth_id=None):
+        if not isinstance(map_id, str) or not map_id.strip():
+            raise ValueError('缺少行程地图')
+        if not segments or segments[-1]['map_id'] != map_id:
+            if segments:
+                previous = segments[-1]['map_id']
+                table = config.get('zone_transfers') or {}
+                rule = table.get(f'{previous}->{map_id}') or {}
+                mins = rule.get('mins') if isinstance(rule, dict) else None
+                seconds = None
+                if type(mins) in (float, int) and 0 <= mins <= (2**53-1)/60:
+                    seconds = math.floor(mins * 60 + 0.5)
+                transfers.append(dict(from_map_id=previous, to_map_id=map_id,
+                                      after_index=len(segments)-1, duration_sec=seconds))
+            segments.append(dict(map_id=map_id, ordered_ids=[]))
+        if booth_id is not None and booth_id not in seen:
+            segments[-1]['ordered_ids'].append(booth_id)
+            seen.add(booth_id)
+
+    def station(key):
+        if key is None or isinstance(key, bool) or key not in by_id:
+            raise ValueError('摊位不在当日行程中')
+        append(by_id[key].get('map_id'), key)
+
+    def endpoint(point):
+        if point is None:
+            return
+        if point.get('kind') == 'booth':
+            station(point.get('booth_id'))
+        elif point.get('kind') == 'lane':
+            append(point.get('map_id'))
+        else:
+            raise ValueError('未知端点类型')
+
+    end = request.get('end')
+    endpoint(request.get('start'))
+    for key in request.get('ordered_ids', []):
+        if key in seen or (end and end.get('kind') == 'booth' and key == end.get('booth_id')):
+            continue
+        station(key)
+    endpoint(end)
+    return dict(day=day, segments=segments, transfers=transfers)
+
+
 def split_groups(ordered, pairs, selected):
     links = {start for start, end in pairs}
     groups = []

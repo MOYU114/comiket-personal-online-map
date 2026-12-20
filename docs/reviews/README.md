@@ -42,3 +42,20 @@
      > 你是 comiket-planner 的审核方（reviewer），名字记为 `<模型名>`。先读 `AGENTS.md` 第 4 节和 `docs/reviews/README.md`，文中写的“Claude”都指审核方，也就是你。在 `~/comiket-worktrees/review` 这个审核 worktree 里 `git fetch origin`，读 `origin/test/integration` 上的 `docs/reviews/phase-<id>-review.md`，对照 `reviewed_commit` 的代码、Spec 和 `testing.md` 审查（测试以 CI 结果为准，不在本地跑全量）。只改 `docs/reviews/`：把 `reviewer:` 改成 `<模型名>`，有问题写 `status: CHANGES_REQUESTED` 和编号意见 R1、R2…；全部通过写 `status: APPROVED_TERMINATE`，并在正文单独一行写终止标记。提交后推到 `origin/test/integration`。不改代码，不推 `main`，不改 `supervisor_signoff`。
   2. 复审回到同一个模型的同一个会话（一单一会话，见 `AGENTS.md` 4.5 第 9 条）。中途换模型也可以，新模型接着写下一轮，`round` 照常加一。
   3. Claude 那边原来的定时审核任务只会让 Claude 去审；换成别的模型后，提审时在它的对话里说一句“某某提审了”即可。
+
+## 合入走 GitHub PR（jing 2026-12-20 定）
+
+jing 的“同意合入”改在 GitHub 上做：看板不再直接推 `main`，而是开一个 PR，jing 在 GitHub 上看改动、看 CI，然后点合并。
+
+1. **审核通过后开 PR**。审核方写完 `APPROVED_TERMINATE` 并推到 `test/integration` 后，在本机运行：
+   ```bash
+   python3 ~/comiket-dashboard/merge_main.py docs/reviews/phase-<id>-review.md
+   ```
+   也可以由 jing 在看板上点「📤 开 PR 到 main」，效果一样。脚本照旧做全部检查：前置未审单、与最新 `main` 的冲突、防夹带、范围和文档门禁、全量测试、隐私扫描。通过后把合并结果推到 `merge/<phase>` 分支，并开一个到 `main` 的 PR；已有 PR 就更新。`main` 不会动。
+2. **PR 里有什么**：最新 `main` + 审过的 `reviewed_commit` + 签好字的评审单 + 自动归档的 Spec。PR 描述里有评审单链接、审核方、合入说明、包含的提交和检查结果。
+3. **签字**：脚本把 `supervisor_signoff: APPROVED` 随 PR 一起写进评审单，并注明“jing 合并此 PR 即为终审签字”。PR 没合并，这份签字就不会进 `main`。
+4. **CI 门禁**：PR 上的 `main-merge-gate` 运行 `agent_guard.py check-pr`，检查审核方的 `APPROVED_TERMINATE`、终止标记、签字，并且 PR 改到的非评审文件都必须是审过版本改过的文件（Spec 归档移动除外）。
+5. **不要直接从特性分支开 PR 到 `main`**。只用上面的脚本（或看板按钮）开 `merge/<phase>` PR：签字、Spec 归档和防夹带检查都在它里面。M35 就是先合了特性分支的 PR，Spec 没有归档，事后补的。
+6. **jing 合并**：合并方式选 **Create a merge commit**，不要 squash 或 rebase，看板靠提交关系判断是否已合入。不想合就关掉 PR。
+7. **合并之后**：看板会显示 PR 已合并。删除已合入的分支、清理 worktree、触发部署，现在需要手动运行：`python3 ~/comiket-dashboard/merge_main.py --after-pr docs/reviews/phase-<id>-review.md`。
+8. **强制合入**：看板上的「⚠ 强制开 PR（jing）」同样只是开 PR，PR 标题带“⚠ 强制”，评审单记下 override；jing 在 GitHub 合并后才生效。
