@@ -65,6 +65,10 @@
 | **M39** | [archive/m39-remove-venue-doors](./archive/m39-remove-venue-doors/) | 已合入 `main`（`c6d360d`） | ✅ 已归档（合入时自动） | [phase-m39-m37-m34-review.md](../docs/reviews/phase-m39-m37-m34-review.md) |
 | **M37** | [archive/m37-user-route-first](./archive/m37-user-route-first/) | 已合入 `main`（`c6d360d`） | ✅ 已归档（合入时自动） | [phase-m39-m37-m34-review.md](../docs/reviews/phase-m39-m37-m34-review.md) |
 | **M34** | [archive/m34-route-endpoints](./archive/m34-route-endpoints/) | 已合入 `main`（`c6d360d`） | ✅ 已归档（合入时自动） | [phase-m39-m37-m34-review.md](../docs/reviews/phase-m39-m37-m34-review.md) |
+| **M40** | [archive/m40-panel-resizer](./archive/m40-panel-resizer/) | 已合入 `main`（`e6cfb5e`） | ✅ 已归档（合入时自动） | [phase-c109-final-review.md](../docs/reviews/phase-c109-final-review.md) |
+| **M36** | [archive/m36-offline-drafts](./archive/m36-offline-drafts/) | 已合入 `main`（`e6cfb5e`） | ✅ 已归档（合入时自动） | [phase-c109-final-review.md](../docs/reviews/phase-c109-final-review.md) |
+| **M33** | [archive/m33-lane-graph](./archive/m33-lane-graph/) | 已合入 `main`（`e6cfb5e`） | ✅ 已归档（合入时自动） | [phase-c109-final-review.md](../docs/reviews/phase-c109-final-review.md) |
+| **M38** | [archive/m38-router-perf](./archive/m38-router-perf/) | 已合入 `main`（`e6cfb5e`） | ✅ 已归档（合入时自动） | [phase-c109-final-review.md](../docs/reviews/phase-c109-final-review.md) |
 
 ## 跨模块架构与设计稿
 - 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)

@@ -17,7 +17,7 @@ from backend import auth, db, server
 from backend.booth_identity import validate_location
 from backend.config import load_event_config
 from backend.coords import load_booth_cells, resolve_booth_coords
-from backend.router import plan_route
+from backend.router import load_nav_graph, plan_route
 
 
 OWNER = "fixture-alpha"
@@ -269,15 +269,26 @@ class TestBoothStorage(unittest.TestCase):
     def test_m32_south_route_api(self):
         self.start_http()
         south = [self.create(address, priority="A") for address in ("南2b1", "南2b20")]
+        graph = load_nav_graph(EVENT)
+        missing = {**graph, "maps": {k: v for k, v in graph["maps"].items() if k != "s12"}}
         for east in (False, True):
             expected = [self.create("東7 A-10b", priority="A")["id"]] if east else []
+            target_ids = [b["id"] for b in south] + expected
+            with patch("backend.router.load_nav_graph", return_value=missing):
+                status, route = self.request("GET", path="/api/route?day=1")
+                self.assertEqual(status, 200)
+                json.dumps(route, allow_nan=False)
+                self.assertEqual([s["booth_id"] for s in route["steps"]], expected)
+                self.assertIn("南馆路线暂不可用", route["warnings"][0]["message"])
+                self.assertCountEqual([b["id"] for b in db.list_user_booths(OWNER)], target_ids)
             status, route = self.request("GET", path="/api/route?day=1")
             self.assertEqual(status, 200)
             json.dumps(route, allow_nan=False)
-            self.assertEqual([s["booth_id"] for s in route["steps"]], expected)
-            self.assertIn("南馆路线暂不可用", route["warnings"][0]["message"])
-            self.assertCountEqual([b["id"] for b in db.list_user_booths(OWNER)],
-                                  [b["id"] for b in south] + expected)
+            self.assertCountEqual([s["booth_id"] for s in route["steps"]], target_ids)
+            self.assertNotIn("南馆路线暂不可用", str(route["warnings"]))
+            if not east:
+                self.assertTrue(route["steps"][1]["corridor_pts"])
+                self.assertGreater(route["steps"][1]["leg_meters"], 0)
 
     def start_http(self):
         backup = patch.object(server, "schedule_gcs_backup")

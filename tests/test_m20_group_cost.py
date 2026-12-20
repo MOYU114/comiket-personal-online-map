@@ -92,9 +92,8 @@ class GroupCostTests(unittest.TestCase):
                 route, _ = self.plan([stop("P", 10), *stops], strategy, selected="EW", broken=True)
                 self.assertEqual([step["booth_id"] for step in route["steps"]], list("PEW"))
                 self.assertEqual(route["total_meters"], 800)
-        legacy, _ = self.plan([stop("P", 10), *stops[::-1]], entry=10, broken=True, editor=False)
-        self.assertEqual(legacy["steps"][0]["leg_meters"], 0)
-        self.assertEqual(legacy["steps"][1]["leg_meters"], 84)
+        with self.assertRaisesRegex(ValueError, '无可通行路径'):
+            self.plan([stop("P", 10), *stops[::-1]], entry=10, broken=True, editor=False)
 
     def test_unreachable_fixed_exit_cannot_win(self):
         stops = [stop("P", 10, "e123"), stop("W", 10), stop("E", 20, "e123"), stop("F", 30, "e123"), stop("X", 90)]

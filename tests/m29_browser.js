@@ -58,7 +58,7 @@ async function check(browser, width) {
       await page.waitForFunction(()=>!document.querySelector('#draftStripStatus').textContent.includes('正在预览'));
     };
     await open();
-    assert((await route()).steps[2].corridor_pts.some(p=>p.y===45.5));
+    assert((await route()).steps[2].corridor_pts.some(p=>p.y===45.25));
     const drag = async (start,end) => {
       await page.mouse.move(...start);
       await page.mouse.down();
@@ -70,12 +70,12 @@ async function check(browser, width) {
       const q=el.getPointAtLength(el.getTotalLength()/2).matrixTransform(el.getScreenCTM());return [q.x,q.y];
     });
     for (let i=0;i<10;i++) {
-      await drag(await center(),await xy(i%2?84.45:83.75,56.35));
+      await drag(await center(),await xy(i%2?84.45:83.75,56.3));
       const r = await route();
       assert.equal(r.steps.length,4);
       assert.deepEqual(r.manual_paths[0].visits,[]);
-      assert(r.steps[2].corridor_pts.some(p=>p.y===56.35));
-      assert(!r.steps[2].corridor_pts.some(p=>p.y===45.5));
+      assert(r.steps[2].corridor_pts.some(p=>p.y===56.3));
+      assert(!r.steps[2].corridor_pts.some(p=>p.y===45.25));
       assert.equal(await page.locator('.route-waypoint,.route-waypoint-label,.route-waypoint-row').count(),0);
     }
     console.log(width,'ten drags passed');
