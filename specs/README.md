@@ -59,6 +59,7 @@
 | **M30** | [archive/m30-booth-region-annotation](./archive/m30-booth-region-annotation/) | 已合入 `main`（`5a385d2`） | ✅ 已归档（合入时自动） | [phase-m30-review.md](../docs/reviews/phase-m30-review.md) |
 | **Sheets** | [archive/fix-sheets-personal-only](./archive/fix-sheets-personal-only/) | 已合入 `main`（`170b3d2`） | ✅ 已归档（合入时自动） | [phase-sheets-personal-only-review.md](../docs/reviews/phase-sheets-personal-only-review.md) |
 | **M35** | [archive/m35-day-itinerary](./archive/m35-day-itinerary/) | 已合入 `main`（`9a0ff81`） | ✅ 已归档（走 PR 后补归档） | [phase-m35-review.md](../docs/reviews/phase-m35-review.md) |
+| **M31** | [archive/m31-field-startup](./archive/m31-field-startup/) | 已合入 `main`（`a2fa5ff`） | ✅ 已归档（合入时自动） | [phase-m31-review.md](../docs/reviews/phase-m31-review.md) |
 
 ## 跨模块架构与设计稿
 - 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)
