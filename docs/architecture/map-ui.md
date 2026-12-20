@@ -15,6 +15,7 @@
   - **区域修复**：Web 和离线端通过 `static/core/idb_store.js` 共享读写事务。`static/core/region_store.js` 在同一 IndexedDB 事务中合并不同标签页的修改，按修订确认同步结果，保留发送期间产生的新修改；`static/app.js` 在启动时按账号和届次重放各图待发队列，无需先打开原图；`static/core/region_editor.js` 的选格与加摊表单互斥。服务端仍按区域 ID 合并，离线和在线共用同一套区域键。
 
 ## 面板与布局
+- **M42（桌面齐屏三区与双向联动）**：桌面端在 min-width: 1141px 下将页面锁定在 100dvh，顶部导航/KPI 固定，地图与清单面板填满剩余高度；M40 的 mapHeightSplit 仍负责地图与动线概览分配并保留本机偏好。右侧筛选区固定，listContainer 独立滚动，非动线编辑态省略空的 col-edit 列。地图 pin 与清单行共用 selectedBoothId：地图点选只滚动清单容器并居中脉冲高亮，清单行点选调用既有 focusBooth 聚焦地图；筛选隐藏时提供恢复入口。两侧 hover 只切换 is-hovered，不重排、不滚动、不修改后端数据。移动端继续沿用单栏、底部导航和正常滚动。
 - 日程隔离补充：区域快照和待同步队列按用户、届次、具体日程和地图分键（`regions:<uid>:<event>:d<day>:<map_id>`）；后端 `map_regions` 主键包含 `day`，旧表/旧本机缓存迁移到第 1 日。`day=0` 仅作汇总视图，不加载或编辑任何日染色。
 - **M39**：手机端 M24 分馆面板随固定出入口一起移除。底图切换和动线编辑仍独立可用。
 - **M39**：手机和桌面共用 `static/index.html` 与 `static/app.js`，不再挂载 M27 门面板、选择器或门标。跨图展示转场，切图后仅绘制当地路径。
