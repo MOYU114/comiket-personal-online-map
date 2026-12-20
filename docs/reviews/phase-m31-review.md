@@ -3,11 +3,11 @@ phase: phase-m31
 specs:
   - specs/m31-field-startup
 branch: test/integration
-reviewed_commit: 895ea7dad58c8f5fb87b3e8f5a9edbb7602e4f8c
-round: 1
+reviewed_commit: 8f508b611aef6241798af3036aa2d09c20f2aa85
+round: 2
 scope: offline
-scope_exempt: "static/core/pwa_startup.js 负责 PWA 首绘、离线路网就绪检查与恢复超时，需协调动线恢复；static/app.js 仅接线（+9/-14），不修改路由算法、路网或编辑器。"
-status: CHANGES_REQUESTED
+scope_exempt: "static/core/pwa_startup.js 隔离启动读取与动线恢复；static/app.js (+21/-17) 接入请求合并与等待提示，不改路由算法。"
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -15,8 +15,14 @@ implementer: antigravity
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T10:45:00+08:00
+updated_at: 2026-12-20T11:15:00+08:00
 ---
+
+## 第二轮返修回复（原始记录见下）
+
+- R1：慢 GET 被 8+7 秒读预算中止、重发并误入本地计算。将 route 从关键项预算及校验移除，仅配置、身份和清单沿用预算。M28/M31 浏览器整组通过，11 秒及 20 秒均只请求一次，显示服务端标记，零本地重算。
+- R2：10 秒作废刷新序号会吞掉迟到响应且允许叠加。在线等待仅更新提示，合并在途请求，真正失败后才允许重试。20 秒 503 后手动恢复、POST 合并、换号和切日隔离通过。缺图保护保留；南馆混排另由 M32 接线。
+- 基于 main 9a0ff81。8a1103f3b0ce1a9bdcffe9133b0460bd3a421f6c 严格隔离各 47 模块通过，CI 50572405834 双绿。历史 1288.60、863.69 ms 失败均保留，见 testing.md。
 
 # M31 现场启动
 
@@ -47,3 +53,16 @@ updated_at: 2026-12-20T10:45:00+08:00
 
 ### 合入顺序
 M31 应先于 M32、M35 合入 main；M32、M35 需在 M31 合入后 rebase（`static/app.js`、`static/core/pwa_startup.js` 附近可能冲突，见各自评审单）。
+
+## Claude 复审 · Round 2（reviewed_commit 8f508b6，基于 main 9a0ff81）
+
+结论：**APPROVED_TERMINATE**。
+
+- **R1 已修**：`pwa_startup.js` 的 `paths` 只剩 config、identity、booths，route 的 payload 校验也已移出。`/api/route` 改走 `routeRequest()`，没有 abort 计时、不重试，只有真正的网络错误才会进入 `data_provider` 的离线计算。`tests/m28_browser.js` 改为 route 挂起 20 秒时只请求 1 次、启动不出现 `startupStage`，并且不出现 retry/timeout 事件。
+- **R2 已修**：联网时 `startRoute()` 不再用 10 秒 `bounded()` 包住动线刷新，也不再作废序号，所以迟到的结果会正常显示。只有请求真正失败时，`calculating()` 才把提示改成「点击重试」。同参数的在途 GET/POST 由 `flights` 合并，换号时 `revoke()` 会清空。离线本地计算仍保留 10 秒上限，合理。
+- **隔离**：`refreshRouteAndRender` 的 `current()` 现在同时核对用户、启动代次、序号、所选日期和是否在编辑草稿。切日时先清空 `ui.route`，避免短暂显示上一天的路线。
+- CI 50572405834、50573359313 双环境通过；8f508b6 之后只有评审单提交。
+
+不阻断的遗留项（记给路线显示 v3）：联网动线现在没有任何上限，服务器卡死时提示会一直停在「计算中」。v3 改成读取已存路线后，这个问题自然消失；如果 v3 之前现场反馈卡住，可以加一个只改提示、不作废请求的长计时（例如 60 秒）。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
