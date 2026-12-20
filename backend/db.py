@@ -243,9 +243,9 @@ def init_db(db_path: Path | None = None) -> None:
                 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
                 CREATE TABLE IF NOT EXISTS map_regions (
-                    user_id TEXT NOT NULL, event_code TEXT NOT NULL, map_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL, event_code TEXT NOT NULL, day INTEGER NOT NULL DEFAULT 1, map_id TEXT NOT NULL,
                     id TEXT NOT NULL, body TEXT NOT NULL,
-                    PRIMARY KEY (user_id, event_code, map_id, id),
+                    PRIMARY KEY (user_id, event_code, day, map_id, id),
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 );
                 CREATE TABLE IF NOT EXISTS route_plans (
@@ -316,6 +316,37 @@ def init_db(db_path: Path | None = None) -> None:
             )
             # Safe schema migrations for existing SQLite databases
             conn.execute("BEGIN IMMEDIATE")
+            region_cols = {r["name"] for r in conn.execute("PRAGMA table_info(map_regions)").fetchall()}
+            if "day" not in region_cols:
+                # Rebuild the legacy table inside this transaction. Every old
+                # annotation is a day-1 annotation; preserve its JSON body too.
+                conn.execute("ALTER TABLE map_regions RENAME TO map_regions_legacy")
+                conn.execute("""
+                    CREATE TABLE map_regions (
+                        user_id TEXT NOT NULL, event_code TEXT NOT NULL, day INTEGER NOT NULL DEFAULT 1,
+                        map_id TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
+                        PRIMARY KEY (user_id, event_code, day, map_id, id),
+                        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                    )
+                """)
+                legacy_rows = conn.execute(
+                    "SELECT user_id,event_code,map_id,id,body FROM map_regions_legacy"
+                ).fetchall()
+                for row in legacy_rows:
+                    try:
+                        body = json.loads(row["body"])
+                    except (TypeError, json.JSONDecodeError):
+                        body = {}
+                    if isinstance(body, dict):
+                        body["day"] = 1
+                    conn.execute(
+                        "INSERT INTO map_regions(user_id,event_code,day,map_id,id,body) VALUES(?,?,?,?,?,?)",
+                        (row["user_id"], row["event_code"], 1, row["map_id"], row["id"],
+                         json.dumps(body, ensure_ascii=False)),
+                    )
+                conn.execute("DROP TABLE map_regions_legacy")
+            else:
+                conn.execute("UPDATE map_regions SET body=json_set(body, '$.day', day) WHERE json_extract(body, '$.day') IS NULL")
             user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "email_verified" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
