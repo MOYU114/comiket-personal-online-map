@@ -5,7 +5,7 @@
   const core = root.ComiketRouteEditor;
   const OPACITY_KEY = "cmk_map_opacity";
 
-  function create({ ui, provider, render, toast, escapeHtml, prepare, saved, reload, focus }) {
+  function create({ ui, provider, render, toast, escapeHtml, prepare, saved, reload, refresh, focus }) {
     const controls = byId("routeEditControls");
     const strip = byId("routeDraftStrip");
     const modal = byId("routeEditorModal");
@@ -345,6 +345,12 @@
       const dynamic = ui.route?.is_dynamic_preview;
       const base = dynamic ? root.ComiketRerouteUi?.ctrl.state.originalRouteSnapshot : ui.route;
       if (!base?.edit || base.day !== ui.day || ui.routeLoading || !isBaseCurrent(base)) { toast("请等待当天动线加载完成"); return false; }
+      if ((base.offline || base.edit.version === "offline") && !provider.isOffline &&
+          (typeof navigator === "undefined" || navigator.onLine !== false)) {
+        toast("正在同步服务端动线，请稍后再编辑");
+        Promise.resolve(refresh?.()).catch(() => null);
+        return false;
+      }
       if (prepare() === false) return false;
       includeDay.checked = false;
       editor.begin(base, dynamic);

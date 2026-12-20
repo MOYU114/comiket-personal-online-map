@@ -1009,6 +1009,13 @@
       },
       async previewRoute(body) {
         const ui = root.__COMIKET_UI__;
+        const localBaseline = ui?.route?.offline || ui?.route?.edit?.version === "offline" || ui?.routeDraft?.offline ||
+          ui?.routeDraft?.edit?.version === "offline";
+        if (localBaseline && !isBrowserOffline() && ui?.authState !== "offline") {
+          const error = new Error("请先载入服务端最新动线再编辑");
+          error.code = "ROUTE_BASELINE_REQUIRED";
+          throw error;
+        }
         if ((isBrowserOffline() || ui?.authState === "offline") && routePlans?.previewLocal) {
           if (!ui?.user || !ui.route || ui.day !== body.day || ui.route.day !== body.day) throw new Error("请先加载当天动线");
           return routePlans.previewLocal(body, ui.booths, ui.route, ui.config);
