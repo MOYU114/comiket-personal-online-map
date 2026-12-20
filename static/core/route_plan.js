@@ -48,7 +48,6 @@
   }
 
   const round4 = value => Math.round(value * 10000) / 10000;
-  const walkSpeedAt = t => t < 25 ? 55 : t < 90 ? 28 : 42;
 
   function mapGraph(mapId, config) {
     const nav = (config && config.nav_graph) || router.loadNavGraph((config && config.event_code) || "C109");
@@ -124,7 +123,9 @@
     const stops = [first, ...waypoints.map(point => ({ x: point.x, y: point.y, map_id: first.map_id })), second];
     const raw = [];
     for (let index = 0; index < stops.length - 1; index++) {
-      const part = router.traceLeg(stops[index], stops[index + 1], config || {});
+      const a = stops[index], b = stops[index + 1];
+      if (Math.hypot((a.ax ?? a.x) - (b.ax ?? b.x), (a.ay ?? a.y) - (b.ay ?? b.y)) < 0.008) continue;
+      const part = router.traceLeg(a, b, config || {});
       if (!part || !Array.isArray(part.pts) || part.pts.length < 2) throw new Error("手动路径无法沿馆内通道生成");
       raw.push(...(raw.length ? part.pts.slice(1) : part.pts));
     }
@@ -149,13 +150,16 @@
   }
 
   function manualPathItem(item, targets, config, neighborKeys, seen) {
-    if (!item || typeof item !== "object" || Object.keys(item).some(key => !["pair", "pts", "waypoints", "map_id"].includes(key))) {
+    if (!item || typeof item !== "object" || Object.keys(item).some(key => !["pair", "pts", "waypoints", "map_id", "controls", "visits"].includes(key))) {
       throw new Error("手动路径格式无效");
     }
     const pair = item.pair;
     const key = encode(pair);
     if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(id => typeof id === "string" && id) ||
-        !neighborKeys.has(key) || seen.has(key)) throw new Error("手动路径必须对应当前顺序中的有向相邻站点");
+        !neighborKeys.has(key) || seen.has(key)) {
+      if (item.visits?.length) throw new Error("重排会拆开有途经点的路段，请先移到其他路段或明确删除途经点。已保留草稿。");
+      throw new Error("手动路径必须对应当前顺序中的有向相邻站点");
+    }
     const first = targets.get(pair[0]);
     const second = targets.get(pair[1]);
     if (!first || !second || first.map_id !== second.map_id) throw new Error("手动路径不能跨地图或使用未知站点");
@@ -163,17 +167,40 @@
     if (!graph) throw new Error("手动路径缺少可达馆内路网");
     const submitted = cleanCoords(item.pts, "手动路径");
     segmentsClear(submitted, graph.obstacles || []);
-    const rawWaypoints = item.waypoints === undefined ? [] : item.waypoints;
-    if (!Array.isArray(rawWaypoints) || rawWaypoints.length > 32) throw new Error("途经点必须是有限的列表");
-    const waypoints = rawWaypoints.map(point => {
-      if (!point || typeof point !== "object" || Object.keys(point).some(name => !["x", "y", "axis"].includes(name))) throw new Error("途经点格式无效");
-      const x = Number(point.x), y = Number(point.y);
-      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new Error("途经点超出底图");
-      const axis = ["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {};
-      return { x: round4(x), y: round4(y), ...axis };
+    const legacy = !("controls" in item || "visits" in item);
+    if (!legacy && "waypoints" in item) throw new Error("不能混用新旧走法");
+    if ("map_id" in item && item.map_id !== first.map_id) throw new Error("仅支持在同一张地图内添加途经点");
+    const raw = legacy ? item.waypoints : item.controls;
+    const lists = [raw === undefined ? [] : raw, item.visits === undefined ? [] : item.visits];
+    if (lists.some(list => !Array.isArray(list) || list.length > 32)) throw new Error("每段最多支持 32 个途经点和 32 次走法定位");
+    function coords(point, explicit) {
+      if (!point || ![point.x, point.y].every(v => Number.isFinite(v) && v >= 0 && v <= 100)) throw new Error("途经点坐标无效");
+      const xy = { x: round4(point.x), y: round4(point.y) };
+      if (!waypointOnLanes(xy, graph, explicit ? 0.015 : 1)) throw new Error("途经点必须落在可走通道上，不能进入摊位格");
+      return xy;
+    }
+    const visits = lists[1].map((point, i) => {
+      const xy = coords(point, true);
+      if (Object.keys(point).length !== 11 || typeof point.id !== "string" || !point.id.trim() || [...point.id.trim()].length > 80 ||
+          point.event_code !== config.event_code || point.day !== first.day || point.map_id !== first.map_id ||
+          !Array.isArray(point.pair) || encode(point.pair) !== key || point.order !== i + 1) throw new Error("请核对途经点的日期、地图、站点与顺序");
+      if (typeof point.name !== "string" || [...point.name].length > 60 || typeof point.note !== "string" || [...point.note].length > 500 ||
+          !Number.isInteger(point.stay_mins) || point.stay_mins < 0 || point.stay_mins > 1440) throw new Error("请核对途经点名称、备注与预计停留时间");
+      return { ...point, ...xy };
     });
-    if (waypoints.some(point => !waypointOnLanes(point, graph))) {
-      throw new Error("途经点必须落在可走泳道上，不能进入摊位格");
+    let last = 0;
+    const controls = lists[0].map(point => {
+      const xy = coords(point, false);
+      const slot = legacy ? 0 : point.slot;
+      if (Object.keys(point).some(k => !["x", "y", "axis"].includes(k) && (legacy || k !== "slot")) ||
+          !Number.isInteger(slot) || slot < last || slot > visits.length) throw new Error("途经点之间的走法顺序无效");
+      last = slot;
+      return { ...xy, slot, ...(["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {}) };
+    });
+    const waypoints = [];
+    for (let i = 0; i <= visits.length; i++) {
+      waypoints.push(...controls.filter(p => p.slot === i));
+      if (visits[i]) waypoints.push(visits[i]);
     }
     const pts = regeneratePath(first, waypoints, second, config);
     for (const point of waypoints) {
@@ -183,7 +210,7 @@
       }
       if (min > 0.3) throw new Error("途经点必须落在手绘路径上");
     }
-    return { pair: pair.slice(), map_id: first.map_id, pts, waypoints };
+    return { pair: pair.slice(), map_id: first.map_id, pts, controls, visits };
   }
 
   /** `dropped` is passed when reading a saved plan: stale legs are collected instead of failing the day. */
@@ -192,10 +219,13 @@
     if (!Array.isArray(value) || value.length > 200) throw new Error("手动画线必须是有限的路径列表");
     const neighborKeys = new Set(adjacent(ids).map(pair => encode(pair)));
     const seen = new Set();
-    const result = [];
+    const result = [], visitIds = new Set();
     for (const item of value) {
       try {
         const path = manualPathItem(item, targets, config, neighborKeys, seen);
+        const keys = path.visits.map(v => v.id);
+        if (keys.some(id => visitIds.has(id)) || new Set(keys).size !== keys.length) throw new Error("途经点编号重复");
+        keys.forEach(id => visitIds.add(id));
         seen.add(encode(path.pair));
         result.push(path);
       } catch (error) {
@@ -206,65 +236,10 @@
     return result;
   }
 
-  function queueFactor(arrival, tier) {
-    if (arrival < 25) return 1;
-    if (arrival < 90) return tier === "shutter" || tier === "wall" ? 1.35 : tier === "corner" || tier === "corporate" ? 1.2 : 1.1;
-    return 0.85;
-  }
-
-  function clockMinutes(value) {
-    const [hours, minutes] = String(value).split(":").map(part => Number(part));
-    return hours * 60 + minutes - 630;
-  }
-
-  /** Replace drawn legs and re-simulate meters, walking time and every later arrival (Python parity). */
-  function applyManualPaths(route, paths, config) {
-    const byPair = new Map(paths.map(path => [encode(path.pair), path]));
-    route.manual_paths = paths;
-    const steps = route.steps;
-    let shift = 0, deltaMeters = 0, deltaWalk = 0, deltaQueue = 0;
-    steps.forEach((step, index) => {
-      const previous = index === 0 ? route.entry : steps[index - 1].booth;
-      const path = byPair.get(encode([previous.id, step.booth_id]));
-      if (path && step.eta_min !== null && step.eta_min !== undefined) {
-        const meters = pathMeters(path.pts, mapGraph(path.map_id, config));
-        const depart = step.eta_min - step.leg_mins + shift;
-        const mins = Math.max(0.5, Math.round(meters / walkSpeedAt(depart) * 10) / 10);
-        deltaMeters += meters - step.leg_meters;
-        deltaWalk += mins - step.leg_mins;
-        shift += mins - step.leg_mins;
-        step.leg_meters = meters;
-        step.leg_mins = mins;
-        step.corridor_pts = path.pts;
-        step.manual_path = true;
-      }
-      if (step.eta_min === null || step.eta_min === undefined) return;
-      const oldEta = step.eta_min;
-      const newEta = Math.round((oldEta + shift) * 10) / 10;
-      let oldQ = 0, newQ = 0;
-      if (!step.booth.bought) {
-        const tier = step.effective_tier || "island";
-        const heat = { base_queue_mins: step.queue_mins / queueFactor(oldEta, tier), effective_tier: tier };
-        oldQ = router.queueMinsAt(heat, oldEta);
-        newQ = router.queueMinsAt(heat, newEta);
-        shift += newQ - oldQ;
-        deltaQueue += newQ - oldQ;
-      }
-      step.eta_min = newEta;
-      step.eta_str = router.formatClock(newEta);
-      step.queue_mins = Math.round(newQ);
-      step.leave_min = Math.round((newEta + newQ) * 10) / 10;
-      step.leave_str = router.formatClock(step.leave_min);
-    });
-    route.total_meters = Math.round(route.total_meters + deltaMeters);
-    route.total_walk_mins = Math.round(route.total_walk_mins + deltaWalk);
-    route.total_queue_mins = Math.round(route.total_queue_mins + deltaQueue);
-    route.total_mins = Math.round(route.total_mins + deltaWalk + deltaQueue);
-    if (route.finish_clock && route.finish_clock !== "待定") {
-      route.finish_clock = router.formatClock(clockMinutes(route.finish_clock) + shift);
-    }
-    route.edit.manual_paths = paths;
-    return route;
+  function walkLegs(paths, config) {
+    return new Map(paths.map(path => [encode(path.pair), {
+      path, meters: pathMeters(path.pts, mapGraph(path.map_id, config)),
+    }]));
   }
 
   function draft(body, { booths, targets, options, route: current }) {
@@ -300,15 +275,26 @@
       reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
     }
     const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets, options.config);
-    const route = router.planRoute(ordered(booths, ids), { ...options, mode: "custom", strictMesh: true, reorder });
+    const route = router.planRoute(ordered(booths, ids), { ...options, mode: "custom", strictMesh: true, reorder,
+      editorLegs: () => walkLegs(requestedPaths, options.config) });
     const result = route.steps.map(step => step.booth_id);
     const adjacentKeys = new Set(adjacent(result).map(pair => encode(pair)));
-    const paths = manualPaths(requestedPaths.filter(path => adjacentKeys.has(encode(path.pair))), result, targets, options.config);
+    const paths = requestedPaths.filter(path => adjacentKeys.has(encode(path.pair)));
+    if (requestedPaths.some(p => p.visits.length && !adjacentKeys.has(encode(p.pair)))) {
+      throw new Error("重排会拆开有途经点的路段，请先移到其他路段或明确删除途经点。已保留草稿。");
+    }
+    const oldPaths = new Map((current.manual_paths || []).map(p => [encode(p.pair), p]));
+    const newPaths = new Map(paths.map(p => [encode(p.pair), p]));
+    for (const key of links) {
+      if (confirmed.has(key) && JSON.stringify(oldPaths.get(key)) !== JSON.stringify(newPaths.get(key))) throw new Error("路段已锁定，请先解锁");
+    }
+    const maps = new Map([...oldPaths.values()].flatMap(p => p.visits.map(v => [v.id, v.map_id])));
+    if (paths.some(p => p.visits.some(v => maps.has(v.id) && maps.get(v.id) !== v.map_id))) throw new Error("仅支持在同一张地图内添加途经点");
     const legs = adjacent(result).filter(pair => links.has(encode(pair))).map(pair => trace(pair, targets, options.config));
     if (legs.length !== links.size || !legs.every(Boolean)) throw new Error("只能锁定有可达路网的同图相邻站");
     route.edit = { ...edit, locks: legs.map(leg => leg.pair), invalid_locks: [], invalid_manual_paths: [] };
     route.preferred_side = current.preferred_side;
-    applyManualPaths(route, paths, options.config);
+    route.manual_paths = route.edit.manual_paths = paths;
     const plan = { ordered_ids: result, locked_legs: legs, manual_paths: paths, entry: options.entryId, ticket: options.ticketType,
       revision: edit.revision + 1, mesh: edit.mesh };
     return { route, groups: reports, plan };
@@ -367,7 +353,13 @@
         throw new Error("站序与已确认动线不符，请重新载入后再选择入口");
       }
       const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
-      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds });
+      const dropped = [];
+      let paths = [];
+      const editorLegs = order => {
+        paths = manualPaths(saved.manual_paths || [], order, targets, config, dropped);
+        return walkLegs(paths, config);
+      };
+      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
         end === firstPending || targets.get(start).bought === targets.get(end).bought));
@@ -385,8 +377,6 @@
       // A saved leg can go stale when a booth is removed/moved or the nav mesh changes.
       // Drop just that leg (back to the automatic shortest path) instead of failing the whole day.
       const ids = route.steps.map(step => step.booth_id);
-      const dropped = [];
-      const paths = manualPaths(saved.manual_paths || [], ids, targets, config, dropped);
       if (dropped.length) {
         const ordinals = [...new Set(dropped.filter(pair => pair.length === 2)
           .map(pair => ids.indexOf(pair[0]) + 1).filter(value => value > 0))].sort((a, b) => a - b);
@@ -402,7 +392,7 @@
         side_version: await version(dbName, pref.revision || 0), locks: legs.map(leg => leg.pair), invalid_locks: invalid,
         manual_paths: paths, invalid_manual_paths: dropped,
       };
-      applyManualPaths(route, paths, config);
+      route.manual_paths = paths;
       // Persist only a verified alias conversion after all read-time checks succeed.
       if (migrateEntry) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };

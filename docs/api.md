@@ -175,8 +175,8 @@
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| `GET` | `/api/cloud/status` | GCS 持久化状态与当前用户的表格绑定信息 |
-| `POST` | `/api/cloud/settings` | 保存工作表名、自动同步开关等设置 |
+| `GET` | `/api/cloud/status` | 个人表格状态：`sheets_configured`、`sheet_url`、`last_sync_at`，未绑定时无链接且自动推送关闭；GCS 状态独立 |
+| `POST` | `/api/cloud/settings` | 保存工作表名和自动推送偏好；绑定 `google_sheet_id` 必须校验本人 `X-Drive-Access-Token`，换表默认关闭自动推送 |
 | `POST` | `/api/cloud/create-sheet` | 在用户本人云盘中新建 Comiket 表格并绑定 |
 | `POST` | `/api/cloud/push` | 推送当前清单到绑定的表格 |
 | `POST` | `/api/cloud/pull/preview` | 预览从表格拉取的差异 |

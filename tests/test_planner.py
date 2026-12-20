@@ -700,7 +700,6 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
                     "google_sheet_id": "sheet_alice_123",
                     "google_sheet_tab": "booths",
                     "auto_sync_sheet": True,
-                    "sheet_auth_mode": "user_oauth",
                 },
                 db_path=db_path,
             )
@@ -733,7 +732,7 @@ class TestCloudSyncGCSAndPerUserSheets(unittest.TestCase):
                 self.assertTrue(alice_status["sheets_configured"])
                 self.assertTrue(alice_status["auto_sync_sheet"])
                 self.assertEqual(alice_status["sheet_auth_mode"], "user_oauth")
-                self.assertFalse(alice_status["needs_migration"])
+                self.assertNotIn("needs_migration", alice_status)
                 self.assertEqual(alice_status["google_sheet_id"], "sheet_alice_123")
                 self.assertIn("sheet_alice_123", alice_status["sheet_url"])
                 self.assertNotIn("gcs_last_error", alice_status)

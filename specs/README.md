@@ -8,7 +8,6 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **M30** | [m30-booth-region-annotation](./m30-booth-region-annotation/) | `feat/m30-booth-region-annotation` | 摊位网格自由框选、区域染色与备注 | `docs/reviews/phase-m30-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🧪 Phase 1（iOS PWA 离线增强）已实现待审；Phase 2 TestFlight 不做（`spec_partial: true`） | `docs/reviews/phase-m17-p1-review.md` |
@@ -56,9 +55,13 @@
 | **Fix M27** | [archive/fix-m27-mobile-panel](./archive/fix-m27-mobile-panel/) | 已合入 `main`（`411e28b`） | ✅ 已归档（合入时自动） | [phase-fix-m27-mobile-panel-review.md](../docs/reviews/phase-fix-m27-mobile-panel-review.md) |
 | **—** | [archive/m26-lane-snap-fix](./archive/m26-lane-snap-fix/) | 已合入 `main`（`fb00de6`） | ✅ 已归档（合入时自动） | [phase-m26-review.md](../docs/reviews/phase-m26-review.md) |
 | **—** | [archive/m28-pwa-startup-reliability](./archive/m28-pwa-startup-reliability/) | 已合入 `main`（`1d634ad`） | ✅ 已归档（合入时自动） | [phase-m28-review.md](../docs/reviews/phase-m28-review.md) |
+| **M29** | [archive/m29-path-edit-waypoints](./archive/m29-path-edit-waypoints/) | 已合入 `main`（`d39c384`） | ✅ 已归档（合入时自动） | [phase-m29-review.md](../docs/reviews/phase-m29-review.md) |
+| **M30** | [archive/m30-booth-region-annotation](./archive/m30-booth-region-annotation/) | 已合入 `main`（`5a385d2`） | ✅ 已归档（合入时自动） | [phase-m30-review.md](../docs/reviews/phase-m30-review.md) |
+| **Sheets** | [archive/fix-sheets-personal-only](./archive/fix-sheets-personal-only/) | 已合入 `main`（`170b3d2`） | ✅ 已归档（合入时自动） | [phase-sheets-personal-only-review.md](../docs/reviews/phase-sheets-personal-only-review.md) |
 
 ## 跨模块架构与设计稿
-- 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
+- 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)
+- 总架构图与多端设计说明：[docs/architecture/](../docs/architecture/README.md)
 - 评审协作协议与记录索引：[docs/reviews/README.md](../docs/reviews/README.md)
 
 - [M26 岛间过道与吸附修复](m26-lane-snap-fix/requirements.md) · editor

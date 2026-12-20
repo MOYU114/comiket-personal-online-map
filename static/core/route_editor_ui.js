@@ -52,8 +52,10 @@
       getSelectedPair: () => editor.state?.selectedLeg || null,
       getWaypointsFor: (route, pair) => editor.waypointsFor(route, pair),
       selectLeg: pair => editor.selectLeg(pair),
-      commitPath: (pair, pts, waypoints) => commitManualPath(pair, pts, waypoints),
-      deleteWaypoint: (pair, index) => deleteWaypointAt(pair, index),
+      commitPath: path => commitManualPath(path),
+      picking: () => !!editor.state?.pick,
+      picked: point => showVisit({ ...editor.state.pick, ...point }),
+      editVisit: (pair, index) => showVisit(editor.waypointsFor(visible(), pair)[index]),
       mapStageWrap: mapStage,
     }) : null;
 
@@ -127,6 +129,8 @@
 
     function closeModal() {
       if (!modalOpen) return;
+      stopPick();
+      byId("visitDialog")?.close?.();
       modalOpen = false;
       if (listHome) listHome.insertBefore(listPanel, listNext);
       if (itinerarySection) {
@@ -158,11 +162,18 @@
         const next = route.steps[index + 1];
         return { index, pair: [step.booth_id, next.booth_id], from: step, to: next,
           points: editor.pathFor(route, [step.booth_id, next.booth_id]) };
-      }).filter(segment => segment.points?.length >= 2);
+      });
     }
 
+    const sameMap = s => s.from.booth.map_id === s.to.booth.map_id;
+    const available = s => sameMap(s) && s.points?.length >= 2 && !core.hasPair(visible().edit.locks, s.pair);
+    const crossHint = "仅支持在同一张地图内添加途经点";
+    const matches = (a, b) => core.hasPair([a], b);
+    const legOf = pair => editor.paths.find(p => matches(p.pair, pair));
+    const titleOf = p => p.name || `途经点 ${p.order}`;
     function pathLabel(segment) {
-      return `${segment.index + 1} → ${segment.index + 2} · ${segment.to.booth.booth}`;
+      const describe = (s, n) => `第${n}站 ${s.booth.booth} ${s.booth.artist || ""}`;
+      return `${describe(segment.from, segment.index + 1)} → ${describe(segment.to, segment.index + 2)}`;
     }
 
     function selectedSegment() {
@@ -184,80 +195,148 @@
       const selectedPair = selected?.pair || null;
       const locked = selected ? core.hasPair(route.edit.locks, selected.pair) : false;
       const manualPath = selected ? (route.manual_paths || []).find(path => core.hasPair([path.pair], selected.pair)) : null;
-      const waypoints = selected ? editor.waypointsFor(route, selected.pair) : [];
-      const waypointRows = waypoints.map((point, index) => `
-        <div class="route-waypoint-row">
-          <span>途经点 ${index + 1}</span>
-          <small>${Number(point.x).toFixed(1)}, ${Number(point.y).toFixed(1)}</small>
-          <button type="button" class="btn btn-sm" data-path-action="delete-waypoint" data-waypoint-index="${index}" ${locked ? "disabled" : ""}>删除</button>
-        </div>`).join("");
+      const allowed = selected ? available(selected) : segments.some(available);
+      const hint = selected && !sameMap(selected) ? crossHint : locked ? "请先解锁本段" : !allowed ?
+        (segments.some(sameMap) ? "没有可编辑的路线段" : crossHint) : "拖动橙线调整走法。要在途中停留，请添加途经点。";
+      const scroll = pathEditor.querySelector?.(".route-path-list")?.scrollTop || 0;
       pathEditor.innerHTML = `
-        <strong>改走法</strong>
-        <div class="route-path-hint">先选一段 A → B，再从地图上的选中线段拖出途经点；拖动圆点移动，双击圆点或点「删除」移除。线路会吸附到泳道并自动补齐拐弯。</div>
+        <strong>调整走法</strong>
+        <div class="route-path-hint">${escapeHtml(hint)}</div>
+        <div class="route-path-actions">
+          <button type="button" class="btn btn-sm" data-path-action="add" ${allowed ? "" : "disabled"}>＋ 添加途经点</button>
+          <button type="button" class="btn btn-sm" data-path-action="reset" ${!allowed || !manualPath?.controls?.length ? "disabled" : ""}>恢复本段最短</button>
+          <button type="button" class="btn btn-sm" data-path-action="redo" ${state.future.length ? "" : "disabled"}>重做</button>
+        </div>
         <div class="route-path-list">
           ${segments.map(segment => {
             const isLocked = core.hasPair(route.edit.locks, segment.pair);
-            const isManual = (route.manual_paths || []).some(path => core.hasPair([path.pair], segment.pair));
-            return `<button type="button" class="route-path-item ${selectedPair && core.hasPair([selectedPair], segment.pair) ? "is-selected" : ""} ${isLocked ? "is-locked" : ""}" data-path-pair="${escapeHtml(JSON.stringify(segment.pair))}">
-              <span>${escapeHtml(pathLabel(segment))}</span><small>${isLocked ? "已锁定" : isManual ? `手动 ${(editor.waypointsFor(route, segment.pair) || []).length} 点` : "自动"}</small>
-            </button>`;
+            const path = legOf(segment.pair);
+            const status = isLocked ? "已锁定" : !sameMap(segment) ? "跨地图" : path?.controls.length ? "手动调整" : "自动路线";
+            const rows = (path?.visits || []).map((p, i) => `<div class="route-waypoint-row" data-visit-id="${escapeHtml(p.id)}">
+              <div><b>◆ ${escapeHtml(titleOf(p))}</b> · ${Number(p.stay_mins)} 分钟${p.note ? `<p>${escapeHtml(p.note)}</p>` : ""}</div>
+              <div role="group" aria-label="调整途经顺序">${[["edit","编辑"],["up","上移"],["down","下移"],["delete-waypoint","删除"]].map(([a,label]) =>
+                `<button type="button" class="btn btn-sm" data-path-action="${a}" data-segment="${segment.index}" data-waypoint-index="${i}" ${isLocked || (a === "up" && !i) || (a === "down" && i === path.visits.length - 1) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>`).join("");
+            return `<button type="button" class="route-path-item ${selectedPair && matches(selectedPair, segment.pair) ? "is-selected" : ""} ${isLocked ? "is-locked" : ""}" data-path-pair="${escapeHtml(JSON.stringify(segment.pair))}">
+              <span>${escapeHtml(pathLabel(segment))}</span><small>${status}</small></button>${rows}`;
           }).join("")}
-        </div>
-        ${selected ? `<div class="route-waypoint-list">${waypointRows || '<span class="route-path-hint">本段暂无手绘途经点，从选中线段拖出即可添加。</span>'}</div>
-        <div class="route-path-actions">
-          <button type="button" class="btn btn-sm" data-path-action="add" ${locked ? "disabled" : ""}>添加途经点</button>
-          <button type="button" class="btn btn-sm" data-path-action="reset" ${locked || !manualPath ? "disabled" : ""}>恢复本段最短</button>
-          <span class="route-path-hint">${locked ? "已锁定，解锁后可改线。" : manualPath ? `手动 ${waypoints.length} 个途经点` : "当前为自动最短"}</span>
-        </div>` : '<div class="route-path-hint">在上方列表或地图点选一条动线段。</div>'}`;
+        </div>`;
+      const list = pathEditor.querySelector?.(".route-path-list");
+      if (list) list.scrollTop = scroll;
     }
 
-    function commitManualPath(pair, pts, waypoints) {
-      if (!editor.state || !Array.isArray(pts) || pts.length < 2) return;
-      const route = visible();
-      const step = route.steps.find(item => item.booth_id === pair[1]);
-      if (!step?.booth?.map_id) return;
-      const paths = editor.paths.filter(path => !core.hasPair([path.pair], pair));
-      const entry = {
-        pair: pair.slice(), map_id: step.booth.map_id,
-        pts: pts.map(point => ({ x: Number(point.x), y: Number(point.y) })),
-        waypoints: (waypoints || []).map(point => ({ x: Number(point.x), y: Number(point.y), ...(point.axis ? { axis: point.axis } : {}) })),
-      };
-      paths.push(entry);
-      editor.preview({ paths });
-    }
-
-    function resetSegmentPath(pair) {
-      const paths = editor.paths.filter(path => !core.hasPair([path.pair], pair));
-      editor.preview({ paths });
-    }
-
-    function deleteWaypointAt(pair, index) {
-      const segment = selectedSegment();
-      if (!segment || !manual || core.hasPair(visible().edit.locks, pair)) return;
-      const waypoints = editor.waypointsFor(visible(), pair);
-      if (!waypoints.length) return;
-      const opts = mapController?.snapOptionsFor?.(segment.from.booth.map_id) || {};
-      const result = manual.removeWaypoint(segment.points[0], waypoints, segment.points[segment.points.length - 1], index, ui.config, segment.from.booth.map_id, opts);
-      if (!result || (result.waypoints.length && !result.pts)) return;
-      if (!result.waypoints.length) resetSegmentPath(pair);
-      else commitManualPath(pair, result.pts, result.waypoints);
-    }
-
-    function mutatePath(action, index) {
-      const segment = selectedSegment();
-      if (!segment || !manual || core.hasPair(visible().edit.locks, segment.pair)) return;
-      if (action === "add") {
-        const waypoints = editor.waypointsFor(visible(), segment.pair);
-        const point = manual.midpoint(segment.points);
-        if (!point) return;
-        const opts = mapController?.snapOptionsFor?.(segment.from.booth.map_id) || {};
-        const result = manual.addWaypoint(segment.points[0], waypoints, segment.points[segment.points.length - 1], point, ui.config, segment.from.booth.map_id, opts);
-        if (result?.pts) commitManualPath(segment.pair, result.pts, result.waypoints);
-      } else if (action === "reset") {
-        resetSegmentPath(segment.pair);
-      } else if (action === "delete-waypoint") {
-        deleteWaypointAt(segment.pair, Number(index));
+    function commitManualPath(...changes) {
+      const state = editor.state;
+      if (!state || state.previewing || state.saving || state.conflict) return;
+      const paths = editor.paths.filter(p => !changes.some(c => matches(c.pair, p.pair)));
+      for (const change of changes) {
+        const s = routeSegments(visible()).find(s => matches(s.pair, change.pair));
+        if (!s || !available(s)) return toast("请先选择同一地图内未锁定的路段");
+        const { pair, controls, visits } = change;
+        if (!controls.length && !visits.length) continue;
+        const map_id = s.from.booth.map_id;
+        if (visits.some(v => v.map_id !== map_id || v.day !== visible().day || v.event_code !== ui.config.event_code)) return toast(crossHint);
+        paths.push({ pair, map_id, controls, pts: change.pts || s.points,
+          visits: visits.map((p, i) => ({ ...p, order: i + 1, pair })) });
       }
+      state.selectedLeg = changes.at(-1).pair;
+      return editor.preview({ paths });
+    }
+
+    function withoutVisit(path, index) {
+      return { ...path, visits: path.visits.filter((_, i) => i !== index),
+        controls: path.controls.map(p => p.slot > index ? { ...p, slot: p.slot - 1 } : p) };
+    }
+    function deleteWaypointAt(pair, index) {
+      const path = legOf(pair);
+      if (path?.visits[index]) commitManualPath(withoutVisit(path, index));
+    }
+
+    function stopPick() {
+      if (editor.state) editor.state.pick = null;
+      byId("visitPick")?.remove?.();
+      modal?.classList?.remove("is-picking");
+    }
+    function pickLocation(draft = {}) {
+      const s = draft.pair ? routeSegments(visible()).find(s => matches(draft.pair, s.pair)) : selectedSegment();
+      if (s && !available(s)) return toast(sameMap(s) ? "请先解锁路段" : crossHint);
+      if (s && s.from.booth.map_id !== ui.mapId) return toast("请先切换到所选路段的地图");
+      if (!routeSegments(visible()).some(t => available(t) && t.from.booth.map_id === ui.mapId)) return toast(crossHint);
+      editor.state.pick = draft;
+      const bar = document.createElement("div");
+      bar.id = "visitPick";
+      bar.innerHTML = '请在地图通道上选择位置 <button type="button" class="btn btn-sm">取消选点</button>';
+      bar.querySelector("button").addEventListener("click", stopPick);
+      modalMap.append(bar);
+      modal.classList.add("is-picking");
+    }
+
+    function showVisit(draft) {
+      if (!draft || !editor.state) return;
+      const { x, y, map_id } = draft;
+      const origin = draft.id && editor.paths.find(p => p.visits.some(v => v.id === draft.id));
+      if (origin && origin.map_id !== map_id) return toast(crossHint);
+      const choices = routeSegments(visible()).filter(s => available(s) && s.from.booth.map_id === map_id);
+      if (!choices.length) return toast(crossHint);
+      const distance = s => Math.min(...s.points.slice(1).map((end, i) => {
+        const q = manual.project(draft, s.points[i], end);
+        return Math.hypot(q.x - x, q.y - y);
+      }));
+      const selected = choices.find(s => matches(s.pair, draft.pair || editor.state.selectedLeg)) ||
+        choices.reduce((a, b) => distance(a) <= distance(b) ? a : b);
+      stopPick();
+      const cells = mapController.snapOptionsFor(map_id).cells || [];
+      const dist = c => Math.hypot((+c.x0 + +c.x1) / 2 - x, (+c.y0 + +c.y1) / 2 - y);
+      const near = cells.reduce((a, b) => !a || dist(b) < dist(a) ? b : a, null);
+      const where = near ? `${near.hall} · ${near.block}区附近` : ({e123:"东1～3",e7:"东7",w12:"西1～2"})[map_id];
+      const dialog = document.createElement("dialog");
+      dialog.id = "visitDialog";
+      dialog.innerHTML = `<form><h3>${origin ? "编辑" : "添加"}途经点</h3>
+        <label>途经点名称<input name="title" maxlength="60" placeholder="留空时自动编号"></label>
+        <div>所在位置：${escapeHtml(where)} <button type="button" class="btn btn-sm" id="visitReposition">重新选择位置</button></div>
+        <label>插入位置<select name="segment">${choices.map(s => `<option value="${s.index}" ${selected === s ? "selected" : ""}>${escapeHtml(pathLabel(s))}</option>`).join("")}</select></label>
+        <label>途经点备注<textarea name="note" maxlength="500" rows="3" placeholder="例如：11:30 和朋友碰头"></textarea></label>
+        <label>预计停留（分钟）<input name="stay" type="number" min="0" max="1440" step="1" inputmode="numeric"></label>
+        <footer><button type="button" class="btn" id="visitCancel">取消</button><button type="submit" class="btn btn-primary">${origin ? "确认修改" : "确认添加"}</button></footer></form>`;
+      modal.append(dialog);
+      const form = dialog.querySelector("form"), fields = form.elements;
+      fields.title.value = draft.name || "";
+      fields.note.value = draft.note || "";
+      fields.stay.value = draft.stay_mins ?? 0;
+      const read = () => ({ ...draft, name: fields.title.value.trim(), note: fields.note.value,
+        pair: choices.find(s => s.index === Number(fields.segment.value)).pair, stay_mins: Number(fields.stay.value || 0) });
+      dialog.addEventListener("close", () => dialog.remove());
+      byId("visitCancel").addEventListener("click", () => dialog.close());
+      byId("visitReposition").addEventListener("click", () => { const next = read(); dialog.close(); pickLocation(next); });
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        const v = read();
+        if (!Number.isInteger(v.stay_mins) || v.stay_mins < 0 || v.stay_mins > 1440) return toast("请填写 0 到 1440 的整数");
+        const target = legOf(v.pair) || { pair: v.pair, controls: [], visits: [] };
+        if (!origin) Object.assign(v, { id: root.crypto.randomUUID(), day: visible().day, event_code: ui.config.event_code });
+        const changes = [];
+        if (origin && origin !== target) changes.push(withoutVisit(origin, origin.visits.findIndex(p => p.id === v.id)));
+        const visits = origin === target ? target.visits.map(p => p.id === v.id ? v : p) : [...target.visits, v];
+        dialog.close();
+        commitManualPath(...changes, { ...target, visits });
+      });
+      dialog.showModal();
+    }
+
+    function mutatePath(action, index, segmentIndex) {
+      if (action === "redo") return editor.redo();
+      if (action === "add") return pickLocation();
+      const s = routeSegments(visible())[segmentIndex] || selectedSegment();
+      if (!s || !available(s)) return;
+      const path = legOf(s.pair);
+      if (!path) return;
+      if (action === "reset") return commitManualPath({ ...path, controls: [] });
+      if (action === "delete-waypoint") return deleteWaypointAt(s.pair, index);
+      if (action === "edit") return showVisit(path.visits[index]);
+      const other = index + (action === "up" ? -1 : 1);
+      const visits = path.visits.slice();
+      if (!visits[other] || !visits[index]) return;
+      [visits[index], visits[other]] = [visits[other], visits[index]];
+      commitManualPath({ ...path, visits });
     }
 
     function open() {
@@ -425,7 +504,7 @@
       const names = new Map(route.steps.map(step => [step.booth_id, `#${step.order} ${step.booth.artist}`]));
       byId("routeDraftNotice").textContent = [state.error, ...invalid.map(pair => `失效：${pair.map(id => names.get(id) || "已移除站点").join(" → ")}`)].filter(Boolean).join("；");
       renderGroups(route, selected);
-      for (const control of controls.querySelectorAll("button, select, input")) control.disabled = saving || previewing || conflict;
+      for (const control of controls.querySelectorAll("button, select, input")) control.disabled = saving || previewing || conflict || (!!control.closest?.("#routePathEditor") && control.disabled);
       for (const button of all("[data-route-side]")) button.setAttribute("aria-pressed", String(route.preferred_side === button.dataset.routeSide));
       for (const button of all("[data-route-scope]")) {
         const scope = button.dataset.routeScope;
@@ -481,7 +560,7 @@
         return;
       }
       const actionButton = event.target.closest("[data-path-action]");
-      if (actionButton) mutatePath(actionButton.dataset.pathAction, actionButton.dataset.waypointIndex);
+      if (actionButton) mutatePath(actionButton.dataset.pathAction, Number(actionButton.dataset.waypointIndex), Number(actionButton.dataset.segment));
     });
     byId("routeEditorClose")?.addEventListener("click", () => leave());
     modal?.addEventListener?.("click", event => { if (event.target === modal) leave(); });
@@ -490,7 +569,11 @@
       const collapsed = modal.classList?.toggle?.("drawer-collapsed");
       event.currentTarget?.setAttribute?.("aria-expanded", String(!collapsed));
     });
-    document.addEventListener?.("keydown", event => { if (event.key === "Escape" && modalOpen) leave(); });
+    document.addEventListener?.("keydown", event => {
+      if (event.key !== "Escape" || !modalOpen || byId("visitDialog")?.open) return;
+      if (editor.state?.pick) stopPick();
+      else leave();
+    });
     // M22: the merged checklist now owns the station rows; keep both containers wired.
     for (const host of [byId("itineraryList"), byId("listContainer")].filter(Boolean)) {
       host.addEventListener("change", event => {

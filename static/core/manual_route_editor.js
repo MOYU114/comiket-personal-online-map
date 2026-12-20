@@ -298,7 +298,8 @@
         if (!points.length || !samePoint(points[points.length - 1], point)) points.push(point);
       }
     }
-    if (!failed && points.length >= 2) return simplifyPath(dropBacktracks(points));
+    if (!failed && points.length >= 2) return simplifyPath(opts.strict ? points : dropBacktracks(points));
+    if (opts.strict) return null;
     // Never guess a right-angle shortcut when booth cells are known: it can cut through a block.
     if (opts.cells && opts.cells.length) return null;
     return legacyBuildPath(begin, stops, finish);
