@@ -275,7 +275,7 @@
 
   function planEndpoints(booths, options) {
     const { endpoints, day, config, ticketType, editorLegs } = options;
-    if (!endpoints) return router.planRoute(booths, options);
+    if (!endpoints) return router.planRoute(booths, { ...options, reorder:options.makeReorder?.({ start:null, end:null }) });
     const targets = new Map(booths.filter(b => b.day === day && b.priority !== 'NONE').map(b => [b.id,b]));
     const nav = config.nav_graph || router.loadNavGraph(config.event_code);
     const maps = new Set([...targets.values(), endpoints.start, endpoints.end].filter(Boolean).map(p => p.map_id));
@@ -305,10 +305,15 @@
     pin();
     const anchor = (p,b) => p?.kind === 'lane' ? { ...p, ax:p.x, ay:p.y, label:'自选通道', hall:p.map_id } : { ...b, label:b.booth };
     const local = origin => ({ ...config, nav_graph:nav, hall_entrances:null, entrances:{ __route__:{ ...origin,id:'__route__' } } });
-    if (options.reorder && ids.length) {
-      const ranked = router.planRoute(booths, { ...options, config:local(anchor(start,targets.get(ids[0]))), entryId:'__route__', editorLegs:null });
+    if (options.makeReorder && ids.length) {
+      // Rank the pinned input; a second pin would shift unselected slots.
+      const ranked = router.planRoute(ordered(booths, ids), { ...options, config:local(anchor(start,targets.get(ids[0]))),
+        reorder:options.makeReorder({ start, end }), orderedIds:options.strategy === 'heat' ? ids : null,
+        entryId:'__route__', editorLegs:null });
       ids = ranked.steps.map(s => s.booth_id);
-      pin();
+      if ((start?.kind === 'booth' && start.booth_id !== ids[0]) || (end?.kind === 'booth' && end.booth_id !== ids.at(-1))) {
+        throw new Error('重排不能移动指定起终点');
+      }
     }
     const request = { day, start, end, ordered_ids:ids };
     let parts;
@@ -395,13 +400,13 @@
       throw new Error("不能新增涉及已买站的锁定路段");
     }
     const reports = [];
-    let reorder = null;
+    let makeReorder = null;
     if ("strategy" in body) {
       const selected = body.selected_ids === undefined ? ids : body.selected_ids;
-      if (!["smart", "strict", "shortest"].includes(body.strategy) || !Array.isArray(selected) || !selected.every(key => targets.has(key))) {
+      if (!["heat", "smart", "strict", "shortest"].includes(body.strategy) || !Array.isArray(selected) || !selected.every(key => targets.has(key))) {
         throw new Error("无效的策略或选区");
       }
-      reorder = groups.generator(body.strategy, body.locks, new Set(selected), reports);
+      makeReorder = points => groups.generator(body.strategy, body.locks, new Set(selected), reports, points);
     }
     if ('insert_id' in body) {
       const key = body.insert_id, old = ids.indexOf(key);
@@ -427,9 +432,10 @@
     }
     const requestedPaths = manualPaths(body.manual_paths === undefined ? (current.manual_paths || []) : body.manual_paths, ids, targets, options.config);
     const endpoints = 'start' in body || 'end' in body ? { start:'start' in body ? body.start : current.start, end:'end' in body ? body.end : current.end } : options.endpoints;
-    const route = planEndpoints(ordered(booths, ids), { ...options, endpoints, mode: "custom", strictMesh: true, reorder,
+    const route = planEndpoints(ordered(booths, ids), { ...options, endpoints, mode: "custom", strictMesh: true, makeReorder, strategy:body.strategy,
       editorLegs: () => walkLegs(requestedPaths, options.config) });
     const result = route.steps.map(step => step.booth_id);
+    if (current.steps.some((step,i) => step.booth.bought && result[i] !== step.booth_id)) throw new Error('已买站不能移动');
     const adjacentKeys = new Set(adjacent(result).map(pair => encode(pair)));
     const paths = requestedPaths.filter(path => adjacentKeys.has(encode(path.pair)));
     if (requestedPaths.some(p => p.visits.length && !adjacentKeys.has(encode(p.pair)))) {
@@ -471,7 +477,7 @@
       return booths.sort((first, second) => first.day - second.day || first.route_order - second.route_order);
     }
 
-    async function read({ day, entry, ticket, mode = "smart", visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds }, plannerWeights) {
+    async function read({ day, entry, ticket, mode = "smart", visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds }, plannerWeights, persist = true) {
       const config = await loadConfig();
       if (!config.days.some(item => item.day === day)) throw new Error("请选择具体日期");
       const key = keyFor(config, day);
@@ -560,11 +566,12 @@
         manual_paths: paths, invalid_manual_paths: dropped,
       };
       route.manual_paths = paths;
-      if (changed || migrateEntry) await setMeta(key, encode(saved));
+      if (persist && (changed || migrateEntry)) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };
     }
 
-    async function edit(body, confirm) {
+    async function edit(body, confirm, signal) {
+      signal?.throwIfAborted();
       const fields = ["start", "end", "day", "entry", "ticket", "version", "ordered_ids", "locks", "unlocked", "manual_paths", "request_id",
         ...(confirm ? ["preferred_side", "side_version"] : ["strategy", "selected_ids", "insert_id"])];
       if (!body || Object.keys(body).some(key => !fields.includes(key)) ||
@@ -574,7 +581,8 @@
         throw new Error("缺少当天动线");
       }
       const scope = { day: body.day, entry: body.entry, ticket: body.ticket };
-      const context = await read(scope);
+      const context = await read(scope, undefined, confirm);
+      signal?.throwIfAborted();
       if ("preferred_side" in body) {
         if (!["left", "right"].includes(body.preferred_side)) throw new Error("无效的通行偏好");
         if (body.side_version !== context.route.edit.side_version) conflict("通行偏好已变更");
@@ -626,7 +634,7 @@
       }
     }
 
-    return { read, preview: body => edit(body, false), confirm: body => edit(body, true), protect, checkEndpoint, project };
+    return { read, preview: (body, signal) => edit(body, false, signal), confirm: body => edit(body, true), protect, checkEndpoint, project };
   }
 
   const api = { create, planEndpoints };

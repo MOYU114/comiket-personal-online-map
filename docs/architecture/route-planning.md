@@ -46,3 +46,5 @@
 
 ## M37 用户站序优先
 `backend/db.py` 按添加顺序读取；`backend/route_plan.py` 在本人、届次、日期内补齐 `route_plans`，首次按正 route_order 优先，无变化不重写。`backend/server.py` 的常规 GET 和 POST 共用读取，忽略旧门参数。`static/core/route_plan.js` 在本地计划上投影，`static/core/route_editor.js` 和 `static/core/route_editor_ui.js` 发送显式策略或 insert_id 预览，复用确认版本。局部插入比较同图可走边增量，跳过锁、手绘和已买保护位置，不写结果表。
+
+`route_plan.py` / `route_plan.js` 向 `route_groups.generator` 第五参传校验后的 `{start,end}`（自动为 null），先确定显式端点，再按生成结果拼段，不在生成后移动站点。`route_editor_list.js` 标记无手动分、档位和社交数值的估算热度。`route_editor.js` 只为预览创建 AbortController，经 `data_provider.js` 传入 Web 请求或离线队列；3 秒后显示耗时，15 秒到期或取消时中止等待、作废序号，草稿保持不变。离线同步计算期间不能抢占主线程，返回时复查时限。确认只提交预览后的站序，核对返回顺序再刷新。

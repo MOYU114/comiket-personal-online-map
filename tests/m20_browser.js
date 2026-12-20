@@ -419,7 +419,7 @@ async function exercisePhase3(browser, data, mobile) {
     }));
     assert(counts.cells > 0 && counts.separators === 0 && counts.labels > 0, "cell overlay missing");
     assert(counts.laneLines >= 2 && counts.laneArrows > 0, "bidirectional lanes missing");
-    assert.equal(counts.strategies, 3);
+    assert.equal(counts.strategies, 4);
     assert.equal(counts.explore, 0);
     assert(counts.labels >= 100, "labels should cover every corridor segment and block");
     assert(counts.laneSides.some(item => item.axis === "horizontal" && item.a && item.b), "transverse corridor should label both sides");

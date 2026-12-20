@@ -94,6 +94,11 @@
       <div class="route-start">${esc(route.start_clock || "10:30")} 起点：${esc(route.entry.label)}（${esc(route.ticket_label || "")}）</div>`;
   }
 
+  function estimatedHeat(b) {
+    return (b.heat_override == null || b.heat_override === '') && !b.popularity_preset &&
+      ![b.followers, b.post_likes, b.post_retweets, b.post_bookmarks].some(value => Number(value) > 0);
+  }
+
   function create({ container, state, actions, helpers }) {
     const esc = helpers.escapeHtml;
     let dragFrom = null;
@@ -156,6 +161,7 @@
         <td class="col-who list-interactive">
           <div class="who-top">
             <span class="rs-name">${esc(b.artist)}</span>
+            ${m && estimatedHeat(b) ? `<span class="tag tag-heat heat-estimate" title="可在摊位编辑中设置热度分或档位">热度 ${Number(m.heat_score)}（估算）</span>` : ""}
             ${b.is_custom ? '<span class="tag tag-custom">新增</span>' : ""}
             ${b.exact === false ? '<span class="tag tag-est">估算位置</span>' : ""}
             ${b.is_r18 ? '<span class="tag tag-r18">R18</span>' : ""}
@@ -187,7 +193,7 @@
         <td class="col-extra col-info">
           <div class="extra-genre">${esc(b.genre)} <span class="circle-sub">${esc(b.characters)}</span></div>
           ${m?.eta_str ? `<span class="tag tag-eta">${esc(m.eta_str)}</span>` : ""}
-          ${m ? `<span class="tag tag-heat">🔥${Number(m.heat_score ?? 0)}</span>` : ""}
+          ${m && !estimatedHeat(b) ? `<span class="tag tag-heat">🔥${Number(m.heat_score ?? 0)}</span>` : ""}
           ${m?.late_risk ? '<span class="tag tag-late">偏晚</span>' : ""}
         </td>
         <td class="col-extra col-budget list-interactive">

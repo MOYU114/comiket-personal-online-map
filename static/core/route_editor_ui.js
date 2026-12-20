@@ -24,7 +24,12 @@
       ui.route.entry?.id === base.entry.id && ui.route.ticket_type === base.ticket_type &&
       (ui.entryByDay?.[base.day] || base.entry.id) === base.entry.id &&
       (ui.ticketByDay?.[base.day] || base.ticket_type) === base.ticket_type;
-    const editor = core.create({ provider, render, onError: toast, onSaved: (...args) => { closeModal(); saved(...args); }, getIdentity, isBaseCurrent });
+    const editor = core.create({ provider, render, onError: toast, onSaved: (...args) => { closeModal(); saved(...args); }, getIdentity, isBaseCurrent,
+      onProgress(message) {
+        byId('draftStripStatus').textContent = message;
+        byId('routeDraftDiff').textContent = message;
+      }
+    });
     const visible = () => editor.state?.route || ui.route;
     const includeDay = document.createElement("input");
     includeDay.type = "checkbox";
@@ -449,22 +454,23 @@
       const box = byId("routeGroups");
       box.replaceChildren();
       if (!selected) return;
-      const runs = root.ComiketRouteGroups.splitGroups(route.steps.map(step => step.booth), route.edit.locks, selected);
-      const active = runs.filter(run => !run.reason && run.blocks.length > 1);
-      box.textContent = `已选 ${selected.size} 站 · 分 ${active.length} 段规划 `;
-      for (const run of runs) {
-        const label = run.start + 1 === run.end ? `${run.end}` : `${run.start + 1}～${run.end}`;
-        if (run.reason || run.blocks.length === 1) {
-          box.append(` ${label}：${run.reason || (run.end === run.start + 1 ? "没有相邻选中站" : "整段已锁定")} `);
-        } else {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "btn btn-sm";
-          button.dataset.focus = route.steps[run.start].booth_id;
-          button.textContent = label;
-          button.addEventListener("click", () => focus(button.dataset.focus));
-          box.append(button);
-        }
+      // Contiguous runs remain useful for locating selections, not as planning boundaries.
+      const ranges = [];
+      route.steps.forEach(({ booth_id }, index) => {
+        if (!selected.has(booth_id)) return;
+        if (ranges.at(-1)?.last === index) ranges.at(-1).last++;
+        else ranges.push({ first:index + 1, last:index + 1, id:booth_id });
+      });
+      box.textContent = `已选 ${selected.size} 站 · 分 ${ranges.length} 段定位 · 只调换选中摊位之间的先后，未选站位置不变。`;
+      for (const { first, last, id } of ranges) {
+        if (first === last) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.dataset.focus = id;
+        button.textContent = `${first}～${last}`;
+        button.addEventListener('click', () => focus(id));
+        box.append(button);
       }
       const available = route.steps.filter(step => !step.booth.bought);
       if (available.length < 2) return;
@@ -522,13 +528,13 @@
       const moved = route.steps.filter((step, index) => step.booth_id !== base.steps[index].booth_id).length;
       const late = route.steps.filter(step => step.late_risk).length;
       const summary = `${moved} 站换位 · 锁定 ${route.edit.locks.length} 段 · ${meters >= 0 ? "+" : ""}${meters} m · ${base.finish_clock} → ${route.finish_clock} · ${late} 站偏晚`;
-      const transient = saving ? "正在保存…" : previewing ? "正在预览…" : "";
+      const transient = saving ? "正在保存…" : previewing ? state.progress || "正在预览…" : "";
       byId("draftStripStatus").textContent = transient || state.error || (onlySide ? `仅保存全局偏好 · ${side}` : `${side} · ${summary}`);
       const scope = changes.order ? `第 ${base.day} 天动线 · ${route.entry.label} · ${base.ticket_label}` : "";
       const global = changes.side ? `全部日期和场馆改为${side}` : "";
       const diff = byId("routeDraftDiff");
-      diff.textContent = [transient, state.dynamic && "来自临时 GPS 建议", summary, scope, global, onlySide && "不保存当天动线、起终点和票种",
-        ...groups.map(group => `${group.first}～${group.last}：${group.reason || ["已重排", ...group.boundaries].join("、")}`)].filter(Boolean).join(" · ");
+      diff.textContent = transient || [state.summary, state.dynamic && "来自临时 GPS 建议", `与确认版相比：${summary}`, scope, global, onlySide && "不保存当天动线、起终点和票种",
+        ...groups.map(group => `${group.first}～${group.last}：${group.reason || ["已重排", ...(group.boundaries || [])].join("、")}`)].filter(Boolean).join(" · ");
       if (optionalDay) diff.append(" ", dayChoice);
       const invalid = route.edit.invalid_locks;
       const names = new Map(route.steps.map(step => [step.booth_id, `#${step.order} ${step.booth.artist}`]));
@@ -542,6 +548,8 @@
         else button.setAttribute("aria-pressed", String(!!selected === (scope === "selected")));
       }
       for (const button of all("[data-strategy]")) button.disabled ||= !(selected ? selected.size : route.steps.length) || invalid.length > 0;
+      const cancel = byId('btnCancelPreview');
+      if (cancel) cancel.disabled = cancel.hidden = !previewing;
       byId("btnDraftOriginal").hidden = !state.dynamic;
       byId("btnDraftRelease").hidden = !invalid.length;
       byId("btnDraftReload").hidden = !state.conflict;
@@ -557,13 +565,14 @@
     byId("btnRouteEdit").addEventListener("click", showPanel);
     byId("btnDraftPanel").addEventListener("click", showPanel);
     function replan(strategy) {
-      const route = editor.visible();
+      const route = visible();
       if ((route.edit.locks.length || route.manual_paths?.length) &&
           !window.confirm('重新规划保留锁定段，可能覆盖手绘路线。继续预览？确认动线后才会保存。')) return;
       editor.preview({ strategy });
     }
+    byId('btnCancelPreview')?.addEventListener('click', () => editor.cancelPreview());
     byId('btnInsertAlong')?.addEventListener('click', () => {
-      if (!editor.visible()?.edit?.insert_id) return window.alert('请先添加一个新摊位');
+      if (!visible()?.edit?.insert_id) return window.alert('请先添加一个新摊位');
       editor.preview({ insert:true });
     });
     byId("btnResetOrder").addEventListener("click", () => { if (open()) replan('smart'); });

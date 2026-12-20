@@ -641,17 +641,16 @@
       const mode = options.mode || "smart";
       const entryId = options.entryId || null;
       const ticketType = options.ticketType || "early";
-      const route = router.planRoute(snap.booths, {
-        day,
-        entryId,
-        mode,
-        ticketType,
-        config,
-        keepCompleted: true,
-        visitStarts: options.visitStarts || null,
-        visitEnds: options.visitEnds || null,
-        orderedIds: options.orderedIds || null,
-      });
+      // The PWA displays its local snapshot before the network response. Do not
+      // briefly optimize that snapshot or replace the newly confirmed order.
+      const localOrder = snap.booths.filter(b => b.day === day && b.priority !== 'NONE')
+        .sort((a,b) => (a.route_order || Infinity) - (b.route_order || Infinity)).map(b => b.id);
+      const args = { day, entryId, mode, ticketType, config, keepCompleted:true,
+        visitStarts: options.visitStarts || null, visitEnds: options.visitEnds || null,
+        orderedIds: options.orderedIds || localOrder };
+      const route = routePlans?.planEndpoints && (!entryId || entryId === '__route__') && !args.visitStarts && !args.visitEnds
+        ? routePlans.planEndpoints(snap.booths, { ...args, mode:'custom', endpoints:{}, allowEmpty:true })
+        : router.planRoute(snap.booths, args);
       route.offline = true;
       route.warnings = Array.isArray(route.warnings) ? route.warnings : [];
       route.preferred_side = route.preferred_side || "left";
@@ -998,11 +997,14 @@
           body: JSON.stringify({ day, ordered_ids: orderedIds, entry, ticket, visit_starts: visitStarts, visit_ends: visitEnds }),
         });
       },
-      async previewRoute(body) {
-        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body) });
+      async previewRoute(body, { signal } = {}) {
+        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body), signal });
       },
       async confirmRoute(body) {
-        return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+        const uid = userId();
+        const result = await req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+        if (store && uid && uid === userId() && Array.isArray(result.booths)) await cacheBoothList(uid, result.booths);
+        return result;
       },
       async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "", visitStarts, visitEnds, orderedIds } = {}) {
         try {
@@ -1891,7 +1893,11 @@
         return route;
       }),
       ...(plans && {
-        previewRoute: serialized(async body => { await ensureInit(); return plans.preview(body); }),
+        previewRoute: serialized(async (body, { signal } = {}) => {
+          signal?.throwIfAborted();
+          await ensureInit();
+          return plans.preview(body, signal);
+        }),
         confirmRoute: write(plans.confirm),
       }),
       getPlannerWeights: serialized(getPlannerWeights),

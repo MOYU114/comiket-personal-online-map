@@ -264,8 +264,10 @@ def _endpoint(raw, targets, nav):
     raise ValueError('请选择可达通道')
 
 
-def _plan(booths, *, endpoints=None, allow_empty=False, **opts):
+def _plan(booths, *, endpoints=None, allow_empty=False, strategy=None, make_reorder=None, **opts):
     if endpoints is None:
+        if make_reorder:
+            opts['reorder'] = make_reorder({'start': None, 'end': None})
         return router.plan_route(booths, **opts)
     from . import route_groups
     cfg, day = opts['config'], opts['day']
@@ -305,11 +307,16 @@ def _plan(booths, *, endpoints=None, allow_empty=False, **opts):
         return dict(fallback, label=fallback['booth'])
     def local(origin):
         return dict(cfg, hall_entrances=None, entrances={'__route__': dict(origin, id='__route__')}, nav_graph=nav)
-    if opts.get('reorder') and ids:
+    if make_reorder and ids:
+        # The entry is only a router compatibility shim. Rank the pinned input once;
+        # moving endpoints afterwards would shift unselected slots.
         origin = anchor(start, targets[ids[0]])
-        ranked = router.plan_route(booths, **dict(opts, config=local(origin), entry_id='__route__', editor_legs=None))
+        reorder = make_reorder(dict(start=start, end=end))
+        ranked = router.plan_route(_order(booths, ids), **dict(opts, config=local(origin), entry_id='__route__',
+            reorder=reorder, ordered_ids=ids if strategy == 'heat' else None, editor_legs=None))
         ids = [s['booth_id'] for s in ranked['steps']]
-        pin()
+        if any(p and p['kind'] == 'booth' and p['booth_id'] != ids[i] for i, p in ((0, start), (-1, end))):
+            raise ValueError('重排不能移动指定起终点')
     request = dict(day=day, start=start, end=end, ordered_ids=ids)
     if hasattr(route_groups, 'plan_day'):
         parts = route_groups.plan_day(request, list(targets.values()), cfg)
@@ -581,20 +588,21 @@ def _draft(body, booths, targets, options, current):
     if any(targets[key]["bought"] for pair in pairs - confirmed for key in pair):
         raise ValueError("不能新增涉及已买站的锁定路段")
     reports = []
-    reorder = None
+    make_reorder = None
     if 'insert_id' in body:
         ids = _insert_one(body, current, targets, options['config'])
     if "strategy" in body:
         strategy = body["strategy"]
         selection = body.get("selected_ids", ids)
-        if (strategy not in ("smart", "strict", "shortest") or not isinstance(selection, list)
+        if (strategy not in ("heat", "smart", "strict", "shortest") or not isinstance(selection, list)
                 or not all(isinstance(key, str) and key in targets for key in selection)):
             raise ValueError("无效的策略或选区")
-        reorder = generator(strategy, pairs, set(selection), reports)
+        def make_reorder(points):
+            return generator(strategy, pairs, set(selection), reports, points)
     requested_paths = _manual_paths(body.get("manual_paths", current.get("manual_paths", [])), ids, targets, options["config"])
     if 'start' in body or 'end' in body:
         options['endpoints'] = {k: body.get(k, current.get(k)) for k in ('start', 'end')}
-    route = _plan(_order(booths, ids), mode="custom", reorder=reorder, strict_mesh=True,
+    route = _plan(_order(booths, ids), mode="custom", make_reorder=make_reorder, strategy=body.get('strategy'), strict_mesh=True,
                               editor_legs=lambda _: _walk_legs(requested_paths, options["config"]), **options)
     ids = [step["booth_id"] for step in route["steps"]]
     if any(step['booth']['bought'] and ids[i] != step['booth_id'] for i, step in enumerate(current['steps'])):
@@ -647,6 +655,9 @@ def edit_route(uid, body, *, confirm=False, db_path=None):
         if changing:
             route, plan, reports = _draft(body, booths, targets, options, current)
             if not confirm:
+                # _read can reconcile additions or migrate old plans. A preview
+                # must not commit even those incidental writes on cancellation.
+                conn.rollback()
                 return {"route": route, "groups": reports, "request_id": body.get("request_id")}
             if plan["ordered_ids"] or plan.get("start") or plan.get("end"):
                 conn.execute("INSERT OR REPLACE INTO route_plans VALUES (?, ?, ?, ?)",

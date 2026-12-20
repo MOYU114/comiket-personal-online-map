@@ -1111,7 +1111,13 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 result = edit_route(uid, body, confirm=confirm)
                 if confirm:
                     _schedule_user_sync(uid)
-                self._send_json(result)
+                    self._send_json(result)
+                else:
+                    # Preview can be cancelled while the planner is still running.
+                    try:
+                        self._send_json(result)
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
                 return
 
             if path == "/api/route/order":

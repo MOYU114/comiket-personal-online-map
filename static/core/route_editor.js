@@ -29,8 +29,38 @@
     return result;
   }
 
-  function create({ provider, render, onSaved, onError, getIdentity, isBaseCurrent = () => true }) {
+  function create({ provider, render, onSaved, onError, getIdentity, isBaseCurrent = () => true, onProgress = () => {} }) {
     let session = null;
+    let pending = null;
+    const timeoutMs = 15000;
+
+    function stopPreview() {
+      if (!pending) return;
+      const active = pending;
+      pending = null;
+      active.clear();
+      active.controller.abort();
+      Object.assign(session, { previewing:false, progress:'' });
+    }
+
+    function cancelPreview(reason = '已取消预览，保留原草稿') {
+      if (!pending) return;
+      sequence++;
+      stopPreview();
+      session.error = reason;
+      render();
+    }
+
+    function previewSummary(body, result) {
+      if (!body.strategy && !body.insert_id) return '';
+      const moved = result.route.steps.filter((step,i) => step.booth_id !== body.ordered_ids[i]).length;
+      const prefix = `本次变动 ${moved} 个摊位`;
+      if (moved) return prefix;
+      const reason = result.groups?.find(group => group.reason)?.reason;
+      if (body.insert_id) return `${prefix}：没有更顺路的可用位置`;
+      if (body.selected_ids?.length < 2) return `${prefix}：请至少选择两个可调换的摊位`;
+      return `${prefix}：${reason || '在当前选区、锁定段和固定站限制下，未找到更合适的顺序'}`;
+    }
     let sequence = 0;
     const updating = () => session && !session.saving && !session.conflict && session.identity === getIdentity();
     const isCurrent = token => session && session.identity === getIdentity() && token === sequence;
@@ -39,6 +69,7 @@
       if (!session || session.conflict) return false;
       if (isBaseCurrent(session.base, session.route)) return true;
       sequence++;
+      stopPreview();
       Object.assign(session, { conflict: true, previewing: false, saving: false,
         error: "清单、动线或入场信息已更新。草稿已保留，请载入最新计划后重新编辑。" });
       return false;
@@ -59,6 +90,7 @@
     function reset() {
       if (!session) return;
       sequence++;
+      stopPreview();
       session = null;
     }
 
@@ -87,18 +119,21 @@
 
     function undo() {
       if (!updating()) return;
+      const wasPreviewing = session.previewing;
       sequence++;
-      if (!session.previewing && session.history.length) {
+      stopPreview();
+      if (!wasPreviewing && session.history.length) {
         session.future.push({ route: session.route, groups: session.groups });
         Object.assign(session, session.history.pop());
       }
-      Object.assign(session, { previewing: false, error: "" });
+      Object.assign(session, { previewing: false, summary:'', error: "" });
       render();
     }
 
     function redo() {
       if (!updating() || session.previewing || !session.future.length || !checkBase()) return;
       sequence++;
+      session.summary = '';
       session.history.push({ route: session.route, groups: session.groups });
       Object.assign(session, session.future.pop(), { error: "" });
       render();
@@ -112,7 +147,8 @@
     function select(selected) {
       if (!updating()) return;
       sequence++;
-      Object.assign(session, { selected, previewing: false, groups: [], error: "" });
+      stopPreview();
+      Object.assign(session, { selected, previewing: false, summary:'', groups: [], error: "" });
       render();
     }
 
@@ -211,20 +247,45 @@
         body.strategy = strategy;
         if (selected && !all) body.selected_ids = [...selected];
       }
-      session.previewing = true;
-      session.error = "";
+      stopPreview();
+      Object.assign(session, { previewing:true, progress:'', summary:'', error:'' });
+      const controller = new AbortController();
+      const { signal } = controller;
+      const started = Date.now();
+      const expire = () => cancelPreview('预览超时（15 秒），未更改草稿。请缩小选区或稍后重试');
+      const deadline = setTimeout(expire, timeoutMs);
+      const ticker = setInterval(() => {
+        if (!isCurrent(body.request_id)) return;
+        const elapsed = Math.floor((Date.now() - started) / 1000);
+        if (elapsed >= 3) {
+          session.progress = `正在重排（已用 ${elapsed} 秒）`;
+          onProgress(session.progress);
+        }
+      }, 1000);
+      const active = pending = { controller, clear() { clearInterval(ticker); clearTimeout(deadline); } };
       render();
       try {
-        const result = await provider.previewRoute(body);
+        const aborted = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once:true }));
+        const result = await Promise.race([provider.previewRoute(body, { signal }), aborted]);
+        if (signal.aborted) return;
+        if (Date.now() - started >= timeoutMs && pending === active) return expire();
         if (!isCurrent(body.request_id)) return;
         if (!checkBase()) return render();
         if (!matches(result, body) || result.route.edit?.version !== body.version) throw new Error("预览响应已失效，请重试");
         session.previewing = false;
+        session.summary = previewSummary(body, result);
         change({ ...result.route, preferred_side: route.preferred_side }, result.groups);
       } catch (error) {
         if (!isCurrent(body.request_id)) return;
         session.previewing = false;
+        if (error.name === 'TimeoutError' || error.name === 'AbortError') return expire();
+        if (error instanceof TypeError && /fetch|network|offline/i.test(error.message)) {
+          return fail(new Error(`网络连接失败，请检查连接后重试：${error.message}`));
+        }
         fail(error);
+      } finally {
+        active.clear();
+        if (pending === active) pending = null;
       }
     }
 
@@ -282,7 +343,7 @@
       }
       if (!isCurrent(body.request_id)) return;
       if (!checkBase()) return render();
-      if (!matches(result, body) || (side && result.route.preferred_side !== body.preferred_side)) {
+      if (!matches(result, body) || (order && !same(ids(result.route), body.ordered_ids)) || (side && result.route.preferred_side !== body.preferred_side)) {
         session.saving = false;
         return fail(Object.assign(new Error("确认响应与草稿不符，请载入最新计划核对"), { code: "ROUTE_CONFLICT" }));
       }
@@ -304,7 +365,7 @@
       if (restoreFailed) onError("通行偏好已保存，未能恢复本次入口和票种预览");
     }
 
-    return { get state() { return session; }, begin, cancel, reset, undo, redo, prefer, select, selectRange, selectLeg,
+    return { get state() { return session; }, begin, cancel, cancelPreview, reset, undo, redo, prefer, select, selectRange, selectLeg,
       pathFor, waypointsFor, setPath, removePath, preview, move, toggleLock, save, changes, checkBase,
       get paths() { return pathsOf(session?.route); } };
   }
