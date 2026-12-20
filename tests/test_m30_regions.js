@@ -27,21 +27,54 @@ assert.deepEqual(store.merge([b,a],[{id:'b',deleted:true}]),[a]);
 assert.equal(cells.tint('#000000'),'#919191');
 assert.equal(idx.path(snapshot).split('M').length-1,n-2);
 async function offline(){
-  const db=new Map(), sent=[];
-  let rows, online=false;
-  const config={store:{async getMeta(k){return db.get(k)},async setMeta(k,v){db.set(k,structuredClone(v))}},
-    online:()=>online, onChange:r=>{rows=r}, onError:e=>{throw e}, request:async body=>{sent.push(body);return {regions:store.merge([],body.changes)}}};
+  const db=require('../static/core/idb_store.js').createMemoryStore();
   const scope={user_id:'u',event_code:'C109',map_id:'e123'};
-  const local=store.create(config); local.open(scope); await local.save([a]);
-  assert.equal(rows.length,1); assert.equal(sent.length,0);
-  const restored=store.create(config);
-  for(const delta of [{map_id:'e7'},{event_code:'C110'},{user_id:'v'},{}]) {
-    restored.open({...scope,...delta}); await new Promise(setImmediate);
-    assert.equal(rows.length,Object.keys(delta).length?0:1);
+  const key='regions:v1:'+JSON.stringify(['u','C109','e123']);
+  const sent=[], errors=[];
+  let remote=[], release, started;
+  const waiting=new Promise(resolve=>{started=resolve});
+  const barrier=new Promise(resolve=>{release=resolve});
+  function client(online,delay=false){
+    return store.create({store:db,online:()=>online,onChange:()=>{},onError:e=>errors.push(e),
+      async request(body){
+        assert.equal(body.user_id,'u');assert.equal(body.event_code,'C109');
+        sent.push(...body.changes);
+        remote=store.merge(remote,body.changes);
+        const regions=structuredClone(remote);
+        if(delay){delay=false;started();await barrier;}
+        return {regions};
+      }});
   }
-  assert.deepEqual(rows[0].cell_keys,snapshot);
-  online=true; await restored.refresh(); assert.equal(sent.flatMap(r=>r.changes).length,1);
-  assert.equal(rows[0].id,'a');
-  console.log('M30 region history, geometry, layers and offline restore OK');
+  const left=client(false),right=client(false);
+  await Promise.all([left.open(scope),right.open(scope)]);
+  await Promise.all([left.save([a]),right.save([b])]);
+  assert.deepEqual((await db.getMeta(key)).pending.map(c=>c.id).sort(),['a','b']);
+  left.reset();right.reset();
+  for(const delta of [{user_id:'other'},{event_code:'C110'}]){
+    const other=client(false);await other.open({...scope,...delta});await other.save([{...a,id:'foreign'}]);
+  }
+  const cold=client(true,true),writer=client(false);
+  const replay=cold.restore('u','C109',['e7','e123']);
+  await waiting;await writer.open(scope);
+  await writer.save([{id:'a',deleted:true},{...b,note:'newer'},{...a,id:'c'}]);
+  release();await replay;
+  assert.deepEqual(remote.map(r=>r.id).sort(),['b','c']);
+  assert.equal(remote.find(r=>r.id==='b').note,'newer');
+  assert.deepEqual((await db.getMeta(key)).rows,remote);
+  assert.deepEqual((await db.getMeta(key)).pending,[]);
+  assert(!sent.some(r=>r.id==='foreign'||'localRevision' in r));
+  await writer.save([{id:'b',deleted:true}]);await cold.refresh();
+  assert.deepEqual(remote.map(r=>r.id),['c']);
+  const legacy={rows:[a],pending:[a]};await db.setMeta(key,legacy);
+  let finish,begin;
+  const blocked=new Promise(r=>{finish=r}), ready=new Promise(r=>{begin=r});
+  const account=store.create({store:db,online:()=>true,onChange:()=>{},onError:e=>errors.push(e),
+    request:async()=>{begin();await blocked;return {regions:[a]}}});
+  const old=account.restore('u','C109',['e123']);await ready;account.reset();finish();await old;
+  assert.deepEqual(await db.getMeta(key),legacy);
+  await cold.refresh();assert.deepEqual((await db.getMeta(key)).pending,[]);
+  assert.deepEqual(errors,[]);
+  console.log('M30 history, geometry, concurrent writes, stale reply, cold replay, legacy and isolation OK');
 }
-offline().catch(e=>{console.error(e);process.exitCode=1});
+const watchdog=setTimeout(()=>{throw Error('region replay timed out')},8000);
+offline().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>clearTimeout(watchdog));
