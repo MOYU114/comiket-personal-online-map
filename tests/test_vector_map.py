@@ -33,7 +33,7 @@ def _load_fetch_maps_module():
 class TestVectorMapPipeline(unittest.TestCase):
     def test_vector_svg_assets_are_valid_pure_vectors(self) -> None:
         target_ratio = 1800.0 / 1270.0
-        for map_id in ("e123", "e7", "w12"):
+        for map_id in ("e123", "e7", "w12", "s12"):
             svg_path = MAPS_DIR / f"{map_id}.svg"
             png_path = MAPS_DIR / f"{map_id}.png"
             self.assertTrue(svg_path.is_file(), f"Missing vector SVG: {svg_path}")
@@ -49,6 +49,7 @@ class TestVectorMapPipeline(unittest.TestCase):
             self.assertTrue(root.tag.endswith("svg"))
             vb_str = root.attrib.get("viewBox", "")
             parts = [float(v) for v in vb_str.split()]
+            self.assertEqual(parts, [0, 0, 1031.81, 728.504])
             self.assertEqual(len(parts), 4, f"Invalid viewBox in {map_id}.svg: {vb_str!r}")
             vb_ratio = parts[2] / parts[3]
             ratio_err = abs(vb_ratio - target_ratio) / target_ratio
@@ -61,17 +62,20 @@ class TestVectorMapPipeline(unittest.TestCase):
 
     def test_event_config_uses_svg_and_coords_alignment_zero_drift(self) -> None:
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        for map_id in ("e123", "e7", "w12"):
+        self.assertEqual(list(cfg["maps"]), ["e123", "e7", "w12", "s12"])
+        for map_id in ("e123", "e7", "w12", "s12"):
+            self.assertEqual(cfg["maps"][map_id]["id"], map_id)
             m = cfg["maps"][map_id]
             self.assertEqual(m["image"], f"/maps/{map_id}.svg")
-            self.assertEqual(m["width"], 1800)
-            self.assertEqual(m["height"], 1270)
+            self.assertEqual(m["width"], 1031.81)
+            self.assertEqual(m["height"], 728.504)
 
         # Verify T2-2 key regression anchor booths resolve to exact normalized coordinates
         anchors = [
             ("東1 ア-04ab", "e123", "東1"),
             ("東2 ス-27ab", "e123", "東2"),
             ("東7 I-13ab", "e7", "東7"),
+            ("南1 t-44a", "s12", "南1"),
             ("西1 ひ-04a", "w12", "西1"),
         ]
         for booth, exp_map, exp_hall in anchors:

@@ -591,7 +591,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"error": "无效的届次"}, HTTPStatus.BAD_REQUEST)
                     return
                 req_map_id = (qs.get("map_id") or [""])[0].strip().lower()
-                if req_map_id and req_map_id not in ("e123", "e7", "w12"):
+                if req_map_id and req_map_id not in cfg["maps"]:
                     self._send_json({"error": f"无效的地图分图 ID：{req_map_id}"}, HTTPStatus.BAD_REQUEST)
                     return
                 payload = get_booth_cells_for_map(event_code=event_code, map_id=req_map_id or None)

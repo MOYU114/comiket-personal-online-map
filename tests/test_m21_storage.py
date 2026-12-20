@@ -266,6 +266,19 @@ class TestBoothStorage(unittest.TestCase):
         self.assertEqual(saved["budget"], 5000)
         self.assertIn(saved["notes"], ("端甲", "端乙"))
 
+    def test_m32_south_route_api(self):
+        self.start_http()
+        south = [self.create(address, priority="A") for address in ("南2b1", "南2b20")]
+        for east in (False, True):
+            expected = [self.create("東7 A-10b", priority="A")["id"]] if east else []
+            status, route = self.request("GET", path="/api/route?day=1")
+            self.assertEqual(status, 200)
+            json.dumps(route, allow_nan=False)
+            self.assertEqual([s["booth_id"] for s in route["steps"]], expected)
+            self.assertIn("南馆路线暂不可用", route["warnings"][0]["message"])
+            self.assertCountEqual([b["id"] for b in db.list_user_booths(OWNER)],
+                                  [b["id"] for b in south] + expected)
+
     def start_http(self):
         backup = patch.object(server, "schedule_gcs_backup")
         self.backup = backup.start()

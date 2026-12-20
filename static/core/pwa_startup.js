@@ -119,8 +119,16 @@
     const version = nav?.graph_version ?? null;
     const result = (state,reason) => ({state,map_id:id,graph_version:version,reason});
     if (!nav || nav.event !== cfg.event_code) return result("error","活动路网不可用");
+    if (cfg.graph_version != null && cfg.graph_version !== version) return result("stale","路网版本过期");
+    if (!cfg.event_code || !nav.maps || typeof nav.maps !== "object" || Array.isArray(nav.maps) ||
+        !Object.keys(nav.maps).length) return result("error","路网缺失或损坏");
+    if (id === "s12" && cfg.maps.s12.route_optional_when_missing === true && !Object.hasOwn(nav.maps,id)) {
+      return result("missing",cfg.maps.s12.route_unavailable_message || "南馆路线暂不可用");
+    }
+    if (id === "s12" && ![nav.maps[id]?.scale_x,nav.maps[id]?.scale_y].every(v=>Number.isFinite(v) && v>0)) {
+      return result("error","路网损坏");
+    }
     if (window.ComiketRouter?.graphStatus) return window.ComiketRouter.graphStatus(nav,id,cfg.graph_version);
-    if (cfg.graph_version && cfg.graph_version !== version) return result("stale","路网版本过期");
     const {nodes,edges} = nav.maps?.[id] || {};
     const index = n => Number.isInteger(n) && n >= 0 && n < nodes.length;
     if (!Array.isArray(nodes) || !nodes.length || !nodes.every(n=>Array.isArray(n) && n.length>=2 && n.every(Number.isFinite)) ||
@@ -138,9 +146,14 @@
       return await res.json();
     } finally { clearTimeout(timer); }
   }
+  function routeTargets() {
+    return ui.booths.filter(b=>b.day===(ui.day || 1) && b.priority!=="NONE" && b.map_id);
+  }
   function canPlan() {
-    return ui.booths.filter(b=>b.day===(ui.day || 1) && b.priority!=="NONE" && b.map_id)
-      .every(b=>graphStatus(b.map_id).state==="ready") && [...graphStates.values()].some(s=>s.state==="ready");
+    const targets = routeTargets();
+    const required = targets.filter(b=>graphStatus(b.map_id).state!=="missing");
+    if (!targets.length) return [...graphStates.values()].some(s=>s.state==="ready");
+    return required.length>0 && required.every(b=>graphStatus(b.map_id).state==="ready");
   }
   async function bounded(task) {
     let timer;
@@ -175,7 +188,9 @@
         catch (_) { return [id,{state:"error",map_id:id,graph_version:null,reason:"路网损坏"}]; }
       }));
       const ready = ids.filter(id=>graphStatus(id).state==="ready");
-      const bad = ids.filter(id=>graphStatus(id).state!=="ready");
+      const bad = ids.filter(id=>!["ready","missing"].includes(graphStatus(id).state));
+      const notice = graphStatus("s12").state==="missing" && routeTargets().some(b=>b.map_id==="s12")
+        ? graphStatus("s12").reason : null;
       if (!ready.length) {
         window.ComiketRouter?.setNavGraph(null);
         window.__COMIKET_NAV_GRAPH__=null;
@@ -185,9 +200,10 @@
         window.__COMIKET_NAV_GRAPH__=valid;
       }
       if (bad.length) failure=`${bad.join("、")} ${graphStatus(bad[0]).reason || "路网不可用"}`;
+      if (notice) failure=bad.length ? `${failure} · ${notice}` : notice;
       if (!canPlan()) return;
       bar.textContent="动线计算中，清单可用";
-      if (!bad.length) failure="动线恢复失败";
+      if (!bad.length) failure=notice ? `动线恢复失败 · ${notice}` : "动线恢复失败";
       if (ui.authState==="offline") {
         const route = await bounded(provider.localRoute({day},user.id));
         if (!current() || !(await authorizedLocal(ComiketIDBStore.getStore(),user.id,epoch)) || !current()) return;
@@ -197,7 +213,7 @@
         token = routeRefresh;
         if (!await refresh) return;
       }
-      if (!bad.length) failure=null;
+      if (!bad.length) failure=notice;
     } catch (_) {
       if (current()) { token = ++routeRefresh; ui.routeLoading=false; emit("route","unavailable"); }
     }

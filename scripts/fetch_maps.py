@@ -76,8 +76,8 @@ def sanitize_vector_svg(raw_svg: str) -> str:
     return out
 
 
-def convert_pdf_to_svg(pdf_path: Path, out_svg: Path) -> dict[str, float | int | str]:
-    """Convert page 0 of an official Comiket B4 PDF directly into a pure lossless vector SVG."""
+def convert_pdf_to_svg(pdf_path: Path, out_svg: Path, page_index: int = 0) -> dict[str, float | int | str]:
+    """Convert a selected page of an official Comiket B4 PDF directly into a pure lossless vector SVG."""
     try:
         import fitz  # type: ignore
     except ImportError as exc:
@@ -90,7 +90,7 @@ def convert_pdf_to_svg(pdf_path: Path, out_svg: Path) -> dict[str, float | int |
     try:
         if len(doc) == 0:
             raise ValueError(f"PDF has no pages: {pdf_path}")
-        page = doc[0]
+        page = doc[page_index]
         rect = page.rect
         raw_svg = page.get_svg_image(text_as_path=True)
     finally:
@@ -126,8 +126,8 @@ def fetch_and_render(event: str, local_pdf_dir: Path | None = None, out_dir: Pat
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        for map_id, tpl in MAP_FILES.items():
-            pdf_name = tpl.format(event=event)
+        for index, map_id in enumerate((*MAP_FILES, "s12") if event == "C109" else MAP_FILES):
+            pdf_name = "C109Map_all_B4.pdf" if event == "C109" else MAP_FILES[map_id].format(event=event)
             out_svg = out_dir / f"{map_id}.svg"
 
             if local_pdf_dir is not None:
@@ -139,10 +139,11 @@ def fetch_and_render(event: str, local_pdf_dir: Path | None = None, out_dir: Pat
                 url = f"{base_url}/{pdf_name}"
                 pdf_path = tmp_dir / pdf_name
                 print(f"Downloading {url} ...")
-                urllib.request.urlretrieve(url, pdf_path)
+                if not pdf_path.exists():
+                    urllib.request.urlretrieve(url, pdf_path)
 
             print(f"Converting {pdf_name} -> {out_svg.name} (pure vector, text_as_path=True) ...")
-            stats = convert_pdf_to_svg(pdf_path, out_svg)
+            stats = convert_pdf_to_svg(pdf_path, out_svg, index if event == "C109" else 0)
             results.append(stats)
             print(
                 f"Saved {out_svg.name}: {stats['raw_kb']} KB raw / {stats['gzip_kb']} KB gzip "
