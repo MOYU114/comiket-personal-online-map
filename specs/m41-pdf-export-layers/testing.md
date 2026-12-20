@@ -16,4 +16,4 @@
 
 ## 远端执行记录
 
-待推送后填入特性提交 SHA 与 GitHub Actions 双环境 run ID；在远端两项 verify 均成功前不得标记为 READY_FOR_REVIEW。
+首次特性提交 `8bcde0b6100e4d4d824da2d93e69f23d56041eaf` 的 GitHub Actions run `50606452245` 已完成：`with-pymupdf` job `156152736489` 成功，`without-pymupdf` job `156152736897` 成功。文档同步提交后将以最终 SHA 重新触发并记录双环境 CI。
