@@ -7,12 +7,12 @@ reviewed_commit: d56905e1e62c2739aa3482b8fd1c4eb08364ba41
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: gemini
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T18:39:00+08:00
+updated_at: 2026-12-20T18:38:17+08:00
 ---
 
 # M42 独立审核记录：桌面齐屏三区布局 + 右侧清单独立滚动 + 地图/清单双向联动高亮
@@ -35,5 +35,8 @@ updated_at: 2026-12-20T18:39:00+08:00
 
 ## 3. 审核结论
 代码克制、复用现有 M40 与 `focusBooth` 链路、无安全/CSP 违规、M40 与 M42 真 Chrome 回归全部通过，准予合入 `main`。
+
+### 主管终审 · 走 GitHub PR（2026-12-20 18:38 开单）
+合入脚本把本单做成 PR（分支 `merge/phase-m42`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
