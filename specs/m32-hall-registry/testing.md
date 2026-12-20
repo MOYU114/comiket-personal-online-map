@@ -19,3 +19,5 @@ R1 计划：双端同日南2b1、b20，混排東7，跨日、补图恢复及 API
 R1 计划：Node VM 驱动真实 startRoute/canPlan，断言配置开关、仅南、混排、异常图与恢复；双端专项及严格全量各一次。浏览器不重试。
 
 Node VM 启动断言通过（另以 23e37b7 真图 s12 验证 ready），收录为 `node tests/test_m32_startup.js [可选路网文件]`。`python3 -m unittest discover -s tests -k test_m32_south` 2/2 通过，含 Python/JS 与 HTTP 200 两次。
+
+`7271b4892cb402c97c18da90b9baef530cc64d1d` 单次 `COMIKET_PERF_STRICT=1 python3 scripts/agent_guard.py run-tests` 退出失败：without-pymupdf test_tc_m13_08_performance_benchmark 40 摊最短 568.11 ms，要求 <500 ms；保留输出末段另见 FAILED，未取得另一环境完整明细。不复跑，不提审，待 M31 进入 main 和混排界面验证。
