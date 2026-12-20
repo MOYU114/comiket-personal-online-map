@@ -74,6 +74,7 @@
 | **—** | [archive/fix-e123-open-aisles](./archive/fix-e123-open-aisles/) | 已合入 `main`（`1478a16`） | ✅ 已归档（合入时自动） | [phase-fix-e123-open-aisles-review.md](../docs/reviews/phase-fix-e123-open-aisles-review.md) |
 | **—** | [archive/m42-viewport-sync-layout](./archive/m42-viewport-sync-layout/) | 已合入 `main`（`61345cf`） | ✅ 已归档（合入时自动） | [phase-m42-review.md](../docs/reviews/phase-m42-review.md) |
 | **—** | [archive/v1.0.0-release-docs](./archive/v1.0.0-release-docs/) | 已合入 `main`（`c8c6840`） | ✅ 已归档（合入时自动） | [phase-v1-0-0-docs-review.md](../docs/reviews/phase-v1-0-0-docs-review.md) |
+| **—** | [archive/fix-android-offline-sync](./archive/fix-android-offline-sync/) | 已合入 `main`（`353cfec`） | ✅ 已归档（合入时自动） | [phase-fix-android-offline-sync-review.md](../docs/reviews/phase-fix-android-offline-sync-review.md) |
 
 ## 跨模块架构与设计稿
 - 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)
