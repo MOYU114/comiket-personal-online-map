@@ -53,7 +53,8 @@ def _rewrite_index_html_for_capacitor(html: str) -> str:
     out = html
     for old, new in replacements:
         out = out.replace(old, new)
-    return out.replace('src="/core/', 'src="./core/')
+    out = out.replace('src="/core/', 'src="./core/')
+    return re.sub(r'((?:src|href)=")/([^/"]+\.(?:css|js))"', r'\1./\2"', out)
 
 
 def sync_mobile_assets(dest_dir: Path | None = None) -> dict[str, int]:

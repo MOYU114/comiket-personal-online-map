@@ -204,6 +204,7 @@ function showToast(msg) {
 let routeRefresh = 0;
 const routeEditor = window.ComiketRouteEditorUI.create({
   ui, provider: boothData, render: renderAll, toast: showToast, escapeHtml, reload: loadUserData, focus: focusBooth,
+  refresh: () => refreshRouteAndRender(),
   prepare() {
     if (regionEditor.active()) { showToast("请先完成或取消区域标记"); return false; }
     if (boothSession) {
@@ -221,6 +222,9 @@ const routeEditor = window.ComiketRouteEditorUI.create({
   saved(result, changedOrder) {
     routeRefresh++;
     ui.booths = result.booths;
+    const owner = ui.user, token = routeRefresh, epoch = window.ComiketStartup?.epoch;
+    if (!boothData.isOffline) void ComiketDrafts.remember(ui, result.route,
+      () => owner === ui.user && epoch === window.ComiketStartup?.epoch && token === routeRefresh);
     const finish = () => {
       if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
       showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
@@ -909,7 +913,7 @@ function displayConfirmedRoute(route) {
 }
 
 async function refreshRouteAndRender(startup = false) {
-  if (!ui.config) return false;
+  if (!ui.config || ui.routeDraft || ui.editingRoute) return false;
   if (!boothData.isOffline && window.ComiketStartup?.canPlan?.() === false) {
     window.ComiketStartup.startRoute(boothData);
     return false;
@@ -918,27 +922,56 @@ async function refreshRouteAndRender(startup = false) {
   const owner = ui.user, epoch = window.ComiketStartup?.epoch;
   const token = ++routeRefresh;
   const day = ui.day || 1;
-  const selected = ui.day;
-  const current = () => owner===ui.user && epoch===window.ComiketStartup?.epoch && token===routeRefresh && selected===ui.day && !ui.routeDraft;
+  const selected = ui.day, cfg = ui.config, booths = ui.booths;
+  const current = () => owner === ui.user && cfg === ui.config && booths === ui.booths &&
+    epoch === window.ComiketStartup?.epoch && token === routeRefresh && selected === ui.day && !ui.routeDraft && !ui.editingRoute;
   const finish = startup || boothData.isOffline ? null : window.ComiketStartup?.calculating?.(()=>{
     if (current()) refreshRouteAndRender().catch(()=>{});
   });
   let failed=false;
   ui.routeLoading = true;
   document.getElementById("btnAnimate").disabled = true;
+  let local;
   try {
-    const route = await boothData.planRoute({ day, ticketType: ui.ticketByDay[day] });
+    const ticketType = ui.ticketByDay[day];
+    if (!boothData.isOffline && owner && selected) {
+      const row = await ComiketDrafts.readPlan(owner, cfg, day, current);
+      if (!current()) return false;
+      try { local = ComiketDrafts.rebuild(row, booths, day, cfg, ticketType); }
+      catch (_) { window.ComiketStartup?.emit('route','local-unavailable'); }
+      const offlineNow = !navigator.onLine || ui.authState === 'offline' || boothData.isOffline;
+      // A locally rebuilt route carries an offline hash. Keep it visible as a
+      // fallback while offline, but never replace the online baseline before
+      // the server has supplied its matching edit.version.
+      if (local && offlineNow) displayConfirmedRoute(local);
+      if (!current()) return false;
+      if (offlineNow) return !!local;
+    }
+    const route = await boothData.planRoute({ day, ticketType });
     if (!current()) return false;
-    displayConfirmedRoute(route);
+    if (route?.day!==day || !Array.isArray(route.steps)) throw new Error('动线数据不完整');
+    if (local && route.offline) return true;
+    // A legacy server may return an unconfirmed suggestion. Keep checklist order.
+    if (local && route.edit && !route.edit.fixed && !route.offline &&
+        JSON.stringify(local.steps.map(s => s.booth_id)) !== JSON.stringify(route.steps.map(s => s.booth_id))) {
+      displayConfirmedRoute(ComiketDrafts.checklistRoute(booths, day, cfg, route));
+      return true;
+    }
+    if (!boothData.isOffline) void ComiketDrafts.remember(ui,route,current);
+    if (local && JSON.stringify({...local,offline:undefined})===JSON.stringify(route)) delete local.offline;
+    else displayConfirmedRoute(route);
     return true;
   } catch (error) {
     if (!current()) return false;
     ui.routeLoading = false;
-    switchGuidanceRoute(null);
+    if (!local) switchGuidanceRoute(null);
     renderAll();
     failed=true;
     throw error;
-  } finally { finish?.(failed); }
+  } finally {
+    if (current()) ui.routeLoading = false;
+    finish?.(failed);
+  }
 }
 
 const PFILTER_LABELS = {

@@ -236,7 +236,7 @@
     if (String(snapshot?.userId)!==id || !Array.isArray(snapshot.booths) || !(await authorizedLocal(store,id,epoch))) return;
 
     if (finished || ui.user || sessionStorage.getItem(binding)!==id || !(await authorizedLocal(store,id,epoch))) return;
-    if (generation !== epoch || finished || ui.user) return;
+    if (generation !== epoch || finished || ui.user || ui.config !== cfg) return;
     local=true; ui.user=user; ui.authState="offline";
     ui.booths=ComiketIDBStore.applyPendingOps(snapshot.booths,ops);
     renderUserArea(); buildDayTabs(); renderAll(); startRoute(provider);

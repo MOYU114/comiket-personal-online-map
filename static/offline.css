@@ -145,3 +145,7 @@
     padding-top: 6px;
   }
 }
+
+/* Keep connection and graph retry buttons behind the full-screen draft editor. */
+body.route-editor-open #cmkConnection,
+body.route-editor-open #startupRoute { display: none; }
