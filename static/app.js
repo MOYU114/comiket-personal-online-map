@@ -51,19 +51,17 @@ const simState = {
 };
 
 const OVERVIEW_ZONES = {
-  e123: { x: 760,  y: 780, w: 490, h: 250, label: "東1・2・3ホール", sub: "1日目主战场 · 東1ア壁摊集中" },
-  e7:   { x: 260,  y: 760, w: 300, h: 270, label: "東7ホール",       sub: "2/3日目 · 男性向/原创" },
-  w12:  { x: 1300, y: 660, w: 340, h: 240, label: "西1・西2ホール (1F)", sub: "3日目 · 原创/设计/壁摊" },
-  s12:  { x: 260, y: 310, w: 340, h: 210, label: "南1・南2ホール", sub: "a–t" },
-  w3:   { x: 1300, y: 310, w: 340, h: 210, label: "西3・西4ホール (4F)", sub: "企業ブース" },
+  e123: { x: 740,  y: 760, w: 500, h: 280, label: "東1・2・3ホール", sub: "東1F · 片假名区" },
+  e7:   { x: 240,  y: 760, w: 320, h: 280, label: "東7ホール",       sub: "東1F · A–W 区" },
+  w12:  { x: 1300, y: 660, w: 380, h: 280, label: "西1・西2ホール",   sub: "西1F · 平假名区" },
+  s12:  { x: 1300, y: 290, w: 380, h: 250, label: "南1・南2ホール",   sub: "南1F · a–t 区（南2上 / 南1下）" },
 };
 
 const OVERVIEW_ANCHORS = {
-  e7:   { top: { x: 410, y: 760 },  bot: { x: 410, y: 1030 } },
-  e123: { top: { x: 1005, y: 780 }, bot: { x: 1005, y: 1030 } },
-  w12:  { top: { x: 1470, y: 660 }, bot: { x: 1470, y: 900 } },
-  s12:  { top: { x: 430, y: 310 }, bot: { x: 430, y: 520 } },
-  w3:   { top: { x: 1470, y: 310 }, bot: { x: 1470, y: 520 } },
+  e7:   { top: { x: 400, y: 760 },  bot: { x: 400, y: 1040 } },
+  e123: { top: { x: 990, y: 760 },  bot: { x: 990, y: 1040 } },
+  w12:  { top: { x: 1490, y: 660 }, bot: { x: 1490, y: 940 } },
+  s12:  { top: { x: 1490, y: 290 }, bot: { x: 1490, y: 540 } },
 };
 
 // ========== API & SANITIZATION HELPERS ==========
@@ -1538,12 +1536,12 @@ function renderOverviewMap(svg, route) {
     <text x="60" y="80" font-size="34" font-weight="800" fill="#0f172a">${escapeHtml(ui.config.venue)} ${escapeHtml(ui.config.event_code)} 全场动线总览</text>
     <text x="60" y="118" font-size="18" fill="#64748b">点击任意展馆块可进入该馆官方详细平面图 · 当前显示：${escapeHtml(dayLabel)}</text>
 
-    <path d="M 560 895 L 760 895" stroke="#cbd5e1" stroke-width="26" stroke-linecap="round" />
-    <text x="660" y="870" text-anchor="middle" font-size="15" font-weight="700" fill="#475569">东联络通道 (~7分)</text>
-    <path d="M 1005 780 L 1005 630 L 1300 630 L 1300 720" fill="none" stroke="#cbd5e1" stroke-width="26" stroke-linejoin="round" />
-    <text x="1152" y="608" text-anchor="middle" font-size="15" font-weight="700" fill="#475569">東ガレリア 联络大道 (~11分)</text>
-    <path d="M 1470 520 L 1470 660" stroke="#cbd5e1" stroke-width="24" />
-    <text x="1575" y="595" text-anchor="middle" font-size="14" font-weight="700" fill="#475569">扶梯 1F↔4F (~5分)</text>
+    <path d="M 560 900 L 740 900" stroke="#cbd5e1" stroke-width="26" stroke-linecap="round" />
+    <text x="650" y="875" text-anchor="middle" font-size="15" font-weight="700" fill="#475569">东联络通道 (~7分)</text>
+    <path d="M 990 760 L 990 615 L 1260 615 L 1260 760 L 1300 760" fill="none" stroke="#cbd5e1" stroke-width="26" stroke-linejoin="round" />
+    <text x="1125" y="592" text-anchor="middle" font-size="15" font-weight="700" fill="#475569">東ガレリア 联络大道 (~11分)</text>
+    <path d="M 1490 540 L 1490 660" stroke="#cbd5e1" stroke-width="24" />
+    <text x="1605" y="605" text-anchor="middle" font-size="15" font-weight="700" fill="#475569">西南联络通道 (~5分)</text>
 
     <rect x="920" y="1095" width="380" height="72" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="3" />
     <text x="1110" y="1128" text-anchor="middle" font-size="20" font-weight="800" fill="#065f46">🚉 国际展示场站 / 正门广场方向</text>
@@ -1554,21 +1552,20 @@ function renderOverviewMap(svg, route) {
     const zBooths = dayBooths.filter(b => b.map_id === zId);
     const zSel = zBooths.filter(b => b.priority !== "NONE");
     const hasSel = zSel.length > 0;
-    const isClickable = zId !== "w3";
 
     html += `
-      <g class="ov-zone" data-zone="${zId}" style="cursor:${isClickable ? "pointer" : "default"};" filter="url(#ovShadow)">
+      <g class="ov-zone" data-zone="${zId}" style="cursor:pointer;" filter="url(#ovShadow)">
         <rect x="${z.x}" y="${z.y}" width="${z.w}" height="${z.h}" rx="18"
           fill="${hasSel ? "#ffffff" : "#f8fafc"}" stroke="${hasSel ? "#2563eb" : "#cbd5e1"}" stroke-width="${hasSel ? 4 : 2}" />
-        <text x="${z.x + 24}" y="${z.y + 44}" font-size="26" font-weight="800" fill="#0f172a">${z.label}</text>
+        <text x="${z.x + 24}" y="${z.y + 44}" font-size="25" font-weight="800" fill="#0f172a">${z.label}</text>
         <text x="${z.x + 24}" y="${z.y + 72}" font-size="15" fill="#64748b">${z.sub}</text>
-        <rect x="${z.x + z.w - 122}" y="${z.y + 18}" width="102" height="36" rx="18" fill="${hasSel ? "#2563eb" : "#e2e8f0"}" />
-        <text x="${z.x + z.w - 71}" y="${z.y + 42}" text-anchor="middle" font-size="16" font-weight="800" fill="${hasSel ? "#fff" : "#475569"}">已选 ${zSel.length}/${zBooths.length}</text>
+        <rect x="${z.x + z.w - 126}" y="${z.y + 18}" width="106" height="36" rx="18" fill="${hasSel ? "#2563eb" : "#e2e8f0"}" />
+        <text x="${z.x + z.w - 73}" y="${z.y + 42}" text-anchor="middle" font-size="16" font-weight="800" fill="${hasSel ? "#fff" : "#475569"}">已选 ${zSel.length}/${zBooths.length}</text>
     `;
-    const maxList = Math.min(5, zSel.length);
+    const maxList = Math.min(z.h >= 270 ? 5 : 4, zSel.length);
     for (let i = 0; i < maxList; i++) {
       const b = zSel[i];
-      const yy = z.y + 108 + i * 28;
+      const yy = z.y + 106 + i * 26;
       html += `
         <rect x="${z.x + 24}" y="${yy - 16}" width="24" height="20" rx="5" fill="${escapeHtml(prioMeta(b.priority).color)}" />
         <text x="${z.x + 36}" y="${yy - 1}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${escapeHtml(b.priority)}</text>
@@ -1591,7 +1588,7 @@ function renderOverviewMap(svg, route) {
     for (let i = 0; i < zoneSeq.length - 1; i++) {
       const a = OVERVIEW_ANCHORS[zoneSeq[i]], b = OVERVIEW_ANCHORS[zoneSeq[i + 1]];
       if (!a || !b) continue;
-      const useBottom = i % 2 === 1 && zoneSeq[i] !== "w3" && zoneSeq[i + 1] !== "w3";
+      const useBottom = i % 2 === 1 && zoneSeq[i] !== "s12" && zoneSeq[i + 1] !== "s12";
       const p1 = useBottom ? a.bot : a.top;
       const p2 = useBottom ? b.bot : b.top;
       const mx = (p1.x + p2.x) / 2;

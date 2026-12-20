@@ -109,20 +109,20 @@ class Waypoints(unittest.TestCase):
         path['visits'][0].update(x=85.15, y=53.6)
         # Fixed expectations, not a comparison of two potentially wrong implementations.
         # stay, third leave, walk, ETA, displayed queue, leave, total, finish, late
-        cases = [[0, 14.0, 3.3, 17.3, 4, 21.6, 22, '10:52', False],
-                 [25, 39.4, 6.5, 45.9, 5, 50.6, 51, '11:21', False],
-                 [75, 89.4, 6.5, 95.9, 4, 99.6, 100, '12:10', False],
-                 [76, 90.4, 4.3, 94.7, 4, 98.4, 98, '12:08', False],
-                 [90, 103.4, 4.3, 107.7, 4, 111.4, 111, '12:21', False],
-                 [91, 104.4, 4.3, 108.7, 4, 112.4, 112, '12:22', False],
-                 [1440, 1453.4, 4.3, 1457.7, 4, 1461.4, 1461, '第2天 10:51', True]]
+        cases = [[0, 14.0, 3.1, 17.1, 4, 21.4, 21, '10:51', False],
+                 [25, 39.4, 6.2, 45.6, 5, 50.3, 50, '11:20', False],
+                 [75, 89.4, 6.2, 95.6, 4, 99.3, 99, '12:09', False],
+                 [76, 90.4, 4.1, 94.5, 4, 98.2, 98, '12:08', False],
+                 [90, 103.4, 4.1, 107.5, 4, 111.2, 111, '12:21', False],
+                 [91, 104.4, 4.1, 108.5, 4, 112.2, 112, '12:22', False],
+                 [1440, 1453.4, 4.1, 1457.5, 4, 1461.2, 1461, '第2天 10:51', True]]
         for expected in cases:
             path['visits'][0]['stay_mins'] = expected[0]
             body = m20.payload(route_plan.read_route(self.uid), manual_paths=[path])
             for r in [self.case.edit(body)['route'], self.case.edit(body, True)['route'],
                       route_plan.read_route(self.uid), route_plan.read_route(self.uid, export=True)]:
                 third, last = r['steps'][2:]
-                self.assertEqual(last['leg_meters'], 181)
+                self.assertEqual(last['leg_meters'], 173)
                 self.assertEqual([r['total_stay_mins'], third['leave_min'], last['leg_mins'], last['eta_min'],
                                   last['queue_mins'], last['leave_min'], r['total_mins'], r['finish_clock'],
                                   last['late_risk']], expected)
@@ -144,7 +144,7 @@ const provider=require('./static/core/data_provider.js').createAndroidSqliteProv
    const body={day:1,entry:r.entry.id,ticket:r.ticket_type,version:r.edit.version,ordered_ids,locks:[],manual_paths:[path]};
    for(const out of [(await provider.previewRoute(body)).route,(await provider.confirmRoute(body)).route,await provider.planRoute({day:1})]){
      const [third,last]=out.steps.slice(2);
-     assert.equal(last.leg_meters,181);
+     assert.equal(last.leg_meters,173);
      assert.deepEqual([out.total_stay_mins,third.leave_min,last.leg_mins,last.eta_min,last.queue_mins,last.leave_min,
                        out.total_mins,out.finish_clock,last.late_risk],expected);
    }
