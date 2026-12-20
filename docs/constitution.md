@@ -24,4 +24,4 @@
 | 2026-12-20 | Google 表格只保留本人授权的绑定 | 用户授权后仍看到不可用的旧目标，推送被拒 | fix-sheets-personal-only |
 | 2026-12-20 | 默认只显示用户自己的路线；没存过路线的天按清单顺序画；新摊位排到最后；只有点「重新规划」才计算 | jing 定（路线显示方案 v3） | M20、M29、M34、M35 及后续路线需求；尚未实现 |
 | 2026-12-20 | 隐私范围只指项目配置，进 GitHub 前脱敏；路线和自选位置等规划数据可在客户端与服务端互传 | jing 定 | M34 等起终点、途经点方案 |
-| 待定 | 出入口是否继续做 | jing 在考虑以后不再做 | M27、M33、M34、fix-hall-entrances，见 [venue-entrances.md](./architecture/venue-entrances.md) |
+| 2026-12-20 | 取消固定出入口：不再选入口/出口门，路线从当天首摊画到末摊 | jing 定（10:28） | M39 负责移除；M27、M33、M34、fix-hall-entrances 的出入口部分随之停用，见 [venue-entrances.md](./architecture/venue-entrances.md) |
