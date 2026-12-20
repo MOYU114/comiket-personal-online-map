@@ -66,25 +66,17 @@
     };
   }
 
-  function connect(ui, toast, build) {
+  function connect(ui, toast, editor, reset, native) {
     const access = store({open: (...args) => root.indexedDB.open(...args)});
-    const scope = () => root.ComiketData?.isOffline && !ui.user ?
+    const scope = () => native && !ui.user ?
       key({config:ui.config,day:ui.day,user:{id:"native-local"}}) : key(ui);
-    const core = root.ComiketRouteEditor;
-    // The UI factory owns the editor. Capture only this synchronous construction, never a global session.
-    let editor;
-    const create = core.create;
-    core.create = options => (editor = create(options));
-    let view;
-    try { view = build(); } finally { core.create = create; }
-    const graph = () => {
-      const nav = root.__COMIKET_NAV_GRAPH__;
-      return nav?.event === ui.config?.event_code ? version(nav.graph_version) : null;
-    };
+    const graph = () => graphId(ui.config);
     let sequence = 0;
     async function run(save) {
       const token = ++sequence, id = scope(), epoch = root.ComiketStartup?.epoch, owner = ui.user, base = ui.route;
-      const current = () => token === sequence && owner === ui.user && epoch === root.ComiketStartup?.epoch && id === scope() && base === ui.route;
+      const config = ui.config, booths = ui.booths;
+      const current = () => token === sequence && owner === ui.user && epoch === root.ComiketStartup?.epoch &&
+        config === ui.config && booths === ui.booths && id === scope() && base === ui.route;
       if (!id || !base?.edit || base.day !== ui.day || ui.routeLoading || base.is_dynamic_preview) return toast("请先加载当天动线");
       try {
         const state = editor.state;
@@ -108,16 +100,17 @@
         if (stale || draft.version !== base.edit.version) {
           if (!root.confirm("路网或计划版本变化或未知。保留草稿意图并重新规划？")) return;
         }
-        const replay = root.ComiketRoutePlan.replayPaths(draft.manual_paths, ui.booths, draft.ordered_ids, ui.config);
+        const ids = order(ui.booths, ui.day, draft.ordered_ids);
+        const replay = root.ComiketRoutePlan.replayPaths(draft.manual_paths, ui.booths, ids, ui.config);
         if (replay.invalid.length) return toast("部分手绘路径无法恢复，已保留原稿");
         document.getElementById("btnRouteEdit").click();
         const session = editor.state;
         if (!session || session.base !== base) return;
-        await editor.preview({ order: draft.ordered_ids, locks: draft.locks || [], paths: replay.paths,
-          start: draft.start, end: draft.end });
+        await editor.preview({ order: ids, locks: draft.locks || [], paths: replay.paths,
+          endpoints: { start: draft.start, end: draft.end } });
         if (!current() || editor.state !== session || session.error || session.previewing) return;
-        if ((draft.start || draft.end) && (!session.route.start && !session.route.end)) {
-          view.reset();
+        if ((draft.start && !session.route.start) || (draft.end && !session.route.end)) {
+          reset();
           return toast("当前版本尚不支持草稿端点，已保留原稿");
         }
         if (draft.preferred_side && draft.preferred_side !== session.route.preferred_side) editor.prefer(draft.preferred_side);
@@ -133,15 +126,19 @@
       button.addEventListener("click", () => run(save));
       document.getElementById(anchor).after(button);
     }
-    return view;
   }
   const plans = store({open:(...args)=>root.indexedDB.open(...args)}, 'cmk-confirmed-plans');
-  const graphId = cfg => root.__COMIKET_NAV_GRAPH__?.event === cfg.event_code ?
-    root.__COMIKET_NAV_GRAPH__.graph_version || cfg.graph_version || root.__CMK_BUILD__ : null;
+  function graphId(config) {
+    const nav = root.__COMIKET_NAV_GRAPH__;
+    if (!nav || nav.event !== config.event_code ||
+        (config.graph_version != null && config.graph_version !== nav.graph_version)) return null;
+    return version(nav.graph_version);
+  }
   function order(booths, day, ids = []) {
     const selected = booths.filter(b=>b.day===day && b.priority!=='NONE');
     const left = new Set(selected.map(b=>b.id));
-    const prior = ids.length ? ids : selected.filter(b=>b.route_order>0).sort((a,b)=>a.route_order-b.route_order).map(b=>b.id);
+    const prior = ids.length ? ids : selected.filter(b => b.route_order > 0)
+      .sort((a, b) => a.route_order - b.route_order).map(b => b.id);
     return [...prior.filter(id=>left.delete(id)),...left];
   }
   async function remember(ui, route, current) {
@@ -152,21 +149,32 @@
     if (!route.edit.fixed && JSON.stringify(ids)!==JSON.stringify(order(ui.booths,ui.day))) return;
     const manual_paths = route.manual_paths?.length ? route.manual_paths : route.edit.manual_paths || [];
     if (route.edit.invalid_manual_paths?.length || route.steps.some(s=>s.manual_path) && !manual_paths.length) return;
-    const row={ordered_ids:ids,graph_version:version(route.graph_version) || graphId(ui.config),
-      start:route.start ?? null,end:route.end ?? null,manual_paths,
-      locks:route.edit.locks || [],route,booths:JSON.stringify(ui.booths)};
-    await plans(id,row,()=>current() && id===key(ui)).catch(()=>{});
+    const row = { ordered_ids: ids, graph_version: version(route.graph_version) || graphId(ui.config),
+      start: route.start ?? null, end: route.end ?? null, manual_paths,
+      locks: route.edit.locks || [], route, booths: JSON.stringify(ui.booths) };
+    await plans(id, row, () => current() && id === key(ui)).catch(() => root.ComiketStartup?.emit('idb', 'plan-write-failed'));
   }
   async function readPlan(user,config,day,current) {
-    const row=await plans(key({user,config,day}),null,current).catch(()=>null);
-    return current() && Array.isArray(row?.ordered_ids) && row.route?.day===day ? row : null;
+    // A blocked IndexedDB upgrade must not delay M31's server request indefinitely.
+    let timer;
+    try {
+      const row = await Promise.race([
+        plans(key({user, config, day}), null, current).catch(() => null),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), 500); }),
+      ]);
+      return current() && Array.isArray(row?.ordered_ids) && row.route?.day === day ? row : null;
+    } finally { clearTimeout(timer); }
   }
   function rebuild(row,booths,day,config,ticketType) {
-    const graph=graphId(config);
-    const maps=root.__COMIKET_NAV_GRAPH__?.maps;
+    const graph = graphId(config);
+    const maps = root.__COMIKET_NAV_GRAPH__?.maps;
     if (graph && graph===row?.graph_version && row.booths===JSON.stringify(booths) &&
         (!ticketType || ticketType===row.route.ticket_type) &&
-        row.route.steps?.every(step=>maps?.[step.booth?.map_id])) return {...row.route,offline:true};
+        Array.isArray(row.route.steps) && row.route.steps.every(step => maps?.[step.booth?.map_id]) &&
+        [row.start, row.end].every(point => !point || maps?.[point.map_id]) &&
+        JSON.stringify(row.route.steps.map(s => s.booth_id)) === JSON.stringify(order(booths, day, row.ordered_ids))) {
+      return { ...row.route, offline: true };
+    }
     const options={day,config,mode:'custom',keepCompleted:true,orderedIds:order(booths,day,row?.ordered_ids),
       start:row?.start ?? null,end:row?.end ?? null,ticketType:ticketType || row?.route.ticket_type || 'early'};
     const intent = row ? restore(row, graph).draft.manual_paths : [];
@@ -183,15 +191,24 @@
     }
     route ||= root.ComiketRouter.planRoute(booths,args);
     route.offline = true;
-    route.start ??= options.start;
-    route.end ??= options.end;
+    if ((options.start && !route.start) || (options.end && !route.end)) {
+      route.warnings.push({level: 'warn', message: '部分自选起终点暂时不可用，已保留原计划。'});
+    }
+    if (replay.invalid.length) route.warnings.push({level: 'warn', message: '部分手绘路径暂时无法恢复，已保留原计划。'});
     route.manual_paths = replay.paths;
     route.preferred_side = row?.route.preferred_side ?? route.preferred_side;
     route.edit = {fixed:!!row?.route.edit?.fixed, version:'offline', side_version:'offline',
-      locks:[], invalid_locks:row?.locks || [], manual_paths:replay.paths, invalid_manual_paths:replay.invalid};
+      locks:row?.locks || [], invalid_locks:row?.locks || [], manual_paths:replay.paths, invalid_manual_paths:replay.invalid};
     return route;
   }
-  const api = { restore, store, key, connect, order, remember, readPlan, rebuild };
+  function checklistRoute(booths, day, config, server) {
+    const route = rebuild(null, booths, day, config, server.ticket_type);
+    delete route.offline;
+    route.edit = server.edit;
+    route.preferred_side = server.preferred_side;
+    return route;
+  }
+  const api = { restore, store, key, connect, order, remember, readPlan, rebuild, checklistRoute };
   if (typeof module !== "undefined") module.exports = api;
   root.ComiketDrafts = api;
 })(typeof window === "undefined" ? globalThis : window);

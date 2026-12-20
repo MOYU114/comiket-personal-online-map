@@ -597,6 +597,7 @@
         event.stopImmediatePropagation();
       }
     }, true);
+    root.ComiketDrafts?.connect(ui, toast, editor, reset, provider.isOffline);
     return { visible, move, update, leave, reset, stationControls, selection, selectLeg: editor.selectLeg,
       pathFor: editor.pathFor, waypointsFor: editor.waypointsFor, setPath: editor.setPath, removePath: editor.removePath,
       previewPaths: () => editor.preview({ paths: editor.paths }), commitManualPath, deleteWaypointAt,

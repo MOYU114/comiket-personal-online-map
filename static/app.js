@@ -203,7 +203,7 @@ function showToast(msg) {
 }
 
 let routeRefresh = 0;
-const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.ComiketRouteEditorUI.create({
+const routeEditor = window.ComiketRouteEditorUI.create({
   ui, provider: boothData, render: renderAll, toast: showToast, escapeHtml, reload: loadUserData, focus: focusBooth,
   prepare() {
     if (regionEditor.active()) { showToast("请先完成或取消区域标记"); return false; }
@@ -222,8 +222,9 @@ const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.Com
   saved(result, changedOrder) {
     routeRefresh++;
     ui.booths = result.booths;
-    const owner=ui.user, token=routeRefresh;
-    void ComiketDrafts.remember(ui,result.route,()=>owner===ui.user && token===routeRefresh);
+    const owner = ui.user, token = routeRefresh, epoch = window.ComiketStartup?.epoch;
+    if (!boothData.isOffline) void ComiketDrafts.remember(ui, result.route,
+      () => owner === ui.user && epoch === window.ComiketStartup?.epoch && token === routeRefresh);
     const finish = () => {
       if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
       showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
@@ -232,7 +233,6 @@ const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.Com
     const day = result.route?.day;
     if (hall && (hall.hasStarts(day) || hall.hasEnds(day))) {
       hall.syncRoute(result.route);
-      const epoch = window.ComiketStartup?.epoch;
       boothData.planRoute({ day, entryId: result.route.entry?.id, ticketType: result.route.ticket_type,
         mode: result.route.mode }).catch(() => null).then(route => {
           if (token !== routeRefresh || owner !== ui.user || day !== ui.day || epoch !== window.ComiketStartup?.epoch || ui.routeDraft) return;
@@ -244,7 +244,7 @@ const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.Com
     displayConfirmedRoute(result.route);
     finish();
   },
-}));
+});
 
 // M22: one merged checklist table + one shared "移到第 N 位" logic (editor scope module).
 const mergedList = window.ComiketRouteEditorList.create({
@@ -926,7 +926,7 @@ function displayConfirmedRoute(route) {
 }
 
 async function refreshRouteAndRender(startup = false) {
-  if (!ui.config) return false;
+  if (!ui.config || ui.routeDraft || ui.editingRoute) return false;
   if (!boothData.isOffline && window.ComiketStartup?.canPlan?.() === false) {
     window.ComiketStartup.startRoute(boothData);
     return false;
@@ -936,7 +936,8 @@ async function refreshRouteAndRender(startup = false) {
   const token = ++routeRefresh;
   const day = ui.day || 1;
   const selected = ui.day, cfg = ui.config, booths = ui.booths;
-  const current = () => owner===ui.user && cfg===ui.config && booths===ui.booths && epoch===window.ComiketStartup?.epoch && token===routeRefresh && selected===ui.day && !ui.routeDraft && !ui.editingRoute;
+  const current = () => owner === ui.user && cfg === ui.config && booths === ui.booths &&
+    epoch === window.ComiketStartup?.epoch && token === routeRefresh && selected === ui.day && !ui.routeDraft && !ui.editingRoute;
   const finish = startup || boothData.isOffline ? null : window.ComiketStartup?.calculating?.(()=>{
     if (current()) refreshRouteAndRender().catch(()=>{});
   });
@@ -947,18 +948,24 @@ async function refreshRouteAndRender(startup = false) {
   try {
     const ticketType = ui.ticketByDay[day];
     if (!boothData.isOffline && owner && selected) {
-      const row = await ComiketDrafts.readPlan(owner,cfg,day,current);
+      const row = await ComiketDrafts.readPlan(owner, cfg, day, current);
       if (!current()) return false;
-      try { local = ComiketDrafts.rebuild(row,booths,day,cfg,ticketType); }
+      try { local = ComiketDrafts.rebuild(row, booths, day, cfg, ticketType); }
       catch (_) { window.ComiketStartup?.emit('route','local-unavailable'); }
       if (local) displayConfirmedRoute(local);
       if (!current()) return false;
       if (!navigator.onLine || ui.authState==='offline') return !!local;
     }
-    const route = await boothData.planRoute({ day, entryId: '__route__', mode:'custom', ticketType });
+    const route = await boothData.planRoute({ day, mode: "custom", ticketType });
     if (!current()) return false;
     if (route?.day!==day || !Array.isArray(route.steps)) throw new Error('动线数据不完整');
     if (local && route.offline) return true;
+    // A legacy server may return an unconfirmed suggestion. Keep checklist order.
+    if (local && route.edit && !route.edit.fixed && !route.offline &&
+        JSON.stringify(local.steps.map(s => s.booth_id)) !== JSON.stringify(route.steps.map(s => s.booth_id))) {
+      displayConfirmedRoute(ComiketDrafts.checklistRoute(booths, day, cfg, route));
+      return true;
+    }
     if (!boothData.isOffline) void ComiketDrafts.remember(ui,route,current);
     if (local && JSON.stringify({...local,offline:undefined})===JSON.stringify(route)) delete local.offline;
     else displayConfirmedRoute(route);

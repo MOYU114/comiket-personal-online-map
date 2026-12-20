@@ -6,7 +6,7 @@ Android 离线端、iOS 与浏览器 PWA 离线、页面启动的可靠性，以
 
 ## 离线端
 - **M3（Android 离线端）**：依赖 M1 + M2 完成后的移动端矢量体验，引入同构 JS 寻路引擎、`DataProvider` 适配层与 Capacitor Android 工程 + GitHub Actions APK 自动打包。
-- **M17（iOS PWA 离线增强，Phase 1）**：面向 iPhone Safari「添加到主屏幕」的零费用离线方案（Phase 2 Capacitor TestFlight 打包本单不做）。`static/sw.js` 以 `cmk-static-v<version>` 版本化缓存缓存应用壳与 3 张官方矢量底图、`booth_cells_C109.json`、`nav_graph_C109.json` 与全部前端 JS/CSS，激活时清理旧版缓存；`/api/*` 一律不写入 Cache Storage（`/api/auth/*`、`/api/cloud/*`、`/api/booths` 等严格 Network-Only）。`static/core/idb_store.js` 负责按登录用户 ID 隔离的 IndexedDB 快照、`pendingOps` 写队列、永久 4xx 同步失败记录（`sync_failures`，DB v2）与登出清库；`static/core/data_provider.js` 的 Web Provider 在断网时读取快照、把局部 `PATCH`（已买/备注等）按序入队并复用同构 `router.js` 重算路线，恢复联网后按序重放并刷新快照；遇网络/5xx/401/408/429 保留队列稍后重试，遇 404/400 等永久 4xx 记录原因并继续重放后续条目。`static/core/idb_offline_ui.js` 注册 Service Worker、展示上次同步时间/待同步数/未同步修改数及原因、提供「预热离线包」「立即同步」与登出前先同步/未同步确认、仅 iOS Safari 非独立模式可见的可关闭「添加到主屏幕」提示；样式位于 `static/offline.css`。`backend/server.py` 仅对白名单公开数据文件开放只读 `/data/<file>`（供 Service Worker 缓存），并为 `/sw.js` 设置 `Service-Worker-Allowed: /` 与 `no-cache`，不改动 CSP。
+- **M17（iOS PWA 离线增强，Phase 1）**：面向 iPhone Safari「添加到主屏幕」的零费用离线方案（Phase 2 Capacitor TestFlight 打包本单不做）。`static/sw.js` 以 `cmk-static-v<version>` 版本化缓存缓存应用壳与四张官方矢量底图、`booth_cells_C109.json`、`nav_graph_C109.json` 与全部前端 JS/CSS，激活时清理旧版缓存；`/api/*` 一律不写入 Cache Storage（`/api/auth/*`、`/api/cloud/*`、`/api/booths` 等严格 Network-Only）。`static/core/idb_store.js` 负责按登录用户 ID 隔离的 IndexedDB 快照、`pendingOps` 写队列、永久 4xx 同步失败记录（`sync_failures`，DB v2）与登出清库；`static/core/data_provider.js` 的 Web Provider 在断网时读取快照、把局部 `PATCH`（已买/备注等）按序入队并复用同构 `router.js` 重算路线，恢复联网后按序重放并刷新快照；遇网络/5xx/401/408/429 保留队列稍后重试，遇 404/400 等永久 4xx 记录原因并继续重放后续条目。`static/core/idb_offline_ui.js` 注册 Service Worker、展示上次同步时间/待同步数/未同步修改数及原因、提供「预热离线包」「立即同步」与登出前先同步/未同步确认、仅 iOS Safari 非独立模式可见的可关闭「添加到主屏幕」提示；样式位于 `static/offline.css`。`backend/server.py` 仅对白名单公开数据文件开放只读 `/data/<file>`（供 Service Worker 缓存），并为 `/sw.js` 设置 `Service-Worker-Allowed: /` 与 `no-cache`，不改动 CSP。
 
 ## 启动可靠性
 - **P0 修复（2026-12-19，部署后手机空白）**：`backend/server.py` 启动时对 `static/` 全部文件与 `data/*.json|*.svg` 计算内容哈希（`compute_build_id`，可用环境变量 `CMK_BUILD_ID` 覆盖），下发 `/sw.js` 与 `/index.html` 时替换 `__CMK_BUILD__` 占位符。Service Worker 缓存名含该哈希，任何前端或数据改动都会让 `sw.js` 字节变化，触发新 SW 安装（`cache: "reload"` 预缓存）并清理旧缓存；导航与应用壳改为 Network-First（4 秒超时后才回退缓存），在线时页面始终与当前部署的 API 匹配，离线仍用同一版本的完整预缓存；`index.html` 引用的每个脚本/样式都必须在预缓存清单内（测试强制）。`static/core/startup_guard.js` 在所有样式与脚本之前加载：启动前出现同源脚本错误或加载失败、或 `boot()` 失败时，在线则自动清掉 Service Worker 与 `cmk-static-v*` 缓存并重新加载一次（同一构建同一标签页只做一次，不碰 IndexedDB 中的清单与离线修改），再失败或离线时显示「页面没有正常加载」面板（修复并重新加载 / 重新加载），不再留下空白主界面。`/api/auth/me` 新增 `session_expired`（带了会话 cookie 但服务器不认），前端据此明确提示「登录状态已过期，请重新登录」。
@@ -16,9 +16,11 @@ Android 离线端、iOS 与浏览器 PWA 离线、页面启动的可靠性，以
 - **M6（Google 登录与本人授权同步）**：登录可切换账号；云盘与表格只使用本人授权（`drive.file`），服务端快照备份独立运行。`backend/storage.py` 只是旧 CSV 存储的兼容层。
 - **个人表格绑定**：`backend/sync_settings.py` 在 SQLite 初始化时仅保留有本人授权标记的表格目标，不更改规划偏好或摊位。`backend/cloud_sync.py` 使用本人 `drive.file` 授权访问表格，数据库快照独立运行。切换表格时自动推送默认关闭。
 
-## M36 本人计划
+## M36 本人确认计划与本机草稿
 
-`static/core/idb_drafts.js` 按用户、活动、日期分别存储确认计划与编辑草稿。Web/PWA 的 `static/app.js` 在清单首画后回放本人计划，再沿用 M31 原请求核对。离线启动由 `static/core/pwa_startup.js` 复核身份，`static/core/data_provider.js` 读取快照，按原站序追加新站，`static/core/route_plan.js` 按 M29 重建手绘和停留。原生确认仍走 SQLite；M37 端点能力未就绪时保留原稿。`static/sw.js` 和 `scripts/sync_mobile_assets.py` 分别预缓存和复制四张官方 SVG；底图不等于路网。票种改变或缓存站点缺图时重建可用馆路线，不回放缺图站点的旧折线，原清单不变。
+- `static/core/idb_drafts.js` 按用户、活动、日期分开保存确认计划和编辑草稿。Web/PWA 的 `static/app.js` 在清单首画后先读本机计划，IndexedDB 读取超过 500 毫秒则沿用清单顺序，再经 M31 核对服务端版本。同参动线复用原请求，不设置服务端动线超时。清单、账号、活动、日期、会话代次和编辑状态发生变化时丢弃迟到结果。M31 的 `static/core/pwa_startup.js` 保留原有启动和网络隔离，在恢复离线身份前再核对配置对象。
+- `static/core/route_editor_ui.js` 创建编辑器时绑定存取按钮。恢复只生成预览，断网时由 `static/core/data_provider.js` 调用 `static/core/route_plan.js` 的本地编辑校验。M29 复用同一套控制点、途经点、停留和障碍检查。路网版本不明、票种改变或站点缺图均丢弃旧几何，保留原稿。M34 接口可用时一并恢复自选端点。原生确认仍使用 SQLite。
+- `static/sw.js` 预缓存四馆 SVG、公开格表、路网和应用壳。`scripts/sync_mobile_assets.py` 复制相同的正式资源并重写移动包相对路径。个人数据不进 SW。南馆缺图遵守 M32 判定，区域待发队列仍由 M30 管理。
 
 ## M31-A 动线等待
 

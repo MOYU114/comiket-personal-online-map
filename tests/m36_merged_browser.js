@@ -5,7 +5,13 @@ const { once } = require('node:events');
 const assert = require('node:assert/strict');
 const seed = `
 import runpy
-from backend import db
+from backend import db, router, server
+# Exercise the explicit missing-map contract even after M33 ships a real s12 graph.
+load = router.load_nav_graph
+def without_south(*args, **kw):
+    nav = load(*args, **kw)
+    return dict(nav, maps={key: value for key, value in nav['maps'].items() if key != 's12'})
+server.load_nav_graph = router.load_nav_graph = without_south
 replace = db.replace_user_booths
 def mixed(uid, rows, **kw):
     if kw: return replace(uid,rows,**kw)
@@ -41,8 +47,8 @@ async function run(browser, port, width) {
   assert.equal(requests,1);
   console.log(width,'local first, mixed halls, single response',Date.now()-start);
   await p.evaluate(async()=>{
-    const saved=ui.route, owner=ui.user, orig=boothData.planRoute, day=ui.day;
-    for(const action of ['day','account','draft']) {
+    const saved=ui.route, owner=ui.user, orig=boothData.planRoute, day=ui.day, config=ui.config, list=ui.booths;
+    for(const action of ['day','account','draft','editing','config','list']) {
       let release,begin;
       const started=new Promise(resolve=>begin=resolve);
       boothData.planRoute=()=>new Promise(resolve=>{release=resolve;begin();});
@@ -51,10 +57,13 @@ async function run(browser, port, width) {
       if(action==='day') ui.day=2;
       if(action==='account') ui.user={id:'fixture-other'};
       if(action==='draft') ui.routeDraft=saved;
+      if(action==='editing') ui.editingRoute=true;
+      if(action==='config') ui.config={...config};
+      if(action==='list') ui.booths=list.slice();
       const visible=ui.route;
       release({...saved,late:true});
       if(await pending || ui.route!==visible) throw Error(action);
-      ui.day=day;ui.user=owner;ui.routeDraft=null;
+      ui.day=day;ui.user=owner;ui.routeDraft=null;ui.editingRoute=false;ui.booths=list;ui.config=config;
     }
     boothData.planRoute=orig;
     const d=ComiketDrafts, key=d.key(ui), access=d.store(indexedDB), active=()=>true;

@@ -12,10 +12,11 @@ async function main(){
   p.setDefaultTimeout(10000);
   await p.route("https://**",r=>r.abort());
   await p.goto(`http://127.0.0.1:${port}/`);
+  await p.waitForFunction(()=>window.ComiketStartupGuard?.state.booted);
   await p.fill("#authEmail","fixture.m17@example.test");
   await p.fill("#authPassword","FixturePass123");
   await p.click("#btnAuthSubmit");
-  const ready=()=>p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2);
+  const ready=()=>p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2 && !ui.route.offline);
   await ready();
   let plans=0;
   p.on('request',req=>{if(new URL(req.url()).pathname==='/api/route') plans++;});
@@ -59,10 +60,13 @@ async function main(){
   await p.evaluate(()=>Promise.all([1,2].map(()=>boothData.planRoute({day:1,orderedIds:ui.booths.filter(b=>b.day===1 && b.priority!=="NONE").map(b=>b.id)}))));
   assert.equal(plans,3);
   await p.evaluate(async()=>{
-    const original=boothData.planRoute, day=ui.day, saved=ui.route;
-    let release;
-    boothData.planRoute=()=>new Promise(resolve=>{release=resolve;});
+    const original=boothData.planRoute, day=ui.day;
+    let release, begin;
+    const started=new Promise(resolve=>begin=resolve);
+    boothData.planRoute=()=>new Promise(resolve=>{release=resolve;begin();});
     const pending=refreshRouteAndRender();
+    await started;
+    const saved=ui.route;
     ui.day=2;
     release({steps:[]});
     if(await pending || ui.route!==saved) throw Error('late day');
@@ -76,23 +80,30 @@ async function main(){
       await new Promise(resolve=>setTimeout(resolve,delay));
       await r.fulfill({json:{...json,serverDelay:delay}});
     });
+    const request=p.waitForRequest(routePattern);
     await p.reload({waitUntil:'domcontentloaded'});
-    await p.waitForFunction(()=>window.__COMIKET_UI__?.routeLoading && document.querySelector('#startupRoute:disabled'));
-    await p.evaluate(()=>{
+    const url=new URL((await request).url());
+    await p.waitForFunction(()=>window.__COMIKET_UI__?.route?.offline && document.querySelector('#startupRoute:disabled'));
+    await p.evaluate(path=>{
       window.localCalls=0;
       const original=ComiketRouter.planRoute;
       ComiketRouter.planRoute=(...args)=>{localCalls++;return original(...args);};
       window.firstToken=routeRefresh;
-      void boothData.planRoute({day:ui.day,entryId:ui.entryByDay[ui.day],ticketType:ui.ticketByDay[ui.day]});
-    });
+      void api(path);
+    },url.pathname+url.search);
     await p.waitForTimeout(10200);
-    assert.ok(await p.evaluate(()=>firstToken===routeRefresh && ui.routeLoading && !ui.route && document.querySelector('#startupRoute:disabled')?.textContent.includes('计算中') && document.querySelector('#listContainer').textContent.includes('架空')));
+    assert.ok(await p.evaluate(()=>firstToken===routeRefresh && ui.route?.offline && ui.route.steps.length===2 && document.querySelector('#startupRoute:disabled')?.textContent.includes('计算中') && document.querySelector('#listContainer').textContent.includes('架空')));
     await p.waitForFunction(ms=>ui.route?.serverDelay===ms && ui.route.steps.length===2,delay,{timeout:16000});
     assert.equal(plans-before,1);
     assert.equal(await p.evaluate(()=>localCalls),0);
     await p.unroute(routePattern);
     console.log(delay,'single server response OK');
   }
+  await p.route(url,async r=>{
+    const nav=await (await r.fetch()).json();
+    delete nav.maps.s12;
+    await r.fulfill({json:nav});
+  });
   await p.evaluate(async()=>{
     const cfg=ui.config, original=ui.booths;
     cfg.maps.s12 ||= {};
@@ -105,10 +116,12 @@ async function main(){
   for(const fail of [false,true]) {
     assert.equal(await p.evaluate(async fail=>{
       const original=boothData.planRoute, owner=ui.user, route=ui.route;
-      let release;
+      let release, begin;
+      const started=new Promise(resolve=>begin=resolve);
       try {
-        boothData.planRoute=()=>new Promise((resolve,reject)=>{release=fail?reject:resolve;});
+        boothData.planRoute=()=>new Promise((resolve,reject)=>{release=fail?reject:resolve;begin();});
         const pending=refreshRouteAndRender();
+        await started;
         const next={...owner,id:'fixture-B'}, current={...route,owner:'B'};
         ui.user=next; ui.route=current; ui.routeLoading=false;
         release(fail?new Error('late A'):{steps:[{}]});
@@ -118,9 +131,11 @@ async function main(){
   }
   assert.equal(await p.evaluate(async()=>{
     const original=boothData.planRoute;
-    let release;
-    boothData.planRoute=()=>new Promise(resolve=>{release=resolve;});
+    let release, begin;
+    const started=new Promise(resolve=>begin=resolve);
+    boothData.planRoute=()=>new Promise(resolve=>{release=resolve;begin();});
     const pending=refreshRouteAndRender();
+    await started;
     clearSessionState();
     release({steps:[{}]});
     boothData.planRoute=original;

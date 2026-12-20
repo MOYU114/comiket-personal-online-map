@@ -149,7 +149,7 @@
     return Math.round(total);
   }
 
-  function manualPathItem(item, targets, config, neighborKeys, seen) {
+  function manualPathItem(item, targets, config, neighborKeys, seen, replay) {
     if (!item || typeof item !== "object" || Object.keys(item).some(key => !["pair", "pts", "waypoints", "map_id", "controls", "visits"].includes(key))) {
       throw new Error("手动路径格式无效");
     }
@@ -165,8 +165,8 @@
     if (!first || !second || first.map_id !== second.map_id) throw new Error("手动路径不能跨地图或使用未知站点");
     const graph = mapGraph(first.map_id, config);
     if (!graph) throw new Error("手动路径缺少可达馆内路网");
-    const submitted = cleanCoords(item.pts, "手动路径");
-    segmentsClear(submitted, graph.obstacles || []);
+    // Only replay of local intent has no submitted geometry. Regenerate it below.
+    if (!replay) segmentsClear(cleanCoords(item.pts, "手动路径"), graph.obstacles || []);
     const legacy = !("controls" in item || "visits" in item);
     if (!legacy && "waypoints" in item) throw new Error("不能混用新旧走法");
     if ("map_id" in item && item.map_id !== first.map_id) throw new Error("仅支持在同一张地图内添加途经点");
@@ -214,7 +214,7 @@
   }
 
   /** `dropped` is passed when reading a saved plan: stale legs are collected instead of failing the day. */
-  function manualPaths(value, ids, targets, config, dropped) {
+  function manualPaths(value, ids, targets, config, dropped, replay = false) {
     if (value === undefined || value === null) return [];
     if (!Array.isArray(value) || value.length > 200) throw new Error("手动画线必须是有限的路径列表");
     const neighborKeys = new Set(adjacent(ids).map(pair => encode(pair)));
@@ -222,7 +222,7 @@
     const result = [], visitIds = new Set();
     for (const item of value) {
       try {
-        const path = manualPathItem(item, targets, config, neighborKeys, seen);
+        const path = manualPathItem(item, targets, config, neighborKeys, seen, replay);
         const keys = path.visits.map(v => v.id);
         if (keys.some(id => visitIds.has(id)) || new Set(keys).size !== keys.length) throw new Error("途经点编号重复");
         keys.forEach(id => visitIds.add(id));
@@ -359,6 +359,8 @@
         paths = manualPaths(saved.manual_paths || [], order, targets, config, dropped);
         return walkLegs(paths, config);
       };
+      // Native default reads must keep list order even before the first plan is saved.
+      if (!fixed && mode === "custom" && orderedIds == null) orderedIds = [...targets.keys()];
       const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, visitStarts, visitEnds, orderedIds, editorLegs });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
@@ -463,29 +465,22 @@
     return { read, preview: body => edit(body, false), confirm: body => edit(body, true), protect, checkEndpoint, project };
   }
 
-  const api = { create };
-  if (typeof module !== "undefined") module.exports = api;
-  root.ComiketRoutePlan = api;
-  api.replayPaths = replayPaths;
-
-  // Recreate submitted points from intent before running the normal M29 validator.
   function replayPaths(intent, booths, ids, config) {
     const targets = new Map(booths.map(b => [b.id, b]));
-    const invalid = [], paths = [];
-    for (const item of intent) {
-      try {
-        const [a, b] = item.pair;
-        const controls = item.controls || item.waypoints || [], visits = item.visits || [];
-        const points = [];
-        for (let slot = 0; slot <= visits.length; slot++) {
-          points.push(...controls.filter(p => (p.slot ?? 0) === slot));
-          if (visits[slot]) points.push(visits[slot]);
-        }
-        const pts = regeneratePath(targets.get(a), points, targets.get(b), config);
-        paths.push({ ...item, pts });
-      } catch (_) { invalid.push(item.pair); }
-    }
-    const valid = manualPaths(paths, ids, targets, config, invalid);
-    return { paths: valid, invalid, editorLegs: () => walkLegs(valid, config) };
+    const invalid = [];
+    const paths = manualPaths(intent, ids, targets, config, invalid, true);
+    return { paths, invalid, editorLegs: () => walkLegs(paths, config) };
   }
+
+  function previewLocal(body, booths, route, config) {
+    const day = route.day;
+    const targets = new Map(booths.filter(b => b.day === day && b.priority !== "NONE").map(b => [b.id, b]));
+    const options = { day, config, ticketType: route.ticket_type, keepCompleted: true };
+    const result = draft(body, { booths, targets, route, options });
+    return { request_id: body.request_id, route: { ...result.route, offline: true }, groups: result.groups };
+  }
+
+  const api = { create, replayPaths, previewLocal };
+  if (typeof module !== "undefined") module.exports = api;
+  root.ComiketRoutePlan = api;
 })(typeof window !== "undefined" ? window : globalThis);

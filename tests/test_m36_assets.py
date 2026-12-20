@@ -1,12 +1,16 @@
+import json
+import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from backend import db
+from scripts import sync_mobile_assets as sync
 
 
 class OfflinePlans(unittest.TestCase):
     def test_rebuild(self):
-        import json
-        import subprocess
-        from backend import db
         if __package__:
             from .test_m29_waypoints import Waypoints
         else:
@@ -36,13 +40,32 @@ assert.deepEqual(d.order(booths,1,ids.slice(1)),[...ids.slice(1),ids[0]]);
 const key = (id,event_code,day)=>d.key({user:{id},config:{event_code},day});
 assert.equal(new Set([key(1,'A',1),key(2,'A',1),key(1,'B',1),key(1,'A',2)]).size,4);
 assert.equal(d.restore({draft_version:3}).readOnly,true);
+const fresh = booths.map(b => ({...b, route_order:0})).reverse();
+assert.deepEqual(d.rebuild(null,fresh,1,config).steps.map(s=>s.booth_id),ids.slice().reverse());
+const nav = require('./data/nav_graph_C109.json');
+global.__COMIKET_NAV_GRAPH__ = {...nav, graph_version:'current'};
+const cached = {...row, graph_version:'current', booths:JSON.stringify(booths),
+  route:{...route, marker:'cached', ticket_type:'early'}};
+assert.equal(d.rebuild(cached,booths,1,config).marker,'cached');
+const later = d.rebuild(cached,booths,1,config,'pm');
+assert.equal(later.marker,undefined);
+assert.equal(later.ticket_type,'pm');
+assert.equal(later.total_stay_mins,7);
+const moved = d.rebuild(cached,booths.slice(2),1,config);
+assert.equal(moved.marker,undefined);
+assert.equal(moved.edit.invalid_manual_paths.length,1);
+assert.equal(moved.total_stay_mins,0);
+assert.equal(moved.warnings.some(w=>w.message.includes('手绘')),true);
+// Missing graph versions never inherit the shell build ID.
+global.__CMK_BUILD__='current';
+delete global.__COMIKET_NAV_GRAPH__.graph_version;
+assert.equal(d.rebuild(cached,booths,1,config).marker,undefined);
+const preview=global.ComiketRoutePlan.previewLocal({day:1,version:route.edit.version,ordered_ids:ids,
+  locks:[],manual_paths:route.manual_paths,request_id:9},booths,route,config);
+assert.equal(preview.route.total_stay_mins,7);
+assert.equal(preview.request_id,9);
+assert.throws(()=>global.ComiketRoutePlan.previewLocal({day:1,version:'obsolete'},booths,route,config));
 '''], input=json.dumps(payload), text=True, check=True)
-
-
-import unittest
-from pathlib import Path
-from unittest.mock import patch
-from scripts import sync_mobile_assets as sync
 
 
 class MobileDraftAssets(unittest.TestCase):

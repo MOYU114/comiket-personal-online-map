@@ -631,19 +631,20 @@
 
     async function offlinePlanRoute(options = {}, localId = null) {
       const router = localRouter();
+      const uid = localId || userId(), epoch = root.ComiketStartup?.epoch;
       const config = await ensureConfigOffline();
-      const uid = localId || userId();
       if (!router || !config) throw new Error("离线缺少路线规划配置，请先联网预热离线包");
       const snap = uid ? await offlineSnapshotData(uid) : null;
       if (!snap) throw new Error("离线尚无可用清单快照，请先联网同步一次");
       await ensureNavGraphOffline(config);
       const day = options.day || 1;
       if (root.ComiketDrafts && !options.orderedIds) {
-        const current = () => localId != null || uid===userId();
-        const row = await root.ComiketDrafts.readPlan({id:uid},config,day,current);
+        const current = () => epoch === root.ComiketStartup?.epoch && String(uid) === userId();
+        const row = await root.ComiketDrafts.readPlan({ id: uid }, config, day, current);
         if (!current()) throw new Error("身份已变更");
-        const local = root.ComiketDrafts.rebuild(row,snap.booths,day,config);
-        await emitStatus({lastSyncedAt:snap.savedAt,pendingCount:snap.pending.length,offline:true});
+        const local = root.ComiketDrafts.rebuild(row, snap.booths, day, config, options.ticketType);
+        await emitStatus({ lastSyncedAt: snap.savedAt, pendingCount: snap.pending.length, offline: true });
+        if (!current()) throw new Error("身份已变更");
         return local;
       }
       const mode = options.mode || "smart";
@@ -899,7 +900,6 @@
 
     const provider = {
       mode: "web",
-      ensureNavGraphOffline,
       localRoute: offlinePlanRoute,
       isOffline: false,
       async init() { return { mode: "web", offline: !!store }; },
@@ -1008,16 +1008,17 @@
         });
       },
       async previewRoute(body) {
+        const ui = root.__COMIKET_UI__;
+        if ((isBrowserOffline() || ui?.authState === "offline") && routePlans?.previewLocal) {
+          if (!ui?.user || !ui.route || ui.day !== body.day || ui.route.day !== body.day) throw new Error("请先加载当天动线");
+          return routePlans.previewLocal(body, ui.booths, ui.route, ui.config);
+        }
         return req("/api/route/preview", { method: "POST", body: JSON.stringify(body) });
       },
       async confirmRoute(body) {
         return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
       },
       async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "", visitStarts, visitEnds, orderedIds } = {}) {
-        if (entryId === '__route__') {
-          mode = 'custom';
-          if (!root.ComiketRoutePlan?.planEndpoints) entryId = '';
-        }
         try {
           if (visitStarts || visitEnds || orderedIds) {
             return await req("/api/route", {
