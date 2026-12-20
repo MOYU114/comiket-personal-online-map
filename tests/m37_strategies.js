@@ -13,7 +13,8 @@ for (const step of [1,3]) {
     const reports = [];
     const reorder = groups.generator(strategy,[],new Set(selected),reports,{start:null,end:null});
     const start = performance.now();
-    const route = router.planRoute(booths,{config,mode:'custom',strictMesh:true,keepCompleted:true,reorder});
+    const route = router.planRoute(booths,{config,mode:'custom',strictMesh:true,keepCompleted:true,reorder,
+      orderedIds:strategy === 'heat' ? ids : null});
     const ms = performance.now()-start;
     console.log('M37 JS',strategy,selected.length,ms.toFixed(1),'ms');
     const result = route.steps.map(s => s.booth_id);

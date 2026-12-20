@@ -112,6 +112,13 @@ async function check(browser,width) {
     for (const id of chosen) await click(`#listContainer [data-route-select="${id}"]`);
     assert.match(await page.textContent('#routeGroups'),/已选 14 站.*只调换选中摊位之间的先后/);
     const heat = '[data-strategy="heat"]';
+    assert.equal(await page.textContent(heat),'按热度排序');
+    for (const strategy of ['smart','strict','shortest']) {
+      const candidate = await preview(`[data-strategy="${strategy}"]`);
+      assert.deepEqual(candidate.filter((_,i)=>i%3!==0), original.filter((_,i)=>i%3!==0));
+      if (candidate.some((id,i)=>id!==original[i])) await click('[data-edit-action="undo"]');
+      assert.deepEqual(await order(),original);
+    }
     const sparse = await preview(heat);
     assert.deepEqual(sparse.filter((_,i)=>i%3===0),chosen.reverse());
     assert.deepEqual(sparse.filter((_,i)=>i%3!==0),original.filter((_,i)=>i%3!==0));
@@ -124,6 +131,13 @@ async function check(browser,width) {
     assert.match(await page.textContent('#routeDraftDiff'),/变动 0 个摊位：[^ ·]+/);
     await click('[data-edit-action="save"]');
     await page.waitForSelector('#routeEditorModal',{state:'hidden'});
+    const replanRequest = page.waitForResponse(r=>r.url().endsWith('/api/route/preview'));
+    await click('#btnResetOrder');
+    const replanned = await replanRequest;
+    assert.equal(replanned.request().postDataJSON().strategy,'smart');
+    assert(replanned.ok(), await replanned.text());
+    await page.waitForSelector('#btnCancelPreview',{state:'hidden'});
+    assert.deepEqual(await order(),(await replanned.json()).route.steps.map(s=>s.booth_id));
     await open();
     assert.deepEqual(await order(),full);
     assert.deepEqual(errors,[]);

@@ -648,7 +648,8 @@
       const args = { day, entryId, mode, ticketType, config, keepCompleted:true,
         visitStarts: options.visitStarts || null, visitEnds: options.visitEnds || null,
         orderedIds: options.orderedIds || localOrder };
-      const route = routePlans?.planEndpoints && (!entryId || entryId === '__route__') && !args.visitStarts && !args.visitEnds
+      const usePlan = entryId === '__route__' || (!entryId && localOrder.length > 0);
+      const route = routePlans?.planEndpoints && usePlan && !args.visitStarts && !args.visitEnds
         ? routePlans.planEndpoints(snap.booths, { ...args, mode:'custom', endpoints:{}, allowEmpty:true })
         : router.planRoute(snap.booths, args);
       route.offline = true;

@@ -48,7 +48,8 @@ class Strategies(unittest.TestCase):
                     reorder = route_groups.generator(strategy, [], set(ids[::step]), reports, {'start':None,'end':None})
                     start = time.perf_counter()
                     route = router.plan_route(booths, config=config, mode='custom', strict_mesh=True,
-                                              keep_completed=True, reorder=reorder)
+                                              keep_completed=True, reorder=reorder,
+                                              ordered_ids=ids if strategy == 'heat' else None)
                     ms = 1000*(time.perf_counter()-start)
                     print('M37 Python', strategy, 42//step, round(ms,1), 'ms', flush=True)
                     result = [s['booth_id'] for s in route['steps']]
