@@ -11,3 +11,7 @@ R1 计划：双端同日南2b1、b20，混排東7，跨日、补图恢复及 API
 ## 2026-12-20 协调回归
 
 实现 `8990f5573e803aad19e86161be9b0589aebbbc2c`：`COMIKET_PERF_STRICT=1 python3 scripts/agent_guard.py run-tests` 严格双环境全量通过（2/2，without-pymupdf 46 个模块，含 40 摊 <500ms 断言）。回归范围含四图注册、南馆摊格、坐标与导入。上一版 bb1d267 双 CI 失败，不沿用旧版结果。正式四馆路网和离线缓存联调另验。
+
+启动联验计划：真实 Chrome 登录、清单、路网、动线 API、SVG；缺南图、混馆、损坏東7、M33 真图。
+
+`git merge-tree --write-tree f313784 8f508b6` 得 27fd3811；临时 git archive 覆盖本轮配置及测试，`NODE_PATH=$HOME/.cache/comiket-playwright/node_modules node tests/m32_startup_browser.js`。Chrome 实测纯東7 621m、3 条 SVG；损坏東7无路线；纯南保留2条但提示为 s12 路网缺失或损坏，混馆保留4条却无路线，联验未通过。覆盖 23e37b7 的 data/nav_graph_C109.json 后加 real 参数观察到南馆 441m、1 条 SVG。初跑步骤馆号取值错误，已改为 s.booth.map_id，复测中断。待 M31 闭包 canPlan 读取缺图配置后重跑，两组须全绿。

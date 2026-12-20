@@ -21,3 +21,5 @@ Web 读取配置和官方格库，离线端使用打包副本。`backend/coords.
 
 ## 双端一致性
 - `scripts/export_golden_vectors.py` 从 Python 的 `coords` 与 `router` 导出黄金向量，JS 侧测试逐项比对，保证 Web、离线端和服务端算出同样的坐标与路线。
+
+M32 R1：`data/event_config.json` 经 `/api/config` 透传。仅 `maps.s12.route_optional_when_missing === true` 且同活动、同版本图确实缺该键时，M31 启动可略过此馆并显示 `route_unavailable_message`；不得改清单、伪造 ready 或跳过损坏图。真图存在时按正常校验，双端 router 按实际路网规划。

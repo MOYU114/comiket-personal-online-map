@@ -33,6 +33,8 @@
     },
     "s12": {
       "id": "s12",
+      "route_optional_when_missing": true,
+      "route_unavailable_message": "南馆路线暂不可用，南馆摊位已保留在清单中。",
       "label": "南1・2",
       "image": "/maps/s12.svg",
       "width": 1031.81,
