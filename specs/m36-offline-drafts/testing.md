@@ -45,4 +45,6 @@ c124f31 解四冲突，88e1bba 合 3fe4f59。`python3 -m unittest discover -s te
 
 ## 2026-12-20 离线到在线动线基线回归
 
-实现提交 11518dbf9df8115844802bed17680f46f87631b6。本地首画和离线 route 保留 offline 标记与本地版本，在线恢复时不再先覆盖服务端基线，编辑器遇到本地版本会先触发服务端刷新，在线预览也拒绝把本地哈希发送到 /api/route/preview。python3 -m unittest tests.test_m36_assets tests.test_m20_editor_state tests.test_m21_offline tests.test_pwa_offline 通过 37 项，新增回归确认联网时本地版本返回 ROUTE_BASELINE_REQUIRED 且不发请求。
+实现提交 fb1fb2f7297bcdd789e937f2f7d226d26a94d570。本地首画和离线 route 保留 offline 标记与本地版本，在线恢复时不再先覆盖服务端基线，编辑器遇到本地版本会先触发服务端刷新，在线预览也拒绝把本地哈希发送到 /api/route/preview。python3 -m unittest tests.test_m36_assets tests.test_m20_editor_state tests.test_m21_offline tests.test_pwa_offline 通过 37 项，新增回归确认联网时本地版本返回 ROUTE_BASELINE_REQUIRED 且不发请求。
+
+浏览器补测：NODE_PATH=$HOME/.cache/comiket-playwright/node_modules node tests/m36_offline_browser.js 在 375px 与 1440px 均通过，覆盖断网恢复、编辑中迟到响应、离线草稿和联网基线刷新。
