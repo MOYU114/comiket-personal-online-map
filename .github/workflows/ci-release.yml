@@ -77,7 +77,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Enforce Claude Review & Supervisor Sign-Off Before Merge to main
+      - name: Enforce Reviewer Approval & Supervisor Sign-Off Before Merge to main
         run: |
           REVIEW_FILE=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'docs/reviews/phase-*-review.md' | sort -V | tail -n 1)
           if [ -z "$REVIEW_FILE" ]; then
