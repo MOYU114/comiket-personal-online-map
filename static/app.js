@@ -1594,6 +1594,18 @@ function renderOverviewMap(svg, route) {
 }
 
 function renderItinerary() {
+  const dayPanel = document.getElementById('dayItinerary');
+  if (dayPanel) {
+    let lines;
+    try {
+      lines = window.ComiketRouteGroups?.daySummary?.(routeEditor.visible(), ui.day, ui.config) || [];
+    } catch {
+      lines = ['当日行程数据不完整，请重新规划'];
+    }
+    dayPanel.hidden = !lines.length;
+    dayPanel.querySelector('summary').textContent = lines[0] || '';
+    dayPanel.querySelector('div').innerHTML = lines.slice(1).map(line => `<span>${escapeHtml(line)}</span>`).join('');
+  }
   if (typeof mergedList !== "undefined") return mergedList.renderItinerary();
   const route = routeEditor.visible();
   const stats = document.getElementById("itineraryStats");
