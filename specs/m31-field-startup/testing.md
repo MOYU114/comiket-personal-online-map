@@ -1,5 +1,7 @@
 # M31 现场启动 · testing
 
+实现 83d8162：NODE_PATH=$HOME/.cache/comiket-playwright/node_modules 下 node tests/m31_browser.js、node tests/m28_browser.js 两组通过。11/20 秒服务端标记均回显、各一次、零本地调用；20 秒 503 手动恢复；POST 合并、切日换号和 s12 缺图隔离通过。COMIKET_PERF_STRICT=1 python3 -m unittest discover -s tests -p test_nav_mesh_routing.py -k performance_benchmark 通过 1 项（40 摊 <500ms）。
+
 第二轮计划：M28/M31 全组；11s 成功、20s 失败各一次，无离线重算，手动恢复；切日换号、缺图隔离；严格 40 摊 <500ms、双环境、隐私及提交门禁。
 
 ## 原提交 8eb0bf53afb2ce934a475b1b7a651eb43a53a6f0 验收
