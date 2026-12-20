@@ -42,3 +42,7 @@ c124f31 解四冲突，88e1bba 合 3fe4f59。`python3 -m unittest discover -s te
 | `node tests/m17_pwa_browser.js` | 58 个公开缓存条目，3 条离线变更重开后保留，重连同步、注销清理及 iOS 提示通过。 |
 
 调试记录：M32 旧用例存在抢在启动完成前登录的时序问题，现等待启动与路网最终状态。M36 断网回归改为显式等待确认响应和本机计划读回。混馆用例在并行负载下一次等待登录后路线超时，带事件记录复验及原脚本复验均通过。刷新时临时服务记录过浏览器中止静态文件传输的断管或连接重置，相关脚本最终均退出 0。M36 独立分支沿用主线现有场馆显示，去门与起终点由 M39/M37/M34 联合分支负责。
+
+## 2026-12-20 离线到在线动线基线回归
+
+实现提交 11518dbf9df8115844802bed17680f46f87631b6。本地首画和离线 route 保留 offline 标记与本地版本，在线恢复时不再先覆盖服务端基线，编辑器遇到本地版本会先触发服务端刷新，在线预览也拒绝把本地哈希发送到 /api/route/preview。python3 -m unittest tests.test_m36_assets tests.test_m20_editor_state tests.test_m21_offline tests.test_pwa_offline 通过 37 项，新增回归确认联网时本地版本返回 ROUTE_BASELINE_REQUIRED 且不发请求。
