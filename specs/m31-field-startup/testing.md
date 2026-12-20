@@ -1,5 +1,7 @@
 # M31 现场启动 · testing
 
+第二轮交接（2ef296b，已同步 main 9a0ff81 至 f33c7af）：本地双环境全量第二环境 40 摊实测 **1288.60 ms，失败**（要求 <500 ms），不能以此前独立专项通过代替。对比 main，backend/、data/、tests/test_nav_mesh_routing.py 均无差异；基准直接计时 Python 路由，不执行 M31 浏览器启动或请求合并逻辑，未见直接回归路径。并发负载是可能因素，缺少当时资源采样，无法定因。保留原断言，不重跑刷绿；本机全量由协调者串行安排，双环境 CI 按本次推送 SHA 核验。
+
 实现 83d8162：NODE_PATH=$HOME/.cache/comiket-playwright/node_modules 下 node tests/m31_browser.js、node tests/m28_browser.js 两组通过。11/20 秒服务端标记均回显、各一次、零本地调用；20 秒 503 手动恢复；POST 合并、切日换号和 s12 缺图隔离通过。COMIKET_PERF_STRICT=1 python3 -m unittest discover -s tests -p test_nav_mesh_routing.py -k performance_benchmark 通过 1 项（40 摊 <500ms）。
 
 第二轮计划：M28/M31 全组；11s 成功、20s 失败各一次，无离线重算，手动恢复；切日换号、缺图隔离；严格 40 摊 <500ms、双环境、隐私及提交门禁。
