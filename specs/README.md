@@ -7,7 +7,6 @@
 ## 进行中 / 待评审合入 `main`（`specs/`）
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
-| **Bugfix** | [fix-nav-daily-regions](./fix-nav-daily-regions/) | `fix/nav-and-daily-regions` | 路网断口、東7 斜道、M30 按天区域隔离与地图缓存热修 | 待提审 |
 | :--- | :--- | :--- | :--- | :--- |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
@@ -15,7 +14,6 @@
 | **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | `docs/reviews/phase-m20-p1-p2-review.md` |
 | **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
 | **M23** | [m23-ab-half-cells](./m23-ab-half-cells/requirements.md) | `feat/m23-ab-half-cells` | scope: venue · 修正岛摊 a/b 半格逆时针划分方向（三图全量重算、四消费方同步、截图岛回归） | `docs/reviews/phase-m23-review.md` |
-| **M41** | [m41-pdf-export-layers](./m41-pdf-export-layers/) | `feat/m41-pdf-export-layers` | 导出路线图 PDF 的五项图层开关、M30 分区图例、标签与南馆矢量支持 | `docs/reviews/phase-m41-review.md` |
 
 - [M28 浏览器启动可靠性](m28-pwa-startup-reliability/requirements.md) · offline · P0
 
@@ -71,6 +69,8 @@
 | **M36** | [archive/m36-offline-drafts](./archive/m36-offline-drafts/) | 已合入 `main`（`e6cfb5e`） | ✅ 已归档（合入时自动） | [phase-c109-final-review.md](../docs/reviews/phase-c109-final-review.md) |
 | **M33** | [archive/m33-lane-graph](./archive/m33-lane-graph/) | 已合入 `main`（`e6cfb5e`） | ✅ 已归档（合入时自动） | [phase-c109-final-review.md](../docs/reviews/phase-c109-final-review.md) |
 | **M38** | [archive/m38-router-perf](./archive/m38-router-perf/) | 已合入 `main`（`e6cfb5e`） | ✅ 已归档（合入时自动） | [phase-c109-final-review.md](../docs/reviews/phase-c109-final-review.md) |
+| **Bugfix** | [archive/fix-nav-daily-regions](./archive/fix-nav-daily-regions/) | 已合入 `main`（`915b7b0`） | ✅ 已归档（合入时自动） | [phase-nav-regions-m41-review.md](../docs/reviews/phase-nav-regions-m41-review.md) |
+| **M41** | [archive/m41-pdf-export-layers](./archive/m41-pdf-export-layers/) | 已合入 `main`（`915b7b0`） | ✅ 已归档（合入时自动） | [phase-nav-regions-m41-review.md](../docs/reviews/phase-nav-regions-m41-review.md) |
 
 ## 跨模块架构与设计稿
 - 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)
