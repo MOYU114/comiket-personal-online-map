@@ -161,8 +161,10 @@
 
   async function fetchBoothCells(eventCode) {
     const code = String(eventCode || "C109").trim().toUpperCase();
+    const build = root.__CMK_BUILD__;
+    const version = build ? "&cmk=" + encodeURIComponent(build) : "";
     try {
-      const res = await root.fetch(`/api/booth-cells?event=${encodeURIComponent(code)}`, { credentials: "same-origin" });
+      const res = await root.fetch(`/api/booth-cells?event=${encodeURIComponent(code)}${version}`, { credentials: "same-origin", cache: "no-cache" });
       if (res && res.ok) return res;
     } catch (_) {}
     return root.fetch(`/data/booth_cells_${encodeURIComponent(code)}.json`, { credentials: "same-origin" });

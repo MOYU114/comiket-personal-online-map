@@ -1336,7 +1336,7 @@ def _optimize_group_geometric(
         # Reject reversals whose cached walks and bare transfers already
         # exceed the incumbent, before computing time-dependent approaches.
         def floor_distance(a, b):
-            if not a or not b:
+            if not a or not b or not a.get("map_id") or not b.get("map_id"):
                 return 0
             if a['map_id'] != b['map_id']:
                 return _transfer_cost(a, b, config, 0)['meters']
@@ -1413,7 +1413,7 @@ def _local_search_time_aware(
     # belongs to this one search, including snapshots of the current best route.
     stops = [start_node, *init_route]
     route = list(range(1, n + 1))
-    zones = [b.get("map_id") for b in stops]
+    zones = [str((b or {}).get("map_id") or "") for b in stops]
     zone_bits = {zone: 1 << i for i, zone in enumerate(dict.fromkeys(zones))}
     bits = [zone_bits[z] for z in zones]
     weights = [None]
@@ -1427,9 +1427,9 @@ def _local_search_time_aware(
     # bands. Other legs, especially timed restrictions, keep the full clock.
     walks = [{} for _ in stops]
     if dist_cache and not _has_passage_rules(config):
-        keys = [_point_cache_key(b) for b in stops]
+        keys = [_point_cache_key(b) if b else None for b in stops]
         for i, a in enumerate(stops):
-            if not a:
+            if not a or not a.get("map_id"):
                 continue
             for j in route:
                 if zones[i] != zones[j]:
@@ -1438,17 +1438,22 @@ def _local_search_time_aware(
                 if meters is not None:
                     walks[i][j] = tuple(max(0.5, round(meters / _walk_speed_at(t), 1)) for t in (0, 25, 90))
 
-    # A cross-map transfer depends on the source map, never on the source booth.
+    # A cross-map transfer depends only on the source/dest maps and peak window.
     origins = [zones.index(z) for z in zones]
-    # Only the source/destination maps and peak period
-    # affect a transfer. Same-map restrictions still use the exact departure time.
-    transfers = {(i, j): tuple(_transfer_cost(stops[i], stops[j], config, t) for t in (0, 25))
-                 for i in set(origins) for j in set(origins) if i != j and stops[i] and stops[j]}
+    transfers = {}
+    maps = set(origins)
+    for source in maps:
+        for dest in maps:
+            if source != dest and zones[source] and zones[dest]:
+                transfers[source, dest] = tuple(
+                    (tc["mins"], bool(tc.get("peak_west_to_east")))
+                    for tc in (_transfer_cost(stops[source], stops[dest], config, t) for t in (0, 25))
+                )
 
     @lru_cache(maxsize=32768)
     def dynamic_leg(previous, target, clock, known):
         tc = travel_cost(stops[previous], stops[target], config, clock, dist_cache, known)
-        return tc["mins"], tc.get("peak_west_to_east"), known and not tc.get("pending")
+        return tc["mins"], bool(tc.get("peak_west_to_east")), known and not tc.get("pending")
 
     def cost(candidate, first, limit, record=False):
         previous, t, known, visited, total = prefixes[first]
@@ -1460,8 +1465,7 @@ def _local_search_time_aware(
                 if transfer is None:
                     mins, peak, known = dynamic_leg(previous, target, t, known)
                 else:
-                    leg = transfer[25 <= t < 105]
-                    mins, peak = leg['mins'], leg['peak_west_to_east']
+                    mins, peak = transfer[25 <= t < 105]
             else:
                 mins, peak = walk[0 if t < 25 else 1 if t < 90 else 2], False
             if not math.isfinite(mins):

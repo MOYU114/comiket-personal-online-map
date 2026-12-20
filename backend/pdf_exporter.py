@@ -14,6 +14,7 @@ SVG hall maps (`static/maps/{e123,e7,w12}.svg`) with:
 from __future__ import annotations
 
 import math
+import json
 import re
 import threading
 from pathlib import Path
@@ -22,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import fitz
 
+from . import db
 from .cell_geometry import (
     CATALOG_COLORS,
     booth_cell_key,
@@ -63,7 +65,7 @@ _CJK_FONT_OBJ: fitz.Font | None = None
 _CJK_FONT_BUF: bytes | None = None
 
 _BOOTH_KEY_RE = re.compile(
-    r"(東\s*[1237]|西\s*[12])\s*[-]?\s*([^\s\d\-]+)\s*[-]?\s*(\d{1,3})\s*(ab|a|b)?",
+    r"(東\s*[1237]|西\s*[12]|南\s*[12])\s*[-]?\s*([^\s\d\-]+)\s*[-]?\s*(\d{1,3})\s*(ab|a|b)?",
     re.IGNORECASE,
 )
 
@@ -240,7 +242,12 @@ def _lookup_raw_cell(booth_code: str, event_code: str) -> dict[str, Any] | None:
     hall = re.sub(r"\s+", "", m.group(1))
     blk = m.group(2).strip()
     num = int(m.group(3))
-    map_id = "e7" if hall == "東7" else ("e123" if hall.startswith("東") else "w12")
+    map_id = (
+        "e7" if hall == "東7"
+        else "e123" if hall.startswith("東")
+        else "s12" if hall.startswith("南")
+        else "w12"
+    )
     key = f"{map_id}:{blk}:{num}"
     cell = cells.get(key)
     if cell is None and blk.isascii():
@@ -553,6 +560,195 @@ def _resolve_badge_collisions(
             break
 
 
+def _load_visible_regions(
+    user_id: str | None,
+    event_code: str,
+    day: int,
+    map_id: str,
+    db_path: Path | None,
+) -> list[dict[str, Any]]:
+    """Read visible personal regions across both pre/post-M41 schemas."""
+    if not user_id:
+        return []
+    try:
+        with db.get_conn(db_path) as conn:
+            columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(map_regions)")}
+            if "day" in columns:
+                rows = conn.execute(
+                    "SELECT body FROM map_regions "
+                    "WHERE user_id=? AND event_code=? AND day=? AND map_id=?",
+                    (user_id, event_code, day, map_id),
+                )
+            else:
+                rows = conn.execute(
+                    "SELECT body FROM map_regions WHERE user_id=? AND event_code=? AND map_id=?",
+                    (user_id, event_code, map_id),
+                )
+            regions: list[dict[str, Any]] = []
+            for row in rows:
+                try:
+                    body = json.loads(row[0])
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+                if not isinstance(body, dict) or body.get("visible") is not True:
+                    continue
+                if "day" not in columns and body.get("day") not in (None, day, str(day)):
+                    continue
+                regions.append(body)
+            return sorted(regions, key=lambda item: (int(item.get("z") or 0), str(item.get("id") or "")))
+    except Exception:
+        # An absent/old local database must never make PDF export fail.
+        return []
+
+
+def _draw_official_grid(page: fitz.Page, map_id: str, map_rect: fitz.Rect, event_code: str) -> None:
+    """Draw the official cell rectangles as a light vector layer."""
+    fitz = _require_fitz()
+    cells = load_booth_cells(event_code)
+    shape = page.new_shape()
+    for cell in cells.values():
+        if cell.get("map_id") != map_id:
+            continue
+        try:
+            x0, y0, x1, y1 = (float(cell[k]) for k in ("x0", "y0", "x1", "y1"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        shape.draw_rect(
+            fitz.Rect(
+                map_rect.x0 + x0 / 100.0 * map_rect.width,
+                map_rect.y0 + y0 / 100.0 * map_rect.height,
+                map_rect.x0 + x1 / 100.0 * map_rect.width,
+                map_rect.y0 + y1 / 100.0 * map_rect.height,
+            )
+        )
+        shape.finish(color=hex_to_rgb_unit("#94a3b8"), width=0.35, stroke_opacity=0.42)
+    shape.commit()
+
+
+def _region_cell_info(
+    cell_key: Any,
+    cells: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any] | None, str]:
+    raw_key = str(cell_key or "")
+    cell = cells.get(raw_key)
+    if cell is not None:
+        return cell, "ab"
+    suffix = raw_key.rsplit(":", 1)[-1].lower()
+    if suffix in {"a", "b", "ab"}:
+        cell = cells.get(raw_key[: -(len(suffix) + 1)])
+        return cell, suffix
+    return None, "ab"
+
+
+def _draw_regions(
+    page: fitz.Page,
+    regions: list[dict[str, Any]],
+    map_rect: fitz.Rect,
+    event_code: str,
+) -> list[tuple[str, str]]:
+    fitz = _require_fitz()
+    cells = load_booth_cells(event_code)
+    shape = page.new_shape()
+    legend: list[tuple[str, str]] = []
+    for region in regions:
+        color = str(region.get("color") or "#94a3b8")
+        try:
+            fill = hex_to_rgb_unit(color)
+            opacity = max(0.1, min(0.85, float(region.get("opacity") or 0.45)))
+        except (TypeError, ValueError):
+            fill, opacity, color = hex_to_rgb_unit("#94a3b8"), 0.45, "#94a3b8"
+        for cell_key in region.get("cell_keys") or []:
+            cell, half = _region_cell_info(cell_key, cells)
+            if not cell:
+                continue
+            bbox = [cell.get("x0"), cell.get("y0"), cell.get("x1"), cell.get("y1")]
+            if not all(isinstance(value, (int, float)) for value in bbox):
+                continue
+            if half in {"a", "b"}:
+                poly = compute_half_cell_polygon(
+                    bbox, str(cell.get("dir") or ""), half,
+                    a_pt=cell.get("a"), b_pt=cell.get("b"),
+                    aspect_w=map_rect.width, aspect_h=map_rect.height,
+                )
+            else:
+                poly = [[bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[2], bbox[3]], [bbox[0], bbox[3]]]
+            world = polygon_to_world(poly, map_rect.width, map_rect.height, map_rect.x0, map_rect.y0)
+            shape.draw_polyline([fitz.Point(x, y) for x, y in world])
+            shape.finish(color=fill, fill=fill, fill_opacity=opacity, width=1.0, closePath=True, lineJoin=1)
+        name = _truncate_text(str(region.get("name") or "未命名分区"), 7.4, 150.0)
+        if name and (name, color) not in legend:
+            legend.append((name, color))
+    shape.commit()
+    return legend
+
+
+def _draw_region_legend(page: fitz.Page, legend: list[tuple[str, str]]) -> None:
+    if not legend:
+        return
+    fitz = _require_fitz()
+    shape = page.new_shape()
+    x = MARGIN_X + 10.0
+    y = PAGE_H - MARGIN_Y - 4.5
+    shape.insert_text(fitz.Point(x, y), _safe_text("分区"), fontname="cjk", fontsize=7.2, color=hex_to_rgb_unit("#475569"))
+    x += 22.0
+    for name, color in legend[:6]:
+        label = _safe_text(name)
+        width = 13.0 + _text_width(label, 7.0)
+        if x + width > PAGE_W - MARGIN_X - 8.0:
+            break
+        shape.draw_circle(fitz.Point(x + 3.5, y - 2.3), 3.2)
+        shape.finish(color=hex_to_rgb_unit(color), fill=hex_to_rgb_unit(color), width=0.5)
+        shape.insert_text(fitz.Point(x + 9.0, y), label, fontname="cjk", fontsize=7.0, color=hex_to_rgb_unit("#475569"))
+        x += width + 8.0
+    shape.commit()
+
+
+def _draw_booth_labels(
+    page: fitz.Page,
+    hall_steps: list[dict[str, Any]],
+    map_rect: fitz.Rect,
+    cfg: dict[str, Any],
+) -> None:
+    fitz = _require_fitz()
+    placed: list[tuple[float, float, float, float]] = []
+    shape = page.new_shape()
+    for step in hall_steps:
+        booth = step["booth"]
+        meta = _resolve_booth_cell_meta(booth, cfg)
+        bbox = meta.get("cell_bbox")
+        if bbox:
+            cx = (float(bbox[0]) + float(bbox[2])) / 2.0
+            cy = (float(bbox[1]) + float(bbox[3])) / 2.0
+        else:
+            cx, cy = float(booth.get("x") or 50.0), float(booth.get("y") or 50.0)
+        anchor = _pct_to_pt(cx, cy, map_rect)
+        label = _safe_text(booth.get("artist") or booth.get("circle") or booth.get("booth") or "")
+        label = _truncate_text(label, 6.8, 112.0)
+        if not label:
+            continue
+        text_w = min(112.0, max(28.0, _text_width(label, 6.8) + 10.0))
+        candidates = [(0.0, -17.0), (0.0, 17.0), (-text_w / 2 - 6.0, -16.0), (text_w / 2 + 6.0, -16.0)]
+        chosen = None
+        for dx, dy in candidates:
+            lx, ly = anchor.x + dx, anchor.y + dy
+            rect = (lx - text_w / 2, ly - 7.0, lx + text_w / 2, ly + 7.0)
+            if rect[0] < map_rect.x0 or rect[2] > map_rect.x1 or rect[1] < map_rect.y0 or rect[3] > map_rect.y1:
+                continue
+            if not any(not (rect[2] < other[0] or rect[0] > other[2] or rect[3] < other[1] or rect[1] > other[3]) for other in placed):
+                chosen = (lx, ly, rect)
+                break
+        if chosen is None:
+            continue
+        lx, ly, rect = chosen
+        placed.append(rect)
+        shape.draw_line(anchor, fitz.Point(lx, ly))
+        shape.finish(color=hex_to_rgb_unit("#64748b"), width=0.45, stroke_opacity=0.55)
+        shape.draw_rect(fitz.Rect(*rect))
+        shape.finish(color=hex_to_rgb_unit("#cbd5e1"), fill=(1.0, 1.0, 1.0), fill_opacity=0.9, width=0.55)
+        shape.insert_text(fitz.Point(lx - text_w / 2 + 5.0, ly + 2.4), label, fontname="cjk", fontsize=6.8, color=hex_to_rgb_unit("#0f172a"))
+    shape.commit()
+
+
 def _draw_map_page(
     doc: fitz.Document,
     event_code: str,
@@ -562,6 +758,16 @@ def _draw_map_page(
     route: dict[str, Any],
     day_budget: int,
     cfg: dict[str, Any],
+    *,
+    day: int,
+    all_booths: list[dict[str, Any]],
+    user_id: str | None,
+    db_path: Path | None,
+    show_grid: bool,
+    show_regions: bool,
+    show_route: bool,
+    show_unselected: bool,
+    show_labels: bool,
 ) -> None:
     fitz = _require_fitz()
     tmpl = _load_base_map_template(map_id)
@@ -582,6 +788,15 @@ def _draw_map_page(
 
     hall_steps = [s for s in route["steps"] if s["booth"].get("map_id") == map_id]
     _draw_map_header(page, event_code, day_label, map_label, route, len(hall_steps), day_budget)
+    regions = _load_visible_regions(user_id, event_code, day, map_id, db_path) if show_regions else []
+    legend = _draw_regions(page, regions, map_rect, event_code) if regions else []
+    if show_grid:
+        _draw_official_grid(page, map_id, map_rect, event_code)
+
+    unselected = [
+        b for b in all_booths
+        if int(b.get("day") or 0) == day and b.get("map_id") == map_id and b.get("priority") == "NONE"
+    ]
 
     # Crisp border around map viewport
     frame = page.new_shape()
@@ -598,6 +813,26 @@ def _draw_map_page(
     est_fill_rgb = hex_to_rgb_unit(est_style["fill"])
     est_stroke_rgb = hex_to_rgb_unit(est_style["stroke"])
     divider_rgb = hex_to_rgb_unit(CATALOG_COLORS["DIVIDER"]["stroke"])
+
+    if show_unselected:
+        for booth in unselected:
+            meta = _resolve_booth_cell_meta(booth, cfg)
+            bbox = meta.get("cell_bbox")
+            if bbox is None:
+                continue
+            poly = compute_half_cell_polygon(
+                bbox, meta["cell_dir"], meta["space_half"],
+                a_pt=meta["a_pt"], b_pt=meta["b_pt"],
+                aspect_w=map_rect.width, aspect_h=map_rect.height,
+            )
+            if poly is None:
+                continue
+            world = polygon_to_world(poly, map_rect.width, map_rect.height, map_rect.x0, map_rect.y0)
+            cell_shape.draw_polyline([fitz.Point(x, y) for x, y in world])
+            cell_shape.finish(
+                color=hex_to_rgb_unit("#cbd5e1"), fill=hex_to_rgb_unit("#e2e8f0"),
+                fill_opacity=0.55, width=0.55, closePath=True, lineJoin=1,
+            )
 
     for step in hall_steps:
         b = step["booth"]
@@ -705,16 +940,25 @@ def _draw_map_page(
     cell_shape.commit()
 
     # Layer 2: Route polylines with white halo + direction arrows
-    _draw_route_polylines(page, route, map_id, map_rect)
-    for step in hall_steps:
-        for visit in step.get("visits", []):
-            p = _pct_to_pt(visit["x"], visit["y"], map_rect)
-            page.draw_polyline([(p.x, p.y - 4), (p.x + 4, p.y), (p.x, p.y + 4), (p.x - 4, p.y)],
-                               color=(1, 1, 1), fill=(0.03, 0.48, 0.42), closePath=True, width=0.8)
-            label = visit["name"] or f"途经点 {visit['order']}"
-            page.add_text_annot(p, f"{label} · {visit['stay_mins']} 分钟\n{visit['note']}", icon="Comment")
+    if show_route:
+        _draw_route_polylines(page, route, map_id, map_rect)
+        for step in hall_steps:
+            for visit in step.get("visits", []):
+                p = _pct_to_pt(visit["x"], visit["y"], map_rect)
+                page.draw_polyline([(p.x, p.y - 4), (p.x + 4, p.y), (p.x, p.y + 4), (p.x - 4, p.y)],
+                                   color=(1, 1, 1), fill=(0.03, 0.48, 0.42), closePath=True, width=0.8)
+                label = visit["name"] or f"途经点 {visit['order']}"
+                page.add_text_annot(p, f"{label} · {visit['stay_mins']} 分钟\n{visit['note']}", icon="Comment")
 
     # Layer 4: Compact pure `#order` badges (strictly NO artist callouts or leader lines!)
+    if show_labels:
+        _draw_booth_labels(page, hall_steps, map_rect, cfg)
+    if legend:
+        _draw_region_legend(page, legend)
+
+    # Layer 4: Compact pure `#order` badges (strictly NO artist callouts or leader lines!)
+    if not show_route:
+        return
     _resolve_badge_collisions(badge_specs, map_rect)
     bshape = page.new_shape()
     for spec in badge_specs:
@@ -1156,6 +1400,11 @@ def generate_route_pdf(
     user_id: str | None = None,
     db_path: Path | None = None,
     ordered_ids_by_day: dict[int, list[str]] | None = None,
+    show_grid: bool = False,
+    show_regions: bool = False,
+    show_route: bool = True,
+    show_unselected: bool = False,
+    show_labels: bool = False,
 ) -> bytes:
     """Generate a Comiket Web Catalog style vector PDF route + numbered checklist.
 
@@ -1195,7 +1444,15 @@ def generate_route_pdf(
     day_plans: list[tuple[int, dict[str, Any], int]] = []
     for d in target_days:
         route = routes[d]
-        if not route["steps"]:
+        day_items = [b for b in _items if int(b.get("day") or 0) == d]
+        has_regions = bool(
+            show_regions and user_id and any(
+                _load_visible_regions(user_id, event_code, d, mid, db_path)
+                for mid in maps_cfg
+            )
+        )
+        has_unselected = bool(show_unselected and any(b.get("priority") == "NONE" for b in day_items))
+        if not route["steps"] and not (has_regions or has_unselected):
             continue
         day_budget = sum(int(s["booth"].get("budget") or 0) for s in route["steps"])
         day_plans.append((d, route, day_budget))
@@ -1216,14 +1473,25 @@ def generate_route_pdf(
             d_label = day_labels.get(d, f"{d}日目")
             # Active vector maps in visit order (automatically skips empty halls and `w3` corporate booths)
             active_maps: list[str] = []
-            for s in route["steps"]:
-                mid = str(s["booth"].get("map_id") or "")
+            candidate_map_ids = [str(s["booth"].get("map_id") or "") for s in route["steps"]]
+            if show_unselected:
+                candidate_map_ids.extend(str(b.get("map_id") or "") for b in day_items if b.get("priority") == "NONE")
+            if show_regions and user_id:
+                candidate_map_ids.extend(
+                    mid for mid in maps_cfg if _load_visible_regions(user_id, event_code, d, mid, db_path)
+                )
+            for mid in candidate_map_ids:
                 if mid in maps_cfg and mid not in active_maps:
                     active_maps.append(mid)
 
             for mid in active_maps:
                 m_label = str(maps_cfg[mid].get("label") or mid)
-                _draw_map_page(doc, event_code, d_label, mid, m_label, route, day_budget, cfg)
+                _draw_map_page(
+                    doc, event_code, d_label, mid, m_label, route, day_budget, cfg,
+                    day=d, all_booths=day_items, user_id=user_id, db_path=db_path,
+                    show_grid=show_grid, show_regions=show_regions, show_route=show_route,
+                    show_unselected=show_unselected, show_labels=show_labels,
+                )
 
             _draw_checklist_pages(doc, event_code, d_label, route, day_budget, cfg)
 

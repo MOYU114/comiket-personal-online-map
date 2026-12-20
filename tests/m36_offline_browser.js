@@ -113,7 +113,7 @@ async function check(browser, width) {
     await reloadOffline();
     assert.deepEqual(await page.evaluate(() => ui.route.steps.map(s => s.booth_id)), expected);
     const connection = page.locator('#cmkConnection');
-    assert.ok(await connection.isVisible());
+    await connection.waitFor({ state: 'visible' });
     await click('#localDraftRestore');
     await page.waitForFunction(() => ui.routeDraft?.total_stay_mins === 7);
     assert.equal(await connection.isVisible(), false);

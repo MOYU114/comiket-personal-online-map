@@ -196,7 +196,7 @@
       if (Object.keys(point).some(k => !["x", "y", "axis"].includes(k) && (legacy || k !== "slot")) ||
           !Number.isInteger(slot) || slot < last || slot > visits.length) throw new Error("途经点之间的走法顺序无效");
       last = slot;
-      return { ...xy, slot, ...(["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {}) };
+      return { ...xy, slot, ...(["vertical", "horizontal", "diagonal"].includes(point.axis) ? { axis: point.axis } : {}) };
     });
     const waypoints = [];
     for (let i = 0; i <= visits.length; i++) {
@@ -631,7 +631,8 @@
   function previewLocal(body, booths, route, config) {
     const day = route.day;
     const targets = new Map(booths.filter(b => b.day === day && b.priority !== "NONE").map(b => [b.id, b]));
-    const options = { day, config, ticketType: route.ticket_type, keepCompleted: true };
+    const endpoints = { start: route.start ?? null, end: route.end ?? null };
+    const options = { day, config, ticketType: route.ticket_type, keepCompleted: true, endpoints };
     const result = draft(body, { booths, targets, route, options });
     return { request_id: body.request_id, route: { ...result.route, offline: true }, groups: result.groups };
   }

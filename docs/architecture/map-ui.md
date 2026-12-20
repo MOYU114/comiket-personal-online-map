@@ -15,5 +15,8 @@
   - **区域修复**：Web 和离线端通过 `static/core/idb_store.js` 共享读写事务。`static/core/region_store.js` 在同一 IndexedDB 事务中合并不同标签页的修改，按修订确认同步结果，保留发送期间产生的新修改；`static/app.js` 在启动时按账号和届次重放各图待发队列，无需先打开原图；`static/core/region_editor.js` 的选格与加摊表单互斥。服务端仍按区域 ID 合并，离线和在线共用同一套区域键。
 
 ## 面板与布局
+- 日程隔离补充：区域快照和待同步队列按用户、届次、具体日程和地图分键（`regions:<uid>:<event>:d<day>:<map_id>`）；后端 `map_regions` 主键包含 `day`，旧表/旧本机缓存迁移到第 1 日。`day=0` 仅作汇总视图，不加载或编辑任何日染色。
 - **M39**：手机端 M24 分馆面板随固定出入口一起移除。底图切换和动线编辑仍独立可用。
 - **M39**：手机和桌面共用 `static/index.html` 与 `static/app.js`，不再挂载 M27 门面板、选择器或门标。跨图展示转场，切图后仅绘制当地路径。
+- **M40（桌面分栏与地图高度）**：超过 1140px 时，`static/core/panel_resizer.js` 将指针和键盘输入转换为 `static/panel_resizer.css` 的网格比例和画布高度。主页、编辑弹窗和画布的偏好分别存在本机 localStorage，双击删除对应项，不参与账户同步。编辑弹窗仍搬移原画布，MapViewport 监听尺寸并保留 viewBox。清单表头和表体共享滚动容器。SW 预缓存两个资源，Capacitor 复用 core 脚本路径重写及独立样式映射，窄屏沿用原布局。
+- **M41（PDF 地图图层选项）**：`static/app.js` 在导出弹窗中复制当前地图工具栏的格网、动线、未选摊位和标签状态，并以临时的五项 `show_*` 参数提交；可选的 `comiket.ui.pdfExportLayers` 本机偏好只影响下次弹窗默认值，不反写主界面。`backend/pdf_exporter.py` 在官方 SVG 底图上按层绘制格网、M30 可见区域、未选半格、路线及 CJK 标签，区域查询通过 `PRAGMA table_info(map_regions)` 兼容带/不带 `day` 列，东/西/南四馆共用同一套 `cell_geometry` 坐标。

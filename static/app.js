@@ -842,7 +842,7 @@ async function ensureParserBoothCellsLoaded(cfg) {
   try {
     const res = window.ComiketOffline?.fetchBoothCells
       ? await window.ComiketOffline.fetchBoothCells(eventCode)
-      : await fetch(`/api/booth-cells?event=${encodeURIComponent(eventCode)}`, { credentials: "same-origin" });
+      : await fetch(`/api/booth-cells?event=${encodeURIComponent(eventCode)}${window.__CMK_BUILD__ ? `&cmk=${encodeURIComponent(window.__CMK_BUILD__)}` : ""}`, { credentials: "same-origin", cache: "no-cache" });
     if (res && res.ok) {
       const data = await res.json();
       if (eventCode !== String(ui.config?.event_code || "C109").trim().toUpperCase()) return;
@@ -940,17 +940,21 @@ async function refreshRouteAndRender(startup = false) {
       try { local = ComiketDrafts.rebuild(row, booths, day, cfg, ticketType); }
       catch (_) { window.ComiketStartup?.emit('route','local-unavailable'); }
       const offlineNow = !navigator.onLine || ui.authState === 'offline' || boothData.isOffline;
-      // A locally rebuilt route carries an offline hash. Keep it visible as a
-      // fallback while offline, but never replace the online baseline before
-      // the server has supplied its matching edit.version.
-      if (local && offlineNow) displayConfirmedRoute(local);
+      const hasOnlineSameDay = !offlineNow && ui.route && !ui.route.offline &&
+        ui.route.edit?.version && ui.route.edit.version !== 'offline' && ui.route.day === day;
+      // Keep local-first paint on cold load/reload/day-switch/offline so slow networks
+      // never blank the screen, while preserving an active online baseline during refresh.
+      if (local && !hasOnlineSameDay) displayConfirmedRoute(local);
       if (!current()) return false;
       if (offlineNow) return !!local;
     }
-    const route = await boothData.planRoute({ day, mode: "custom", ticketType });
+    const route = await boothData.planRoute({ day, ticketType });
     if (!current()) return false;
     if (route?.day!==day || !Array.isArray(route.steps)) throw new Error('动线数据不完整');
-    if (local && route.offline) return true;
+    if (local && route.offline) {
+      if (ui.route !== local) displayConfirmedRoute(local);
+      return true;
+    }
     // A legacy server may return an unconfirmed suggestion. Keep checklist order.
     if (local && route.edit && !route.edit.fixed && !route.offline &&
         JSON.stringify(local.steps.map(s => s.booth_id)) !== JSON.stringify(route.steps.map(s => s.booth_id))) {
@@ -958,7 +962,7 @@ async function refreshRouteAndRender(startup = false) {
       return true;
     }
     if (!boothData.isOffline) void ComiketDrafts.remember(ui,route,current);
-    if (local && JSON.stringify({...local,offline:undefined})===JSON.stringify(route)) delete local.offline;
+    if (local && ui.route === local && JSON.stringify({...local,offline:undefined})===JSON.stringify(route)) delete local.offline;
     else displayConfirmedRoute(route);
     return true;
   } catch (error) {
@@ -1018,7 +1022,7 @@ async function loadUserData() {
     if (owner !== ui.user) return;
     applyConfig(cfg);
   }
-  if (owner?.id) regionEditor.restore(owner.id, ui.config.event_code, Object.keys(ui.config.maps));
+  if (owner?.id) regionEditor.restore(owner.id, ui.config.event_code, Object.keys(ui.config.maps), ui.day);
   const booths = await boothData.listBooths();
   if (owner !== ui.user) return;
   ui.booths = booths;
@@ -1085,6 +1089,7 @@ function buildDayTabs() {
       if (pickingForForm) return showToast("请先结束点选，在表单中修改日期");
       if (!routeEditor.leave()) return;
       ui.day = Number(btn.dataset.day);
+      if (ui.day === 0) showToast("请先切换到具体参展日再查看或编辑区域染色");
       ui.route = null;
       ui.routeLoading = false;
       ui.selectedBoothId = null;
@@ -4260,10 +4265,64 @@ function _parseDownloadFilename(contentDisposition, fallback) {
   return (m && m[1]) ? m[1].trim() : fallback;
 }
 
+const PDF_LAYER_PREF_KEY = "comiket.ui.pdfExportLayers";
+const PDF_LAYER_IDS = {
+  show_grid: "pdfLayerShowGrid",
+  show_regions: "pdfLayerShowRegions",
+  show_route: "pdfLayerShowRoute",
+  show_unselected: "pdfLayerShowUnselected",
+  show_labels: "pdfLayerShowLabels",
+};
+
+function _pdfLayerDefaults() {
+  return {
+    show_grid: Boolean(ui.showCellGrid),
+    show_regions: true,
+    show_route: Boolean(ui.showRoute),
+    show_unselected: Boolean(ui.showUnselected),
+    show_labels: Boolean(ui.showLabels),
+  };
+}
+
+function _readPdfLayerOptions() {
+  const defaults = _pdfLayerDefaults();
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PDF_LAYER_PREF_KEY) || "null"); } catch (_) {}
+  const values = saved && saved.remember ? { ...defaults, ...saved.values } : defaults;
+  Object.entries(PDF_LAYER_IDS).forEach(([key, id]) => {
+    const input = document.getElementById(id);
+    if (input) input.checked = Boolean(values[key]);
+  });
+  const remember = document.getElementById("pdfLayerRemember");
+  if (remember) remember.checked = Boolean(saved && saved.remember);
+}
+
+function _currentPdfLayerOptions() {
+  const options = {};
+  Object.entries(PDF_LAYER_IDS).forEach(([key, id]) => {
+    options[key] = Boolean(document.getElementById(id)?.checked);
+  });
+  return options;
+}
+
+function _savePdfLayerPreferenceIfNeeded() {
+  const remember = document.getElementById("pdfLayerRemember");
+  try {
+    if (remember?.checked) localStorage.setItem(PDF_LAYER_PREF_KEY, JSON.stringify({ remember: true, values: _currentPdfLayerOptions() }));
+    else localStorage.removeItem(PDF_LAYER_PREF_KEY);
+  } catch (_) {}
+}
+
+Object.values(PDF_LAYER_IDS).forEach((id) => {
+  document.getElementById(id)?.addEventListener("change", _savePdfLayerPreferenceIfNeeded);
+});
+document.getElementById("pdfLayerRemember")?.addEventListener("change", _savePdfLayerPreferenceIfNeeded);
+
 async function downloadRoutePdf(targetDay, statusEl, modalFoot) {
   const body = {
     day: targetDay,
     mode: ui.routeMode,
+    ..._currentPdfLayerOptions(),
   };
   if (targetDay) body.ticket = ui.ticketByDay[targetDay] || ui.ticketType;
   const btns = Array.from(modalFoot.querySelectorAll("button"));
@@ -4330,6 +4389,7 @@ document.getElementById("btnExportPdf").addEventListener("click", () => {
   const modalDesc = document.getElementById("modalDesc");
   const statusEl = document.getElementById("pdfExportStatus");
   const foot = document.getElementById("modalFoot");
+  _readPdfLayerOptions();
 
   const currentDay = Number(ui.day) || 0;
   const dayInfo = (ui.config && Array.isArray(ui.config.days))

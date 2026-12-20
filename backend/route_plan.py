@@ -161,7 +161,7 @@ def _anchors(item, first, graph, config):
                     or not (clean[-1]["slot"] if clean else 0) <= slot <= len(visits)):
                 raise ValueError("途经点之间的走法顺序无效")
             control = dict(x=x, y=y, slot=slot)
-            if point.get("axis") in ("horizontal", "vertical"):
+            if point.get("axis") in ("horizontal", "vertical", "diagonal"):
                 control["axis"] = point["axis"]
             clean.append(control)
     controls, visits = clean[:len(controls)], clean[len(controls):]

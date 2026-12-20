@@ -1371,9 +1371,8 @@
           let leg = transitions.get(key);
           if (!leg) {
             const cost = travelCost(stops[previous], stops[target], config, clock, distCache, known);
-            const timed = heatMap;
-            const duration = timed ? cost.mins + _queueMinsAt(heatMap[stops[target].id], clock + cost.mins) : 0;
-            leg = {meters: cost.meters, clock: clock + duration, known: known && !(timed && cost.pending)};
+            const duration = heatMap ? cost.mins + _queueMinsAt(heatMap[stops[target].id], clock + cost.mins) : 0;
+            leg = {meters: cost.meters, clock: clock + duration, known: known && !(heatMap && cost.pending)};
             if (transitions.size >= 32768) transitions.clear();
             transitions.set(key, leg);
           }
@@ -1435,7 +1434,7 @@
 
     const stops = [startNode, ...initRoute];
     let route = initRoute.map((_, i) => i + 1);
-    const zones = stops.map(b => b?.map_id);
+    const zones = stops.map(b => String(b?.map_id || ""));
     const origins = zones.map(z => zones.indexOf(z));
     const weights = [null, ...initRoute.map(stop => {
       const h = heatMap[stop.id], heat = h.heat_score * 0.01;
@@ -1454,7 +1453,6 @@
         }
       });
     }
-    // Each cross-map transfer depends on the pair of maps and the peak period.
     const transfers = stops.map(() => []);
     const maps = new Set(origins);
     for (const source of maps) for (const dest of maps) {
@@ -1464,8 +1462,6 @@
     }
     const dynamic = new Map();
     function dynamicLeg(previous, target, clock, known) {
-      const transfer = transfers[origins[previous]][origins[target]];
-      if (transfer) return transfer[Number(clock >= 25 && clock < 105)];
       const key = [previous, target, clock, known].join("/");
       if (!dynamic.has(key)) {
         if (dynamic.size >= 32768) dynamic.clear();
@@ -1485,10 +1481,17 @@
         if (walk) {
           mins = walk[t < 25 ? 0 : t < 90 ? 1 : 2];
         } else {
-          const leg = dynamicLeg(previous, target, t, known);
-          mins = leg.mins;
-          peak = leg.peak_west_to_east;
-          known = known && !leg.pending;
+          const transfer = transfers[origins[previous]][origins[target]];
+          if (transfer) {
+            const leg = transfer[Number(t >= 25 && t < 105)];
+            mins = leg.mins;
+            peak = !!leg.peak_west_to_east;
+          } else {
+            const leg = dynamicLeg(previous, target, t, known);
+            mins = leg.mins;
+            peak = !!leg.peak_west_to_east;
+            known = known && !leg.pending;
+          }
         }
         if (!Number.isFinite(mins)) return Infinity;
         t = _clock(t + mins, editorClock);

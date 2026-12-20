@@ -2,7 +2,7 @@
 
 ### M30 · POST /api/regions
 
-登录后传 `{user_id,event_code,map_id,changes}`。身份由会话决定，user_id 仅作一致性断言。空 changes 读取，最多 16 个同图变更，实体含 id、event_code、map_id、name（1–80）、note（最多4000）、color（#RRGGBB）、opacity（0.1–0.85）、visible、z、cell_keys（官方键）。删除传 `{id,deleted:true}`。整批校验后事务写入；返回 `{regions:[...]}`，含 version 和 updated_at。同一 ID 最后收到的版本生效，不按日拆分。错误请求 400，未登录 401。
+登录后传 `{user_id,event_code,day,map_id,changes}`。身份由会话决定，user_id 仅作一致性断言；`day` 必须是活动配置中的具体日程（1/2/3），`day=0` 不允许写入。空 changes 读取，最多 16 个同图变更，实体含 id、event_code、day、map_id、name（1–80）、note（最多4000）、color（#RRGGBB）、opacity（0.1–0.85）、visible、z、cell_keys（官方键）。删除传 `{id,deleted:true}`。整批校验后事务写入；返回 `{regions:[...]}`，含 day、version 和 updated_at。区域按 `(user_id,event_code,day,map_id)` 严格隔离，版本也按日分开；错误请求 400，未登录 401。
 
 后端是基于 Python 标准库的 HTTP 服务（`backend/server.py`；仅 PDF 矢量导出需要可选依赖 PyMuPDF）。写接口要求 `Content-Type: application/json`，登录态通过 HttpOnly Session Cookie 传递。
 
@@ -11,10 +11,10 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
-| `GET` | `/api/config` | 届次配置、当天起点 `hall_entrances.doors`（含 `default_entries` / `legacy_entries`）、只读 `passage_rules`、优先级定义与登录能力配置 |
-| `GET` | `/api/booth-cells` | 官方摊位格库与预计算岛块外框（支持 `?map_id=e123\|e7\|w12\|s12&event=C109` 与 gzip 缓存） |
+| `GET` | `/api/config` | 届次配置、只读 `passage_rules`、优先级定义与登录能力配置 |
+| `GET` | `/api/booth-cells` | 官方摊位格库与预计算岛块外框（支持 `?map_id=e123\|e7\|w12\|s12&event=C109`；响应 `no-cache`，保留 gzip 与 `Vary: Accept-Encoding`） |
 | `GET` | `/api/skills/comiket-x-research` | 获取标准 AI 参展调研 Skill（默认返回 JSON `{ok, name, filename, content}`；`?download=1` 下载 `comiket-x-research-SKILL.md`；`?format=text\|md\|markdown\|raw` 返回纯 Markdown；文件缺失时返回 `404`） |
-| `GET` | `/api/nav-graph` | 当前届次（或 `?event=C109`）的官方通道导航图 JSON（供前端同构寻路与离线缓存使用） |
+| `GET` | `/api/nav-graph` | 当前届次（或 `?event=C109`）的官方通道导航图 JSON（响应 `no-cache`，供前端同构寻路与离线回退使用） |
 | `GET` | `/api/auth/me` | 当前登录态与用户信息 |
 | `POST` | `/api/auth/register` | 邮箱注册并下发 Session Cookie |
 | `POST` | `/api/auth/login` | 邮箱密码登录 |
@@ -54,9 +54,9 @@
 | `POST` | `/api/coords/resolve` | 解析展位号对应的展馆与地图坐标 |
 | `POST` | `/api/x/parse` | 抓取 X 链接或从粘贴文本中提取摊位信息（仅传 `url` 时若抓取失败返回 `422` `X_NOT_VISIBLE` 表示锁推/私密/看不到账号，或 `504` `X_NETWORK` 表示上游抓取服务超时/连不上；传 `raw_text` 时走本地正则提取） |
 | `GET` | `/api/export/markdown` | 导出 Obsidian Markdown 清单 |
-| `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`entry` 或 `entry_1`–`entry_3`；`mode` 默认 `smart`；`ticket` 缺省读取当天确认值或 `early`；响应 `application/pdf`，`Cache-Control: no-store`） |
-| `POST` | `/api/export/markdown` | 按日传入临时起点、出口和站序，返回 `{"markdown":"…"}`，`download=1` 时返回 Markdown 文件 |
-| `POST` | `/api/export/pdf` | 按日传入临时起点、出口和站序，`day` 默认 `1`，`0` 表示全部日程，返回 `application/pdf` |
+| `GET` | `/api/export/pdf` | 导出 Web Catalog 风格矢量路线图 PDF（参数：`day` 默认 `1`，`0` 表示导出全部日程；`mode` 默认 `smart`；`ticket` 缺省读取当天确认值或 `early`；图层参数 `show_grid`、`show_regions`、`show_route`、`show_unselected`、`show_labels` 均接受 `1|0`，缺省分别为 `0|0|1|0|0`；响应 `application/pdf`，`Cache-Control: no-store`） |
+| `POST` | `/api/export/markdown` | 按日传入临时站序，返回 `{"markdown":"…"}`，`download=1` 时返回 Markdown 文件 |
+| `POST` | `/api/export/pdf` | JSON body 按日传入临时站序及上述五个 `show_*` 布尔开关（可用 JSON `true/false` 或 `1/0`）；`day` 默认 `1`，`0` 表示全部日程，返回 `application/pdf` |
 | `GET` | `/api/export/csv` | 下载 CSV |
 
 ### 分馆入口、出口与馆内首尾段
