@@ -141,6 +141,24 @@
       await transactionDone(tx);
     }
 
+    // The read and synchronous reducer run in one transaction shared across tabs.
+    async function updateMeta(key, reduce) {
+      const db = await openDb();
+      const tx = db.transaction(STORE_META, "readwrite");
+      const done = transactionDone(tx);
+      const meta = tx.objectStore(STORE_META);
+      const read = meta.get(String(key));
+      let value, failure;
+      read.onsuccess = () => {
+        try {
+          value = reduce(read.result?.value ?? null);
+          meta.put({key:String(key), value, updatedAt:new Date().toISOString()});
+        } catch (error) { failure = error; tx.abort(); }
+      };
+      try { await done; } catch (error) { throw failure || error; }
+      return value;
+    }
+
     async function deleteMeta(key) {
       const db = await openDb();
       const tx = db.transaction(STORE_META, "readwrite");
@@ -311,6 +329,7 @@
       open: openDb,
       getMeta,
       setMeta,
+      updateMeta,
       deleteMeta,
       getSnapshot,
       saveSnapshot,
@@ -338,6 +357,11 @@
       async open() { return this; },
       async getMeta(key) { return meta.has(String(key)) ? clone(meta.get(String(key))) : null; },
       async setMeta(key, value) { meta.set(String(key), clone(value)); },
+      async updateMeta(key, reduce) {
+        const value = reduce(meta.has(String(key)) ? clone(meta.get(String(key))) : null);
+        meta.set(String(key), clone(value));
+        return value;
+      },
       async deleteMeta(key) { meta.delete(String(key)); },
       async getSnapshot(userId) { return userId && snapshots.has(String(userId)) ? clone(snapshots.get(String(userId))) : null; },
       async saveSnapshot(userId, snapshot) {
