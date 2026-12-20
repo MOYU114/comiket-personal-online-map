@@ -10,7 +10,7 @@
 | [map-ui.md](./map-ui.md) | 底图与视口、路线样式与回放、地图编辑、区域标记、面板布局 | M1 M2 M9 M15 M24 M27 M30 |
 | [booth-data.md](./booth-data.md) | 官方摊位格库、半格几何、展位地址与查重、双端一致性 | M8 M12 M21 M23 |
 | [import.md](./import.md) | 粘贴识别、カタログ CSV、Web カタログ 粘贴、AI 调研 Skill | M10 M14 M18 M19 M25 |
-| [offline-sync.md](./offline-sync.md) | Android 离线端、PWA 离线、启动可靠性、账号与云端同步 | M3 M6 M17 M28 |
+| [offline-sync.md](./offline-sync.md) | Android 离线端、PWA 离线、启动可靠性、账号与云端同步 | M3 M6 M17 M28 M31 M36 |
 | [venue-entrances.md](./venue-entrances.md) | M39 首末摊与馆间转场 | M34 M35 M39 |
 
 新增模块时，在对应分篇加一段，写清文件、数据流和双端做法；跨领域的改动，在本页「模块边界」补一句。合入脚本的文档门禁会检查新增的 `backend/*.py`、`static/core/*.js`、`scripts/*.py` 是否在本目录任一文件中出现。
@@ -57,5 +57,6 @@ flowchart TB
 
 - **M0（治理与门禁）**：所有模块的前置底座，定义 `AGENTS.md`、Spec 目录规范、`scripts/agent_guard.py` 与 CI。评审截图工具 `scripts/review_screenshots.py`（入口 `agent_guard.py screenshot`）只用于开发和评审，不随生产部署启用。
 - **分层**：地图层（M1、M2、M9、M15）提供坐标空间和交互，数据层（M8、M12、M21、M23）提供摊位格与地址，路线层（M13、M16、M20、M22、M26、M29）在两者之上计算和编辑站序。导入只产出待确认的摊位，同步只搬运用户数据，两者都不改路线算法。
+- **M36 本机恢复** 由离线层按会话选取确认计划和草稿，路线层复核站序与手绘意图。区域、清单待同步记录和本机草稿使用独立存储。
 - **编辑互斥**：加摊/改位（M15、M21）、动线编辑（M20、M29）、区域标记（M30）同一时间只能有一个处于编辑中。
 - **依赖顺序**：M3 依赖 M1 + M2；M4 依赖 M2 的坐标空间和 M3 的定位能力；M5 建立在 M4 和路线模型之上。

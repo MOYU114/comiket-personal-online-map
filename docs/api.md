@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | `GET` | `/healthz`, `/api/health` | 健康检查与 GCS 持久化状态 |
 | `GET` | `/api/config` | 届次配置、只读 `passage_rules`、优先级定义与登录能力配置 |
-| `GET` | `/api/booth-cells` | 官方摊位格库与预计算岛块外框（支持 `?map_id=e123\|e7\|w12&event=C109` 与 gzip 缓存） |
+| `GET` | `/api/booth-cells` | 官方摊位格库与预计算岛块外框（支持 `?map_id=e123\|e7\|w12\|s12&event=C109` 与 gzip 缓存） |
 | `GET` | `/api/skills/comiket-x-research` | 获取标准 AI 参展调研 Skill（默认返回 JSON `{ok, name, filename, content}`；`?download=1` 下载 `comiket-x-research-SKILL.md`；`?format=text\|md\|markdown\|raw` 返回纯 Markdown；文件缺失时返回 `404`） |
 | `GET` | `/api/nav-graph` | 当前届次（或 `?event=C109`）的官方通道导航图 JSON（供前端同构寻路与离线缓存使用） |
 | `GET` | `/api/auth/me` | 当前登录态与用户信息 |
@@ -145,3 +145,9 @@
 ## M32 · C109 分图
 
 GET `/api/config` 的 maps 顺序为 e123/e7/w12/s12。GET `/api/booth-cells?map_id=s12` 返回南馆 900 格；未知分图 400。南馆显式馆别配小写区块，南2 b-10b 与東7 B-10b 不同，缺号不估算。
+
+## M33 · 四馆通道路网
+
+`GET /api/nav-graph?event=C109` 返回 `event`、`schema_version: 2`、`graph_version`、`generated_from` 和 `maps`。未知届次返回 404。四馆各自记录 `nodes`（本图百分比坐标）、`edges`（起点下标、终点下标、米数、代价系数）、每轴比例、障碍和 `directed: false`。每条边只存一次，两端均按双向展开，再应用当天的限行规则。南馆里程按摊宽和原图比例估算。
+
+几何或拓扑变更时，图版本随内容变化。客户端分别校验各馆，版本不一致时不复用旧路线几何。缺少南馆时沿用 M32 的告警，保留南馆清单。M38 只改变规划内部的计算方式，路线请求和响应字段不变。
