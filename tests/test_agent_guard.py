@@ -563,5 +563,42 @@ class TestCheckSubmit(unittest.TestCase):
         self.assertTrue(str(path.resolve()).startswith(str(self.repo.resolve())))
 
 
+
+class TestReviewerNotes(unittest.TestCase):
+    """jing 2026-12-20: the reviewer is any model named in `reviewer:`; never hard-coded to Claude."""
+
+    def test_any_model_is_accepted(self) -> None:
+        for name in ("claude", "codex", "gemini", "astra"):
+            self.assertEqual(agent_guard.reviewer_notes({"reviewer": name, "implementer": "antigravity"}), [f"审核方：{name}"])
+
+    def test_missing_reviewer_is_a_note(self) -> None:
+        notes = agent_guard.reviewer_notes({"implementer": "codex"})
+        self.assertTrue(notes and "reviewer" in notes[0], notes)
+
+    def test_self_review_is_flagged(self) -> None:
+        notes = agent_guard.reviewer_notes({"reviewer": "Codex", "implementer": "codex"})
+        self.assertTrue(notes and "换另一个模型" in notes[0], notes)
+
+    def test_check_submit_reports_reviewer_without_blocking(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            origin = base / "origin.git"
+            _git(base, "init", "--bare", "-b", "main", str(origin))
+            repo = _init_temp_repo(base / "work")
+            _git(repo, "remote", "add", "origin", str(origin))
+            _git(repo, "push", "-q", "origin", "main")
+            _git(repo, "checkout", "-q", "-b", "feat/m1-demo")
+            (repo / "app.py").write_text("print('feature')\n", encoding="utf-8")
+            _git(repo, "commit", "-qam", "feat: demo")
+            _git(repo, "push", "-q", "-u", "origin", "feat/m1-demo")
+            rc = _git(repo, "rev-parse", "HEAD")
+            for env in agent_guard.TEST_ENVS:
+                agent_guard.record_test_run(rc, env, "test", cwd=repo)
+            review = base / "phase-m1-demo-review.md"
+            review.write_text(_submit_review(rc, reviewer="gemini", implementer="gemini"), encoding="utf-8")
+            errors, notes = agent_guard.check_submit(review, cwd=repo, query_ci=False, scopes=SUBMIT_SCOPES)
+            self.assertEqual(errors, [])
+            self.assertTrue(any("换另一个模型" in n for n in notes), notes)
+
 if __name__ == "__main__":
     unittest.main()
