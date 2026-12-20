@@ -65,7 +65,7 @@ from .db import (
 from .exporter import generate_markdown
 from .pdf_exporter import PdfDependencyError, generate_route_pdf
 from .route_plan import RouteConflict, edit_route, read_route, save_legacy_order
-from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, plan_route, validate_planner_weights
+from .router import DEFAULT_PLANNER_WEIGHTS, load_nav_graph, validate_planner_weights
 from .x_fetcher import XFetchError, fetch_and_parse_x_url, fetch_artist_heat, parse_comiket_metadata
 
 SHEET_URL_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -523,22 +523,9 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
         ticket = str(params.get("ticket") or "early")
         if mode not in ("smart", "shortest", "strict", "custom") or ticket not in ("early", "am", "pm"):
             raise ValueError("无效的规划模式或票种")
-        transient = params.get("ordered_ids") is not None
-        if not transient and day in (1, 2, 3):
-            return read_route(
-                uid, day, None, params.get("ticket"), mode=mode, weights=weights,
-            )
-        route = plan_route(
-            list_user_booths(uid), day=day,
-            mode=mode, ticket_type=ticket,
-            planner_weights=weights if weights is not None else get_planner_weights(uid),
-            ordered_ids=params.get("ordered_ids"),
-        )
-        if transient and day in (1, 2, 3):
-            current = read_route(uid, day, None, params.get("ticket"), mode=mode, weights=weights)
-            route["edit"] = current.get("edit")
-            route["preferred_side"] = current.get("preferred_side", "left")
-        return route
+        endpoints = {k: params.get(k) for k in ("start", "end")} if "start" in params or "end" in params else None
+        return read_route(uid, day, ticket=params.get("ticket"), mode=mode, weights=weights,
+                          endpoints=endpoints, ordered_ids=params.get("ordered_ids"))
 
     def _export_route(self, uid: str, path: str, params: dict[str, Any]) -> None:
         raw_day = params.get("day", 1)
@@ -1043,7 +1030,13 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 result = edit_route(uid, body, confirm=confirm)
                 if confirm:
                     _schedule_user_sync(uid)
-                self._send_json(result)
+                    self._send_json(result)
+                else:
+                    # Preview can be cancelled while the planner is still running.
+                    try:
+                        self._send_json(result)
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
                 return
 
             if path == "/api/route/order":

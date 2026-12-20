@@ -8,11 +8,13 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
+| **M37** | [m37-user-route-first](./m37-user-route-first/) | `feat/m39-remove-venue-doors` | 本人站序优先、手动重排 | `docs/reviews/phase-m39-m37-m34-review.md` |
+| **M34** | [m34-route-endpoints](./m34-route-endpoints/) | `feat/m39-remove-venue-doors` | 自选起终点与分段规划 | `docs/reviews/phase-m39-m37-m34-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
 | **M17** | [m17-ios-pwa-offline](./m17-ios-pwa-offline/) | `feat/m17-ios-pwa-offline` | 🧪 Phase 1（iOS PWA 离线增强）已实现待审；Phase 2 TestFlight 不做（`spec_partial: true`） | `docs/reviews/phase-m17-p1-review.md` |
 | **M20** | [m20-route-editor](./m20-route-editor/requirements.md) | `feat/m20-route-editor` | 第 1～2 期 · 草稿、有向锁链、全局靠侧、三策略与多选分组；第 3～4 期待续 | `docs/reviews/phase-m20-p1-p2-review.md` |
-| **M39** | [m39-remove-venue-doors](./m39-remove-venue-doors/requirements.md) | `feat/m39-remove-venue-doors` | scope: venue · 取消固定出入口 | 开发中 |
+| **M39** | [m39-remove-venue-doors](./m39-remove-venue-doors/requirements.md) | `feat/m39-remove-venue-doors` | scope: venue · 取消固定出入口 | `docs/reviews/phase-m39-m37-m34-review.md` |
 | **Hotfix #1** | [fix-hall-entrances](./fix-hall-entrances/requirements.md) | `fix/hall-entrances` | 分馆入口、首摊路线和馆内自选起点（[Issue #1](https://github.com/MOYU114/comiket-personal-online-map/issues/1)） | `docs/reviews/phase-fix-hall-entrances-review.md` |
 | **M23** | [m23-ab-half-cells](./m23-ab-half-cells/requirements.md) | `feat/m23-ab-half-cells` | scope: venue · 修正岛摊 a/b 半格逆时针划分方向（三图全量重算、四消费方同步、截图岛回归） | `docs/reviews/phase-m23-review.md` |
 

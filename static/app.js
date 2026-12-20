@@ -1249,7 +1249,8 @@ function renderMap() {
 
   let animPathPts = [];
   const routeLayers = { visited: [], upcoming: [], next: [] };
-  for (const s of mapSteps) {
+  const tails = route?.segments?.filter(seg => seg.map_id === ui.mapId && !seg.ordered_ids.length && seg.exit_pts) || [];
+  for (const s of [...mapSteps, ...tails.map(seg => ({ ...seg, order:0 }))]) {
     if (s.corridor_pts && s.corridor_pts.length >= 2) {
       const centers = s.corridor_pts.map(point => ({ x: point.x / 100 * W, y: point.y / 100 * H }));
       const worldPts = window.ComiketRouteEditor?.offsetPath(centers, route.preferred_side) || centers;
@@ -1289,6 +1290,11 @@ function renderMap() {
   }
   if (ui.showRoute || ui.editingRoute) {
     html += `<g id="layerRoute">${routeLayers.visited.join("") + routeLayers.upcoming.join("") + routeLayers.next.join("")}</g>`;
+  }
+
+  for (const [point, label, color] of [[route?.start, "起点", "#059669"], [route?.end, "终点", "#c2410c"]]) {
+    if (point?.kind !== "lane" || point.map_id !== ui.mapId || !ui.showRoute) continue;
+    html += `<g class="route-lane-marker" pointer-events="none" transform="translate(${Number(point.x)*W/100},${Number(point.y)*H/100})"><circle r="8" fill="${escapeHtml(color)}"/><text y="24" text-anchor="middle">${escapeHtml(label)}</text></g>`;
   }
 
   // Optional label placement helper (only used when user explicitly enables "显示文字标签")
@@ -1503,7 +1509,7 @@ function renderOverviewMap(svg, route) {
 
     <rect x="920" y="1095" width="380" height="72" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="3" />
     <text x="1110" y="1128" text-anchor="middle" font-size="20" font-weight="800" fill="#065f46">🚉 国际展示场站 / 正门广场方向</text>
-    <text x="1110" y="1153" text-anchor="middle" font-size="14" fill="#047857">一般入场列 · 东待机区 / 西待机区入口</text>
+    <text x="1110" y="1153" text-anchor="middle" font-size="14" fill="#047857">东待机区 / 西待机区</text>
   `;
 
   for (const [zId, z] of Object.entries(OVERVIEW_ZONES)) {
@@ -1599,16 +1605,17 @@ function renderItinerary() {
   if (!route || route.steps.length === 0) {
     stats.innerHTML = `<span>当日暂无已选摊位</span>`;
     if (warnBox) warnBox.innerHTML = "";
-    list.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">请在右侧勾选要去的画师或分配优先级，Python 后端会实时生成最优走廊动线。</div>`;
+    list.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">请在右侧勾选要去的画师或分配优先级，按清单顺序显示路线。</div>`;
     return;
   }
 
+  const transfers = Array.isArray(route.transfers) ? route.transfers.length : route.transfers;
   stats.innerHTML = `
     <span>日程：<strong>${Number(route.day)}日目</strong></span>
     <span>站点数：<strong>${route.steps.length} 摊</strong></span>
     <span>步行：<strong>约 ${Number(route.total_meters)} m（${Number(route.total_walk_mins ?? route.total_mins)}分）</strong></span>
     <span>排队：<strong>约 ${Number(route.total_queue_mins ?? 0)} 分</strong></span>
-    <span>预计买完：<strong>${escapeHtml(route.finish_clock || "")}</strong>${route.transfers > 0 ? `（跨馆 ${Number(route.transfers)} 次）` : "（同馆直达）"}</span>
+    <span>预计买完：<strong>${escapeHtml(route.finish_clock || "")}</strong>${transfers > 0 ? `（跨馆 ${Number(transfers)} 次）` : "（同馆直达）"}</span>
   `;
 
   if (warnBox) {
@@ -1620,7 +1627,7 @@ function renderItinerary() {
     }).join("");
   }
 
-  let html = `<div class="route-start">${escapeHtml(route.start_clock || "10:30")} 首站：${escapeHtml(route.entry?.booth || "—")}（${escapeHtml(route.ticket_label || "")}）</div>`;
+  let html = `<div class="route-start">${escapeHtml(route.start_clock || "10:30")} 首站：${escapeHtml(route.entry?.booth || route.entry?.label || "—")}（${escapeHtml(route.ticket_label || "")}）</div>`;
   const totalSteps = route.steps.length;
   for (let i = 0; i < totalSteps; i++) {
     const s = route.steps[i];

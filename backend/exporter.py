@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_event_config
-from .db import get_conn, get_planner_weights, init_db, list_user_booths
+from .db import get_conn, init_db
 from .route_plan import export_routes
-from .router import plan_route
 
 
 def format_arrival(step: dict[str, Any]) -> str:
@@ -29,29 +28,12 @@ def generate_markdown(
     config: dict[str, Any] | None = None,
     user_id: str | None = None,
     db_path: Path | None = None,
-    visit_starts_by_day: dict[int, dict] | None = None,
-    visit_ends_by_day: dict[int, dict] | None = None,
     ordered_ids_by_day: dict[int, list[str]] | None = None,
 ) -> str:
     cfg = config or load_event_config()
     days = [int(item["day"]) for item in cfg["days"]]
-    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
-    if ordered_ids_by_day:
-        if booths is not None:
-            items = booths
-        elif user_id is not None:
-            items = list_user_booths(user_id, db_path=db_path)
-        else:
-            items = []
-        routes = {
-            day: plan_route(items, day=day, mode=mode, ticket_type=ticket_type,
-                            config=cfg, planner_weights=weights,
-                            ordered_ids=(ordered_ids_by_day or {}).get(day))
-            for day in days
-        }
-    else:
-        items, routes = export_routes(cfg, days, entries_by_day, ticket_type, mode,
-                                      booths=booths, user_id=user_id, db_path=db_path)
+    items, routes = export_routes(cfg, days, entries_by_day, ticket_type, mode, booths=booths,
+                                  user_id=user_id, db_path=db_path, ordered_ids_by_day=ordered_ids_by_day)
 
     selected_all = [b for b in items if b["priority"] != "NONE"]
     total_budget = sum(b["budget"] for b in selected_all)
@@ -87,7 +69,8 @@ def generate_markdown(
 
         lines.append(f"## {day_info['full_label']}")
         lines.append("")
-        lines.append(f"- **首站**：{(r.get('entry') or {}).get('booth') or '—'} ｜ **末站**：{(r.get('exit') or {}).get('booth') or '—'} ｜ **入场票种**：{r.get('ticket_label', '早鸟票 (10:30)')}")
+        first, last = r.get('entry') or {}, r.get('exit') or {}
+        lines.append(f"- **首站**：{first.get('booth') or first.get('label') or '—'} ｜ **末站**：{last.get('booth') or last.get('label') or '—'} ｜ **入场票种**：{r.get('ticket_label', '早鸟票 (10:30)')}")
         lines.append("- **通行偏好**：" + ("右行优先" if r.get("preferred_side") == "right" else "左行优先"))
         lines.append(
             f"- **已选**：{len(r['steps'])} 摊 ｜ **预估步行**：约 {r['total_meters']}m（步行 {r.get('total_walk_mins', 0)}分 + 排队 {r.get('total_queue_mins', 0)}分，预计 {r.get('finish_clock', '')} 买完）｜ **当日预算**：¥{day_budget:,}"
@@ -97,7 +80,7 @@ def generate_markdown(
         lines.append("")
 
         if r["steps"]:
-            lines.append("### 推荐逛展顺序（热度感知 + 时间轴路径规划）")
+            lines.append("### 当天逛展顺序")
             for s in r["steps"]:
                 b = s["booth"]
                 for point in s.get("visits", []):

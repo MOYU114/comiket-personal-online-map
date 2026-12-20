@@ -593,7 +593,7 @@ def project_route_order(booths, day, plan):
 def read_booths_and_plans(conn, user_id, config, *, include_unassigned=False):
     event = config["event_code"]
     rows = conn.execute(
-        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, id",
+        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, rowid",
         (user_id, event, include_unassigned),
     )
     booths = [_row_to_booth(row, config) for row in rows]
@@ -602,7 +602,8 @@ def read_booths_and_plans(conn, user_id, config, *, include_unassigned=False):
     )}
     current = [booth for booth in booths if booth["event_code"] == event]
     for day, plan in plans.items():
-        project_route_order(current, day, plan)
+        if not plan.get("implicit"):
+            project_route_order(current, day, plan)
     return booths, plans
 
 
@@ -895,11 +896,14 @@ def _update_route_membership(conn, before, after):
         if row["day"] == new_day:
             known = set(ordered)
             others = conn.execute(
-                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=? AND priority!='NONE' AND id!=? ORDER BY id",
+                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=? AND priority!='NONE' AND id!=? ORDER BY rowid",
                 (user_id, event, new_day, booth_id),
             )
             ordered.extend(other["id"] for other in others if other["id"] not in known)
             ordered.append(booth_id)
+            plan['insert_id'] = booth_id
+        elif plan.get('insert_id') == booth_id:
+            plan.pop('insert_id')
         if ordered != plan["ordered_ids"]:
             plan["ordered_ids"] = ordered
             plan["revision"] += 1
@@ -916,6 +920,8 @@ def _protect_route(conn, user_id, event, ids, day=0, *, legacy=False):
         if day and day != row["day"]:
             continue
         if legacy:
+            if json.loads(row["plan"]).get("implicit"):
+                continue
             if ids and not any(record["id"] in ids for record in conn.execute(
                 "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=?", (user_id, event, row["day"]),
             )):

@@ -1869,10 +1869,12 @@
     optimizeGeometric: _optimizeGroupGeometric,
     queueMinsAt: _queueMinsAt,
     afterStop: _afterStop,
-    traceLeg(first, second, config) {
+    southReady,
+    walkSpeedAt: _walkSpeedAt,
+    traceLeg(first, second, config, options = {}) {
       if (!first || !second || first.map_id !== second.map_id) return null;
       const graph = _getMapNavGraph(first.map_id, config);
-      return graph && _findNavMeshPath(graph, first, second, config, true);
+      return graph && _findNavMeshPath(graph, first, second, config, true, null, null, options);
     },
     planRoute,
   };

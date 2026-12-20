@@ -215,7 +215,7 @@
       <div class="itinerary-header">
         <div class="panel-title">
           <span id="routePlanLabel">动线规划</span>
-          <button type="button" class="btn btn-sm" id="btnResetOrder">重置为热度建议</button>
+          <button type="button" class="btn btn-sm" id="btnResetOrder">重新规划</button>
         </div>
         <div class="itinerary-stats" id="itineraryStats"></div>
       </div>
@@ -226,6 +226,10 @@
       <div id="routeEditControlsHome"></div>
       <div id="routeEditControls" class="route-edit-controls" hidden>
         <div class="route-modal-summary" id="routeModalSummary"></div>
+        <div id="routeEndpoints" class="route-endpoints">
+          <label>起点 <select id="routeStart"></select></label><button type="button" class="btn btn-sm" id="pickStart">图选起点</button>
+          <label>终点 <select id="routeEnd"></select></label><button type="button" class="btn btn-sm" id="pickEnd">图选终点</button>
+        </div>
         <div class="route-path-editor" id="routePathEditor" hidden></div>
         <div class="route-edit-row">
           <strong>全局通行偏好</strong>
@@ -241,10 +245,14 @@
         </div>
         <div class="route-edit-row">
           <strong>生成一次</strong>
+          <button type="button" class="btn btn-sm" data-strategy="heat">按热度排序</button>
           <button type="button" class="btn btn-sm" data-strategy="smart">实战热度优先</button>
+          <span>实战热度优先：综合步行、排队和热度。标有「估算」的摊位可在摊位编辑中设置热度分或档位。</span>
+          <button type="button" class="btn btn-sm" id="btnInsertAlong">插到顺路位置</button>
           <button type="button" class="btn btn-sm" data-strategy="strict">严格 S→A→B→C</button>
-          <button type="button" class="btn btn-sm" data-strategy="shortest">最短步行</button>
+          <button type="button" class="btn btn-sm" data-strategy="shortest">重新规划 · 最短步行</button>
         </div>
+        <button type="button" class="btn btn-sm" id="btnCancelPreview" hidden>取消预览</button>
         <div id="routeDraftDiff" role="status" aria-live="polite"></div>
         <div id="routeDraftNotice" role="alert"></div>
         <div class="route-edit-row">

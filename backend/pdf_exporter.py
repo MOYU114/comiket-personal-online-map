@@ -37,9 +37,7 @@ from .cell_geometry import (
 from .config import STATIC_DIR, load_event_config
 from .coords import load_booth_cells, resolve_booth_coords, to_half_width
 from .route_plan import export_routes
-from .db import get_planner_weights, list_user_booths
 from .exporter import format_arrival
-from .router import plan_route
 
 # B4 landscape dimensions matching official Comiket SVG maps (1031.81 x 728.504 pt)
 PAGE_W = 1031.81
@@ -338,7 +336,8 @@ def _draw_map_header(
         color=hex_to_rgb_unit("#0f172a"),
     )
 
-    entry_lbl = _safe_text((route.get("entry") or {}).get("booth", ""))
+    first = route.get("entry") or {}
+    entry_lbl = _safe_text(first.get("booth") or first.get("label", ""))
     if len(entry_lbl) > 22:
         entry_lbl = entry_lbl[:22] + "..."
     meta = _safe_text(
@@ -434,7 +433,7 @@ def _draw_route_polylines(
         b = step["booth"]
         if b.get("map_id") != map_id:
             continue
-        for path_key in ("corridor_pts",):
+        for path_key in ("corridor_pts", "exit_pts"):
             cpts = step.get(path_key)
             if not cpts or len(cpts) < 2:
                 continue
@@ -768,7 +767,8 @@ def _draw_checklist_header(
         color=hex_to_rgb_unit("#0f172a"),
     )
 
-    entry_lbl = _safe_text((route.get("entry") or {}).get("booth", ""))
+    first = route.get("entry") or {}
+    entry_lbl = _safe_text(first.get("booth") or first.get("label", ""))
     ticket_lbl = _safe_text(route.get("ticket_label", ""))
     meta = _safe_text(
         f"共 {len(route['steps'])} 摊 · 首站：{entry_lbl} · {ticket_lbl} · "
@@ -1108,7 +1108,7 @@ def _draw_checklist_pages(
     row_shape.finish(color=hex_to_rgb_unit("#cbd5e1"), fill=hex_to_rgb_unit("#f1f5f9"), width=0.7)
     sum_left = _safe_text(
         f"当日小计：共 {len(route['steps'])} 摊（已买 {bought_cnt} 摊）"
-        f" · 跨馆 {route['transfers']} 次 · 步行约 {route['total_meters']}m"
+        f" · 跨馆 {len(route['transfers'])} 次 · 步行约 {route['total_meters']}m"
         f" · 预计 {route['finish_clock']} 完成"
     )
     txt_shape.insert_text(
@@ -1155,8 +1155,6 @@ def generate_route_pdf(
     config: dict[str, Any] | None = None,
     user_id: str | None = None,
     db_path: Path | None = None,
-    visit_starts_by_day: dict[int, dict] | None = None,
-    visit_ends_by_day: dict[int, dict] | None = None,
     ordered_ids_by_day: dict[int, list[str]] | None = None,
 ) -> bytes:
     """Generate a Comiket Web Catalog style vector PDF route + numbered checklist.
@@ -1179,13 +1177,6 @@ def generate_route_pdf(
     """
     fitz = _require_fitz()
     cfg = config or load_event_config()
-    weights = get_planner_weights(user_id, db_path=db_path) if user_id else None
-    if booths is not None:
-        items = booths
-    elif user_id is not None:
-        items = list_user_booths(user_id, db_path=db_path)
-    else:
-        items = []
     event_code = str(cfg.get("event_code") or "C109")
     days_cfg = cfg.get("days") or []
     valid_days = [int(d["day"]) for d in days_cfg]
@@ -1199,18 +1190,8 @@ def generate_route_pdf(
     else:
         raise ValueError(f"无效的日程参数：day={day}")
 
-    if ordered_ids_by_day:
-        routes = {
-            target: plan_route(
-                items, day=target, mode=mode, ticket_type=ticket_type,
-                config=cfg, planner_weights=weights,
-                ordered_ids=(ordered_ids_by_day or {}).get(target),
-            )
-            for target in target_days
-        }
-    else:
-        _items, routes = export_routes(cfg, target_days, entries_by_day, ticket_type, mode,
-                                       booths=booths, user_id=user_id, db_path=db_path)
+    _items, routes = export_routes(cfg, target_days, entries_by_day, ticket_type, mode, booths=booths,
+                                   user_id=user_id, db_path=db_path, ordered_ids_by_day=ordered_ids_by_day)
     day_plans: list[tuple[int, dict[str, Any], int]] = []
     for d in target_days:
         route = routes[d]

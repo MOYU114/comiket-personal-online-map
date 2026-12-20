@@ -382,6 +382,11 @@
     };
   }
 
+  function dayOrder(booths, day) {
+    return booths.filter(b => b.day === day && b.priority !== "NONE").sort((a, b) =>
+      (a.route_order || Infinity) - (b.route_order || Infinity)).map(b => b.id);
+  }
+
   function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", plannerWeights = null,
     orderedIdsByDay = {}, routes = {} } = {}) {
     const title = (config && config.event_name) || "Comiket Planner";
@@ -395,7 +400,8 @@
         ticketType,
         config,
         plannerWeights,
-        orderedIds: orderedIdsByDay[day],
+        keepCompleted: true,
+        orderedIds: orderedIdsByDay[day] ?? dayOrder(booths, day),
       });
       lines.push(`## Day ${day}（${route.steps.length} 摊 · 已知步行 ${route.total_meters}m · 预计结束 ${route.finish_clock}）`, "");
       if (route.preferred_side) lines.push(route.preferred_side === "right" ? "右行优先" : "左行优先");
@@ -642,8 +648,7 @@
         ticketType,
         config,
         keepCompleted: true,
-        orderedIds: options.orderedIds ?? booths.filter(b => b.day === day && b.priority !== "NONE").sort((a, b) =>
-          (a.route_order || Infinity) - (b.route_order || Infinity)).map(b => b.id),
+        orderedIds: options.orderedIds ?? dayOrder(booths, day),
       });
       route.offline = true;
       route.warnings = Array.isArray(route.warnings) ? route.warnings : [];
@@ -991,11 +996,14 @@
           body: JSON.stringify({ day, ordered_ids: orderedIds, ticket }),
         });
       },
-      async previewRoute(body) {
-        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body) });
+      async previewRoute(body, { signal } = {}) {
+        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body), signal });
       },
       async confirmRoute(body) {
-        return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+        const uid = userId();
+        const result = await req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+        if (store && uid && uid === userId() && Array.isArray(result.booths)) await cacheBoothList(uid, result.booths);
+        return result;
       },
       async planRoute({ day = 1, mode = "smart", ticketType = "", orderedIds } = {}) {
         try {
@@ -1345,7 +1353,7 @@
     }
 
     async function eventRows(event) {
-      const rows = await driver.query("SELECT * FROM booths WHERE event_code = ? ORDER BY day ASC, route_order ASC, id ASC", [event]);
+      const rows = await driver.query("SELECT * FROM booths WHERE event_code = ? ORDER BY day ASC, route_order ASC, rowid ASC", [event]);
       return (rows || []).map(_rowToBooth);
     }
 
@@ -1635,7 +1643,9 @@
         }, plannerWeights);
         return route;
       }
-      return routerMod.planRoute(await listBooths(), {
+      const booths = await listBooths();
+      return routerMod.planRoute(booths, {
+        keepCompleted:true, orderedIds:orderedIds ?? dayOrder(booths, day),
         day, mode, ticketType, config: await loadConfig(), plannerWeights: plannerWeights || await _loadSavedPlannerWeights(),
       });
     }
@@ -1848,7 +1858,11 @@
         return route;
       }),
       ...(plans && {
-        previewRoute: serialized(async body => { await ensureInit(); return plans.preview(body); }),
+        previewRoute: serialized(async (body, { signal } = {}) => {
+          signal?.throwIfAborted();
+          await ensureInit();
+          return plans.preview(body, signal);
+        }),
         confirmRoute: write(plans.confirm),
       }),
       getPlannerWeights: serialized(getPlannerWeights),

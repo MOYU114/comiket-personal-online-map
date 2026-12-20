@@ -6,12 +6,12 @@
 
 | 文件 | 内容 | 主要模块 |
 | :--- | :--- | :--- |
-| [route-planning.md](./route-planning.md) | 路网与寻路、规划权重、动线编辑与确认、途经点、通行规则、导出、会场导航 | M4 M5 M11 M13 M16 M20 M22 M26 M29 |
+| [route-planning.md](./route-planning.md) | 路网与寻路、规划权重、动线编辑与确认、途经点、通行规则、导出、会场导航 | M4 M5 M11 M13 M16 M20 M22 M26 M29 M34 M35 M37 M39 |
 | [map-ui.md](./map-ui.md) | 底图与视口、路线样式与回放、地图编辑、区域标记、面板布局 | M1 M2 M9 M15 M24 M27 M30 |
 | [booth-data.md](./booth-data.md) | 官方摊位格库、半格几何、展位地址与查重、双端一致性 | M8 M12 M21 M23 |
 | [import.md](./import.md) | 粘贴识别、カタログ CSV、Web カタログ 粘贴、AI 调研 Skill | M10 M14 M18 M19 M25 |
 | [offline-sync.md](./offline-sync.md) | Android 离线端、PWA 离线、启动可靠性、账号与云端同步 | M3 M6 M17 M28 |
-| [venue-entrances.md](./venue-entrances.md) | M39 首末摊与馆间转场 | fix-hall-entrances、venue-followups、M27 |
+| [venue-entrances.md](./venue-entrances.md) | M39 首末摊与馆间转场 | M34 M35 M39 |
 
 新增模块时，在对应分篇加一段，写清文件、数据流和双端做法；跨领域的改动，在本页「模块边界」补一句。合入脚本的文档门禁会检查新增的 `backend/*.py`、`static/core/*.js`、`scripts/*.py` 是否在本目录任一文件中出现。
 

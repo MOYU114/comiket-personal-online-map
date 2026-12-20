@@ -42,7 +42,7 @@
 | `POST` | `/api/booths/import-preview` | `csv_text` 与可选 `column_map` → `format`、`event_name`、`event_mismatch`、`colors`、`color_map`、`column_map`、`rows`，不写入摊位 |
 | `POST` | `/api/booths/import-csv` | 兼容旧版 `csv_text`，或提交确认后的 `rows` 与可选 `color_map`。行模式默认合并，显式 `replace: true` 覆盖。返回 `booths`、`count` |
 | `POST` | `/api/booths/refresh-heat` | 通过 X 公开接口批量补全画师热度数据 |
-| `GET` | `/api/route` | 读取当天确认版、旧手排或建议（参数：`day`、`mode`、`ticket`）；确认版不因策略参数而重排 |
+| `GET` | `/api/route` | 依次读取当天确认版、旧手排或添加顺序（参数：`day`、`mode`、`ticket`）；读取、切日和导出均不按策略重排 |
 | `POST` | `/api/route` | 只读重算，可传 `ordered_ids`。直接返回路线对象，不保存选择或站序 |
 | `POST` | `/api/route/preview` | 只读模拟完整草稿，可指定一次性策略和多组选区；返回 `route`、`groups`、`request_id` |
 | `POST` | `/api/route/confirm` | 校验并原子保存路线、全局偏好或两者；返回 `route`、`booths`、`request_id` |
@@ -57,9 +57,13 @@
 | `POST` | `/api/export/pdf` | 按日传入临时站序，`day` 默认 `1`，`0` 表示全部日程，返回 `application/pdf` |
 | `GET` | `/api/export/csv` | 下载 CSV |
 
-### M39 首末站与跨图
+### M39、M37、M34 站序与端点
 
-`entry`、`exit` 是首末有效摊位，空清单为 null。单站步行零。跨图以 `cross_hall`、`via`、`leg_meters` 和 `leg_mins` 表示，`corridor_pts` 为空。历史门参数忽略，不回写。手动路径和票种仍按日确认。
+默认 `entry` 和 `exit` 是当天首末有效摊位，空清单为 `null`，单站步行零。`ordered_ids` 表示实际步骤顺序，`segments` 按连续地图分段，`transfers` 依次给出 `from_map_id`、`to_map_id`、`after_index` 和 `duration_sec`。跨图步骤有 `cross_hall`、`via`、`leg_meters`、`leg_mins`，没有连线。历史门参数忽略，不回写。
+
+`POST /api/route` 临时查看、`POST /api/route/preview` 预览和 `POST /api/route/confirm` 确认均可提供 `start`、`end`。传 `null` 恢复自动。摊位示例 `{"kind":"booth","map_id":"e123","booth_id":"demo1"}`，须为本人当日未买摊位。泳道示例 `{"kind":"lane","map_id":"e123","x":94.93,"y":58.45}`，返回同图路网吸附后的坐标。两个通道点之间可以没有摊位，末段折线见 `segments[].exit_pts`。失效的已存摊位端点按自动处理，返回 `inactive_endpoint` 警告。
+
+`edit.insert_id` 表示最近加入、可请求顺路插入的站点。策略只在预览时执行，确认保存预览站序与端点。预览超过 3 秒显示耗时，15 秒后前端取消并忽略迟到结果。`ordered_ids_by_day` 仅替换指定日期的临时导出顺序，其余日期仍沿用清单。
 
 ### M20 第 4 期通行规则（只读配置）
 
@@ -79,11 +83,10 @@
 - `kind`：`one_way` 允许 `from→to`、禁反向；`closed` 双向禁行。`from`/`to` 为地图百分比坐标，按 0.75 容差匹配 M13 nav 边端点，匹配不到则忽略。
 - `event_code` 必须等于当前届次且 `rules` 非空才启用；`status` 非 `verified`、`days` 不含当天、`windows` 不覆盖 [0,330) 或未包含当前时刻的规则不生效。C109 当前为 `rules: []`，不新增无官方依据的规则。
 - 启用时寻路改用有向邻接表，禁用同通道边直连快捷路径与预计算无向距离缓存；`plan_route` 把当日与已知时刻透传至寻路，米数、分钟数、`corridor_pts`、总时长及 Markdown/PDF 导出均遵守规则。Web (`static/core/router.js`) 与后端 (`backend/router.py`) 同构，`activePassageRules` 可由前端查询活动规则。
-- 分馆面板以只读 `<details class="hall-rules">` 展示规则条数、类型、地图、日期、时段、状态与依据；不提供任何编辑控件或 API。
 
 ### 动线草稿与确认（M20 第 1～2 期）
 
-`GET /api/route?day=1` 顶层 `preferred_side` 缺省为 `left`。`edit` 提供 `fixed`（含旧手排）、`legacy`（仅有旧手排，尚未确认完整方案）、`revision`（从 0 开始）、`version`、`side_version`、`context_changed`、`mesh`、`locks` 和 `invalid_locks`。两个版本为不透明字符串，不能互换。未传入口和票种时优先还原当天确认值。日程切换后重新读取，不能复用上日版本。
+`GET /api/route?day=1` 顶层 `preferred_side` 缺省为 `left`。`edit` 提供 `fixed`（含旧手排）、`legacy`（仅有旧手排，尚未确认完整方案）、`revision`（从 0 开始）、`version`、`side_version`、`context_changed`、`mesh`、`locks` 和 `invalid_locks`。两个版本为不透明字符串，不能互换。未传票种时还原当天确认值。首读可以记录未确认的成员快照，供后续识别新增摊位。日程切换后重新读取，不能复用上日版本。
 
 预览请求示例（假定当天仅有以下三个虚构站点）：
 
@@ -91,9 +94,9 @@
 {"day":1,"ticket":"early","version":"<edit.version>","ordered_ids":["demo1","demo2","demo3"],"locks":[["demo1","demo2"]],"unlocked":[],"strategy":"shortest","selected_ids":["demo3","demo2","demo1"],"request_id":7}
 ```
 
-- `day` 为具体日期，`ticket` 与读取时相同。`ordered_ids` 是当天全部有效 ID 的排列，已买站保留原位；`locks` 仅接受同图可达、有向相邻的 ID 对。`unlocked` 必须恰为相对已保存版解除的对，包括失效段；无解除可省略。客户端不传坐标、边或折线。只在外部删除了全部站点且要解除残留锁时允许提交空序列。
-- `strategy` 可选 `smart`、`strict`、`shortest`；不传时只校验手排。省略 `selected_ids` 为全天，空数组不生成。`groups` 返回从 1 起的 `first`、`last`、`reason` 和变化的 `boundaries`。仅预览支持这两个策略字段。可选整数 `request_id` 原样返回。
-- 确认提交**预览后的完整站序与锁对**，不再调用生成策略。混合确认加 `preferred_side`（`left` / `right`）及 `side_version`。仅改偏好示例：`{"day":1,"preferred_side":"right","side_version":"<edit.side_version>"}`，不固定建议，不改变路线版本。任何一项失败全部回滚。版本冲突返回 HTTP 409 `ROUTE_CONFLICT`，非法输入、主动拆锁或删除锁端点返回 400。
+- `day` 为具体日期，`ticket` 与读取时相同。`ordered_ids` 是当天全部有效 ID 的排列，已买站保留原位；`locks` 仅接受同图可达、有向相邻的 ID 对。`unlocked` 必须恰为相对已保存版解除的对，包括失效段；无解除可省略。摊位只传 ID。没有摊位时可保存或清空自选通道端点，亦可解除残留锁。
+- `strategy` 可选 `heat`（纯热度）、`smart`（综合步行、排队和热度）、`strict`、`shortest`；不传时只校验手排。省略 `selected_ids` 为全天，空数组不生成，非连续选区仅在选中的原槽位之间调换。显式 `start` / `end` 优先，缺省不固定原首站。`insert_id` 只用于新增摊位顺路插入，不能与策略同时传。`groups` 返回从 1 起的 `first`、`last`、`reason` 和变化的 `boundaries`。仅预览支持这两个策略字段。可选整数 `request_id` 原样返回。
+- 确认提交**预览后的完整站序与锁对**，不再调用生成策略。混合确认加 `preferred_side`（`left` / `right`）及 `side_version`。仅改偏好示例：`{"day":1,"preferred_side":"right","side_version":"<edit.side_version>"}`，不确认路线，不改变路线版本。任何一项失败全部回滚。版本冲突返回 HTTP 409 `ROUTE_CONFLICT`，非法输入、主动拆锁或删除锁端点返回 400。
 - Sheets/CSV 仍只交换清单与兼容站序，不包含锁或通行偏好。若外部覆盖导致锁失效，保留原记录、提示修复，拒绝导出错误路线。离线 Provider 对应 `planRoute`、`previewRoute`、`confirmRoute`，以本地 SQLite 身份为边界，确认成功后才推进 `sync_version`。
 
 ### 手绘路径与途经点（M20 第 3 期）
@@ -105,9 +108,9 @@
 ```
 
 - `pair` 必须是当前顺序中的有向相邻站点，两端同图且非跨馆；`pts` 为 2～64 个底图百分比坐标，超出 `0–100` 或非有限数返回 400。`waypoints` 为 0～32 个用户途经点，须落在可走泳道（M13 路网边）上且落在重新生成的折线上；`axis` 仅记录吸附泳道方向（`vertical` / `horizontal`）。
-- **客户端提交的 `pts` 不作为最终几何**：服务端按 `waypoints` 依次用 M13 路网最短路拼接重新生成规范 `pts`（起点 → 各途经点 → 终点），逐段校验不进入摊位格内部（店舗区块障碍矩形），斜穿摊位或任意直角硬连返回 400。规范点坐标取整到 2 位小数。入口 → 第 1 站不可手绘，因为 `pair` 只接受两个已选目标构成的有向相邻对。
+- **客户端提交的 `pts` 不作为最终几何**：服务端按 `waypoints` 依次用 M13 路网最短路拼接重新生成规范 `pts`（起点 → 各途经点 → 终点），逐段校验不进入摊位格内部（店舗区块障碍矩形），斜穿摊位或任意直角硬连返回 400。规范点坐标取整到 2 位小数。自选通道点与首末摊之间不可手绘，因为 `pair` 只接受两个已选目标构成的有向相邻对。
 - 服务端把规范 `pts` 写回对应 `steps[].corridor_pts` 并标 `manual_path=true`，在顶层 `manual_paths` 与 `edit.manual_paths` 返回归一化结果；离线 Provider 同构校验并随 `route_plans` 保存。按 `pts` 加权长度重算该段 `leg_meters` / `leg_mins`，顺序推移后续 `eta_min` / `leave_min` 及全天里程、时间与结束时刻；清除手绘后恢复自动最短的原值。切换策略或调整站序时，仍相邻的手绘段保留，不再相邻的段自动丢弃；锁定段仍拒绝拆分、反转或覆盖走法。读取已保存方案时逐段容错：端点摊位被删除/改日/设为 NONE，或路网升级后重新生成失败的段单独丢弃并回到自动最短，返回 `edit.invalid_manual_paths` 与 `code: invalid_manual_path` 的告警，不影响当天读取、导出和进入编辑；删除摊位、改日期、设 NONE（含批量）时同步清掉涉及该摊位的 `manual_paths`。离线 Provider 语义一致。
-- 本接口不接受客户端构造的图边或通行规则；单行、封路、隔离带、出口与馆间连接由 `fix/hall-entrances`（venue）提供，编辑模块不写入 `data/event_config.json`。
+- 本接口不接受客户端构造的图边或通行规则；单行、封路、实体障碍与馆间连接由场馆配置和路网提供，编辑模块不写入 `data/event_config.json`。
 - 站点范围限本人、本届和指定日期。移日或变更锁定端点的位置前须先解锁；未锁站移日后保留两日其余站点相对顺序，在目标日已确认的动线末尾追加。确认站序后应使用响应中的最新清单版本再编辑展位。
 
 ### 单条展位写入（M21）

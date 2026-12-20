@@ -83,7 +83,7 @@ class GroupCostTests(unittest.TestCase):
                 self.assertEqual(route["total_meters"], 105)
                 self.assertEqual(route["steps"][0]["leg_meters"], 0)
                 self.assertEqual(reports[0], dict(first=1, last=2, reason="保留原序", boundaries=[]))
-                self.assertEqual(reports[1]["boundaries"], ["入口衔接"])
+                self.assertEqual(reports[1]["boundaries"], ["前段衔接"])
 
     def test_unreachable_entry_cannot_win(self):
         stops = [stop("E", 10, "e123"), stop("W", 90)]
@@ -110,4 +110,4 @@ class GroupCostTests(unittest.TestCase):
         self.assertEqual([step["booth_id"] for step in route["steps"]], list("PEFWXAB"))
         self.assertIn("可达", reports[0]["reason"])
         self.assertEqual(reports[0]["boundaries"], [])
-        self.assertEqual(reports[1]["boundaries"], ["入口衔接"])
+        self.assertEqual(reports[1]["boundaries"], ["前段衔接"])
