@@ -5,9 +5,9 @@ scope_exempt: "backend/booth_identity.py、backend/catalog_csv.py、static/core/
 specs:
   - specs/m32-hall-registry
 branch: test/integration
-reviewed_commit: 2263fbfd016b110d50c4cff2c0c97ceefbff31d7
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 65cf3677557ae617d1cac5a6c56020ed331a2249
+round: 2
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: claude
@@ -15,7 +15,7 @@ implementer: antigravity
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T11:05:00+08:00
+updated_at: 2026-12-20T11:45:00+08:00
 ---
 
 # M32 C109 四图注册与南馆摊格
@@ -47,3 +47,20 @@ updated_at: 2026-12-20T11:05:00+08:00
 ### 合入与 rebase
 - `reviewed_commit` 2263fbf 与当前 main 在 `docs/design/architecture.md` 冲突（main 已拆到 `docs/architecture/`）。分支上的 c354cf7 已合入 main 并把设计迁到 `docs/architecture/booth-data.md`，修复轮请把 `reviewed_commit` 更新到包含该合并的新提交。
 - 用 `git merge-tree` 试合：M31 与 M32、M32 与 M35 均无文本冲突。M31 先合入后，M32 需 rebase/合并最新 main 再复审。M31 的 `canPlan()` 会把缺路网的 s12 判为 error 并停掉当天规划，与本单 R1 的选择要一致（选方案 1 时，`graphStatus` 应允许「无路网但有网格估算」的图继续规划）。
+
+## Claude 复审 · Round 2（reviewed_commit 65cf367，已包含 main 8c8c07e 与 M31 8f508b6）
+
+结论：**APPROVED_TERMINATE**。
+
+说明：开发方的修复和测试已推到 `feat/m32-hall-registry`（7271b48 修复，65cf367 只补 testing.md），但没有把本单改回 `FIXED_READY_FOR_REVERIFY`。按编排方要求，复审直接针对 65cf367 进行，`reviewed_commit` 与 `round` 由审核方同步更新。
+
+- **R1 已修（采用方案 2）**：`event_config.json` 不再放不完整的 `corridor_grids.s12`，改为在 `maps.s12` 上声明 `route_optional_when_missing`。南馆没有合法路网（节点、边、`scale_x/scale_y` 都有效）时，双端 router 把南馆摊移出本次规划，并加一条警告「南馆路线暂不可用，南馆摊位已保留在清单中」，不会用 20 米之类的假距离兜底。实测 65cf367：同一天两个南馆摊，服务端和前端都返回空路线和这条警告，不再 `KeyError` 或出现 NaN；南馆和東7混排时，两端都只排東7两站，警告一致。用户自定站序（`ordered_ids`）先按完整清单校验再剔除南馆，不会因此报「站序不完整」。
+- **与 M31 的配合**：`pwa_startup.js` 的 `inspect()` 只对配置声明可缺的 s12、且路网里完全没有该图时返回 `missing`。`canPlan()` 忽略 `missing` 的图，其他馆照常规划，提示条显示南馆说明。其他馆路网损坏仍返回 `error` 并拦截，没有放宽。编排方提到的「南馆缺图把東7也拦住」已修复。
+- CI 50574012503、50575222363 双环境通过。
+- **已知、不阻断**：本机 40 摊严格基准 568.11 ms，超过 500 ms，CI 通过。testing.md 已如实记录，未改阈值。按编排方意见，不作为本单阻断，后续由性能专项跟进。
+
+### 合入
+- M31 已经合入 main（PR 11，7df6592）。M32 和最新 main 只在 `docs/reviews/phase-m31-review.md` 上有修改/删除冲突（M32 分支在合并 M31 时排除了评审文件）。合入脚本以 main 上的评审单为准即可，代码文件没有冲突。
+- 第 1 轮登记的三图写死列表（`route_playback.js`、`route_editor_ui.js`、`router.js HALLS`、`hall_entrances.py`）仍由 M33/M34 补齐。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
