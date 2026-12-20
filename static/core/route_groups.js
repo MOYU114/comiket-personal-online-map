@@ -150,7 +150,77 @@
     };
   }
 
-  const api = { splitGroups, move, generator };
+  function planDay({day, start, end, ordered_ids = []}, targets, config) {
+    const byId = new Map(targets.filter(b => b.day === undefined || b.day === day).map(b => [b.id, b]));
+    const segments = [], transfers = [], seen = new Set();
+    function append(map_id, id) {
+      if (typeof map_id !== 'string' || !map_id.trim()) throw new Error('缺少行程地图');
+      const last = segments[segments.length - 1];
+      if (last?.map_id !== map_id) {
+        if (last) {
+          const mins = config.zone_transfers?.[`${last.map_id}->${map_id}`]?.mins;
+          const valid = Number.isFinite(mins) && mins >= 0 && mins <= Number.MAX_SAFE_INTEGER / 60;
+          transfers.push({from_map_id: last.map_id, to_map_id: map_id,
+            after_index: segments.length - 1, duration_sec: valid ? Math.round(mins * 60) : null});
+        }
+        segments.push({map_id, ordered_ids: []});
+      }
+      if (id != null && !seen.has(id)) {
+        segments[segments.length - 1].ordered_ids.push(id);
+        seen.add(id);
+      }
+    }
+    function station(id) {
+      if (id == null || typeof id === 'boolean' || !byId.has(id)) throw new Error('摊位不在当日行程中');
+      append(byId.get(id).map_id, id);
+    }
+    function endpoint(point) {
+      if (point == null) return;
+      if (point.kind === 'booth') station(point.booth_id);
+      else if (point.kind === 'lane') append(point.map_id);
+      else throw new Error('未知端点类型');
+    }
+    endpoint(start);
+    for (const id of ordered_ids) {
+      if (!seen.has(id) && !(end?.kind === 'booth' && id === end.booth_id)) station(id);
+    }
+    endpoint(end);
+    return {day, segments, transfers};
+  }
+
+  function daySummary(route, day, config) {
+    if (!route || route.day !== day) return [];
+    const targets = (route.steps || []).map(s => s.booth).filter(Boolean);
+    const plan = route.segments && Array.isArray(route.transfers) ? route : planDay({day,
+      start: route.start?.kind ? route.start : null, end: route.end?.kind ? route.end : null,
+      ordered_ids: targets.map(b => b.id)}, targets, config);
+    if (!plan.segments.length) return [];
+    const label = id => config.maps?.[id]?.label || id;
+    const duration = sec => sec % 60 ? `${Math.floor(sec / 60)}分${sec % 60}秒` : `${sec / 60}分钟`;
+    const lines = [], visited = new Set();
+    let count = 0, known = 0, unknown = 0;
+    plan.segments.forEach(({map_id, ordered_ids}, i) => {
+      const n = ordered_ids.length;
+      const range = n ? `第${count + 1}${n > 1 ? `–${count + n}` : ''}站` : '仅端点';
+      lines.push(`${i + 1}. ${visited.has(map_id) ? '返回' : ''}${label(map_id)} · ${range}`);
+      count += n;
+      visited.add(map_id);
+      if (i + 1 === plan.segments.length) return;
+      const next = plan.segments[i + 1].map_id;
+      const sec = plan.transfers[i]?.duration_sec;
+      const via = config.zone_transfers?.[`${map_id}->${next}`]?.via;
+      const timed = Number.isFinite(sec) && sec >= 0;
+      if (timed) known += sec;
+      else unknown++;
+      lines.push(`跨馆至${label(next)} · ${timed ? '约' + duration(sec) : '耗时未知，未计入'}${via ? ' · ' + via : ''}`);
+    });
+    const total = plan.segments.length - 1;
+    lines.unshift(`第${day}天 · ${total + 1}段 · 跨馆${total}次` +
+      (total > unknown ? ` · 已知转场约${duration(known)}` : '') + (unknown ? ` · ${unknown}次耗时未知` : ''));
+    return lines;
+  }
+
+  const api = { splitGroups, move, generator, planDay, daySummary };
   if (typeof module !== "undefined") module.exports = api;
   root.ComiketRouteGroups = api;
 })(typeof window !== "undefined" ? window : globalThis);
