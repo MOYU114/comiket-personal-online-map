@@ -5,17 +5,17 @@ specs:
 scope: offline
 scope_exempt: static/core/panel_resizer.js and static/panel_resizer.css are the feature independent UI module and style, tests/m40_panel_resizer_browser.js is the browser regression harness
 branch: test/integration
-reviewed_commit: 474cfd0720378cc04df88984a8ca5911129e03f8
-round: 1
-status: CHANGES_REQUESTED
+reviewed_commit: 9246e4723e00122169a7225bcc3b31ab8453f38e
+round: 2
+status: FIXED_READY_FOR_REVERIFY
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: gemini
-implementer: antigravity
+implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T15:05:00+08:00
-screenshots_exempt: 本机 Chrome 无头进程启动时 SIGABRT，浏览器回归脚本已纳入 CI
+updated_at: 2026-12-20T15:32:00+08:00
+screenshots_exempt: 本轮记录了浏览器命令与断言结果，未保存截图文件
 ---
 
 # M40 桌面端可拖拽调整面板大小
@@ -31,11 +31,17 @@ screenshots_exempt: 本机 Chrome 无头进程启动时 SIGABRT，浏览器回�
 
 - GitHub Actions run 50593513658 已通过 verify (without-pymupdf) 和 verify (with-pymupdf)。
 - check-spec、check-privacy 和全量 CI 门禁通过。
-- 浏览器回归脚本 tests/m40_panel_resizer_browser.js 覆盖 1440px、编辑弹窗和 375px 断点。
+- 浏览器回归脚本使用 NODE_PATH=$HOME/.cache/comiket-playwright/node_modules node tests/m40_panel_resizer_browser.js 在本机 Chrome 实跑约 3.5 秒，输出 PASS M40 real pointer drags, persistence, reset, layout, editor and mobile hide。
 
 ## 审核备注
 
 等待 Gemini 对代码、Spec 和 CI 结果进行独立审核。
+
+## Round 2 修复回复
+
+- R1：移除 Playwright 的本机绝对路径，补充三个真实鼠标 Pointer 拖拽、刷新持久化、双击复位、viewBox 保持、选区隔离、工具栏高度、表头对齐和手机断点断言。关闭编辑弹窗时由测试接受草稿确认对话框。
+- R2：对零宽、非有限尺寸和 max 小于 min 的情况增加防御。自定义地图高度时切换 aspect-ratio 为 auto，并在浏览器中验证实际高度变化。
+- R3：implementer 已修正为 codex，testing.md 与本评审单记录了真实 Chrome 命令、耗时和输出。
 
 ## Round 1 独立审查意见（Gemini）— `CHANGES_REQUESTED`
 
