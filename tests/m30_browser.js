@@ -44,6 +44,28 @@ async function run(browser,width) {
   await shot('01-grid'); await tap('#regionTools [data-region=new]');
   await drag([83.2,48.2],[84.95,54.25]);
   const one=await count(); assert(!one.includes(' 0 '));
+  const checkEntry=async()=>p.evaluate(()=>{
+    const historyBefore=document.querySelector('#regionCount').textContent;
+    const attempts=[()=>document.querySelector('#btnAddFromX').click(),()=>openXModal('東1 カ-12a'),
+      ()=>openXModalForEdit(ui.booths[0].id),()=>openXModalWithCell({boothCode:'東1 カ-12a'}),
+      ()=>window.ComiketMapPickBooth(()=>{}),()=>document.querySelector('#btnPickBoothOnMap').click(),
+      ()=>document.querySelector('#btnRouteEdit').click()];
+    for(const attempt of attempts){
+      attempt();
+      if(!regionEditor.active() || boothSession || pickingForForm || ui.editingRoute || mapModeCtrl.hasExternalPick() ||
+        document.querySelector('#xModalBackdrop').classList.contains('open') || document.querySelector('#regionCount').textContent!==historyBefore) throw Error('R2 edit collision');
+    }
+  });
+  await checkEntry();await act('undo');assert.match(await count(),/ 0 /);await act('redo');assert.equal(await count(),one);
+  const checkBooth=async paste=>p.evaluate(paste=>{
+    if(paste) openXModal('東1 カ-12a'); else document.querySelector('#btnAddFromX').click();
+    if(!boothSession || regionEditor.active()) throw Error('R2 add not restored');
+    document.querySelector('#regionTools [data-region=new]').click();
+    if(!boothSession || regionEditor.active()) throw Error('R2 reverse collision');
+    closeXModal();
+  },paste);
+  await act('cancel');await checkBooth(false);await tap('#regionTools [data-region=new]');
+  await drag([83.2,48.2],[84.95,54.25]);assert.equal(await count(),one);
   if(mobile) {
     const a=await point([84,49]), b=await point([86,51]);
     await touch('touchStart',a); await touch('touchMove',b); await touch('touchStart',b,a);
@@ -63,7 +85,7 @@ async function run(browser,width) {
   await p.waitForSelector('#regionLayer path[id^="region-"]');
   await p.waitForFunction(()=>!document.querySelector('#regionPending').textContent);
   assert.deepEqual(await route(),before);
-  await shot('04-saved');
+  await shot('04-saved');await checkBooth(true);
   await p.evaluate(()=>{
     const a=ui.booths.find(b=>b.day==1 && /カ.*12a$/i.test(b.booth));
     if (!a?.cell_bbox) throw Error('missing real half-cell fixture');
@@ -88,7 +110,65 @@ async function run(browser,width) {
   await act('list');assert.match(await p.innerText('#regionPanel article'),/离线编辑/);
   p.once('dialog',d=>d.accept());await act('delete');await p.waitForFunction(()=>!document.querySelector('#regionPanel article') && !document.querySelector('#regionPending').textContent);
   assert.deepEqual(errors,[]);console.log(width,one,full,final,'route',before.length,'refresh, offline edit, reconnect and delete OK');
+  if(!mobile) await sharedOutbox(ctx,p);
   await ctx.close();
+}
+async function sharedOutbox(ctx,left){
+  async function fresh(){
+    const page=await ctx.newPage();page.setDefaultTimeout(12000);
+    await page.goto(job.base);
+    await page.waitForFunction(()=>window.__COMIKET_UI__?.user?.id && ui.booths.length);
+    return page;
+  }
+  const right=await fresh();
+  async function setup(page){
+    await page.evaluate(async()=>{
+      const scope={user_id:ui.user.id,event_code:ui.config.event_code,map_id:'e123'};
+      const db=ComiketIDBStore.getStore();if(db.mode!=='indexeddb') throw Error('Expected shared IDB');
+      const key='regions:v1:'+JSON.stringify([scope.user_id,scope.event_code,scope.map_id]);
+      const send=body=>api('/api/regions',{method:'POST',body:JSON.stringify(body)});
+      const state=window.testRegions={scope,db,key,send,online:false};
+      const client=state.client=ComiketRegionStore.create({store:db,online:()=>state.online,
+        onChange:()=>{},onError:e=>{state.failure=String(e)},request:async body=>{
+          const response=await send(body);
+          if(state.delay){state.delay=false;await new Promise(resolve=>{state.release=resolve})}
+          return response;
+        }});
+      state.save=(id,deleted=false)=>client.save([deleted?{id,deleted:true}:{...scope,id,name:id,note:'',z:42,visible:true,
+        color:'#aaeebb',opacity:.65,cell_keys:['e123:カ:12']}]);
+      await client.open(scope);
+    });
+  }
+  await Promise.all([setup(left),setup(right)]);
+  await ctx.setOffline(true);
+  await Promise.all([left.evaluate(()=>testRegions.save('one')),right.evaluate(()=>testRegions.save('two'))]);
+  const pending=page=>page.evaluate(async()=> (await testRegions.db.getMeta(testRegions.key)).pending.map(x=>x.id).sort());
+  assert.deepEqual(await pending(left),['one','two']);
+  await Promise.all([left.close(),right.close()]);await ctx.setOffline(false);
+  const restart=async expected=>{
+    const page=await fresh();
+    await page.waitForFunction(async ids=>{
+      const key='regions:v1:'+JSON.stringify([ui.user.id,ui.config.event_code,'e123']);
+      const data=await ComiketIDBStore.getStore().getMeta(key);
+      return data && !data.pending.length && JSON.stringify(data.rows.map(x=>x.id).sort())===JSON.stringify(ids);
+    },expected);
+    assert.equal(await page.evaluate(()=>ui.showCellGrid),false);
+    await setup(page);
+    const remote=await page.evaluate(async()=> (await testRegions.send({...testRegions.scope,changes:[]})).regions.map(x=>x.id).sort());
+    assert.deepEqual(remote,expected);return page;
+  };
+  const a=await restart(['one','two']),b=await fresh();await setup(b);
+  await a.evaluate(()=>{const s=testRegions;s.online=s.delay=true;s.flight=s.client.refresh()});
+  await a.waitForFunction(()=>!!testRegions.release);
+  await b.evaluate(async()=>{await testRegions.save('one',true);await testRegions.save('three')});
+  await a.evaluate(async()=>{testRegions.release();await testRegions.flight;if(testRegions.failure)throw Error(testRegions.failure)});
+  assert.deepEqual(await pending(b),[]);
+  assert.deepEqual(await b.evaluate(async()=> (await testRegions.db.getMeta(testRegions.key)).rows.map(r=>r.id).sort()),['three','two']);
+  await ctx.setOffline(true);await b.evaluate(async()=>{await testRegions.save('two',true);await testRegions.save('four')});
+  await Promise.all([a.close(),b.close()]);await ctx.setOffline(false);
+  const last=await restart(['four','three']);
+  await last.evaluate(()=>testRegions.send({...testRegions.scope,changes:['three','four'].map(id=>({id,deleted:true}))}));
+  await last.close();console.log('R1/R3 shared IndexedDB: two tabs, delayed reply and two grid-off cold starts OK');
 }
 (async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
