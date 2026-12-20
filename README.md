@@ -137,7 +137,8 @@ python3 app.py --port 8780 --open
 | [部署指南](./docs/deployment.md) | Docker、Google Cloud Run、Google 登录与云盘配置、Android App 打包 |
 | [开发者指南](./docs/development.md) | 目录结构、本地开发与测试、路线算法说明、换届更新地图 |
 | [接口文档](./docs/api.md) | 后端 REST API 列表 |
-| [整体架构](./docs/design/architecture.md) | 网页端、手机端、云端之间如何协作 |
+| [产品宪章](./docs/constitution.md) | 产品原则和已定决策 |
+| [整体架构](./docs/architecture/README.md) | 网页端、手机端、云端之间如何协作 |
 | [开发计划](./docs/roadmap.md) | 已完成和计划中的功能 |
 | [协作规范](./AGENTS.md) | 分支、评审与合入流程 |
 
