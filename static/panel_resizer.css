@@ -1,0 +1,38 @@
+.panel-resizer { display: none; }
+
+@media (min-width: 1141px) {
+  .workspace, .route-editor-body {
+    grid-template-columns: minmax(360px, var(--map-track, 1.28fr)) 14px minmax(320px, var(--side-track, .92fr));
+    column-gap: 0;
+  }
+  .route-editor-body { --map-track: 1fr; --side-track: 390px; }
+  .panel-resizer {
+    display: grid;
+    place-items: center;
+    align-self: stretch;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    border-radius: 6px;
+    background: linear-gradient(var(--border-strong) 0 0) center / 1px 100% no-repeat;
+  }
+  .panel-resizer::before { content: ""; width: 5px; height: 42px; background: #94a3b8; border-radius: 4px; }
+  #mapHeightSplit { height: 14px; cursor: row-resize; background-size: 100% 1px; }
+  #mapHeightSplit::before { width: 42px; height: 5px; }
+  .panel-resizer:is(:hover, :focus-visible, .resizing) { background-color: #dbeafe; background-image: none; }
+  .panel-resizer:is(:hover, :focus-visible, .resizing)::before { background: var(--primary); }
+  .panel-resizer:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  body:has(.panel-resizer.resizing) { user-select: none; -webkit-user-select: none; }
+  body.route-editor-open #mapHeightSplit { display: none; }
+
+  #mapPanel > .route-bar { gap: 6px 10px; padding-block: 8px; }
+  .route-bar > .ctrl-group, .map-mode-group { flex-wrap: wrap; max-width: 100%; }
+  .route-bar > button, .route-bar > .ctrl-group button, .map-tab { white-space: nowrap; }
+  #mapPanel > #mapStageWrap { height: var(--map-height, auto); min-height: 280px; max-height: max(480px, 100vh); }
+  .workspace > [data-panel="list"] { align-self: stretch; display: flex; flex-direction: column; }
+  .workspace .list-scroll { flex: 1 0 240px; min-height: 0; max-height: none; overflow: hidden; display: flex; flex-direction: column; }
+  #listContainer { flex: 1 1 auto; min-height: 0; margin-top: 6px; overflow: auto; }
+  #listContainer .booth-table { border-collapse: separate; border-spacing: 0; }
+  #listContainer.is-compact .merged-list-table { min-width: 540px; }
+  #listContainer .merged-list-table th { padding-block: 8px; line-height: 1.5; }
+}
