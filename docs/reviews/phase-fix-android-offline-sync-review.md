@@ -3,8 +3,8 @@ phase: fix-android-offline-sync
 specs:
   - specs/fix-android-offline-sync
 branch: test/integration
-reviewed_commit: de3f9d4e05e9fc88aec93ec52ea1439bace21c4a
-round: 1
+reviewed_commit: eaf9131ef0e673e411334b69a847caf6940b57fa
+round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
@@ -12,7 +12,7 @@ reviewer: gemini
 implementer: gemini
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T19:08:00+08:00
+updated_at: 2026-12-20T19:14:00+08:00
 ---
 
 # 评审记录：Android 离线 APK 按钮清理、免登录 Google 表格导入与本地 CSV 导出
