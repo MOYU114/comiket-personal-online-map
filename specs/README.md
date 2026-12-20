@@ -8,6 +8,7 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
+| **M30 修复** | [m30-region-fixes](./m30-region-fixes/) | `feat/m30-booth-region-annotation` | 待独立评审 | `docs/reviews/phase-m30-region-fixes-review.md` |
 | **Sheets** | [fix-sheets-personal-only](./fix-sheets-personal-only/) | `fix/sheets-personal-only` | 仅保留个人 Google 表格同步 | `docs/reviews/phase-sheets-personal-only-review.md` |
 | **M30** | [m30-booth-region-annotation](./m30-booth-region-annotation/) | `feat/m30-booth-region-annotation` | 摊位网格自由框选、区域染色与备注 | `docs/reviews/phase-m30-review.md` |
 | **M29** | [动线自由编辑与自定义途经点](./m29-path-edit-waypoints/requirements.md) | `feat/m29-path-edit-waypoints` | 调整走法、独立途经点与停留时间，整单验收 | `docs/reviews/phase-m29-review.md` |
