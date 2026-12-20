@@ -8,6 +8,7 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
+| **M37** | [m37-user-route-first](./m37-user-route-first/) | `feat/m37-user-route-first` | 本人站序优先 | 待验证 |
 | **M34** | [m34-route-endpoints](./m34-route-endpoints/) | `feat/m34-route-endpoints` | 自选起终点与分段规划 | 待评审 |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
