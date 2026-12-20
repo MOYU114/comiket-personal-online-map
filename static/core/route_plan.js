@@ -343,7 +343,8 @@
         paths = manualPaths(saved.manual_paths || [], order, targets, config, dropped);
         return walkLegs(paths, config);
       };
-      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode, orderedIds, editorLegs });
+      const route = router.planRoute(booths, { ...options, mode: fixed ? "custom" : mode,
+        orderedIds: orderedIds ?? (fixed ? null : [...targets.keys()]), editorLegs });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
         end === firstPending || targets.get(start).bought === targets.get(end).bought));

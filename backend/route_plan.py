@@ -255,7 +255,9 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
         paths.extend(_manual_paths(saved.get("manual_paths", []), order, targets, config, dropped=dropped))
         return _walk_legs(paths, config)
 
-    route = router.plan_route(booths, mode="custom" if fixed else mode, editor_legs=saved_legs, **options)
+    # Reading an unsaved day must not invoke the optimizer. M37 can override the order explicitly.
+    route = router.plan_route(booths, mode="custom" if fixed else mode, editor_legs=saved_legs,
+                              ordered_ids=None if fixed else list(targets), **options)
     ids = [step["booth_id"] for step in route["steps"]]
     first_pending = next((key for key in ids if not targets[key]["bought"]), None)
     adjacent = {(start, end) for start, end in zip(ids, ids[1:])
