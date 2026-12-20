@@ -112,13 +112,17 @@ async function check(browser, width) {
     assert.deepEqual(expected, ids.slice().reverse());
     await reloadOffline();
     assert.deepEqual(await page.evaluate(() => ui.route.steps.map(s => s.booth_id)), expected);
+    const connection = page.locator('#cmkConnection');
+    assert.ok(await connection.isVisible());
     await click('#localDraftRestore');
     await page.waitForFunction(() => ui.routeDraft?.total_stay_mins === 7);
+    assert.equal(await connection.isVisible(), false);
     assert.deepEqual(await page.evaluate(() => [ui.routeDraft.steps.map(s => s.booth_id), ui.route.steps.map(s => s.booth_id),
       ui.routeDraft.manual_paths[0].visits[0].note]), [ids, expected, '手绘停留']);
     await page.waitForFunction(() => !document.querySelector('#toast').classList.contains('show'));
     await shot();
     await click('#btnDraftCancel');
+    assert.ok(await connection.isVisible());
     assert.deepEqual(await page.evaluate(() => ui.route.steps.map(s => s.booth_id)), expected);
     await click('#dayTabs [data-day="2"]');
     await page.waitForFunction(() => ui.route?.day === 2 && ui.route.offline);

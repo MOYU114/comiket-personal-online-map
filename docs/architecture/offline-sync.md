@@ -18,7 +18,7 @@ Android 离线端、iOS 与浏览器 PWA 离线、页面启动的可靠性，以
 
 ## M36 本人确认计划与本机草稿
 
-- `static/core/idb_drafts.js` 按用户、活动、日期分开保存确认计划和编辑草稿。Web/PWA 的 `static/app.js` 在清单首画后先读本机计划，IndexedDB 读取超过 500 毫秒则沿用清单顺序，再经 M31 核对服务端版本。同参动线复用原请求，不设置服务端动线超时。清单、账号、活动、日期、会话代次和编辑状态发生变化时丢弃迟到结果。M31 的 `static/core/pwa_startup.js` 保留原有启动和网络隔离，在恢复离线身份前再核对配置对象。
+- `static/core/idb_drafts.js` 按用户、活动、日期分开保存确认计划和编辑草稿。Web/PWA 的 `static/app.js` 在清单首画后先读本机计划，IndexedDB 读取超过 500 毫秒则沿用清单顺序，再经 M31 核对服务端版本。同参动线复用原请求，不设置服务端动线超时。清单、账号、活动、日期、会话代次和编辑状态发生变化时丢弃迟到结果。M31 的 `static/core/pwa_startup.js` 保留原有启动和网络隔离，在恢复离线身份前再核对配置对象。全屏编辑时由 `static/offline.css` 临时隐藏连接与路网浮层，避免遮挡途经点操作，关闭后原状态重新可见。
 - `static/core/route_editor_ui.js` 创建编辑器时绑定存取按钮。恢复只生成预览，断网时由 `static/core/data_provider.js` 调用 `static/core/route_plan.js` 的本地编辑校验。M29 复用同一套控制点、途经点、停留和障碍检查。路网版本不明、票种改变或站点缺图均丢弃旧几何，保留原稿。M34 接口可用时一并恢复自选端点。原生确认仍使用 SQLite。
 - `static/sw.js` 预缓存四馆 SVG、公开格表、路网和应用壳。`scripts/sync_mobile_assets.py` 复制相同的正式资源并重写移动包相对路径。个人数据不进 SW。南馆缺图遵守 M32 判定，区域待发队列仍由 M30 管理。
 
