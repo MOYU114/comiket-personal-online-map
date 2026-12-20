@@ -17,3 +17,4 @@
 ## 面板与布局
 - **M24（手机端分馆面板折叠）**：在 `hallPanel` 内用原生按钮和 `aria-expanded` 折叠，只在 768px 以下生效；展开状态仅当前页面保留，选点或草稿时优先展开。无新接口，不持久化。
 - **M27（桌面入出馆面板）**：`static/index.html` 在 `.route-bar` 中增加 `#venueGateControl`，`#venueGatePanel` 包含既有 `#dayOrigin` 与 `#hallPanel`，不复制入口业务节点；桌面默认收起，选门时自动展开，浮层不改变地图交互区域。手机隐藏外层按钮，沿用 M24 折叠（随后 fix-m27-mobile-panel 修复了手机地图页面板丢失）。教训：把 DOM 移进 `.route-bar` 时必须检查手机地图页。
+- **M40（桌面分栏与地图高度）**：超过 1140px 时，`static/core/panel_resizer.js` 将指针和键盘输入转换为 `static/panel_resizer.css` 的网格比例和画布高度。主页、编辑弹窗和画布的偏好分别存在本机 localStorage，双击删除对应项，不参与账户同步。编辑弹窗仍搬移原画布，MapViewport 监听尺寸并保留 viewBox。清单表头和表体共享滚动容器。SW 预缓存两个资源，Capacitor 复用 core 脚本路径重写及独立样式映射，窄屏沿用原布局。

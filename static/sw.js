@@ -17,6 +17,8 @@ const PRECACHE_URLS = [
   "/offline.css",
   "/hall_entrances.css",
   "/route_editor.css",
+  "/panel_resizer.css",
+  "/core/panel_resizer.js",
   "/maps/e123.svg",
   "/maps/e7.svg",
   "/maps/w12.svg",

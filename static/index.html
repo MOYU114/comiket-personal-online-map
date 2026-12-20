@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="./hall_entrances.css" />
   <link rel="stylesheet" href="/route_editor.css" />
   <link rel="stylesheet" href="/region_editor.css" />
+  <link rel="stylesheet" href="/panel_resizer.css" />
 </head>
 <body>
 
@@ -78,7 +79,7 @@
 
 <main class="workspace">
   <!-- LEFT: MAP VISUALIZER & PYTHON ROUTE PLANNER -->
-  <section class="panel" data-panel="map-route">
+  <section class="panel" data-panel="map-route" id="mapPanel">
     <div class="panel-header">
       <div class="panel-title">🗺️ 官方地图可视化 & 路径规划</div>
       <div class="map-tabs" id="mapTabs">
@@ -223,6 +224,9 @@
       </div>
     </div>
 
+    <div class="panel-resizer" id="mapHeightSplit" role="separator" tabindex="0" aria-orientation="horizontal"
+         aria-label="主地图高度" aria-controls="mapStageWrap" title="上下拖动或按方向键调整高度，双击复位"></div>
+
     <div class="itinerary-section">
       <div class="itinerary-header">
         <div class="panel-title">
@@ -272,6 +276,9 @@
       <div class="itinerary-list" id="itineraryList"></div>
     </div>
   </section>
+
+  <div class="panel-resizer" id="workspaceSplit" role="separator" tabindex="0" aria-orientation="vertical"
+       aria-label="主地图宽度" aria-controls="mapPanel" title="左右拖动或按方向键调整宽度，双击复位"></div>
 
   <!-- RIGHT: INTERACTIVE CHECKLIST & SYNCED TABLE -->
   <section class="panel" data-panel="list">
@@ -344,6 +351,8 @@
     </div>
     <div class="route-editor-body">
       <div class="route-editor-map" id="routeEditorMapSlot"></div>
+      <div class="panel-resizer" id="editorSplit" role="separator" tabindex="0" aria-orientation="vertical"
+           aria-label="编辑动线地图宽度" aria-controls="routeEditorMapSlot" title="左右拖动或按方向键调整宽度，双击复位"></div>
       <aside class="route-editor-sidebar" id="routeEditorSidebar" aria-label="草稿信息">
         <button type="button" class="route-editor-drawer-handle" id="routeEditorDrawerHandle" aria-expanded="true">草稿 · 未生效</button>
         <div class="route-editor-sidebar-title">草稿 · 未生效</div>
@@ -891,6 +900,7 @@
 </nav>
 
 <div class="toast" id="toast"></div>
+<script src="/core/panel_resizer.js"></script>
 <script src="/core/map_viewport.js"></script>
 <script src="/core/route_playback.js"></script>
 <script src="/core/coords.js"></script>
