@@ -18,6 +18,17 @@ async function main(){
   await p.click("#btnAuthSubmit");
   const ready=()=>p.waitForFunction(()=>window.__COMIKET_UI__?.route?.steps?.length===2);
   await ready();
+  await p.evaluate(async()=>{
+    const {readPlan,remember,rebuild,order}=ComiketDrafts;
+    await remember(ui,{...ui.route,edit:{...ui.route.edit,fixed:true}},()=>true);
+    const row=await readPlan(ui.user,ui.config,ui.day,()=>true);
+    if (!row || await readPlan({id:'different'},ui.config,ui.day,()=>true)) throw Error('plan scope');
+    if (await readPlan(ui.user,ui.config,ui.day,()=>false)) throw Error('late');
+    const ids=row.ordered_ids.slice().reverse();
+    const local=rebuild({...row,ordered_ids:ids,graph_version:'old'},ui.booths,ui.day,ui.config);
+    if (JSON.stringify(local.steps.map(s=>s.booth_id))!==JSON.stringify(ids)) throw Error('rebuild');
+    if (order([...ui.booths,{id:'new',day:ui.day}],ui.day,ids).at(-1)!=='new') throw Error('append');
+  });
   p.on("dialog", d=>d.accept());
   await p.evaluate(()=>document.getElementById("btnRouteEdit").click());
   await p.waitForFunction(()=>ui.routeDraft);

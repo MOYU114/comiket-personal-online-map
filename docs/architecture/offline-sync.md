@@ -15,3 +15,7 @@ Android 离线端、iOS 与浏览器 PWA 离线、页面启动的可靠性，以
 ## 账号与云端同步
 - **M6（Google 登录与本人授权同步）**：登录可切换账号；云盘与表格只使用本人授权（`drive.file`），服务端快照备份独立运行。`backend/storage.py` 只是旧 CSV 存储的兼容层。
 - **个人表格绑定**：`backend/sync_settings.py` 在 SQLite 初始化时仅保留有本人授权标记的表格目标，不更改规划偏好或摊位。`backend/cloud_sync.py` 使用本人 `drive.file` 授权访问表格，数据库快照独立运行。切换表格时自动推送默认关闭。
+
+## M36 本人计划
+
+`static/core/idb_drafts.js` 将确认路线和编辑草稿分库，按本人、活动、日期分键。`static/app.js` 在切日及加载时先读本地，再检查服务器；`static/core/data_provider.js` 离线恢复按原站序追加新站，图变化仅重用意图。Web/PWA 共用该路径，原生端继续用 SQLite。端点和重拼接口由 M34/M37 提供。

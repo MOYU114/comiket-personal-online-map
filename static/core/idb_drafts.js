@@ -20,11 +20,11 @@
     return { draft, stale };
   }
 
-  function store(indexedDB) {
+  function store(indexedDB, name = "cmk-route-drafts") {
     let pending;
     function open() {
       if (!pending) pending = new Promise((resolve, reject) => {
-        const request = indexedDB.open("cmk-route-drafts", 1);
+        const request = indexedDB.open(name, 1);
         request.onupgradeneeded = () => request.result.createObjectStore("drafts");
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
@@ -133,7 +133,42 @@
     }
     return view;
   }
-  const api = { restore, store, key, connect };
+  const plans = store({open:(...args)=>root.indexedDB.open(...args)}, 'cmk-confirmed-plans');
+  const graphId = cfg => root.__COMIKET_NAV_GRAPH__?.event === cfg.event_code ?
+    root.__COMIKET_NAV_GRAPH__.graph_version || cfg.graph_version || root.__CMK_BUILD__ : null;
+  function order(booths, day, ids = []) {
+    const selected = booths.filter(b=>b.day===day && b.priority!=='NONE');
+    const left = new Set(selected.map(b=>b.id));
+    const prior = ids.length ? ids : selected.filter(b=>b.route_order>0).sort((a,b)=>a.route_order-b.route_order).map(b=>b.id);
+    return [...prior.filter(id=>left.delete(id)),...left];
+  }
+  async function remember(ui, route, current) {
+    if (!route || route.offline || route.is_dynamic_preview || route.day!==ui.day || !route.edit || !current()) return;
+    const id=key(ui);
+    if (!id) return;
+    const ids=route.steps.map(s=>s.booth_id);
+    if (!route.edit.fixed && JSON.stringify(ids)!==JSON.stringify(order(ui.booths,ui.day))) return;
+    const row={ordered_ids:ids,graph_version:route.graph_version || graphId(ui.config),
+      start:route.start ?? null,end:route.end ?? null,manual_paths:route.manual_paths || [],
+      locks:route.edit.locks || [],route,booths:JSON.stringify(ui.booths)};
+    await plans(id,row,()=>current() && id===key(ui)).catch(()=>{});
+  }
+  async function readPlan(user,config,day,current) {
+    const row=await plans(key({user,config,day}),null,current).catch(()=>null);
+    return current() && Array.isArray(row?.ordered_ids) && row.route?.day===day ? row : null;
+  }
+  function rebuild(row,booths,day,config) {
+    const graph=graphId(config);
+    if (graph && graph===row?.graph_version && row.booths===JSON.stringify(booths)) return {...row.route,offline:true};
+    const options={day,config,mode:'custom',keepCompleted:true,orderedIds:order(booths,day,row?.ordered_ids),
+      start:row?.start ?? null,end:row?.end ?? null,ticketType:row?.route.ticket_type || 'early'};
+    if (row) options.manualPaths=restore(row,graph).draft.manual_paths;
+    const route=root.ComiketRouter.planRoute(booths,options);
+    route.offline=true;
+    route.edit ||= {fixed:!!row,version:'offline',side_version:'offline',locks:[],invalid_locks:[],manual_paths:[]};
+    return route;
+  }
+  const api = { restore, store, key, connect, order, remember, readPlan, rebuild };
   if (typeof module !== "undefined") module.exports = api;
   root.ComiketDrafts = api;
 })(typeof window === "undefined" ? globalThis : window);

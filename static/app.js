@@ -224,21 +224,8 @@ const routeEditor = window.ComiketDrafts.connect(ui, showToast, () => window.Com
       if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
       showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
     };
-    const hall = window.__COMIKET_HALL_ENTRANCES__;
-    const day = result.route?.day;
-    if (hall && (hall.hasStarts(day) || hall.hasEnds(day))) {
-      hall.syncRoute(result.route);
-      boothData.planRoute({ day, entryId: result.route.entry.id, ticketType: result.route.ticket_type,
-        mode: result.route.mode }).then((route) => {
-          if (route?.day === day) displayConfirmedRoute(route);
-          else displayConfirmedRoute(result.route);
-          finish();
-        }).catch(() => {
-          displayConfirmedRoute(result.route);
-          finish();
-        });
-      return;
-    }
+    const owner=ui.user, token=routeRefresh;
+    void ComiketDrafts.remember(ui,result.route,()=>owner===ui.user && token===routeRefresh);
     displayConfirmedRoute(result.route);
     finish();
   },
@@ -923,18 +910,34 @@ async function refreshRouteAndRender() {
   const day = ui.day || 1;
   ui.routeLoading = true;
   document.getElementById("btnAnimate").disabled = true;
+  const owner=ui.user, cfg=ui.config, selected=ui.day, epoch=window.ComiketStartup?.epoch;
+  const current=()=>token===routeRefresh && owner===ui.user && selected===ui.day && cfg===ui.config && epoch===window.ComiketStartup?.epoch && !ui.routeDraft;
+  let local;
   try {
-    const route = await boothData.planRoute({ day, entryId: ui.entryByDay[day], ticketType: ui.ticketByDay[day] });
-    if (token !== routeRefresh || day !== (ui.day || 1)) return false;
-    displayConfirmedRoute(route);
+    if (!boothData.isOffline && owner && selected) {
+      const row=await ComiketDrafts.readPlan(owner,cfg,day,current);
+      if (!current()) return false;
+      if (row || !navigator.onLine || ui.authState==='offline') {
+        try { local=ComiketDrafts.rebuild(row,ui.booths,day,cfg); } catch (_) {}
+        if (local) displayConfirmedRoute(local);
+        if (!navigator.onLine || ui.authState==='offline') return !!local;
+      }
+    }
+    const route=await boothData.planRoute({day,mode:'custom',ticketType:ui.ticketByDay[day]});
+    if (!current() || route.day!==day) return false;
+    if (local && route.offline) return true;
+    void ComiketDrafts.remember(ui,route,current);
+    if (local && JSON.stringify({...local,offline:undefined})===JSON.stringify(route)) {
+      delete local.offline;
+    } else displayConfirmedRoute(route);
     return true;
   } catch (error) {
-    if (token !== routeRefresh || day !== (ui.day || 1)) return false;
-    ui.routeLoading = false;
+    if (!current()) return false;
+    if (local) return true;
     switchGuidanceRoute(null);
     renderAll();
     throw error;
-  }
+  } finally { if (current()) ui.routeLoading=false; }
 }
 
 const PFILTER_LABELS = {
@@ -1046,6 +1049,7 @@ function buildDayTabs() {
       if (pickingForForm) return showToast("请先结束点选，在表单中修改日期");
       if (!routeEditor.leave()) return;
       ui.day = Number(btn.dataset.day);
+      ui.route=null;
       ui.selectedBoothId = null;
       switchGuidanceRoute(null);
       document.getElementById("mapPopover").classList.remove("open");

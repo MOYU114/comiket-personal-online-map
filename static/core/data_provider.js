@@ -638,6 +638,14 @@
       if (!snap) throw new Error("离线尚无可用清单快照，请先联网同步一次");
       await ensureNavGraphOffline(config);
       const day = options.day || 1;
+      if (root.ComiketDrafts && !options.orderedIds) {
+        const current = () => localId != null || uid===userId();
+        const row = await root.ComiketDrafts.readPlan({id:uid},config,day,current);
+        if (!current()) throw new Error("身份已变更");
+        const local = root.ComiketDrafts.rebuild(row,snap.booths,day,config);
+        await emitStatus({lastSyncedAt:snap.savedAt,pendingCount:snap.pending.length,offline:true});
+        return local;
+      }
       const mode = options.mode || "smart";
       const entryId = options.entryId || null;
       const ticketType = options.ticketType || "early";
