@@ -29,7 +29,7 @@ def ids(route):
 
 
 def payload(route, **changes):
-    body = dict(day=route["day"], entry=route["entry"]["id"], ticket=route["ticket_type"],
+    body = dict(day=route["day"], ticket=route["ticket_type"],
                 version=route["edit"]["version"], ordered_ids=ids(route), locks=route["edit"]["locks"])
     return {**body, **changes}
 

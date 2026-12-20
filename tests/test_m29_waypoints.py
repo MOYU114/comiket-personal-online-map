@@ -62,9 +62,11 @@ class Waypoints(unittest.TestCase):
         self.assertFalse(self.case.saved())
 
     def test_cross_map(self):
+        path = self.path(0)
         for names in [['東1 イ-02a', '東7 B-02a'], ['東7 B-02a', '西1 つ-02a']]:
-            path = self.path(0)
             self.load(names)
+            self.assertTrue(self.route['steps'][1]['cross_hall'])
+            self.assertFalse(self.route['steps'][1]['corridor_pts'])
             with self.assertRaisesRegex(ValueError, '跨地图|同一张地图'):
                 self.case.edit(m20.payload(self.route, manual_paths=[path]))
 
@@ -84,7 +86,8 @@ class Waypoints(unittest.TestCase):
         for result in (saved, zero):
             walking = sum(s['leg_mins'] + (s.get('exit_mins') or 0) for s in result['steps'])
             self.assertEqual(result['total_walk_mins'], round(walking))
-        self.assertEqual((zero['total_walk_mins'], saved['total_walk_mins']), (4, 5))
+        self.assertEqual((zero['total_walk_mins'], saved['total_walk_mins']), (2, 2))
+        self.assertEqual(saved['steps'][-1]['leave_min'], zero['steps'][-1]['leave_min'] + 7)
         self.assertEqual(saved['total_stay_mins'], 7)
         self.assertAlmostEqual(saved['steps'][2]['eta_min'] - zero['steps'][2]['eta_min'], 7)
         self.assertGreater(saved['steps'][3]['eta_min'], zero['steps'][3]['eta_min'])
@@ -106,11 +109,13 @@ class Waypoints(unittest.TestCase):
         path['visits'][0].update(x=85.15, y=53.6)
         # Fixed expectations, not a comparison of two potentially wrong implementations.
         # stay, third leave, walk, ETA, displayed queue, leave, total, finish, late
-        cases = [[0, 15.0, 3.3, 18.3, 4, 22.6, 23, '10:53', False],
-                 [25, 40.4, 6.5, 46.9, 5, 51.6, 53, '11:23', False],
-                 [75, 90.4, 4.3, 94.7, 4, 98.4, 99, '12:09', False],
-                 [90, 104.4, 4.3, 108.7, 4, 112.4, 113, '12:23', False],
-                 [1440, 1454.4, 4.3, 1458.7, 4, 1462.4, 1462, '第2天 10:52', True]]
+        cases = [[0, 14.0, 3.3, 17.3, 4, 21.6, 22, '10:52', False],
+                 [25, 39.4, 6.5, 45.9, 5, 50.6, 51, '11:21', False],
+                 [75, 89.4, 6.5, 95.9, 4, 99.6, 100, '12:10', False],
+                 [76, 90.4, 4.3, 94.7, 4, 98.4, 98, '12:08', False],
+                 [90, 103.4, 4.3, 107.7, 4, 111.4, 111, '12:21', False],
+                 [91, 104.4, 4.3, 108.7, 4, 112.4, 112, '12:22', False],
+                 [1440, 1453.4, 4.3, 1457.7, 4, 1461.4, 1461, '第2天 10:51', True]]
         for expected in cases:
             path['visits'][0]['stay_mins'] = expected[0]
             body = m20.payload(route_plan.read_route(self.uid), manual_paths=[path])

@@ -1678,6 +1678,11 @@ def plan_route(
             cross_hall, via, peak_w2e = False, "", False
         elif completed or not prev:
             corridor_pts, leg_meters, leg_mins = None, 0, 0
+            if not completed:
+                # Zero travel, but keep the actual half-cell aisle anchor for consumers.
+                x, y = b.get('ax'), b.get('ay')
+                anchor = dict(x=b.get('x') if x is None else x, y=b.get('y') if y is None else y)
+                corridor_pts = [anchor, anchor.copy()] if None not in anchor.values() else []
             cross_hall, via, peak_w2e = False, "", False
         elif prev["map_id"] == b["map_id"] and (strict_mesh or b["map_id"] in cfg["corridor_grids"]):
             if strict_mesh:

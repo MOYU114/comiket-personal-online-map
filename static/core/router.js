@@ -1737,7 +1737,8 @@
         crossHall = peakW2e = false;
         via = "";
       } else if (completed || !prev) {
-        corridorPts = null;
+        const anchor = { x: b.ax ?? b.x, y: b.ay ?? b.y };
+        corridorPts = completed ? null : anchor.x == null || anchor.y == null ? [] : [anchor, { ...anchor }];
         legMeters = legMins = 0;
         crossHall = peakW2e = false;
         via = "";

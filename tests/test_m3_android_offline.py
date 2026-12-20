@@ -126,11 +126,15 @@ function createNodeSqliteDriver(filePath) {{
   assert.strictEqual(imp.sync_version, 1);
 
   const alpha = imp.booths.find((b) => b.artist === "Offline Alpha");
+  const before = await p1.planRoute({{ day: 1 }});
+  assert(before.total_meters > 0);
   await p1.patchBooth(alpha.id, {{ bought: true, memo: "Got set!" }});
 
   const route = await p1.planRoute({{ day: 1, entryId: "e1_galleria", mode: "smart", ticketType: "early" }});
   assert.strictEqual(route.steps.length, 2);
-  assert(route.total_meters > 0);
+  assert.strictEqual(route.total_meters, 0);
+  assert.strictEqual(route.entry.artist, 'Offline Beta');
+  assert.strictEqual(route.exit.id, route.entry.id);
 
   // Formula escaping on CSV export + round-trip unescaping
   const exportedCsv = await p1.exportCsvText();
