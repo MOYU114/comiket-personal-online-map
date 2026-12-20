@@ -166,6 +166,8 @@
     } finally { clearTimeout(timer); }
   }
   function rebuild(row,booths,day,config,ticketType) {
+    // Old account snapshots can still contain rows from an earlier event.
+    booths = booths.filter(b => !b.event_code || b.event_code === config.event_code);
     const graph = graphId(config);
     const maps = root.__COMIKET_NAV_GRAPH__?.maps;
     if (graph && graph===row?.graph_version && row.booths===JSON.stringify(booths) &&

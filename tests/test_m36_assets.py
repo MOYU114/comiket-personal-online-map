@@ -42,6 +42,8 @@ assert.equal(new Set([key(1,'A',1),key(2,'A',1),key(1,'B',1),key(1,'A',2)]).size
 assert.equal(d.restore({draft_version:3}).readOnly,true);
 const fresh = booths.map(b => ({...b, route_order:0})).reverse();
 assert.deepEqual(d.rebuild(null,fresh,1,config).steps.map(s=>s.booth_id),ids.slice().reverse());
+const previous = {...fresh[0], id:'prior-event', event_code:'C108'};
+assert.deepEqual(d.rebuild(null,[previous,...fresh],1,config).steps.map(s=>s.booth_id),ids.slice().reverse());
 const nav = require('./data/nav_graph_C109.json');
 global.__COMIKET_NAV_GRAPH__ = {...nav, graph_version:'current'};
 const cached = {...row, graph_version:'current', booths:JSON.stringify(booths),
@@ -56,15 +58,29 @@ assert.equal(moved.marker,undefined);
 assert.equal(moved.edit.invalid_manual_paths.length,1);
 assert.equal(moved.total_stay_mins,0);
 assert.equal(moved.warnings.some(w=>w.message.includes('手绘')),true);
-// Missing graph versions never inherit the shell build ID.
+// Only legacy v1 permits a missing graph version. It must not inherit the shell build ID.
+const currentGraph = global.__COMIKET_NAV_GRAPH__;
+const legacyGraph = {...currentGraph, schema_version:1};
+delete legacyGraph.graph_version;
 global.__CMK_BUILD__='current';
-delete global.__COMIKET_NAV_GRAPH__.graph_version;
+global.__COMIKET_NAV_GRAPH__ = legacyGraph;
 assert.equal(d.rebuild(cached,booths,1,config).marker,undefined);
+global.__COMIKET_NAV_GRAPH__ = currentGraph;
 const preview=global.ComiketRoutePlan.previewLocal({day:1,version:route.edit.version,ordered_ids:ids,
   locks:[],manual_paths:route.manual_paths,request_id:9},booths,route,config);
 assert.equal(preview.route.total_stay_mins,7);
 assert.equal(preview.request_id,9);
 assert.throws(()=>global.ComiketRoutePlan.previewLocal({day:1,version:'obsolete'},booths,route,config));
+const provider = require('./static/core/data_provider.js').createWebApiProvider({apiFetch: async () => {
+  throw new Error('network should not be called for a local baseline');
+}});
+global.navigator = {onLine:true};
+global.__COMIKET_UI__ = {authState:'authenticated', route:{offline:true, edit:{version:'offline'}}};
+(async () => {
+  await provider.previewRoute({day:1,version:'offline',ordered_ids:ids,locks:[],request_id:10}).then(
+    () => { throw new Error('local route was sent to the online API'); },
+    error => assert.equal(error.code,'ROUTE_BASELINE_REQUIRED'));
+})().catch(error => { console.error(error); process.exitCode=1; });
 '''], input=json.dumps(payload), text=True, check=True)
 
 

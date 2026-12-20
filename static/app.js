@@ -204,6 +204,7 @@ function showToast(msg) {
 let routeRefresh = 0;
 const routeEditor = window.ComiketRouteEditorUI.create({
   ui, provider: boothData, render: renderAll, toast: showToast, escapeHtml, reload: loadUserData, focus: focusBooth,
+  refresh: () => refreshRouteAndRender(),
   prepare() {
     if (regionEditor.active()) { showToast("请先完成或取消区域标记"); return false; }
     if (boothSession) {
@@ -938,9 +939,13 @@ async function refreshRouteAndRender(startup = false) {
       if (!current()) return false;
       try { local = ComiketDrafts.rebuild(row, booths, day, cfg, ticketType); }
       catch (_) { window.ComiketStartup?.emit('route','local-unavailable'); }
-      if (local) displayConfirmedRoute(local);
+      const offlineNow = !navigator.onLine || ui.authState === 'offline' || boothData.isOffline;
+      // A locally rebuilt route carries an offline hash. Keep it visible as a
+      // fallback while offline, but never replace the online baseline before
+      // the server has supplied its matching edit.version.
+      if (local && offlineNow) displayConfirmedRoute(local);
       if (!current()) return false;
-      if (!navigator.onLine || ui.authState==='offline') return !!local;
+      if (offlineNow) return !!local;
     }
     const route = await boothData.planRoute({ day, mode: "custom", ticketType });
     if (!current()) return false;
