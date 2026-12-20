@@ -19,7 +19,7 @@
         case "/api/settings/planner":
           if (method === "GET") return provider.getPlannerWeights();
           return body.preview ? provider.previewPlannerWeights(body.weights, {
-            day: body.day, mode: body.mode, entryId: body.entry, ticketType: body.ticket,
+            day: body.day, mode: body.mode, ticketType: body.ticket,
           }) : provider.savePlannerWeights(body.weights);
         case "/api/booths":
           if (method === "GET") {

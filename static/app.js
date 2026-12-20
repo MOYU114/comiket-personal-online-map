@@ -15,7 +15,6 @@ const ui = {
   route: null,
   day: 1,
   mapId: "e123",
-  entryByDay: {},
   ticketByDay: {},
   lastPrioById: {},
   routeMode: "smart",
@@ -226,21 +225,6 @@ const routeEditor = window.ComiketRouteEditorUI.create({
       if (changedOrder && !boothData.isOffline) scheduleFrontendAutoSync();
       showToast(changedOrder ? "动线已确认 · 表格仅同步站序，不含锁与偏好" : "所有日期和场馆的通行偏好已更新");
     };
-    const hall = window.__COMIKET_HALL_ENTRANCES__;
-    const day = result.route?.day;
-    if (hall && (hall.hasStarts(day) || hall.hasEnds(day))) {
-      hall.syncRoute(result.route);
-      boothData.planRoute({ day, entryId: result.route.entry.id, ticketType: result.route.ticket_type,
-        mode: result.route.mode }).then((route) => {
-          if (route?.day === day) displayConfirmedRoute(route);
-          else displayConfirmedRoute(result.route);
-          finish();
-        }).catch(() => {
-          displayConfirmedRoute(result.route);
-          finish();
-        });
-      return;
-    }
     displayConfirmedRoute(result.route);
     finish();
   },
@@ -917,7 +901,6 @@ function switchGuidanceRoute(route) {
 
 function displayConfirmedRoute(route) {
   ui.routeLoading = false;
-  ui.entryByDay[route.day] = route.entry.id;
   ui.ticketByDay[route.day] = ui.ticketType = route.ticket_type;
   ui.routeMode = route.edit?.fixed ? "custom" : "smart";
   switchGuidanceRoute(route);
@@ -944,7 +927,7 @@ async function refreshRouteAndRender(startup = false) {
   ui.routeLoading = true;
   document.getElementById("btnAnimate").disabled = true;
   try {
-    const route = await boothData.planRoute({ day, entryId: ui.entryByDay[day], ticketType: ui.ticketByDay[day] });
+    const route = await boothData.planRoute({ day, ticketType: ui.ticketByDay[day] });
     if (!current()) return false;
     displayConfirmedRoute(route);
     return true;
@@ -1130,13 +1113,6 @@ function renderTopAndKpis() {
   });
 
   const effDay = ui.day === 0 ? 1 : ui.day;
-  const entrySelect = document.getElementById("entrySelect");
-  const validEntries = window.ComiketRouter?.dayStartEntrances?.(ui.config, effDay) || [];
-  const selectedEntry = ui.entryByDay[effDay] ||
-    window.ComiketRouter?.defaultEntryId?.(ui.config, effDay) || "";
-  entrySelect.innerHTML = validEntries.map(e =>
-    `<option value="${escapeHtml(e.id)}" ${selectedEntry === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`
-  ).join("");
   const ticketEl = document.getElementById("ticketSelect");
   if (ticketEl) ticketEl.value = ui.ticketByDay[effDay] || "early";
   document.getElementById("chkShowRoute").checked = ui.showRoute;
@@ -1273,7 +1249,8 @@ function renderMap() {
 
   let animPathPts = [];
   const routeLayers = { visited: [], upcoming: [], next: [] };
-  for (const s of mapSteps) {
+  const tails = route?.segments?.filter(seg => seg.map_id === ui.mapId && !seg.ordered_ids.length && seg.exit_pts) || [];
+  for (const s of [...mapSteps, ...tails.map(seg => ({ ...seg, order:0 }))]) {
     if (s.corridor_pts && s.corridor_pts.length >= 2) {
       const centers = s.corridor_pts.map(point => ({ x: point.x / 100 * W, y: point.y / 100 * H }));
       const worldPts = window.ComiketRouteEditor?.offsetPath(centers, route.preferred_side) || centers;
@@ -1315,17 +1292,9 @@ function renderMap() {
     html += `<g id="layerRoute">${routeLayers.visited.join("") + routeLayers.upcoming.join("") + routeLayers.next.join("")}</g>`;
   }
 
-  if (route?.entry && route.entry.map_id === ui.mapId) {
-    const ex = route.entry.x / 100 * W;
-    const ey = route.entry.y / 100 * H;
-    html += `
-      <g id="layerEntryMarker" transform="translate(${ex.toFixed(1)}, ${ey.toFixed(1)})" filter="url(#pinShadow)">
-        <g class="pin-anchor-scale">
-          <rect x="-50" y="-15" width="100" height="30" rx="15" fill="#059669" stroke="#fff" stroke-width="2.5" />
-          <text x="0" y="5" text-anchor="middle" fill="#fff" font-size="14" font-weight="800">🚪 入口起点</text>
-        </g>
-      </g>
-    `;
+  for (const [point, label, color] of [[route?.start, "起点", "#059669"], [route?.end, "终点", "#c2410c"]]) {
+    if (point?.kind !== "lane" || point.map_id !== ui.mapId || !ui.showRoute) continue;
+    html += `<g class="route-lane-marker" pointer-events="none" transform="translate(${Number(point.x)*W/100},${Number(point.y)*H/100})"><circle r="8" fill="${escapeHtml(color)}"/><text y="24" text-anchor="middle">${escapeHtml(label)}</text></g>`;
   }
 
   // Optional label placement helper (only used when user explicitly enables "显示文字标签")
@@ -1540,7 +1509,7 @@ function renderOverviewMap(svg, route) {
 
     <rect x="920" y="1095" width="380" height="72" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="3" />
     <text x="1110" y="1128" text-anchor="middle" font-size="20" font-weight="800" fill="#065f46">🚉 国际展示场站 / 正门广场方向</text>
-    <text x="1110" y="1153" text-anchor="middle" font-size="14" fill="#047857">一般入场列 · 东待机区 / 西待机区入口</text>
+    <text x="1110" y="1153" text-anchor="middle" font-size="14" fill="#047857">东待机区 / 西待机区</text>
   `;
 
   for (const [zId, z] of Object.entries(OVERVIEW_ZONES)) {
@@ -1578,7 +1547,6 @@ function renderOverviewMap(svg, route) {
 
   if (ui.showRoute && route) {
     const zoneSeq = [];
-    if (route.entry) zoneSeq.push(route.entry.map_id);
     for (const s of route.steps) {
       if (zoneSeq[zoneSeq.length - 1] !== s.booth.map_id) zoneSeq.push(s.booth.map_id);
     }
@@ -1637,16 +1605,17 @@ function renderItinerary() {
   if (!route || route.steps.length === 0) {
     stats.innerHTML = `<span>当日暂无已选摊位</span>`;
     if (warnBox) warnBox.innerHTML = "";
-    list.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">请在右侧勾选要去的画师或分配优先级，Python 后端会实时生成最优走廊动线。</div>`;
+    list.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">请在右侧勾选要去的画师或分配优先级，按清单顺序显示路线。</div>`;
     return;
   }
 
+  const transfers = Array.isArray(route.transfers) ? route.transfers.length : route.transfers;
   stats.innerHTML = `
     <span>日程：<strong>${Number(route.day)}日目</strong></span>
     <span>站点数：<strong>${route.steps.length} 摊</strong></span>
     <span>步行：<strong>约 ${Number(route.total_meters)} m（${Number(route.total_walk_mins ?? route.total_mins)}分）</strong></span>
     <span>排队：<strong>约 ${Number(route.total_queue_mins ?? 0)} 分</strong></span>
-    <span>预计买完：<strong>${escapeHtml(route.finish_clock || "")}</strong>${route.transfers > 0 ? `（跨馆 ${Number(route.transfers)} 次）` : "（同馆直达）"}</span>
+    <span>预计买完：<strong>${escapeHtml(route.finish_clock || "")}</strong>${transfers > 0 ? `（跨馆 ${Number(transfers)} 次）` : "（同馆直达）"}</span>
   `;
 
   if (warnBox) {
@@ -1658,7 +1627,7 @@ function renderItinerary() {
     }).join("");
   }
 
-  let html = `<div class="route-start">🚪 ${escapeHtml(route.start_clock || "10:30")} 入场起点：${escapeHtml(route.entry.label)}（${escapeHtml(route.ticket_label || "")}）</div>`;
+  let html = `<div class="route-start">${escapeHtml(route.start_clock || "10:30")} 首站：${escapeHtml(route.entry?.booth || route.entry?.label || "—")}（${escapeHtml(route.ticket_label || "")}）</div>`;
   const totalSteps = route.steps.length;
   for (let i = 0; i < totalSteps; i++) {
     const s = route.steps[i];
@@ -3265,14 +3234,6 @@ document.querySelectorAll(".map-tab").forEach(btn => {
   });
 });
 
-document.getElementById("entrySelect").addEventListener("change", (e) => {
-  const choice = e.target.value;
-  if (!routeEditor.leave()) return renderTopAndKpis();
-  const effDay = ui.day === 0 ? 1 : ui.day;
-  ui.entryByDay[effDay] = choice;
-  refreshRouteAndRender();
-});
-
 document.getElementById("ticketSelect").addEventListener("change", (e) => {
   const choice = e.target.value;
   if (!routeEditor.leave()) return renderTopAndKpis();
@@ -4272,11 +4233,6 @@ async function downloadRoutePdf(targetDay, statusEl, modalFoot) {
     mode: ui.routeMode,
   };
   if (targetDay) body.ticket = ui.ticketByDay[targetDay] || ui.ticketType;
-  for (const d of [1, 2, 3]) {
-    if (ui.entryByDay[d]) body[`entry_${d}`] = ui.entryByDay[d];
-  }
-  const hallOptions = window.__COMIKET_HALL_ENTRANCES__?.exportOptions?.();
-  if (hallOptions) Object.assign(body, hallOptions);
   const btns = Array.from(modalFoot.querySelectorAll("button"));
   btns.forEach((b) => { b.disabled = true; });
   if (statusEl) {
@@ -4646,7 +4602,6 @@ function clearSessionState() {
   routeEditor.reset();
   window.ComiketRerouteUi?.ctrl.syncExternalRoute(null);
   window.ComiketRerouteUi?.syncUi();
-  ui.entryByDay = {};
   ui.ticketByDay = {};
   boothSession = null;
   pickingForForm = false;
@@ -5231,7 +5186,6 @@ async function _runPlannerPreview() {
         weights: plannerState.draft,
         preview: true,
         day: ui.day || 1,
-        entry: ui.entryByDay[ui.day] || "",
         mode: ui.routeMode || "smart",
         ticket: ui.ticketType || "early",
       }),

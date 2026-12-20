@@ -12,7 +12,6 @@ from unittest import mock
 
 from backend import auth, db, server
 from backend.config import load_event_config
-from backend.hall_entrances import day_start_doors, default_entry_id, normalize_entry_id
 from backend.router import plan_route
 
 
@@ -61,42 +60,29 @@ class HallApiTests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_verified_doors_config_and_available_entrances_exits(self):
-        cfg = load_event_config()
-        doors = cfg["hall_entrances"]["doors"]
-        self.assertEqual(len(doors), 11)
-        self.assertEqual([item["id"] for item in doors if item["id"] == "e1_wall"], [])
-        for door in doors:
-            self.assertEqual(door["direction"], "both")
-            self.assertEqual(door["status"], "verified")
-            self.assertEqual(door["evidence"], "Big Sight 官方总图 + C109 会场图，进出共用门")
-            self.assertEqual((door["days"], door["windows"]), ([1, 2, 3], [[0, 330]]))
-            for axis in ("x", "y", "ax", "ay"):
-                self.assertIsInstance(door[axis], (int, float))
-        route = self.post("/api/route", {"day": 2})
-        self.assertEqual(route["steps"][0]["arrival"]["mode"], "auto")
-        self.assertEqual(route["steps"][0]["departure"]["mode"], "auto")
+    def test_obsolete_params_do_not_change_route_or_exports(self):
+        clean = self.post('/api/route', {'day': 2})
+        actual = self.post('/api/route', {**self.params, 'visit_ends': {'bad': {}}})
+        self.assertEqual(actual['steps'], clean['steps'])
+        self.assertEqual(actual['entry']['id'], self.target['id'])
+        self.assertEqual(actual['total_meters'], 0)
+        self.assertEqual(self.post('/api/settings/planner', {**self.params, 'preview': True, 'weights': {}})['route']['steps'], clean['steps'])
+        text = self.post('/api/export/markdown', {'visit_starts_by_day': {'2': self.inside}})['markdown']
+        self.assertIn('首站', text)
+        self.assertNotRegex(text, '入口|出馆步行|自选起点')
 
-    def test_preview_and_export_keep_location_transient(self):
-        before = db.list_user_booths(self.uid)
-        route = self.post("/api/route", self.params)
-        step, = route["steps"]
-        self.assertEqual((step["arrival"]["mode"], step["approach_meters"], step["transfer_mins"]), ("inside", 13, 0))
-        self.assertEqual(step["eta_min"], 65.5)
-        preview = self.post("/api/settings/planner", {**self.params, "preview": True, "weights": {}})
-        self.assertEqual(preview["route"]["steps"][0]["corridor_pts"], step["corridor_pts"])
-        markdown = self.post("/api/export/markdown", {"visit_starts_by_day": {"2": self.inside}})["markdown"]
-        self.assertIn("自选起点 · 馆内首段 13m", markdown)
-        self.assertNotIn("12.42", markdown)
-        self.assertEqual(before, db.list_user_booths(self.uid))
-        previous = self.post("/api/route", {"day": 2})
-        self.assertEqual(previous["steps"][0]["arrival"]["mode"], "auto")
-        self.assertEqual(previous["steps"][0]["arrival"]["entrance_id"], "E7a")
-        self.assertEqual(previous["finish_clock"], "10:45")
-        self.assertTrue(previous["steps"][0]["corridor_pts"])
-        self.assertEqual(previous["steps"][0]["departure"]["exit_id"], "E7a")
+    def test_reads_ignore_old_gate_without_optimizing(self):
+        db.upsert_user_booth(self.uid, {
+            'artist': '模拟乙', 'day': 2, 'priority': 'S', 'booth': '東1 シ-30b',
+        })
+        ids = [b['id'] for b in db.list_user_booths(self.uid) if b['day'] == 2 and b['priority'] != 'NONE']
+        with mock.patch('backend.router._optimize_time_aware', side_effect=AssertionError('unexpected reorder')):
+            route = self.post('/api/route', {'day': 2, 'entry': 'removed', 'visit_starts': self.inside})
+        self.assertEqual([s['booth_id'] for s in route['steps']], ids)
+        self.assertEqual(route['entry']['id'], ids[0])
+        self.assertEqual(route['exit']['id'], ids[-1])
 
-    def test_pdf_uses_selected_start_only_on_target_map(self):
+    def test_pdf_ignores_removed_start(self):
         try:
             import fitz
         except ImportError:
@@ -106,78 +92,17 @@ class HallApiTests(unittest.TestCase):
         })
         with fitz.open(stream=content, filetype="pdf") as document:
             self.assertEqual(len(document), 2)
-            self.assertIn("自选", document[0].get_text())
-            self.assertIn("自选起点", document[1].get_text())
+            text = ''.join(page.get_text() for page in document)
+            self.assertNotIn('自选起点', text)
+            self.assertNotIn('出馆步行', text)
             self.assertNotIn("跨馆移动", document[1].get_text())
 
-    def test_invalid_overrides_cannot_mutate_order(self):
+    def test_auth_and_removed_endpoint(self):
         before = db.list_user_booths(self.uid)
-        self.post("/api/route", self.params, 401, authenticated=False)
-        self.post("/api/route", self.params, 403, origin="https://wrong.example.invalid")
-        for fields in (
-            {"ordered_ids": ["not-mine"]}, {"ordered_ids": [self.target["id"], self.target["id"]]},
-            {"day": 0}, {"visit_starts": {self.key: {"entrance_id": "e1_wall"}}},
-            {"visit_starts": {self.key: {"inside_point": {"map_id": "w12", "x": 40, "y": 41}, "start_min": 80}}},
-        ):
-            for endpoint in ("/api/route", "/api/route/order"):
-                self.post(endpoint, {**self.params, **fields}, 400)
-        self.post("/api/export/markdown", {"visit_starts_by_day": {"2": self.inside, "0": {}}}, 400)
+        self.post('/api/route', self.params, 401, authenticated=False)
+        self.post('/api/route', self.params, 403, origin='https://wrong.example.invalid')
+        self.post('/api/venue/choices', {}, 404)
         self.assertEqual(before, db.list_user_booths(self.uid))
-        saved = self.post("/api/route/order", self.params)
-        self.assertEqual(saved["route"]["steps"][0]["arrival"]["mode"], "inside")
-        self.assertEqual(saved["booths"][0]["route_order"], 1)
-
-    def test_exit_overrides_validate_permissions_and_day_scope(self):
-        before = db.list_user_booths(self.uid)
-        for ends in ({self.key: {"exit_id": "missing"}}, {self.key: {}}, {self.key: {"exit_id": 1}}, []):
-            for path in ("/api/route", "/api/route/order"):
-                self.post(path, {**self.params, "visit_ends": ends}, 400)
-            self.post("/api/export/markdown", {"visit_ends_by_day": {"2": ends}}, 400)
-        self.post("/api/route", {**self.params, "day": 0, "visit_ends": {self.key: {"exit_id": "missing"}}}, 400)
-        self.post("/api/export/markdown", {"visit_ends_by_day": {"0": {}}}, 400)
-        self.assertEqual(before, db.list_user_booths(self.uid))
-
-    def test_offline_provider_and_web_request_body(self):
-        script = """
-const assert = require('assert');
-const data = require('./static/core/data_provider.js');
-const config = require('./data/event_config.json');
-const {params, booth} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const options = { day: 2, entryId: params.entry, visitStarts: params.visit_starts, visitEnds: {}, orderedIds: params.ordered_ids };
-const requests = [];
-const provider = data.createWebApiProvider({ apiFetch: async (url, request) => {
-  assert(!url.includes('?'));
-  requests.push(JSON.parse(request.body));
-  return {};
-} });
-const byDay = {visitStartsByDay: {2: options.visitStarts}, visitEndsByDay: {2: options.visitEnds}, orderedIdsByDay: {2: options.orderedIds}};
-(async () => {
-  await provider.planRoute(options);
-  await provider.previewPlannerWeights({}, options);
-  await provider.saveRouteOrder(2, options.orderedIds, params.entry, 'early', options.visitStarts, options.visitEnds);
-  await provider.exportMarkdown(byDay);
-  for (const body of requests.slice(0, 3)) {
-    assert.deepStrictEqual(body.visit_starts, options.visitStarts);
-    assert.deepStrictEqual(body.visit_ends, options.visitEnds);
-  }
-  assert.deepStrictEqual(requests[3].visit_starts_by_day, byDay.visitStartsByDay);
-  assert.deepStrictEqual(requests[3].visit_ends_by_day, byDay.visitEndsByDay);
-  const driver = {
-    async open() {}, async execute() {}, async run() {},
-    async query(statement) { return statement.includes('FROM booths') ? [booth] : []; },
-  };
-  const local = data.createAndroidSqliteProvider({driver, config});
-  const route = await local.planRoute(options);
-  assert.strictEqual(route.steps[0].arrival.mode, 'inside');
-  assert.strictEqual(route.steps[0].eta_min, 65.5);
-  assert.deepStrictEqual((await local.previewPlannerWeights({}, options)).route.steps[0].corridor_pts, route.steps[0].corridor_pts);
-  assert((await local.exportMarkdown(byDay)).includes('自选起点 · 馆内首段 13m'));
-  assert.strictEqual((await local.saveRouteOrder(2, options.orderedIds, params.entry, 'early', options.visitStarts)).route.steps[0].arrival.mode, 'inside');
-})().catch(error => { console.error(error); process.exitCode = 1; });
-"""
-        result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True,
-                                input=json.dumps({"params": self.params, "booth": self.target}))
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class CurrentEventParityTests(unittest.TestCase):
@@ -192,10 +117,6 @@ console.log(JSON.stringify(cases.map(item => router.planRoute(item.booths, {
   day: item.day, mode: item.mode, ticketType: item.ticket_type, entryId: item.entry_id, config,
 }))));
 """
-        for case in scenarios:
-            valid = {door["id"] for door in day_start_doors(config, case["day"])}
-            mapped = normalize_entry_id(config, case["entry_id"])
-            case["entry_id"] = mapped if mapped in valid else default_entry_id(config, case["day"])
         result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, check=True, text=True,
                                 input=json.dumps(scenarios))
         plans = json.loads(result.stdout)

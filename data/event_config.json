@@ -58,33 +58,6 @@
     { "map_id": "s12", "halls": ["南1", "南2"], "keyboard": "south",
       "fallback_blocks": { "南1": "aklmnopqrst", "南2": "abcdefghij" } }
   ],
-  "hall_entrances": {
-    "event_code": "C109",
-    "default_entries": { "1": "E1a", "2": "E1a", "3": "E7a" },
-    "legacy_entries": {
-      "e1_galleria": "E1a",
-      "e1_wall": "E1a",
-      "e2_galleria": "E2a",
-      "e3_galleria": "E3a",
-      "e7_south": "E7a",
-      "w12_atrium": "W2a",
-      "w3_corp": "W2a"
-    },
-    "transfer_endpoint": "目标馆门口（估算，不含馆内首段）",
-    "doors": [
-      { "id": "E1a", "group_id": "E1", "map_id": "e123", "hall": "東1", "label": "東1 中廊 · 近贩卖处", "landmark": "近贩卖处", "sign": "ガレリア", "x": 85.1, "y": 69.0, "ax": 85.1, "ay": 69.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "E1b", "group_id": "E1", "map_id": "e123", "hall": "東1", "label": "東1 中廊 · 近救护室", "landmark": "近救护室", "sign": "救護室", "x": 78.03, "y": 69.0, "ax": 78.03, "ay": 69.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "E2a", "group_id": "E2", "map_id": "e123", "hall": "東2", "label": "東2 中廊 · 近画材店", "landmark": "近画材店", "sign": "画材販売", "x": 53.9, "y": 69.0, "ax": 53.9, "ay": 69.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "E2b", "group_id": "E2", "map_id": "e123", "hall": "東2", "label": "東2 中廊 · 近地区本部", "landmark": "近地区本部", "sign": "地区本部", "x": 46.32, "y": 69.0, "ax": 46.32, "ay": 69.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "E3a", "group_id": "E3", "map_id": "e123", "hall": "東3", "label": "東3 中廊 · 近洗手间", "landmark": "近洗手间", "sign": "ガレリア", "x": 24.4, "y": 69.0, "ax": 24.4, "ay": 69.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "E3b", "group_id": "E3", "map_id": "e123", "hall": "東3", "label": "東3 中廊 · 近社团窗口", "landmark": "近社团窗口", "sign": "サークル窓口", "x": 17.3, "y": 69.0, "ax": 17.3, "ay": 69.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "E7a", "group_id": "E7", "map_id": "e7", "hall": "東7", "label": "東7 连廊 · 近地区本部", "landmark": "近地区本部", "sign": "リンクスペース · W 列", "x": 12.42, "y": 93.39, "ax": 12.42, "ay": 90.2, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "W1a", "group_id": "W1a", "map_id": "w12", "hall": "西1", "label": "西1 中庭 · 近地区本部", "landmark": "近地区本部", "sign": "アトリウム · め", "x": 39.99, "y": 41.77, "ax": 40.0, "ay": 41.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "W1b", "group_id": "W1b", "map_id": "w12", "hall": "西1", "label": "西1 中庭 · 近社团窗口", "landmark": "近社团窗口", "sign": "サークル窓口", "x": 32.02, "y": 52.29, "ax": 29.3, "ay": 51.47, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "W2a", "group_id": "W2a", "map_id": "w12", "hall": "西2", "label": "西2 中庭 · 近洗手间", "landmark": "近洗手间", "sign": "アトリウム · あ", "x": 60.98, "y": 41.91, "ax": 60.4, "ay": 41.0, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] },
-      { "id": "W2b", "group_id": "W2b", "map_id": "w12", "hall": "西2", "label": "西2 中庭 · 近社团窗口", "landmark": "近社团窗口", "sign": "サークル窓口", "x": 68.71, "y": 52.11, "ax": 71.5, "ay": 51.47, "direction": "both", "status": "verified", "evidence": "Big Sight 官方总图 + C109 会场图，进出共用门", "days": [1, 2, 3], "windows": [[0, 330]] }
-    ]
-  },
   "passage_rules": {
     "event_code": "C109",
     "rules": []

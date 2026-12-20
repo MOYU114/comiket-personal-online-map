@@ -13,7 +13,6 @@ from typing import Any
 
 from backend.config import DATA_DIR, load_event_config
 from backend.coords import load_booth_cells, resolve_booth_coords
-from backend.hall_entrances import day_start_doors
 from backend.router import (
     NAV_CHECK_RECT_EPS,
     _attach_point_to_nav_graph,
@@ -132,12 +131,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                         f"{mid} edge ({x1},{y1})->({x2},{y2}) clips obstacle {obs}",
                     )
 
-            # All entrances attach collision-free
-            for eid, ent in ((door["id"], door) for door in day_start_doors(self.cfg, 1)):
-                if ent["map_id"] != mid:
-                    continue
-                att = _attach_point_to_nav_graph(ent, mdata, self.cfg)
-                self.assertIsNotNone(att, f"Entrance {eid} failed to attach on {mid}")
+            self.assertTrue(obstacles, f"Missing physical obstacles: {mid}")
 
     def test_tc_m13_02_all_4701_booths_attach_collision_free(self) -> None:
         assert self.nav_graph is not None
@@ -219,14 +213,6 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 assert ra and rb
                 pairs_to_test.append((ra, rb, f"{a_code} -> {b_code}"))
 
-            # Add entrance -> representative booths
-            map_entrances = [door for door in day_start_doors(self.cfg, 1) if door["map_id"] == mid]
-            for ent in map_entrances:
-                for c in rng.sample(map_cells, min(10, len(map_cells))):
-                    code = f"{c['hall']} {c['block']}-{c['number']:02d}a"
-                    rb = resolve_booth_coords(code, config=self.cfg)
-                    assert rb
-                    pairs_to_test.append((ent, rb, f"{ent['id']} -> {code}"))
 
             # Pad up to >= 75 pairs per map with deterministic random booth pairs
             while len(pairs_to_test) < 75:
