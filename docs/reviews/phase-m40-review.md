@@ -7,14 +7,14 @@ scope_exempt: static/core/panel_resizer.js and static/panel_resizer.css are the 
 branch: test/integration
 reviewed_commit: 9246e4723e00122169a7225bcc3b31ab8453f38e
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: APPROVED_TERMINATE
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: gemini
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T15:32:00+08:00
+updated_at: 2026-12-20T15:36:00+08:00
 screenshots_exempt: 本轮记录了浏览器命令与断言结果，未保存截图文件
 ---
 
@@ -66,3 +66,14 @@ screenshots_exempt: 本轮记录了浏览器命令与断言结果，未保存截
 2. 如实更新 `specs/m40-panel-resizer/testing.md` 与评审单：记录上述本机 Chrome 实跑通过的命令、耗时与断言结果，删去不实的「浏览器回归脚本已纳入 CI」表述。
 
 请逐条修复、在 `feat/m40-panel-resizer` 推送新提交并确认远端双环境 CI 全绿后，将 `docs/reviews/phase-m40-review.md` 更新为 `round: 2`、`status: FIXED_READY_FOR_REVERIFY` 与新的 `reviewed_commit`（指向特性分支最新提交），推至 `origin/test/integration` 通知复审。
+
+## Round 2 复审结论（Gemini）— `APPROVED_TERMINATE`
+
+- **复审基线**：`9246e4723e00122169a7225bcc3b31ab8453f38e`（GitHub Actions `50596622732` `with-pymupdf` / `without-pymupdf` 双环境通过）。
+- **逐项复核**：
+  - **R1 已闭环**：移除本机硬编码路径，补齐 1440px 三条分隔条真实鼠标 Pointer 拖拽、刷新 `localStorage` 持久化、双击复位、`viewBox` 不变与防误触/防选字、工具栏单行、右侧表头不被筛选区遮挡且列对齐及 375px 隐藏分隔条断言，本机 Chrome 实跑通过。
+  - **R2 已闭环**：`static/core/panel_resizer.js` 已加入 `isFinite` / `total <= 0` / `max < min` 防御；自定义高度时切 `.has-custom-map-height` 覆盖 `aspect-ratio: auto` 并在双击复位时移除。
+  - **R3 已闭环**：`implementer: codex` 与测试记录均已如实修正。
+- **结论**：全部通过，准予开 PR 合入 `main`。
+
+<!-- TERMINATE_REVIEW_LOOP: APPROVED -->
