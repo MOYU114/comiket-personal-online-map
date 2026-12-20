@@ -5,7 +5,7 @@ scope_exempt: "backend/booth_identity.py、backend/catalog_csv.py、static/core/
 specs:
   - specs/m32-hall-registry
 branch: test/integration
-reviewed_commit: 65cf3677557ae617d1cac5a6c56020ed331a2249
+reviewed_commit: d7ad151dbaa643eea15661a78fb1ddd21351c354
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
@@ -62,5 +62,8 @@ updated_at: 2026-12-20T11:45:00+08:00
 ### 合入
 - M31 已经合入 main（PR 11，7df6592）。M32 和最新 main 只在 `docs/reviews/phase-m31-review.md` 上有修改/删除冲突（M32 分支在合并 M31 时排除了评审文件）。合入脚本以 main 上的评审单为准即可，代码文件没有冲突。
 - 第 1 轮登记的三图写死列表（`route_playback.js`、`route_editor_ui.js`、`router.js HALLS`、`hall_entrances.py`）仍由 M33/M34 补齐。
+
+### 同步 main（jing 要求审核方解冲突）
+M31 合入 main 后，M32 与 main 在 `docs/reviews/phase-m31-review.md` 上有修改/删除冲突。审核方在 `feat/m32-hall-registry` 上合并 main 7df6592（d7ad151），冲突文件取 main 版本。这次合并只带入 main 上的 M31 评审单和 `specs/archive/m31-field-startup` 归档，以及 `specs/README.md` 索引，没有代码变化。`reviewed_commit` 因此更新为 d7ad151。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
