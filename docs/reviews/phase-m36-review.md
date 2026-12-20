@@ -3,6 +3,7 @@ phase: phase-m36
 specs:
   - specs/m36-offline-drafts
 branch: test/integration
+scope: offline
 reviewed_commit: 009dba4e44edd9cce81bfdcb6ea98cd8b7ae5ae1
 round: 1
 status: READY_FOR_REVIEW

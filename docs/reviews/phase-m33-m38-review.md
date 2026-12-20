@@ -4,6 +4,7 @@ specs:
   - specs/m33-lane-graph
   - specs/m38-router-perf
 branch: test/integration
+scope: venue
 reviewed_commit: 056d799f6b5736111d31d2e4ec04e077419e21ae
 round: 1
 status: READY_FOR_REVIEW

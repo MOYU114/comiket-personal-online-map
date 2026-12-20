@@ -5,6 +5,7 @@ specs:
   - specs/m37-user-route-first
   - specs/m34-route-endpoints
 branch: test/integration
+scope: editor
 reviewed_commit: 9330a3c71f9b72b6b7ffef72408a3143cf0d0389
 round: 1
 status: READY_FOR_REVIEW
