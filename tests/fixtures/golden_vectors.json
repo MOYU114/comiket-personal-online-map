@@ -883,7 +883,16 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": [{"x": 60.6, "y": 24.5}, {"x": 60.6, "y": 24.5}]
+            "corridor_pts": [
+              {
+                "x": 60.6,
+                "y": 24.5
+              },
+              {
+                "x": 60.6,
+                "y": 24.5
+              }
+            ]
           },
           {
             "order": 2,
@@ -916,7 +925,7 @@
               "ax": 94.6,
               "ay": 59.43
             },
-            "leg_meters": 182,
+            "leg_meters": 179,
             "leg_mins": 3.3,
             "queue_mins": 37,
             "eta_min": 20.5,
@@ -943,35 +952,31 @@
                 "y": 23.65
               },
               {
-                "x": 58.45,
-                "y": 23.65
+                "x": 59.07,
+                "y": 25.2
               },
               {
-                "x": 58.45,
-                "y": 25.03
+                "x": 65.49,
+                "y": 25.2
               },
               {
-                "x": 80.8,
-                "y": 25.03
+                "x": 65.49,
+                "y": 45.25
               },
               {
-                "x": 80.8,
-                "y": 45.5
+                "x": 85.15,
+                "y": 45.25
               },
               {
-                "x": 82.99,
-                "y": 45.5
+                "x": 85.15,
+                "y": 56.3
               },
               {
-                "x": 82.99,
-                "y": 56.35
+                "x": 94.61,
+                "y": 56.3
               },
               {
-                "x": 94.93,
-                "y": 56.35
-              },
-              {
-                "x": 94.93,
+                "x": 94.61,
                 "y": 59.43
               },
               {
@@ -1037,32 +1042,24 @@
                 "y": 59.43
               },
               {
-                "x": 94.93,
+                "x": 94.61,
                 "y": 59.43
               },
               {
-                "x": 94.93,
-                "y": 56.35
+                "x": 94.61,
+                "y": 56.3
               },
               {
-                "x": 87.38,
-                "y": 56.35
+                "x": 71.06,
+                "y": 56.3
               },
               {
-                "x": 87.38,
-                "y": 45.12
-              },
-              {
-                "x": 68.22,
-                "y": 45.12
-              },
-              {
-                "x": 68.22,
-                "y": 34.63
+                "x": 71.06,
+                "y": 45.25
               },
               {
                 "x": 65.97,
-                "y": 34.63
+                "y": 45.25
               },
               {
                 "x": 65.97,
@@ -1237,7 +1234,7 @@
             "message": "完售风险提示：#2Shutter Alpha(10:50) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1506,
+        "total_meters": 1503,
         "total_mins": 136,
         "total_walk_mins": 48,
         "total_queue_mins": 87,
@@ -1482,7 +1479,7 @@
         "ticket_type": "am",
         "ticket_label": "午前票 (11:00)",
         "start_clock": "11:00",
-        "finish_clock": "13:18",
+        "finish_clock": "13:17",
         "entry": {
           "id": "b1",
           "day": 1,
@@ -1592,7 +1589,16 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": [{"x":94.6,"y":59.43}, {"x":94.6,"y":59.43}]
+            "corridor_pts": [
+              {
+                "x": 94.6,
+                "y": 59.43
+              },
+              {
+                "x": 94.6,
+                "y": 59.43
+              }
+            ]
           },
           {
             "order": 2,
@@ -1625,12 +1631,12 @@
               "ax": 60.6,
               "ay": 24.5
             },
-            "leg_meters": 182,
-            "leg_mins": 6.5,
+            "leg_meters": 179,
+            "leg_mins": 6.4,
             "queue_mins": 23,
-            "eta_min": 86.5,
+            "eta_min": 86.4,
             "eta_str": "11:56",
-            "leave_min": 109.7,
+            "leave_min": 109.6,
             "leave_str": "12:20",
             "late_risk": true,
             "effective_tier": "wall",
@@ -1651,36 +1657,32 @@
                 "y": 59.43
               },
               {
-                "x": 94.93,
+                "x": 94.61,
                 "y": 59.43
               },
               {
-                "x": 94.93,
-                "y": 56.35
+                "x": 94.61,
+                "y": 56.3
               },
               {
-                "x": 87.38,
-                "y": 56.35
+                "x": 71.06,
+                "y": 56.3
               },
               {
-                "x": 87.38,
-                "y": 44.45
+                "x": 71.06,
+                "y": 45.25
               },
               {
-                "x": 73.22,
-                "y": 44.45
+                "x": 60.64,
+                "y": 45.25
               },
               {
-                "x": 73.22,
-                "y": 25.03
+                "x": 60.64,
+                "y": 25.2
               },
               {
-                "x": 58.45,
-                "y": 25.03
-              },
-              {
-                "x": 58.45,
-                "y": 23.65
+                "x": 59.07,
+                "y": 25.2
               },
               {
                 "x": 59.07,
@@ -1719,13 +1721,13 @@
               "ax": 65.97,
               "ay": 31.35
             },
-            "leg_meters": 41,
-            "leg_mins": 1.0,
+            "leg_meters": 37,
+            "leg_mins": 0.9,
             "queue_mins": 4,
-            "eta_min": 110.7,
-            "eta_str": "12:21",
-            "leave_min": 114.6,
-            "leave_str": "12:25",
+            "eta_min": 110.5,
+            "eta_str": "12:20",
+            "leave_min": 114.4,
+            "leave_str": "12:24",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -1745,16 +1747,12 @@
                 "y": 23.65
               },
               {
-                "x": 58.45,
-                "y": 23.65
-              },
-              {
-                "x": 58.45,
-                "y": 25.03
+                "x": 59.07,
+                "y": 25.2
               },
               {
                 "x": 65.97,
-                "y": 25.03
+                "y": 25.2
               },
               {
                 "x": 65.97,
@@ -1796,9 +1794,9 @@
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 121.6,
-            "eta_str": "12:32",
-            "leave_min": 127.4,
+            "eta_min": 121.4,
+            "eta_str": "12:31",
+            "leave_min": 127.2,
             "leave_str": "12:37",
             "late_risk": true,
             "effective_tier": "corner",
@@ -1849,10 +1847,10 @@
             "leg_meters": 650,
             "leg_mins": 15.0,
             "queue_mins": 3,
-            "eta_min": 142.4,
+            "eta_min": 142.2,
             "eta_str": "12:52",
-            "leave_min": 145.5,
-            "leave_str": "12:56",
+            "leave_min": 145.3,
+            "leave_str": "12:55",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -1902,10 +1900,10 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 150.5,
+            "eta_min": 150.3,
             "eta_str": "13:00",
-            "leave_min": 167.5,
-            "leave_str": "13:18",
+            "leave_min": 167.3,
+            "leave_str": "13:17",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -1929,8 +1927,8 @@
             "message": "完售风险提示：#2Shutter Beta(11:56) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1333,
-        "total_mins": 138,
+        "total_meters": 1326,
+        "total_mins": 137,
         "total_walk_mins": 34,
         "total_queue_mins": 103,
         "transfers": 3
@@ -2283,7 +2281,16 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": [{"x": 28.33, "y": 49.05}, {"x": 28.33, "y": 49.05}]
+            "corridor_pts": [
+              {
+                "x": 28.33,
+                "y": 49.05
+              },
+              {
+                "x": 28.33,
+                "y": 49.05
+              }
+            ]
           },
           {
             "order": 2,
@@ -2369,13 +2376,13 @@
               "ax": 65.97,
               "ay": 31.35
             },
-            "leg_meters": 41,
-            "leg_mins": 1.5,
+            "leg_meters": 37,
+            "leg_mins": 1.3,
             "queue_mins": 5,
-            "eta_min": 32.5,
+            "eta_min": 32.3,
             "eta_str": "11:02",
-            "leave_min": 37.6,
-            "leave_str": "11:08",
+            "leave_min": 37.4,
+            "leave_str": "11:07",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -2395,16 +2402,12 @@
                 "y": 23.65
               },
               {
-                "x": 58.45,
-                "y": 23.65
-              },
-              {
-                "x": 58.45,
-                "y": 25.03
+                "x": 59.07,
+                "y": 25.2
               },
               {
                 "x": 65.97,
-                "y": 25.03
+                "y": 25.2
               },
               {
                 "x": 65.97,
@@ -2446,10 +2449,10 @@
             "leg_meters": 144,
             "leg_mins": 5.1,
             "queue_mins": 50,
-            "eta_min": 42.7,
-            "eta_str": "11:13",
-            "leave_min": 92.7,
-            "leave_str": "12:03",
+            "eta_min": 42.5,
+            "eta_str": "11:12",
+            "leave_min": 92.5,
+            "leave_str": "12:02",
             "late_risk": true,
             "effective_tier": "shutter",
             "tier_label": "门摊",
@@ -2471,14 +2474,14 @@
               },
               {
                 "x": 65.97,
-                "y": 45.5
+                "y": 45.25
               },
               {
-                "x": 94.93,
-                "y": 45.5
+                "x": 94.61,
+                "y": 45.25
               },
               {
-                "x": 94.93,
+                "x": 94.61,
                 "y": 59.43
               },
               {
@@ -2521,9 +2524,9 @@
             "leg_meters": 450,
             "leg_mins": 15.9,
             "queue_mins": 3,
-            "eta_min": 108.6,
-            "eta_str": "12:19",
-            "leave_min": 111.7,
+            "eta_min": 108.4,
+            "eta_str": "12:18",
+            "leave_min": 111.5,
             "leave_str": "12:22",
             "late_risk": false,
             "effective_tier": "island",
@@ -2574,9 +2577,9 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 116.7,
-            "eta_str": "12:27",
-            "leave_min": 133.7,
+            "eta_min": 116.5,
+            "eta_str": "12:26",
+            "leave_min": 133.5,
             "leave_str": "12:44",
             "late_risk": true,
             "effective_tier": "corporate",
@@ -2598,7 +2601,7 @@
           {
             "level": "warn",
             "code": "late_sellout",
-            "message": "完售风险提示：#4Shutter Alpha(11:13) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
+            "message": "完售风险提示：#4Shutter Alpha(11:12) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           },
           {
             "level": "info",
@@ -2606,7 +2609,7 @@
             "message": "早鸟 10:55 黄金切点：预计在 #2 Shutter Beta（11:01 离开）前后收束首波热摊，准备在 11:00 午前大军入馆前转场下一站。"
           }
         ],
-        "total_meters": 1095,
+        "total_meters": 1091,
         "total_mins": 134,
         "total_walk_mins": 34,
         "total_queue_mins": 99,
@@ -2960,7 +2963,16 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": [{"x": 60.6, "y": 24.5}, {"x": 60.6, "y": 24.5}]
+            "corridor_pts": [
+              {
+                "x": 60.6,
+                "y": 24.5
+              },
+              {
+                "x": 60.6,
+                "y": 24.5
+              }
+            ]
           },
           {
             "order": 2,
@@ -2993,13 +3005,13 @@
               "ax": 65.97,
               "ay": 31.35
             },
-            "leg_meters": 41,
-            "leg_mins": 1.0,
+            "leg_meters": 37,
+            "leg_mins": 0.9,
             "queue_mins": 4,
-            "eta_min": 135.6,
+            "eta_min": 135.5,
             "eta_str": "12:46",
-            "leave_min": 139.5,
-            "leave_str": "12:50",
+            "leave_min": 139.4,
+            "leave_str": "12:49",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -3019,16 +3031,12 @@
                 "y": 23.65
               },
               {
-                "x": 58.45,
-                "y": 23.65
-              },
-              {
-                "x": 58.45,
-                "y": 25.03
+                "x": 59.07,
+                "y": 25.2
               },
               {
                 "x": 65.97,
-                "y": 25.03
+                "y": 25.2
               },
               {
                 "x": 65.97,
@@ -3070,9 +3078,9 @@
             "leg_meters": 144,
             "leg_mins": 3.4,
             "queue_mins": 31,
-            "eta_min": 142.9,
+            "eta_min": 142.8,
             "eta_str": "12:53",
-            "leave_min": 174.3,
+            "leave_min": 174.2,
             "leave_str": "13:24",
             "late_risk": true,
             "effective_tier": "shutter",
@@ -3095,14 +3103,14 @@
               },
               {
                 "x": 65.97,
-                "y": 45.5
+                "y": 45.25
               },
               {
-                "x": 94.93,
-                "y": 45.5
+                "x": 94.61,
+                "y": 45.25
               },
               {
-                "x": 94.93,
+                "x": 94.61,
                 "y": 59.43
               },
               {
@@ -3145,9 +3153,9 @@
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 181.3,
+            "eta_min": 181.2,
             "eta_str": "13:31",
-            "leave_min": 187.1,
+            "leave_min": 187.0,
             "leave_str": "13:37",
             "late_risk": true,
             "effective_tier": "corner",
@@ -3198,9 +3206,9 @@
             "leg_meters": 650,
             "leg_mins": 15.0,
             "queue_mins": 3,
-            "eta_min": 202.1,
+            "eta_min": 202.0,
             "eta_str": "13:52",
-            "leave_min": 205.2,
+            "leave_min": 205.1,
             "leave_str": "13:55",
             "late_risk": true,
             "effective_tier": "island",
@@ -3251,9 +3259,9 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 210.2,
+            "eta_min": 210.1,
             "eta_str": "14:00",
-            "leave_min": 227.2,
+            "leave_min": 227.1,
             "leave_str": "14:17",
             "late_risk": true,
             "effective_tier": "corporate",
@@ -3278,7 +3286,7 @@
             "message": "午后票提示：12:30 入场时 Shutter Alpha 等高热/门摊大概率已完售，建议排队前先刷新 X 实时完售情报。"
           }
         ],
-        "total_meters": 1295,
+        "total_meters": 1291,
         "total_mins": 107,
         "total_walk_mins": 31,
         "total_queue_mins": 76,
@@ -3632,7 +3640,16 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": [{"x": 65.97, "y": 31.35}, {"x": 65.97, "y": 31.35}]
+            "corridor_pts": [
+              {
+                "x": 65.97,
+                "y": 31.35
+              },
+              {
+                "x": 65.97,
+                "y": 31.35
+              }
+            ]
           },
           {
             "order": 2,
@@ -3693,14 +3710,14 @@
               },
               {
                 "x": 65.97,
-                "y": 45.5
+                "y": 45.25
               },
               {
-                "x": 94.93,
-                "y": 45.5
+                "x": 94.61,
+                "y": 45.25
               },
               {
-                "x": 94.93,
+                "x": 94.61,
                 "y": 59.43
               },
               {

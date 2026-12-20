@@ -8,7 +8,9 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **M40** | [m40-panel-resizer](./m40-panel-resizer/requirements.md) | feat/m40-panel-resizer | 桌面地图与清单分栏、画布高度调整 | docs/reviews/phase-m40-review.md |
+| **M40** | [m40-panel-resizer](./m40-panel-resizer/requirements.md) | `feat/m40-panel-resizer` | 桌面地图与清单分栏、画布高度调整 | `docs/reviews/phase-c109-final-review.md` |
+| **M33** | [m33-lane-graph](./m33-lane-graph/) | `feat/m33-lane-graph` | 四馆双向泳道与单图就绪校验 | `docs/reviews/phase-c109-final-review.md` |
+| **M38** | [m38-router-perf](./m38-router-perf/) | `feat/m33-lane-graph` | 双端寻路及局部搜索提速 | `docs/reviews/phase-c109-final-review.md` |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M36** | [m36-offline-drafts](./m36-offline-drafts/) | `feat/m36-offline-drafts` | 本人计划与离线草稿恢复 | `docs/reviews/phase-m36-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |

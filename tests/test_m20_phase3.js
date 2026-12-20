@@ -24,7 +24,7 @@ async function main() {
   const pair = [base.steps[0].booth_id, base.steps[1].booth_id];
   const path = base.steps[1].corridor_pts;
   const start = path[0], end = path[path.length - 1];
-  const waypoint = { x: 70.4, y: 45.5, axis: "horizontal" };
+  const waypoint = { x: 70.4, y: 45.25, axis: "horizontal" };
   // Same canonical nav-mesh path the browser editor builds from its waypoint.
   const expected = manual.buildPath(start, [waypoint], end, config, "e123", { snap: false });
   assert(expected && expected.length >= 4, "editor must build a nav-mesh path");
