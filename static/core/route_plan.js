@@ -196,7 +196,7 @@
       if (Object.keys(point).some(k => !["x", "y", "axis"].includes(k) && (legacy || k !== "slot")) ||
           !Number.isInteger(slot) || slot < last || slot > visits.length) throw new Error("途经点之间的走法顺序无效");
       last = slot;
-      return { ...xy, slot, ...(["vertical", "horizontal"].includes(point.axis) ? { axis: point.axis } : {}) };
+      return { ...xy, slot, ...(["vertical", "horizontal", "diagonal"].includes(point.axis) ? { axis: point.axis } : {}) };
     });
     const waypoints = [];
     for (let i = 0; i <= visits.length; i++) {

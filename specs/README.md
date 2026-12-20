@@ -7,6 +7,7 @@
 ## 进行中 / 待评审合入 `main`（`specs/`）
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
+| **Bugfix** | [fix-nav-daily-regions](./fix-nav-daily-regions/) | `fix/nav-and-daily-regions` | 路网断口、東7 斜道、M30 按天区域隔离与地图缓存热修 | 待提审 |
 | :--- | :--- | :--- | :--- | :--- |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |

@@ -597,7 +597,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(
                     raw,
                     "application/json; charset=utf-8",
-                    cache="public, max-age=3600",
+                    cache="no-cache",
                     extra_headers=extra_headers,
                 )
                 return
@@ -611,7 +611,7 @@ class ComiketRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json(
                     ng,
-                    extra_headers=[("Cache-Control", "public, max-age=3600")],
+                    extra_headers=[("Cache-Control", "no-cache"), ("Vary", "Accept-Encoding")],
                 )
                 return
 

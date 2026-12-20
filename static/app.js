@@ -842,7 +842,7 @@ async function ensureParserBoothCellsLoaded(cfg) {
   try {
     const res = window.ComiketOffline?.fetchBoothCells
       ? await window.ComiketOffline.fetchBoothCells(eventCode)
-      : await fetch(`/api/booth-cells?event=${encodeURIComponent(eventCode)}`, { credentials: "same-origin" });
+      : await fetch(`/api/booth-cells?event=${encodeURIComponent(eventCode)}${window.__CMK_BUILD__ ? `&cmk=${encodeURIComponent(window.__CMK_BUILD__)}` : ""}`, { credentials: "same-origin", cache: "no-cache" });
     if (res && res.ok) {
       const data = await res.json();
       if (eventCode !== String(ui.config?.event_code || "C109").trim().toUpperCase()) return;
@@ -1022,7 +1022,7 @@ async function loadUserData() {
     if (owner !== ui.user) return;
     applyConfig(cfg);
   }
-  if (owner?.id) regionEditor.restore(owner.id, ui.config.event_code, Object.keys(ui.config.maps));
+  if (owner?.id) regionEditor.restore(owner.id, ui.config.event_code, Object.keys(ui.config.maps), ui.day);
   const booths = await boothData.listBooths();
   if (owner !== ui.user) return;
   ui.booths = booths;
@@ -1089,6 +1089,7 @@ function buildDayTabs() {
       if (pickingForForm) return showToast("请先结束点选，在表单中修改日期");
       if (!routeEditor.leave()) return;
       ui.day = Number(btn.dataset.day);
+      if (ui.day === 0) showToast("请先切换到具体参展日再查看或编辑区域染色");
       ui.route = null;
       ui.routeLoading = false;
       ui.selectedBoothId = null;
