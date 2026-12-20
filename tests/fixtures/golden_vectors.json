@@ -1592,7 +1592,7 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": [{"x": 28.33, "y": 49.05}, {"x": 28.33, "y": 49.05}]
+            "corridor_pts": [{"x":94.6,"y":59.43}, {"x":94.6,"y":59.43}]
           },
           {
             "order": 2,
@@ -2283,7 +2283,7 @@
             "cross_hall": false,
             "peak_west_to_east": false,
             "via": "",
-            "corridor_pts": [{"x": 94.6, "y": 59.43}, {"x": 94.6, "y": 59.43}]
+            "corridor_pts": [{"x": 28.33, "y": 49.05}, {"x": 28.33, "y": 49.05}]
           },
           {
             "order": 2,
