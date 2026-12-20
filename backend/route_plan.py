@@ -413,7 +413,7 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
         added = [k for k in ids if k not in previous]
         saved = dict(saved, ordered_ids=ids, entry=entry, ticket=saved.get('ticket', ticket),
                      locked_legs=saved.get('locked_legs', []), manual_paths=saved.get('manual_paths', []),
-                     revision=saved.get('revision', 0)+1, insert_id=added[-1] if saved and added else None)
+                     revision=saved.get('revision', -1)+1, insert_id=added[-1] if saved and added else None)
         conn.execute('INSERT OR REPLACE INTO route_plans VALUES (?, ?, ?, ?)',
                      (uid, event, day, json.dumps(saved, allow_nan=False)))
     db.project_route_order(booths, day, dict(ordered_ids=ids))
@@ -521,6 +521,7 @@ def _insert_one(body, current, targets, config):
     protected = current['edit']['locks'] + [p['pair'] for p in current['manual_paths']]
     if any(key in pair for pair in protected):
         raise ValueError('新增站已锁定或有手绘路线')
+    incoming = {step['booth_id']: step['leg_meters'] for step in current['steps']}
     old = ids.index(key)
     ids.remove(key)
     def distance(a, b):
@@ -535,7 +536,10 @@ def _insert_one(body, current, targets, config):
                 or (not a and (current.get('start') or {}).get('kind') == 'booth')
                 or (not b and (current.get('end') or {}).get('kind') == 'booth')):
             continue
-        delta = distance(a, key) + distance(key, b) - distance(a, b)
+        if a and b and targets[a]['map_id'] != targets[b]['map_id']:
+            continue
+        removed = incoming[b] if a and b and i != old else distance(a, b)
+        delta = distance(a, key) + distance(key, b) - removed
         if delta < best[0]:
             best = delta, i
     ids.insert(best[1], key)

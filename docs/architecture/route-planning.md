@@ -24,7 +24,7 @@
 
 `entry=__route__` 让 `backend/route_plan.py` 与 `static/core/route_plan.js` 进入端点模式，旧请求保留兼容入口。隐藏的 `dayOrigin` 仅供场馆模块挂载，不绑定旧入口事件。同图缺省取实际首末站；空日只返回可编辑版本，不编造坐标。预览和确认沿用版本校验，保存端点已购或失效时退回自动并提示，禁止移动已购站。
 
-地图选点经路网吸附，初始图失败可按活动重新读取公开图。M35 `plan_day` / `planDay` 按连续地图分段，跨图只累计已知转场；缺 M35 时拒绝跨图。无站路径读取 `segments[].exit_pts`；M29 手绘仍按同图相邻站对保存。
+地图选点经路网吸附，初始图失败可按活动重新读取公开图。M35 `plan_day` / `planDay` 按连续地图分段，跨图只累计已知转场；缺 M35 时按连续地图分段，未知转场提示且不计费。无站路径读取 `segments[].exit_pts`；M29 手绘仍按同图相邻站对保存。
 
 依据[宪章第 7 条](../constitution.md)，本人站序、路线、起止点、途经点及泳道坐标允许客户端与服务端同步。Web 确认写入 `route_plans`，离线写 SQLite `sync_meta`，几何按路网重建。按账号隔离，仓库脱敏。缺省端点仅取实际首末站，不回退到门；固定出入口、门标和门成本由 M39 删除。
 
@@ -43,3 +43,6 @@
   - `static/core/geo_calibration.js`：由不少于 4 组经纬度与地图坐标控制点求单应矩阵，把 GPS 位置和精度换算到底图坐标，并吸附到通道。
 - **M5（实时动态路径重算）**：建立在 M4 实时位置与现有热度/时间路由模型之上，以实验性双模式开关形式提供非破坏性重算建议。
   - 实现在 `static/core/realtime_reroute.js`，默认静态路线，实验模式需用户开启，建议不覆盖已确认路线。
+
+## M37 用户站序优先
+`backend/db.py` 按添加顺序读取；`backend/route_plan.py` 在本人、届次、日期内补齐 `route_plans`，首次按正 route_order 优先，无变化不重写。`backend/server.py` 的常规 GET 和 POST 共用读取，忽略旧门参数。`static/core/route_plan.js` 在本地计划上投影，`static/core/route_editor.js` 和 `static/core/route_editor_ui.js` 发送显式策略或 insert_id 预览，复用确认版本。局部插入比较同图可走边增量，跳过锁、手绘和已买保护位置，不写结果表。

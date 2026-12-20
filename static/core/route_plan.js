@@ -409,6 +409,7 @@
           ids.some((id,i) => current.steps[i].booth_id !== id)) throw new Error('请选择新增摊位');
       const protectedPairs = [...edit.locks, ...current.manual_paths.map(p => p.pair)];
       if (protectedPairs.some(pair => pair.includes(key))) throw new Error('新增站已锁定或有手绘路线');
+      const incoming = new Map(current.steps.map(step => [step.booth_id,step.leg_meters]));
       ids.splice(old,1);
       const distance = (a,b) => !a || !b ? 0 : router.traceLeg(targets.get(a),targets.get(b),options.config)?.meters ?? Infinity;
       let best = Infinity, position = old;
@@ -417,7 +418,9 @@
         if (protectedPairs.some(([x,y]) => x===a && y===b) ||
             ids.slice(Math.min(i,old),Math.max(i,old)).some(id => targets.get(id).bought) ||
             (!a && current.start?.kind==='booth') || (!b && current.end?.kind==='booth')) continue;
-        const delta = distance(a,key)+distance(key,b)-distance(a,b);
+        if (a && b && targets.get(a).map_id !== targets.get(b).map_id) continue;
+        const removed = a && b && i !== old ? incoming.get(b) : distance(a,b);
+        const delta = distance(a,key)+distance(key,b)-removed;
         if (delta < best) { best = delta; position = i; }
       }
       ids.splice(position,0,key);
@@ -502,7 +505,7 @@
         const previous = new Set(saved.ordered_ids);
         const added = order.filter(id => !previous.has(id));
         Object.assign(saved, { insert_id:saved.ordered_ids ? added.at(-1) ?? null : null,
-          ordered_ids:order, entry:entryId, ticket:saved.ticket || ticketType, revision:(saved.revision || 0)+1 });
+          ordered_ids:order, entry:entryId, ticket:saved.ticket || ticketType, locked_legs:saved.locked_legs || [], manual_paths:saved.manual_paths || [], revision:(saved.revision ?? -1)+1 });
       }
       order.forEach((id,i) => { targets.get(id).route_order = i+1; });
       const options = { day, entryId, ticketType, config, plannerWeights: plannerWeights || await weights(), keepCompleted: true };
