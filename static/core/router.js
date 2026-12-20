@@ -196,7 +196,8 @@
     const result = (state, reason = null) => ({state, map_id: mapId, graph_version: validVersion ? version : null, reason});
     if (nav == null) return result('loading');
     if (typeof mapId !== 'string' || !_isPlainObject(nav.maps) || !_own(nav.maps, mapId) || !_isPlainObject(nav.maps[mapId])) return result('error', 'missing_map');
-    if ((version != null && !validVersion) || (nav.schema_version !== undefined && ![1, 2].includes(nav.schema_version))) return result('error', 'invalid_version');
+    if (((nav.schema_version === 2 || version != null) && !validVersion) ||
+        (nav.schema_version !== undefined && ![1, 2].includes(nav.schema_version))) return result('error', 'invalid_version');
     const g = nav.maps[mapId];
     const {nodes, edges} = g;
     const positive = v => Number.isFinite(v) && v > 0;
@@ -1779,40 +1780,68 @@
     }
 
     if (route.length >= 3) {
-      function totalLen(arr) {
-        let clock = startMin;
-        let clockKnown = true;
-        const first = travelCost(startNode, arr[0], config, clock, distCache, halls, clockKnown);
-        let s = first.meters;
-        if (halls && heatMap) {
-          clock += first.mins + _queueMinsAt(heatMap[arr[0].id], clock + first.mins);
-          clockKnown = clockKnown && !first.pending;
-        }
-        for (let i = 0; i < arr.length - 1; i++) {
-          const cost = travelCost(arr[i], arr[i + 1], config, clock, distCache, halls, clockKnown);
-          s += cost.meters;
-          if (halls && heatMap) {
-            clock += cost.mins + _queueMinsAt(heatMap[arr[i + 1].id], clock + cost.mins);
-            clockKnown = clockKnown && !cost.pending;
+      const stops = [startNode, ...group];
+      const indices = new Map(stops.map((p, i) => [p, i]));
+      let order = route.map(b => indices.get(b));
+      const keys = stops.map(_pointCacheKey);
+      const floors = order.length > 100 ? null : stops.map((a, i) => stops.map((b, j) => {
+        if (!a?.map_id || !b?.map_id || a === halls?.entry) return 0;
+        if (a.map_id !== b.map_id) return _transferCost(a, b, config, 0).meters;
+        const meters = distCache?.get(keys[i] + "|" + keys[j]);
+        return Number.isFinite(meters) ? meters : 0;
+      }));
+      const transitions = new Map();
+      function totalLen(arr, limit = Infinity) {
+        let clock = startMin, known = true, previous = 0, total = 0;
+        for (const target of arr) {
+          const key = [previous, target, clock, known].join("/");
+          let leg = transitions.get(key);
+          if (!leg) {
+            const cost = travelCost(stops[previous], stops[target], config, clock, distCache, halls, known);
+            const timed = halls && heatMap;
+            const duration = timed ? cost.mins + _queueMinsAt(heatMap[stops[target].id], clock + cost.mins) : 0;
+            leg = {meters: cost.meters, clock: clock + duration, known: known && !(timed && cost.pending)};
+            if (transitions.size >= 32768) transitions.clear();
+            transitions.set(key, leg);
           }
+          total += leg.meters;
+          if (total + 1 >= limit) return Infinity;
+          clock = leg.clock;
+          known = leg.known;
+          previous = target;
         }
-        return s;
+        return total;
       }
       let improved = true;
       let guard = 0;
       while (improved && guard < 40) {
         guard += 1;
         improved = false;
-        const curLen = totalLen(route);
-        for (let i = 0; i < route.length - 1; i++) {
-          for (let k = i + 1; k < route.length; k++) {
-            const cand = [
-              ...route.slice(0, i),
-              ...route.slice(i, k + 1).reverse(),
-              ...route.slice(k + 1),
-            ];
-            if (totalLen(cand) + 1 < curLen) {
-              route = cand;
+        const curLen = totalLen(order);
+        // A reversed section can have asymmetric transfers. Account for both
+        // directions before constructing and simulating a candidate.
+        const forward = [0], reverse = [0];
+        if (floors) {
+          let previous = 0;
+          for (const target of order) {
+            forward.push(forward.at(-1) + floors[previous][target]);
+            reverse.push(reverse.at(-1) + floors[target][previous]);
+            previous = target;
+          }
+        }
+        for (let i = 0; i < order.length - 1; i++) {
+          for (let k = i + 1; k < order.length; k++) {
+            if (floors) {
+              let bound = forward[i] + floors[i ? order[i - 1] : 0][order[k]];
+              bound += reverse[k + 1] - reverse[i + 1];
+              if (k + 1 < order.length) {
+                bound += floors[order[i]][order[k + 1]] + forward.at(-1) - forward[k + 2];
+              }
+              if (bound + 1 >= curLen) continue;
+            }
+            const cand = order.slice(0, i).concat(order.slice(i, k + 1).reverse(), order.slice(k + 1));
+            if (totalLen(cand, curLen) + 1 < curLen) {
+              order = cand;
               improved = true;
               break;
             }
@@ -1820,24 +1849,110 @@
           if (improved) break;
         }
       }
+      route = order.map(i => stops[i]);
     }
     return route;
   }
 
   function _localSearchTimeAware(startNode, initRoute, heatMap, startMin, config, distCache = null, editorClock = false,
     halls = null, timeKnown = true) {
-    let route = initRoute.slice();
-    const cost = candidate => _evaluateRouteCost(startNode, candidate, heatMap, startMin, config, distCache, editorClock,
-      halls, timeKnown);
-    let bestCost = cost(route);
-    const n = route.length;
-    if (n <= 1) return [route, bestCost];
+    const n = initRoute.length;
+    if (n <= 1) return [initRoute.slice(), _evaluateRouteCost(startNode, initRoute, heatMap, startMin, config,
+      distCache, editorClock, halls, timeKnown)];
+
+    const stops = [startNode, ...initRoute];
+    let route = initRoute.map((_, i) => i + 1);
+    const zones = stops.map(b => b.map_id);
+    const origins = zones.map(z => zones.indexOf(z));
+    const weights = [null, ...initRoute.map(stop => {
+      const h = heatMap[stop.id], heat = h.heat_score * 0.01;
+      return {early: 1.6 * h.urgency * (heat * heat), overdue: 2.4 * h.urgency,
+        deadline: h.soft_deadline_min, queues: [0, 25, 90].map(t => _queueMinsAt(h, t))};
+    })];
+    const walks = stops.map(() => []);
+    if (distCache?.size && !_hasPassageRules(config)) {
+      const keys = stops.map(_pointCacheKey);
+      stops.forEach((a, i) => {
+        if (!a.map_id || a === halls?.entry) return;
+        for (const j of route) {
+          if (zones[i] !== zones[j]) continue;
+          const meters = distCache.get(keys[i] + "|" + keys[j]);
+          if (meters != null) walks[i][j] = [0, 25, 90].map(t => Math.max(0.5, pyRound(meters / _walkSpeedAt(t), 1)));
+        }
+      });
+    }
+    // Keep arbitrary windows exact. With all-day availability, the transfer
+    // peak, arrival speed and closing boundary determine the leg cost.
+    const doors = _hasHallRules(config) ? config.hall_entrances.doors : [];
+    const allDay = Array.isArray(doors) && doors.every(d => Array.isArray(d?.windows) && d.windows.length === 1 &&
+      Array.isArray(d.windows[0]) && d.windows[0].length === 2 && d.windows[0][0] === 0 && d.windows[0][1] === DAY_END);
+    const transfers = stops.map(() => []);
+    if (allDay) {
+      const maps = new Set(origins);
+      for (const source of maps) for (const dest of maps) {
+        if (source !== dest && zones[source] && zones[dest]) {
+          transfers[source][dest] = [0, 25].map(t => _transferCost(stops[source], stops[dest], config, t).mins);
+        }
+      }
+    }
+    const dynamic = new Map();
+    function dynamicLeg(previous, target, clock, known) {
+      const source = origins[previous], transfer = transfers[source][origins[target]];
+      let key;
+      if (transfer) {
+        const busy = Number(clock >= 25 && clock < 105);
+        const arrival = pyRound(clock + transfer[busy], 8);
+        key = [source, target, known, busy, _walkSpeedAt(arrival), arrival >= DAY_END].join("/");
+      } else {
+        key = [previous, target, clock, known].join("/");
+      }
+      if (!dynamic.has(key)) {
+        if (dynamic.size >= 32768) dynamic.clear();
+        dynamic.set(key, travelCost(stops[previous], stops[target], config, clock, distCache, halls, known));
+      }
+      return dynamic.get(key);
+    }
+
+    let prefixes, bestCost;
+    function cost(candidate, first, limit, record = false) {
+      let {previous, t, known, total} = prefixes[first];
+      const visited = new Set(prefixes[first].visited);
+      for (let i = first; i < n; i++) {
+        const target = candidate[i];
+        const walk = walks[previous][target];
+        let mins, peak = false;
+        if (walk) {
+          mins = walk[t < 25 ? 0 : t < 90 ? 1 : 2];
+        } else {
+          const leg = dynamicLeg(previous, target, t, known);
+          mins = leg.mins;
+          peak = leg.peak_west_to_east;
+          known = known && !leg.pending;
+        }
+        if (!Number.isFinite(mins)) return Infinity;
+        t = _clock(t + mins, editorClock);
+        const h = weights[target];
+        total += mins + h.early * Math.max(0, t - startMin) + h.overdue * Math.max(0, t - h.deadline);
+        if (zones[previous] !== zones[target]) {
+          if (visited.has(zones[target])) total += 45;
+          visited.add(zones[target]);
+        }
+        if (peak) total += 28;
+        if (total + 0.05 >= limit) return Infinity;
+        t = _clock(t + h.queues[t < 25 ? 0 : t < 90 ? 1 : 2], editorClock);
+        previous = target;
+        if (record) prefixes.push({previous, t, known, visited: new Set(visited), total});
+      }
+      return total;
+    }
 
     let improved = true;
     let guard = 0;
     while (improved && guard < 25) {
       guard += 1;
       improved = false;
+      prefixes = [{previous: 0, t: startMin, known: timeKnown, visited: new Set([zones[0]]), total: 0}];
+      bestCost = cost(route, 0, Infinity, true);
 
       // 1. Or-opt
       for (let i = 0; i < n; i++) {
@@ -1848,7 +1963,7 @@
         for (let j = 0; j < n; j++) {
           if (j === i) continue;
           const cand = [...base.slice(0, j), item, ...base.slice(j)];
-          const c = cost(cand);
+          const c = cost(cand, Math.min(i, j, prefixes.length - 1), bestC);
           if (c + 0.05 < bestC) {
             bestC = c;
             bestPos = j;
@@ -1871,7 +1986,7 @@
             ...route.slice(i, k + 1).reverse(),
             ...route.slice(k + 1),
           ];
-          const c = cost(cand);
+          const c = cost(cand, Math.min(i, prefixes.length - 1), bestCost);
           if (c + 0.05 < bestCost) {
             route = cand;
             bestCost = c;
@@ -1882,7 +1997,7 @@
         if (improved) break;
       }
     }
-    return [route, bestCost];
+    return [route.map(i => stops[i]), bestCost];
   }
 
   function _cmpTuples(a, b) {

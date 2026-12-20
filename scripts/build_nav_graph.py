@@ -685,6 +685,8 @@ def verify_nav_graph(
 ) -> list[str]:
     """Strict connectivity, zero-edge-collision, and 100% booth/entrance attachment checks."""
     errors: list[str] = []
+    for mid in cells_by_map.keys() - nav_graph["maps"].keys():
+        errors.append(f"[{mid}] Booth cells have no nav graph")
     for map_id, mdata in nav_graph["maps"].items():
         nodes = mdata["nodes"]
         edges = mdata["edges"]
@@ -925,7 +927,7 @@ def sync_island_aisles(path, graph):
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Corridor Nav-Mesh JSON for Comiket Planner")
     parser.add_argument("--event", default="C109", help="Event code (default: C109)")
-    parser.add_argument("--verify", action="store_true", help="Run strict connectivity and 4,701-booth attach checks")
+    parser.add_argument("--verify", action="store_true", help="Check single-component routing, obstacles and every booth (C109: 5,601 cells)")
     parser.add_argument("--out", default="", help="Optional output path (default: data/nav_graph_<EVENT>.json)")
     parser.add_argument("--sync-aisles", action="store_true")
     parser.add_argument('--cells', help='M32 booth cell input')

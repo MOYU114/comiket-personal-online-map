@@ -21,6 +21,10 @@ class LaneContract(unittest.TestCase):
 
         case(None, 'loading')
         case(nav, 'ready', point, 'v1')
+        case(dict(nav, graph_version=None), 'error')
+        case(dict(nav, graph_version='  '), 'error')
+        case(dict(nav, schema_version=True), 'error')
+        case(dict(maps={'e7': dict(graph, directed=True)}), 'error')
         case(nav, 'error', mid='bad')
         case(nav, 'error', mid='missing')
         case(nav, 'stale', point, 'v2')
@@ -39,3 +43,37 @@ class LaneContract(unittest.TestCase):
         console.log(JSON.stringify(cases.map(([n,m,v,x,y])=>[r.graphStatus(n,m,v),r.snapLanePoint(n,m,x,y)])));'''
         self.assertEqual(json.loads(subprocess.check_output(['node', '-e', js], input=json.dumps(cases),
                          text=True, cwd=Path(__file__).resolve().parents[1])), result)
+
+    def test_west_atrium_only_two_crossings_and_four_turns(self):
+        from backend.router import load_nav_graph
+
+        g = load_nav_graph()['maps']['w12']
+        self.assertIs(g['directed'], False)
+        nodes = list(map(tuple, g['nodes']))
+        pairs = {frozenset((nodes[u], nodes[v])) for u, v, *_ in g['edges']}
+        a, b, c, d = (39.1, 51.5), (61.6, 51.5), (39.1, 80.9), (61.6, 80.9)
+        crossings = {p for p in pairs if min(x for x, _ in p) < 50.1 < max(x for x, _ in p)}
+        self.assertEqual(crossings, {frozenset((a, b)), frozenset((c, d))})
+        for left, right in ((a, c), (b, d)):
+            self.assertIn(frozenset((left, right)), pairs)
+        self.assertFalse(any(a[0] < x < b[0] and a[1] < y < c[1] for x, y in nodes))
+
+    def test_no_straight_fallback_or_cross_map_join(self):
+        from backend.router import find_corridor_path
+
+        g = dict(nodes=[[0, 20], [10, 20], [90, 20], [100, 20]], edges=[[0, 1, 10, 1], [2, 3, 10, 1]],
+                 scale_x=1, scale_y=1, directed=False)
+        cfg = dict(nav_graph=dict(schema_version=2, graph_version='fixture', maps={'e7': g}))
+        start = dict(map_id='e7', x=5, y=20)
+        end = dict(map_id='e7', x=95, y=20)
+        cases = [(end, '无可通行路径'), (dict(end, map_id='w12'), '跨图路径需要分段')]
+        for point, message in cases:
+            with self.assertRaisesRegex(ValueError, message):
+                find_corridor_path('e7', start, point, cfg)
+        script = '''const r = require('./static/core/router.js'), assert = require('node:assert/strict');
+        const [cfg, start, cases] = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+        for (const [end, message] of cases) {
+          assert.throws(() => r.findCorridorPath('e7', start, end, cfg), {message});
+        }'''
+        subprocess.run(['node', '-e', script], check=True, cwd=Path(__file__).resolve().parents[1],
+                       text=True, input=json.dumps([cfg, start, cases]))

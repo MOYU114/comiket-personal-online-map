@@ -98,7 +98,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
         assert self.nav_graph is not None
         self.assertEqual(self.nav_graph.get("event"), "C109")
         maps = self.nav_graph.get("maps", {})
-        for mid in ("e123", "e7", "w12"):
+        for mid in ("e123", "e7", "w12", "s12"):
             self.assertIn(mid, maps)
             mdata = maps[mid]
             nodes = mdata["nodes"]
@@ -139,14 +139,12 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 att = _attach_point_to_nav_graph(ent, mdata, self.cfg)
                 self.assertIsNotNone(att, f"Entrance {eid} failed to attach on {mid}")
 
-    def test_tc_m13_02_all_4701_booths_attach_collision_free(self) -> None:
+    def test_tc_m13_02_all_5601_booths_attach_collision_free(self) -> None:
         assert self.nav_graph is not None
         self.assertEqual(len(self.cells), 5601)
         self.assertEqual({m: len(cs) for m, cs in self.cells_by_map.items()},
                          {"e123": 2187, "e7": 1014, "w12": 1500, "s12": 900})
-        legacy = ("e123", "e7", "w12")
-        self.assertEqual(sum(len(self.cells_by_map[m]) for m in legacy), 4701)
-        for mid in (*legacy, "s12") if "s12" in self.nav_graph["maps"] else legacy:
+        for mid in ("e123", "e7", "w12", "s12"):
             map_cells = self.cells_by_map[mid]
             mdata = self.nav_graph["maps"][mid]
             obstacles = mdata["obstacles"]
@@ -172,7 +170,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 )
                 self.assertEqual(hits, [], f"Attach segment clipped obstacle for {c['hall']} {c['block']}-{c['number']}")
 
-    def test_tc_m13_03_zero_wall_clipping_210_adversarial_pairs(self) -> None:
+    def test_tc_m13_03_zero_wall_clipping_300_adversarial_pairs(self) -> None:
         assert self.nav_graph is not None
         rng = random.Random(20261218)
 
@@ -204,10 +202,11 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 ("西1 め-70a", "西2 あ-70b"),
                 ("西1 ふ-27a", "西1 む-52b"),
             ],
+            "s12": [("南1 t-01a", "南2 b-20b"), ("南2 a-01b", "南1 t-44a")],
         }
 
         total_checked = 0
-        for mid in ("e123", "e7", "w12"):
+        for mid in ("e123", "e7", "w12", "s12"):
             mdata = self.nav_graph["maps"][mid]
             obstacles = mdata["obstacles"]
             map_cells = self.cells_by_map[mid]
@@ -249,7 +248,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                 self.assertEqual(hits, [], f"Wall/island clip on {mid} ({label}): {hits[:3]}")
                 total_checked += 1
 
-        self.assertGreaterEqual(total_checked, 225)
+        self.assertGreaterEqual(total_checked, 300)
 
     def test_tc_m13_04_inter_hall_doorway_routing(self) -> None:
         assert self.nav_graph is not None
@@ -269,7 +268,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
                     crossed_e = True
         self.assertTrue(crossed_e, "Expected route to cross East1<->East2 divider")
 
-        # 2. West 1 <-> West 2 divider at x ~ 50.1: must cross at Atrium concourse Y span (35.2..39.2)
+        # 2. West 1 <-> West 2 divider at x ~ 50.1: must cross one of the two R3 atrium lanes
         r_w1 = resolve_booth_coords("西1 む-52a", config=self.cfg)
         r_w2 = resolve_booth_coords("西2 い-52b", config=self.cfg)
         assert r_w1 and r_w2
@@ -286,7 +285,7 @@ class TestM13NavMeshRouting(unittest.TestCase):
 
     def test_tc_m13_05_travel_cost_respects_divider_wall_detour(self) -> None:
         # West 1 つ-14a (x~45.5, y~15.5) vs West 2 ち-14b (x~55.1, y~15.5):
-        # Straight Manhattan is ~24m, but real detour down to Atrium concourse (y~36.4) and back up is > 70m
+        # Straight Manhattan is ~24m, but real detour down to Atrium concourse (y=51.5) and back up is > 70m
         r1 = resolve_booth_coords("西1 つ-14a", config=self.cfg)
         r2 = resolve_booth_coords("西2 ち-14b", config=self.cfg)
         assert r1 and r2
@@ -370,8 +369,13 @@ class TestM13NavMeshRouting(unittest.TestCase):
         if strict_perf:
             self.assertLess(short_ms, 500.0, f"40-booth shortest plan_route took {short_ms:.2f}ms")
 
+        t2 = time.perf_counter()
         res_smart = plan_route(booths, day=1, entry_id="e1_galleria", mode="smart", ticket_type="early", config=self.cfg)
+        smart_ms = (time.perf_counter() - t2) * 1000.0
         self.assertEqual(len(res_smart["steps"]), 40)
+        print(f"M38 Python 40 shortest {short_ms:.1f} ms, smart {smart_ms:.1f} ms", flush=True)
+        from tests.test_m38_router_perf import compare_node
+        compare_node(booths, [res_short, res_smart])
 
     def test_tc_m13_09_api_nav_graph_endpoint(self) -> None:
         import threading

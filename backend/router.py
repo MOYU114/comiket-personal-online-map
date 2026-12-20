@@ -198,7 +198,9 @@ def graph_status(nav, map_id, expected_version=None):
     maps = nav.get('maps') if isinstance(nav, dict) else None
     if not isinstance(maps, dict) or not isinstance(map_id, str) or not isinstance(maps.get(map_id), dict):
         return result('error', 'missing_map')
-    if (version is not None and not valid_version) or nav.get('schema_version', 1) not in (1, 2):
+    schema = nav.get('schema_version', 1)
+    if (type(schema) is not int or schema not in (1, 2)
+            or ((schema == 2 or version is not None) and not valid_version)):
         return result('error', 'invalid_version')
     g = maps[map_id]
     nodes, edges = g.get('nodes'), g.get('edges')
@@ -1341,19 +1343,16 @@ def _optimize_group_geometric(
         # Reject reversals whose cached walks and bare transfers already
         # exceed the incumbent, before computing time-dependent approaches.
         def floor_distance(a, b):
-            if halls and a is halls.entry:
+            if not a or not b or (halls and a is halls.entry):
                 return 0
             if a['map_id'] != b['map_id']:
                 return _transfer_cost(a, b, config, 0)['meters']
-            return (dist_cache or {}).get((_point_cache_key(a), _point_cache_key(b)), 0)
+            meters = (dist_cache or {}).get((_point_cache_key(a), _point_cache_key(b)), 0)
+            return meters if math.isfinite(meters) else 0
 
         floors = [[floor_distance(a, b) for b in stops] for a in stops] if len(order) <= 100 else None
 
         def total_len(arr: list[int], incumbent: float = math.inf) -> float:
-            if floors and incumbent < math.inf:
-                bound = floors[0][arr[0]] + sum(floors[a][b] for a,b in zip(arr,arr[1:]))
-                if bound + 1 >= incumbent:
-                    return math.inf
             clock, known, previous, total = start_min, True, 0, 0
             for target in arr:
                 meters, clock, known = transition(previous, target, clock, known)
@@ -1371,8 +1370,24 @@ def _optimize_group_geometric(
             guard += 1
             improved = False
             cur_len = total_len(order)
+            if floors:
+                # Prefix sums in both directions keep the reversal bound O(1)
+                # even if the two transfer directions have different costs.
+                forward, reverse = [0], [0]
+                previous = 0
+                for target in order:
+                    forward.append(forward[-1] + floors[previous][target])
+                    reverse.append(reverse[-1] + floors[target][previous])
+                    previous = target
             for i in range(len(order) - 1):
                 for k in range(i + 1, len(order)):
+                    if floors:
+                        bound = forward[i] + floors[order[i-1] if i else 0][order[k]]
+                        bound += reverse[k+1] - reverse[i+1]
+                        if k+1 < len(order):
+                            bound += floors[order[i]][order[k+1]] + forward[-1] - forward[k+2]
+                        if bound + 1 >= cur_len:
+                            continue
                     cand = order[:i] + list(reversed(order[i : k + 1])) + order[k + 1 :]
                     if total_len(cand, cur_len) + 1 < cur_len:
                         order = cand
@@ -1397,22 +1412,113 @@ def _local_search_time_aware(
     time_known: bool = True,
 ) -> tuple[list[dict[str, Any]], float]:
     """Optimize route via Or-opt (single-node relocate) + 2-opt (segment reverse) under J(route)."""
-    route = list(init_route)
-
-    def cost(candidate):
-        return _evaluate_route_cost(start_node, candidate, heat_map, start_min, config, dist_cache, editor_clock,
-                                    halls, time_known)
-
-    best_cost = cost(route)
-    n = len(route)
+    n = len(init_route)
     if n <= 1:
-        return route, best_cost
+        return list(init_route), _evaluate_route_cost(start_node, init_route, heat_map, start_min, config,
+                                                      dist_cache, editor_clock, halls, time_known)
+
+    # Indices keep the hot loop independent of JSON identifiers. Everything here
+    # belongs to this one search, including snapshots of the current best route.
+    stops = [start_node, *init_route]
+    route = list(range(1, n + 1))
+    zones = [b.get("map_id") for b in stops]
+    zone_bits = {zone: 1 << i for i, zone in enumerate(dict.fromkeys(zones))}
+    bits = [zone_bits[z] for z in zones]
+    weights = [None]
+    for stop in init_route:
+        h = heat_map[stop["id"]]
+        u, heat = h["urgency"], h["heat_score"] * 0.01
+        weights.append((1.6 * u * (heat * heat), 2.4 * u, h["soft_deadline_min"],
+                        *(_queue_mins_at(h, t) for t in (0, 25, 90))))
+
+    # Only already-computed, static road distances admit three exact speed
+    # bands. Other legs, especially timed restrictions, keep the full clock.
+    walks = [{} for _ in stops]
+    if dist_cache and not _has_passage_rules(config):
+        keys = [_point_cache_key(b) for b in stops]
+        for i, a in enumerate(stops):
+            if not a or (halls and a is halls.entry):
+                continue
+            for j in route:
+                if zones[i] != zones[j]:
+                    continue
+                meters = dist_cache.get((keys[i], keys[j]))
+                if meters is not None:
+                    walks[i][j] = tuple(max(0.5, round(meters / _walk_speed_at(t), 1)) for t in (0, 25, 90))
+
+    # A cross-map transfer depends on the source map, never on the source booth.
+    origins = [zones.index(z) for z in zones]
+    # With all-day availability, transfer cost only changes at peak and
+    # arrival-speed boundaries or at closing. Special windows use exact time.
+    doors = config["hall_entrances"].get("doors") if _has_hall_rules(config) else []
+    all_day = isinstance(doors, list) and all(
+        isinstance(d, dict) and d.get("windows") == [[0, _DAY_END]] for d in doors
+    )
+    transfers = {}
+    bands = {}
+    if all_day:
+        maps = set(origins)
+        for source in maps:
+            for dest in maps:
+                if source != dest and stops[source] and stops[dest]:
+                    transfers[source, dest] = tuple(_transfer_cost(stops[source], stops[dest], config, t)["mins"]
+                                                    for t in (0, 25))
+
+    @lru_cache(maxsize=32768)
+    def dynamic_leg(previous, target, clock, known):
+        tc = travel_cost(stops[previous], stops[target], config, clock, dist_cache, halls, known)
+        return tc["mins"], tc.get("peak_west_to_east"), known and not tc.get("pending")
+
+    def cost(candidate, first, limit, record=False):
+        previous, t, known, visited, total = prefixes[first]
+        for target in candidate[first:]:
+            walk = walks[previous].get(target)
+            if walk is None:
+                source = origins[previous]
+                transfer = transfers.get((source, origins[target]))
+                if transfer is None:
+                    mins, peak, known = dynamic_leg(previous, target, t, known)
+                else:
+                    busy = 25 <= t < 105
+                    arrival = round(t + transfer[busy], 8)
+                    key = (source, target, known, busy, _walk_speed_at(arrival), arrival >= _DAY_END)
+                    leg = bands.get(key)
+                    if leg is None:
+                        bands[key] = leg = dynamic_leg(source, target, t, known)
+                    mins, peak, known = leg
+            else:
+                mins, peak = walk[0 if t < 25 else 1 if t < 90 else 2], False
+            if not math.isfinite(mins):
+                return math.inf
+            t += mins
+            if editor_clock:
+                t = round(t, 1)
+            early, overdue, deadline, q0, q1, q2 = weights[target]
+            elapsed = t - start_min if t > start_min else 0.0
+            total += mins + early * elapsed + overdue * (t - deadline if t > deadline else 0.0)
+            if zones[previous] != zones[target]:
+                if visited & bits[target]:
+                    total += 45.0
+                visited |= bits[target]
+            if peak:
+                total += 28.0
+            if total + 0.05 >= limit:
+                return math.inf
+            t += q0 if t < 25 else q1 if t < 90 else q2
+            if editor_clock:
+                t = round(t, 1)
+            previous = target
+            if record:
+                prefixes.append((previous, t, known, visited, total))
+        return total
 
     improved = True
     guard = 0
     while improved and guard < 25:
         guard += 1
         improved = False
+        prefixes = [(0, start_min, time_known, bits[0], 0.0)]
+        best_cost = cost(route, 0, math.inf, record=True)
 
         # 1. Or-opt: relocate single booth to best position
         for i in range(n):
@@ -1424,7 +1530,7 @@ def _local_search_time_aware(
                 if j == i:
                     continue
                 cand = base[:j] + [item] + base[j:]
-                c = cost(cand)
+                c = cost(cand, min(i, j, len(prefixes) - 1), best_c)
                 if c + 0.05 < best_c:
                     best_c = c
                     best_pos = j
@@ -1440,7 +1546,7 @@ def _local_search_time_aware(
         for i in range(n - 1):
             for k in range(i + 1, n):
                 cand = route[:i] + list(reversed(route[i : k + 1])) + route[k + 1 :]
-                c = cost(cand)
+                c = cost(cand, min(i, len(prefixes) - 1), best_cost)
                 if c + 0.05 < best_cost:
                     route = cand
                     best_cost = c
@@ -1449,7 +1555,7 @@ def _local_search_time_aware(
             if improved:
                 break
 
-    return route, best_cost
+    return [stops[i] for i in route], best_cost
 
 
 def _optimize_time_aware(
