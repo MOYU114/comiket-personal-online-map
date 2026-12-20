@@ -774,21 +774,62 @@
         "ticket_type": "early",
         "ticket_label": "早鸟票 (10:30)",
         "start_clock": "10:30",
-        "finish_clock": "12:49",
+        "finish_clock": "12:46",
         "entry": {
-          "id": "e1_galleria",
-          "label": "東1 ガレリア入口（东馆常规入口）",
+          "id": "b2",
+          "day": 1,
+          "priority": "S",
+          "bought": false,
+          "route_order": 0,
+          "artist": "Shutter Beta",
+          "handle": "@sample_b2",
+          "circle": "Circle b2",
+          "hall": "東2",
           "map_id": "e123",
-          "hall": "東1",
-          "x": 85.1,
-          "y": 69.0,
-          "ax": 85.1,
-          "ay": 65.5,
-          "days": [
-            1,
-            2,
-            3
-          ]
+          "booth": "東2 ア-44ab",
+          "is_wall": true,
+          "booth_tier": "",
+          "is_double_space": true,
+          "is_r18": false,
+          "menu_ready": true,
+          "venue_only": false,
+          "followers": 95000,
+          "post_likes": 12000,
+          "post_retweets": 2100,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
+          "ay": 24.5
+        },
+        "exit": {
+          "id": "b5",
+          "day": 1,
+          "priority": "B",
+          "bought": false,
+          "route_order": 0,
+          "artist": "West1 Island",
+          "handle": "@sample_b5",
+          "circle": "Circle b5",
+          "hall": "西1",
+          "map_id": "w12",
+          "booth": "西1 ひ-04a",
+          "is_wall": false,
+          "booth_tier": "",
+          "is_double_space": false,
+          "is_r18": false,
+          "menu_ready": false,
+          "venue_only": false,
+          "followers": 8000,
+          "post_likes": 600,
+          "post_retweets": 0,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 15.63,
+          "y": 46.2,
+          "ax": 16.65,
+          "ay": 46.2
         },
         "steps": [
           {
@@ -822,13 +863,13 @@
               "ax": 60.6,
               "ay": 24.5
             },
-            "leg_meters": 158,
-            "leg_mins": 2.9,
+            "leg_meters": 0,
+            "leg_mins": 0,
             "queue_mins": 17,
-            "eta_min": 2.9,
-            "eta_str": "10:33",
-            "leave_min": 20.1,
-            "leave_str": "10:50",
+            "eta_min": 0.0,
+            "eta_str": "10:30",
+            "leave_min": 17.2,
+            "leave_str": "10:47",
             "late_risk": false,
             "effective_tier": "wall",
             "tier_label": "壁摊",
@@ -844,44 +885,12 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 85.1,
-                "y": 65.5
+                "x": 60.6,
+                "y": 24.5
               },
               {
-                "x": 85.1,
-                "y": 65.2
-              },
-              {
-                "x": 75.34,
-                "y": 65.2
-              },
-              {
-                "x": 75.34,
-                "y": 56.3
-              },
-              {
-                "x": 71.06,
-                "y": 56.3
-              },
-              {
-                "x": 71.06,
-                "y": 45.25
-              },
-              {
-                "x": 68.82,
-                "y": 45.25
-              },
-              {
-                "x": 68.82,
-                "y": 25.2
-              },
-              {
-                "x": 59.07,
-                "y": 25.2
-              },
-              {
-                "x": 59.07,
-                "y": 23.65
+                "x": 60.6,
+                "y": 24.5
               }
             ]
           },
@@ -919,10 +928,10 @@
             "leg_meters": 179,
             "leg_mins": 3.3,
             "queue_mins": 37,
-            "eta_min": 23.4,
-            "eta_str": "10:53",
-            "leave_min": 60.4,
-            "leave_str": "11:30",
+            "eta_min": 20.5,
+            "eta_str": "10:50",
+            "leave_min": 57.5,
+            "leave_str": "11:28",
             "late_risk": true,
             "effective_tier": "shutter",
             "tier_label": "门摊",
@@ -1010,10 +1019,10 @@
             "leg_meters": 144,
             "leg_mins": 5.1,
             "queue_mins": 5,
-            "eta_min": 65.5,
-            "eta_str": "11:36",
-            "leave_min": 70.6,
-            "leave_str": "11:41",
+            "eta_min": 62.6,
+            "eta_str": "11:33",
+            "leave_min": 67.7,
+            "leave_str": "11:38",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -1092,10 +1101,10 @@
             "leg_meters": 280,
             "leg_mins": 10.2,
             "queue_mins": 8,
-            "eta_min": 80.8,
-            "eta_str": "11:51",
-            "leave_min": 89.0,
-            "leave_str": "11:59",
+            "eta_min": 77.9,
+            "eta_str": "11:48",
+            "leave_min": 86.1,
+            "leave_str": "11:56",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -1145,10 +1154,10 @@
             "leg_meters": 720,
             "leg_mins": 24.6,
             "queue_mins": 17,
-            "eta_min": 113.6,
-            "eta_str": "12:24",
-            "leave_min": 130.6,
-            "leave_str": "12:41",
+            "eta_min": 110.7,
+            "eta_str": "12:21",
+            "leave_min": 127.7,
+            "leave_str": "12:38",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -1198,11 +1207,11 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 3,
-            "eta_min": 135.6,
-            "eta_str": "12:46",
-            "leave_min": 138.7,
-            "leave_str": "12:49",
-            "late_risk": true,
+            "eta_min": 132.7,
+            "eta_str": "12:43",
+            "leave_min": 135.8,
+            "leave_str": "12:46",
+            "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
             "tier_icon": "🏝️",
@@ -1222,18 +1231,13 @@
           {
             "level": "warn",
             "code": "late_sellout",
-            "message": "完售风险提示：#2Shutter Alpha(10:53) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
-          },
-          {
-            "level": "info",
-            "code": "early_cutoff",
-            "message": "早鸟 10:55 黄金切点：预计在 #1 Shutter Beta（10:50 离开）前后收束首波热摊，准备在 11:00 午前大军入馆前转场下一站。"
+            "message": "完售风险提示：#2Shutter Alpha(10:50) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1661,
-        "total_mins": 139,
-        "total_walk_mins": 51,
-        "total_queue_mins": 88,
+        "total_meters": 1503,
+        "total_mins": 136,
+        "total_walk_mins": 48,
+        "total_queue_mins": 87,
         "transfers": 3
       }
     },
@@ -1475,21 +1479,62 @@
         "ticket_type": "am",
         "ticket_label": "午前票 (11:00)",
         "start_clock": "11:00",
-        "finish_clock": "13:19",
+        "finish_clock": "13:17",
         "entry": {
-          "id": "e1_galleria",
-          "label": "東1 ガレリア入口（东馆常规入口）",
-          "map_id": "e123",
+          "id": "b1",
+          "day": 1,
+          "priority": "S",
+          "bought": false,
+          "route_order": 0,
+          "artist": "Shutter Alpha",
+          "handle": "@sample_b1",
+          "circle": "Circle b1",
           "hall": "東1",
-          "x": 85.1,
-          "y": 69.0,
-          "ax": 85.1,
-          "ay": 65.5,
-          "days": [
-            1,
-            2,
-            3
-          ]
+          "map_id": "e123",
+          "booth": "東1 ア-04ab",
+          "is_wall": true,
+          "booth_tier": "",
+          "is_double_space": true,
+          "is_r18": false,
+          "menu_ready": true,
+          "venue_only": true,
+          "followers": 180000,
+          "post_likes": 24000,
+          "post_retweets": 4500,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 96.37,
+          "y": 59.43,
+          "ax": 94.6,
+          "ay": 59.43
+        },
+        "exit": {
+          "id": "b6",
+          "day": 1,
+          "priority": "B",
+          "bought": false,
+          "route_order": 2,
+          "artist": "West3 Corp",
+          "handle": "@sample_b6",
+          "circle": "Circle b6",
+          "hall": "西3",
+          "map_id": "w3",
+          "booth": "西3ホール No.1234",
+          "is_wall": false,
+          "booth_tier": "",
+          "is_double_space": false,
+          "is_r18": false,
+          "menu_ready": false,
+          "venue_only": false,
+          "followers": 0,
+          "post_likes": 0,
+          "post_retweets": 0,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 50.0,
+          "y": 50.0,
+          "ax": 50.0,
+          "ay": 50.0
         },
         "steps": [
           {
@@ -1523,13 +1568,13 @@
               "ax": 94.6,
               "ay": 59.43
             },
-            "leg_meters": 46,
-            "leg_mins": 1.6,
+            "leg_meters": 0,
+            "leg_mins": 0,
             "queue_mins": 50,
-            "eta_min": 31.6,
-            "eta_str": "11:02",
-            "leave_min": 81.6,
-            "leave_str": "11:52",
+            "eta_min": 30.0,
+            "eta_str": "11:00",
+            "leave_min": 80.0,
+            "leave_str": "11:50",
             "late_risk": false,
             "effective_tier": "shutter",
             "tier_label": "门摊",
@@ -1546,23 +1591,11 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 85.1,
-                "y": 65.5
-              },
-              {
-                "x": 85.1,
-                "y": 65.2
-              },
-              {
-                "x": 94.61,
-                "y": 65.2
-              },
-              {
-                "x": 94.61,
+                "x": 94.6,
                 "y": 59.43
               },
               {
-                "x": 96.05,
+                "x": 94.6,
                 "y": 59.43
               }
             ]
@@ -1601,10 +1634,10 @@
             "leg_meters": 179,
             "leg_mins": 6.4,
             "queue_mins": 23,
-            "eta_min": 88.0,
-            "eta_str": "11:58",
-            "leave_min": 111.2,
-            "leave_str": "12:21",
+            "eta_min": 86.4,
+            "eta_str": "11:56",
+            "leave_min": 109.6,
+            "leave_str": "12:20",
             "late_risk": true,
             "effective_tier": "wall",
             "tier_label": "壁摊",
@@ -1691,10 +1724,10 @@
             "leg_meters": 37,
             "leg_mins": 0.9,
             "queue_mins": 4,
-            "eta_min": 112.1,
-            "eta_str": "12:22",
-            "leave_min": 116.0,
-            "leave_str": "12:26",
+            "eta_min": 110.5,
+            "eta_str": "12:20",
+            "leave_min": 114.4,
+            "leave_str": "12:24",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -1761,10 +1794,10 @@
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 123.0,
-            "eta_str": "12:33",
-            "leave_min": 128.8,
-            "leave_str": "12:39",
+            "eta_min": 121.4,
+            "eta_str": "12:31",
+            "leave_min": 127.2,
+            "leave_str": "12:37",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -1814,10 +1847,10 @@
             "leg_meters": 650,
             "leg_mins": 15.0,
             "queue_mins": 3,
-            "eta_min": 143.8,
-            "eta_str": "12:54",
-            "leave_min": 146.9,
-            "leave_str": "12:57",
+            "eta_min": 142.2,
+            "eta_str": "12:52",
+            "leave_min": 145.3,
+            "leave_str": "12:55",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -1867,10 +1900,10 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 151.9,
-            "eta_str": "13:02",
-            "leave_min": 168.9,
-            "leave_str": "13:19",
+            "eta_min": 150.3,
+            "eta_str": "13:00",
+            "leave_min": 167.3,
+            "leave_str": "13:17",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -1891,12 +1924,12 @@
           {
             "level": "warn",
             "code": "late_sellout",
-            "message": "完售风险提示：#2Shutter Beta(11:58) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
+            "message": "完售风险提示：#2Shutter Beta(11:56) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1372,
-        "total_mins": 139,
-        "total_walk_mins": 36,
+        "total_meters": 1326,
+        "total_mins": 137,
+        "total_walk_mins": 34,
         "total_queue_mins": 103,
         "transfers": 3
       }
@@ -2139,100 +2172,66 @@
         "ticket_type": "early",
         "ticket_label": "早鸟票 (10:30)",
         "start_clock": "10:30",
-        "finish_clock": "12:46",
+        "finish_clock": "12:44",
         "entry": {
-          "id": "e1_galleria",
-          "label": "東1 ガレリア入口（东馆常规入口）",
-          "map_id": "e123",
-          "hall": "東1",
-          "x": 85.1,
-          "y": 69.0,
-          "ax": 85.1,
-          "ay": 65.5,
-          "days": [
-            1,
-            2,
-            3
-          ]
+          "id": "b4",
+          "day": 1,
+          "priority": "A",
+          "bought": false,
+          "route_order": 0,
+          "artist": "East7 Corner",
+          "handle": "@sample_b4",
+          "circle": "Circle b4",
+          "hall": "東7",
+          "map_id": "e7",
+          "booth": "東7 I-01a",
+          "is_wall": false,
+          "booth_tier": "",
+          "is_double_space": false,
+          "is_r18": false,
+          "menu_ready": false,
+          "venue_only": false,
+          "followers": 22000,
+          "post_likes": 3200,
+          "post_retweets": 0,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 27.05,
+          "y": 49.05,
+          "ax": 28.33,
+          "ay": 49.05
+        },
+        "exit": {
+          "id": "b6",
+          "day": 1,
+          "priority": "B",
+          "bought": false,
+          "route_order": 2,
+          "artist": "West3 Corp",
+          "handle": "@sample_b6",
+          "circle": "Circle b6",
+          "hall": "西3",
+          "map_id": "w3",
+          "booth": "西3ホール No.1234",
+          "is_wall": false,
+          "booth_tier": "",
+          "is_double_space": false,
+          "is_r18": false,
+          "menu_ready": false,
+          "venue_only": false,
+          "followers": 0,
+          "post_likes": 0,
+          "post_retweets": 0,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 50.0,
+          "y": 50.0,
+          "ax": 50.0,
+          "ay": 50.0
         },
         "steps": [
           {
             "order": 1,
-            "booth_id": "b1",
-            "booth": {
-              "id": "b1",
-              "day": 1,
-              "priority": "S",
-              "bought": false,
-              "route_order": 0,
-              "artist": "Shutter Alpha",
-              "handle": "@sample_b1",
-              "circle": "Circle b1",
-              "hall": "東1",
-              "map_id": "e123",
-              "booth": "東1 ア-04ab",
-              "is_wall": true,
-              "booth_tier": "",
-              "is_double_space": true,
-              "is_r18": false,
-              "menu_ready": true,
-              "venue_only": true,
-              "followers": 180000,
-              "post_likes": 24000,
-              "post_retweets": 4500,
-              "post_bookmarks": 0,
-              "queue_mins_override": 0,
-              "x": 96.37,
-              "y": 59.43,
-              "ax": 94.6,
-              "ay": 59.43
-            },
-            "leg_meters": 46,
-            "leg_mins": 0.8,
-            "queue_mins": 37,
-            "eta_min": 0.8,
-            "eta_str": "10:31",
-            "leave_min": 37.8,
-            "leave_str": "11:08",
-            "late_risk": false,
-            "effective_tier": "shutter",
-            "tier_label": "门摊",
-            "tier_icon": "🚪",
-            "heat_score": 92,
-            "heat_reasons": [
-              "🚪门摊(连摊)",
-              "推文 2.4万赞/4.5k转",
-              "粉丝 18.0万",
-              "会场限定/无通贩"
-            ],
-            "cross_hall": false,
-            "peak_west_to_east": false,
-            "via": "",
-            "corridor_pts": [
-              {
-                "x": 85.1,
-                "y": 65.5
-              },
-              {
-                "x": 85.1,
-                "y": 65.2
-              },
-              {
-                "x": 94.61,
-                "y": 65.2
-              },
-              {
-                "x": 94.61,
-                "y": 59.43
-              },
-              {
-                "x": 96.05,
-                "y": 59.43
-              }
-            ]
-          },
-          {
-            "order": 2,
             "booth_id": "b4",
             "booth": {
               "id": "b4",
@@ -2262,13 +2261,13 @@
               "ax": 28.33,
               "ay": 49.05
             },
-            "leg_meters": 280,
-            "leg_mins": 10.2,
-            "queue_mins": 8,
-            "eta_min": 48.0,
-            "eta_str": "11:18",
-            "leave_min": 56.2,
-            "leave_str": "11:26",
+            "leg_meters": 0,
+            "leg_mins": 0,
+            "queue_mins": 7,
+            "eta_min": 0.0,
+            "eta_str": "10:30",
+            "leave_min": 6.8,
+            "leave_str": "10:37",
             "late_risk": false,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -2279,13 +2278,22 @@
               "推文 3.2k赞",
               "粉丝 2.2万"
             ],
-            "cross_hall": true,
+            "cross_hall": false,
             "peak_west_to_east": false,
-            "via": "经东展示栋联络通道 → 東7",
-            "corridor_pts": null
+            "via": "",
+            "corridor_pts": [
+              {
+                "x": 28.33,
+                "y": 49.05
+              },
+              {
+                "x": 28.33,
+                "y": 49.05
+              }
+            ]
           },
           {
-            "order": 3,
+            "order": 2,
             "booth_id": "b2",
             "booth": {
               "id": "b2",
@@ -2316,13 +2324,13 @@
               "ay": 24.5
             },
             "leg_meters": 280,
-            "leg_mins": 10.2,
-            "queue_mins": 23,
-            "eta_min": 66.4,
-            "eta_str": "11:36",
-            "leave_min": 89.6,
-            "leave_str": "12:00",
-            "late_risk": true,
+            "leg_mins": 7.0,
+            "queue_mins": 17,
+            "eta_min": 13.8,
+            "eta_str": "10:44",
+            "leave_min": 31.0,
+            "leave_str": "11:01",
+            "late_risk": false,
             "effective_tier": "wall",
             "tier_label": "壁摊",
             "tier_icon": "🧱",
@@ -2338,7 +2346,7 @@
             "corridor_pts": null
           },
           {
-            "order": 4,
+            "order": 3,
             "booth_id": "b3",
             "booth": {
               "id": "b3",
@@ -2370,11 +2378,11 @@
             },
             "leg_meters": 37,
             "leg_mins": 1.3,
-            "queue_mins": 4,
-            "eta_min": 90.9,
-            "eta_str": "12:01",
-            "leave_min": 94.8,
-            "leave_str": "12:05",
+            "queue_mins": 5,
+            "eta_min": 32.3,
+            "eta_str": "11:02",
+            "leave_min": 37.4,
+            "leave_str": "11:07",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -2404,6 +2412,81 @@
               {
                 "x": 65.97,
                 "y": 31.35
+              }
+            ]
+          },
+          {
+            "order": 4,
+            "booth_id": "b1",
+            "booth": {
+              "id": "b1",
+              "day": 1,
+              "priority": "S",
+              "bought": false,
+              "route_order": 0,
+              "artist": "Shutter Alpha",
+              "handle": "@sample_b1",
+              "circle": "Circle b1",
+              "hall": "東1",
+              "map_id": "e123",
+              "booth": "東1 ア-04ab",
+              "is_wall": true,
+              "booth_tier": "",
+              "is_double_space": true,
+              "is_r18": false,
+              "menu_ready": true,
+              "venue_only": true,
+              "followers": 180000,
+              "post_likes": 24000,
+              "post_retweets": 4500,
+              "post_bookmarks": 0,
+              "queue_mins_override": 0,
+              "x": 96.37,
+              "y": 59.43,
+              "ax": 94.6,
+              "ay": 59.43
+            },
+            "leg_meters": 144,
+            "leg_mins": 5.1,
+            "queue_mins": 50,
+            "eta_min": 42.5,
+            "eta_str": "11:12",
+            "leave_min": 92.5,
+            "leave_str": "12:02",
+            "late_risk": true,
+            "effective_tier": "shutter",
+            "tier_label": "门摊",
+            "tier_icon": "🚪",
+            "heat_score": 92,
+            "heat_reasons": [
+              "🚪门摊(连摊)",
+              "推文 2.4万赞/4.5k转",
+              "粉丝 18.0万",
+              "会场限定/无通贩"
+            ],
+            "cross_hall": false,
+            "peak_west_to_east": false,
+            "via": "",
+            "corridor_pts": [
+              {
+                "x": 65.97,
+                "y": 31.35
+              },
+              {
+                "x": 65.97,
+                "y": 45.25
+              },
+              {
+                "x": 94.61,
+                "y": 45.25
+              },
+              {
+                "x": 94.61,
+                "y": 59.43
+              },
+              {
+                "x": 96.05,
+                "y": 59.43
               }
             ]
           },
@@ -2441,10 +2524,10 @@
             "leg_meters": 450,
             "leg_mins": 15.9,
             "queue_mins": 3,
-            "eta_min": 110.7,
-            "eta_str": "12:21",
-            "leave_min": 113.8,
-            "leave_str": "12:24",
+            "eta_min": 108.4,
+            "eta_str": "12:18",
+            "leave_min": 111.5,
+            "leave_str": "12:22",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -2494,10 +2577,10 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 118.8,
-            "eta_str": "12:29",
-            "leave_min": 135.8,
-            "leave_str": "12:46",
+            "eta_min": 116.5,
+            "eta_str": "12:26",
+            "leave_min": 133.5,
+            "leave_str": "12:44",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -2518,14 +2601,19 @@
           {
             "level": "warn",
             "code": "late_sellout",
-            "message": "完售风险提示：#3Shutter Beta(11:36) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
+            "message": "完售风险提示：#4Shutter Alpha(11:12) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
+          },
+          {
+            "level": "info",
+            "code": "early_cutoff",
+            "message": "早鸟 10:55 黄金切点：预计在 #2 Shutter Beta（11:01 离开）前后收束首波热摊，准备在 11:00 午前大军入馆前转场下一站。"
           }
         ],
-        "total_meters": 1273,
-        "total_mins": 136,
-        "total_walk_mins": 43,
-        "total_queue_mins": 92,
-        "transfers": 4
+        "total_meters": 1091,
+        "total_mins": 134,
+        "total_walk_mins": 34,
+        "total_queue_mins": 99,
+        "transfers": 3
       }
     },
     {
@@ -2766,21 +2854,62 @@
         "ticket_type": "pm",
         "ticket_label": "午后票 (12:30)",
         "start_clock": "12:30",
-        "finish_clock": "14:21",
+        "finish_clock": "14:17",
         "entry": {
-          "id": "e1_galleria",
-          "label": "東1 ガレリア入口（东馆常规入口）",
+          "id": "b2",
+          "day": 1,
+          "priority": "S",
+          "bought": false,
+          "route_order": 0,
+          "artist": "Shutter Beta",
+          "handle": "@sample_b2",
+          "circle": "Circle b2",
+          "hall": "東2",
           "map_id": "e123",
-          "hall": "東1",
-          "x": 85.1,
-          "y": 69.0,
-          "ax": 85.1,
-          "ay": 65.5,
-          "days": [
-            1,
-            2,
-            3
-          ]
+          "booth": "東2 ア-44ab",
+          "is_wall": true,
+          "booth_tier": "",
+          "is_double_space": true,
+          "is_r18": false,
+          "menu_ready": true,
+          "venue_only": false,
+          "followers": 95000,
+          "post_likes": 12000,
+          "post_retweets": 2100,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 59.07,
+          "y": 23.2,
+          "ax": 60.6,
+          "ay": 24.5
+        },
+        "exit": {
+          "id": "b6",
+          "day": 1,
+          "priority": "B",
+          "bought": false,
+          "route_order": 2,
+          "artist": "West3 Corp",
+          "handle": "@sample_b6",
+          "circle": "Circle b6",
+          "hall": "西3",
+          "map_id": "w3",
+          "booth": "西3ホール No.1234",
+          "is_wall": false,
+          "booth_tier": "",
+          "is_double_space": false,
+          "is_r18": false,
+          "menu_ready": false,
+          "venue_only": false,
+          "followers": 0,
+          "post_likes": 0,
+          "post_retweets": 0,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 50.0,
+          "y": 50.0,
+          "ax": 50.0,
+          "ay": 50.0
         },
         "steps": [
           {
@@ -2814,13 +2943,13 @@
               "ax": 60.6,
               "ay": 24.5
             },
-            "leg_meters": 158,
-            "leg_mins": 3.8,
+            "leg_meters": 0,
+            "leg_mins": 0,
             "queue_mins": 15,
-            "eta_min": 123.8,
-            "eta_str": "12:34",
-            "leave_min": 138.4,
-            "leave_str": "12:48",
+            "eta_min": 120.0,
+            "eta_str": "12:30",
+            "leave_min": 134.6,
+            "leave_str": "12:45",
             "late_risk": true,
             "effective_tier": "wall",
             "tier_label": "壁摊",
@@ -2836,44 +2965,12 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 85.1,
-                "y": 65.5
+                "x": 60.6,
+                "y": 24.5
               },
               {
-                "x": 85.1,
-                "y": 65.2
-              },
-              {
-                "x": 75.34,
-                "y": 65.2
-              },
-              {
-                "x": 75.34,
-                "y": 56.3
-              },
-              {
-                "x": 71.06,
-                "y": 56.3
-              },
-              {
-                "x": 71.06,
-                "y": 45.25
-              },
-              {
-                "x": 68.82,
-                "y": 45.25
-              },
-              {
-                "x": 68.82,
-                "y": 25.2
-              },
-              {
-                "x": 59.07,
-                "y": 25.2
-              },
-              {
-                "x": 59.07,
-                "y": 23.65
+                "x": 60.6,
+                "y": 24.5
               }
             ]
           },
@@ -2911,10 +3008,10 @@
             "leg_meters": 37,
             "leg_mins": 0.9,
             "queue_mins": 4,
-            "eta_min": 139.3,
-            "eta_str": "12:49",
-            "leave_min": 143.2,
-            "leave_str": "12:53",
+            "eta_min": 135.5,
+            "eta_str": "12:46",
+            "leave_min": 139.4,
+            "leave_str": "12:49",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -2981,10 +3078,10 @@
             "leg_meters": 144,
             "leg_mins": 3.4,
             "queue_mins": 31,
-            "eta_min": 146.6,
-            "eta_str": "12:57",
-            "leave_min": 178.0,
-            "leave_str": "13:28",
+            "eta_min": 142.8,
+            "eta_str": "12:53",
+            "leave_min": 174.2,
+            "leave_str": "13:24",
             "late_risk": true,
             "effective_tier": "shutter",
             "tier_label": "门摊",
@@ -3056,10 +3153,10 @@
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 185.0,
-            "eta_str": "13:35",
-            "leave_min": 190.8,
-            "leave_str": "13:41",
+            "eta_min": 181.2,
+            "eta_str": "13:31",
+            "leave_min": 187.0,
+            "leave_str": "13:37",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -3109,10 +3206,10 @@
             "leg_meters": 650,
             "leg_mins": 15.0,
             "queue_mins": 3,
-            "eta_min": 205.8,
-            "eta_str": "13:56",
-            "leave_min": 208.9,
-            "leave_str": "13:59",
+            "eta_min": 202.0,
+            "eta_str": "13:52",
+            "leave_min": 205.1,
+            "leave_str": "13:55",
             "late_risk": true,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -3162,10 +3259,10 @@
             "leg_meters": 180,
             "leg_mins": 5.0,
             "queue_mins": 17,
-            "eta_min": 213.9,
-            "eta_str": "14:04",
-            "leave_min": 230.9,
-            "leave_str": "14:21",
+            "eta_min": 210.1,
+            "eta_str": "14:00",
+            "leave_min": 227.1,
+            "leave_str": "14:17",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -3189,9 +3286,9 @@
             "message": "午后票提示：12:30 入场时 Shutter Alpha 等高热/门摊大概率已完售，建议排队前先刷新 X 实时完售情报。"
           }
         ],
-        "total_meters": 1449,
-        "total_mins": 111,
-        "total_walk_mins": 35,
+        "total_meters": 1291,
+        "total_mins": 107,
+        "total_walk_mins": 31,
         "total_queue_mins": 76,
         "transfers": 3
       }
@@ -3434,21 +3531,62 @@
         "ticket_type": "early",
         "ticket_label": "早鸟票 (10:30)",
         "start_clock": "10:30",
-        "finish_clock": "13:09",
+        "finish_clock": "13:07",
         "entry": {
-          "id": "e1_galleria",
-          "label": "東1 ガレリア入口（东馆常规入口）",
+          "id": "b3",
+          "day": 1,
+          "priority": "A",
+          "bought": false,
+          "route_order": 1,
+          "artist": "East2 Island",
+          "handle": "@sample_b3",
+          "circle": "Circle b3",
+          "hall": "東2",
           "map_id": "e123",
-          "hall": "東1",
-          "x": 85.1,
-          "y": 69.0,
-          "ax": 85.1,
-          "ay": 65.5,
-          "days": [
-            1,
-            2,
-            3
-          ]
+          "booth": "東2 ス-27ab",
+          "is_wall": false,
+          "booth_tier": "",
+          "is_double_space": true,
+          "is_r18": false,
+          "menu_ready": false,
+          "venue_only": false,
+          "followers": 15000,
+          "post_likes": 1800,
+          "post_retweets": 0,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 66.59,
+          "y": 31.35,
+          "ax": 65.97,
+          "ay": 31.35
+        },
+        "exit": {
+          "id": "b4",
+          "day": 1,
+          "priority": "A",
+          "bought": false,
+          "route_order": 0,
+          "artist": "East7 Corner",
+          "handle": "@sample_b4",
+          "circle": "Circle b4",
+          "hall": "東7",
+          "map_id": "e7",
+          "booth": "東7 I-01a",
+          "is_wall": false,
+          "booth_tier": "",
+          "is_double_space": false,
+          "is_r18": false,
+          "menu_ready": false,
+          "venue_only": false,
+          "followers": 22000,
+          "post_likes": 3200,
+          "post_retweets": 0,
+          "post_bookmarks": 0,
+          "queue_mins_override": 0,
+          "x": 27.05,
+          "y": 49.05,
+          "ax": 28.33,
+          "ay": 49.05
         },
         "steps": [
           {
@@ -3482,13 +3620,13 @@
               "ax": 65.97,
               "ay": 31.35
             },
-            "leg_meters": 123,
-            "leg_mins": 2.2,
+            "leg_meters": 0,
+            "leg_mins": 0,
             "queue_mins": 5,
-            "eta_min": 2.2,
-            "eta_str": "10:32",
-            "leave_min": 6.8,
-            "leave_str": "10:37",
+            "eta_min": 0.0,
+            "eta_str": "10:30",
+            "leave_min": 4.6,
+            "leave_str": "10:35",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -3504,32 +3642,8 @@
             "via": "",
             "corridor_pts": [
               {
-                "x": 85.1,
-                "y": 65.5
-              },
-              {
-                "x": 85.1,
-                "y": 65.2
-              },
-              {
-                "x": 75.34,
-                "y": 65.2
-              },
-              {
-                "x": 75.34,
-                "y": 56.3
-              },
-              {
-                "x": 71.06,
-                "y": 56.3
-              },
-              {
-                "x": 71.06,
-                "y": 45.25
-              },
-              {
                 "x": 65.97,
-                "y": 45.25
+                "y": 31.35
               },
               {
                 "x": 65.97,
@@ -3571,10 +3685,10 @@
             "leg_meters": 144,
             "leg_mins": 2.6,
             "queue_mins": 37,
-            "eta_min": 9.4,
-            "eta_str": "10:39",
-            "leave_min": 46.4,
-            "leave_str": "11:16",
+            "eta_min": 7.2,
+            "eta_str": "10:37",
+            "leave_min": 44.2,
+            "leave_str": "11:14",
             "late_risk": false,
             "effective_tier": "shutter",
             "tier_label": "门摊",
@@ -3646,10 +3760,10 @@
             "leg_meters": 520,
             "leg_mins": 18.8,
             "queue_mins": 24,
-            "eta_min": 65.2,
-            "eta_str": "11:35",
-            "leave_min": 89.2,
-            "leave_str": "11:59",
+            "eta_min": 63.0,
+            "eta_str": "11:33",
+            "leave_min": 87.0,
+            "leave_str": "11:57",
             "late_risk": true,
             "effective_tier": "corporate",
             "tier_label": "企业",
@@ -3699,10 +3813,10 @@
             "leg_meters": 180,
             "leg_mins": 7.2,
             "queue_mins": 3,
-            "eta_min": 96.4,
-            "eta_str": "12:06",
-            "leave_min": 99.5,
-            "leave_str": "12:10",
+            "eta_min": 94.2,
+            "eta_str": "12:04",
+            "leave_min": 97.3,
+            "leave_str": "12:07",
             "late_risk": false,
             "effective_tier": "island",
             "tier_label": "岛摊",
@@ -3752,10 +3866,10 @@
             "leg_meters": 450,
             "leg_mins": 32.0,
             "queue_mins": 15,
-            "eta_min": 131.5,
-            "eta_str": "12:42",
-            "leave_min": 146.1,
-            "leave_str": "12:56",
+            "eta_min": 129.3,
+            "eta_str": "12:39",
+            "leave_min": 143.9,
+            "leave_str": "12:54",
             "late_risk": true,
             "effective_tier": "wall",
             "tier_label": "壁摊",
@@ -3805,10 +3919,10 @@
             "leg_meters": 280,
             "leg_mins": 7.0,
             "queue_mins": 6,
-            "eta_min": 153.1,
-            "eta_str": "13:03",
-            "leave_min": 158.9,
-            "leave_str": "13:09",
+            "eta_min": 150.9,
+            "eta_str": "13:01",
+            "leave_min": 156.7,
+            "leave_str": "13:07",
             "late_risk": true,
             "effective_tier": "corner",
             "tier_label": "岛角",
@@ -3829,18 +3943,18 @@
           {
             "level": "danger",
             "code": "peak_west_to_east",
-            "message": "高峰跨馆预警：第 #5 站（12:42 前后）存在西馆→东馆单向移动，高峰期可能耗时 30 分钟以上，建议调整当日入口优先东馆。"
+            "message": "高峰跨馆预警：第 #5 站（12:39 前后）存在西馆→东馆单向移动，高峰期可能耗时 30 分钟以上，建议优先安排东馆摊位。"
           },
           {
             "level": "warn",
             "code": "late_sellout",
-            "message": "完售风险提示：#5Shutter Beta(12:42) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
+            "message": "完售风险提示：#5Shutter Beta(12:39) 预计到达时间偏晚，有较高完售/长队风险，可在下方拖拽微调顺序。"
           }
         ],
-        "total_meters": 1697,
-        "total_mins": 159,
-        "total_walk_mins": 70,
-        "total_queue_mins": 89,
+        "total_meters": 1574,
+        "total_mins": 157,
+        "total_walk_mins": 68,
+        "total_queue_mins": 90,
         "transfers": 4
       }
     },
@@ -4083,21 +4197,8 @@
         "ticket_label": "早鸟票 (10:30)",
         "start_clock": "10:30",
         "finish_clock": "10:30",
-        "entry": {
-          "id": "e1_galleria",
-          "label": "東1 ガレリア入口（东馆常规入口）",
-          "map_id": "e123",
-          "hall": "東1",
-          "x": 85.1,
-          "y": 69.0,
-          "ax": 85.1,
-          "ay": 65.5,
-          "days": [
-            1,
-            2,
-            3
-          ]
-        },
+        "entry": null,
+        "exit": null,
         "steps": [],
         "warnings": [],
         "total_meters": 0,

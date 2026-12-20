@@ -267,7 +267,6 @@ def init_db(db_path: Path | None = None) -> None:
                     google_sheet_tab TEXT NOT NULL DEFAULT 'booths',
                     auto_sync_sheet INTEGER NOT NULL DEFAULT 0,
                     planner_weights TEXT NOT NULL DEFAULT '{}',
-                    venue_choices TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
                 );
 
@@ -328,8 +327,6 @@ def init_db(db_path: Path | None = None) -> None:
             upgrade_sheet_settings(conn, settings_cols)
             if "planner_weights" not in settings_cols:
                 conn.execute("ALTER TABLE user_settings ADD COLUMN planner_weights TEXT NOT NULL DEFAULT '{}'")
-            if "venue_choices" not in settings_cols:
-                conn.execute("ALTER TABLE user_settings ADD COLUMN venue_choices TEXT NOT NULL DEFAULT '{}'")
 
             booth_cols = {r["name"] for r in conn.execute("PRAGMA table_info(booths)").fetchall()}
             booth_migrations = [
@@ -596,7 +593,7 @@ def project_route_order(booths, day, plan):
 def read_booths_and_plans(conn, user_id, config, *, include_unassigned=False):
     event = config["event_code"]
     rows = conn.execute(
-        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, id",
+        "SELECT * FROM booths WHERE user_id = ? AND (event_code = ? OR (? AND event_code = '')) ORDER BY day, rowid",
         (user_id, event, include_unassigned),
     )
     booths = [_row_to_booth(row, config) for row in rows]
@@ -605,7 +602,8 @@ def read_booths_and_plans(conn, user_id, config, *, include_unassigned=False):
     )}
     current = [booth for booth in booths if booth["event_code"] == event]
     for day, plan in plans.items():
-        project_route_order(current, day, plan)
+        if not plan.get("implicit"):
+            project_route_order(current, day, plan)
     return booths, plans
 
 
@@ -898,11 +896,14 @@ def _update_route_membership(conn, before, after):
         if row["day"] == new_day:
             known = set(ordered)
             others = conn.execute(
-                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=? AND priority!='NONE' AND id!=? ORDER BY id",
+                "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=? AND priority!='NONE' AND id!=? ORDER BY rowid",
                 (user_id, event, new_day, booth_id),
             )
             ordered.extend(other["id"] for other in others if other["id"] not in known)
             ordered.append(booth_id)
+            plan['insert_id'] = booth_id
+        elif plan.get('insert_id') == booth_id:
+            plan.pop('insert_id')
         if ordered != plan["ordered_ids"]:
             plan["ordered_ids"] = ordered
             plan["revision"] += 1
@@ -919,6 +920,8 @@ def _protect_route(conn, user_id, event, ids, day=0, *, legacy=False):
         if day and day != row["day"]:
             continue
         if legacy:
+            if json.loads(row["plan"]).get("implicit"):
+                continue
             if ids and not any(record["id"] in ids for record in conn.execute(
                 "SELECT id FROM booths WHERE user_id=? AND event_code=? AND day=?", (user_id, event, row["day"]),
             )):
@@ -1357,54 +1360,6 @@ def save_planner_weights(user_id: str, weights: dict[str, Any], db_path: Path | 
             """,
             (user_id, encoded, _utcnow()),
         )
-
-
-def read_venue_choices(conn: sqlite3.Connection, user_id: str, event_code: str) -> dict[str, Any]:
-    row = conn.execute("SELECT venue_choices FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
-    if row is None:
-        return {"starts": {}, "ends": {}, "orders": {}}
-    try:
-        all_choices = json.loads(row["venue_choices"])
-    except (ValueError, TypeError):
-        all_choices = {}
-    stored = all_choices.get(event_code) if isinstance(all_choices, dict) else None
-    if not isinstance(stored, dict):
-        return {"starts": {}, "ends": {}, "orders": {}}
-    return {
-        "starts": stored.get("starts") if isinstance(stored.get("starts"), dict) else {},
-        "ends": stored.get("ends") if isinstance(stored.get("ends"), dict) else {},
-        "orders": stored.get("orders") if isinstance(stored.get("orders"), dict) else {},
-    }
-
-
-def get_venue_choices(user_id: str, event_code: str, db_path: Path | None = None) -> dict[str, Any]:
-    init_db(db_path)
-    with _DB_LOCK, get_conn(db_path) as conn:
-        return read_venue_choices(conn, user_id, event_code)
-
-
-def save_venue_choices(user_id: str, event_code: str, choices: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
-    if not isinstance(choices, dict):
-        raise ValueError("分馆选择必须为对象")
-    init_db(db_path)
-    with _DB_LOCK, get_conn(db_path) as conn:
-        row = conn.execute("SELECT venue_choices FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
-        try:
-            stored = json.loads(row["venue_choices"]) if row is not None and row["venue_choices"] else {}
-        except (ValueError, TypeError):
-            stored = {}
-        if not isinstance(stored, dict):
-            stored = {}
-        stored[event_code] = choices
-        conn.execute(
-            """
-            INSERT INTO user_settings (user_id, venue_choices, updated_at) VALUES (?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-                venue_choices=excluded.venue_choices, updated_at=excluded.updated_at
-            """,
-            (user_id, json.dumps(stored, ensure_ascii=False, allow_nan=False), _utcnow()),
-        )
-        return read_venue_choices(conn, user_id, event_code)
 
 
 def get_user_settings(user_id: str, db_path: Path | None = None) -> dict[str, Any]:

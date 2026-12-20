@@ -46,7 +46,7 @@ class RouteEditorStateTests(unittest.TestCase):
           const {editor, requests, saved} = open(sample(edit));
           assert.equal(editor.changes().order, true);
           await editor.save();
-          assert.deepEqual(requests, [{request_id: 1, day: 1, entry: 'north', ticket: 'pm',
+          assert.deepEqual(requests, [{request_id: 1, day: 1, ticket: 'pm',
             ordered_ids: keys, version: 'plan-a', locks: [], unlocked: []}]);
           assert.deepEqual(saved, [true]);
         }
@@ -92,7 +92,7 @@ class RouteEditorStateTests(unittest.TestCase):
           editor.prefer('right');
           await Promise.all([editor.save(), editor.save()]);
           assert.equal(requests.length, 1);
-          assert.deepEqual(reads, [{day: 1, entryId: 'north', ticketType: 'pm'}]);
+          assert.deepEqual(reads, [{day: 1, ticketType: 'pm'}]);
           assert.equal(displayed.length, 1);
           assert.equal(displayed[0].ticket_type, failRead ? 'early' : 'pm');
           assert.equal(displayed[0].preferred_side, 'right');
@@ -120,7 +120,7 @@ class RouteEditorStateTests(unittest.TestCase):
           const body = requests.at(-1);
           assert.deepEqual(body.ordered_ids, draft.steps.map(step => step.booth_id));
           assert.equal(body.ticket, 'pm');
-          assert.equal(body.entry, 'north');
+          assert.ok(!('entry' in body));
           assert.equal(body.side_version, 'side-a');
           assert.equal(body.preferred_side, 'right');
           assert.deepEqual(saved, [true]);
@@ -151,14 +151,14 @@ class RouteEditorStateTests(unittest.TestCase):
     def test_stale_preview_and_confirmation_retain_draft(self):
         self.run_js(r"""
         for (const phase of ['preview', 'confirm']) {
-          for (const field of ['request_id', 'day', 'entry', 'ticket']) {
+          for (const field of ['request_id', 'day', 'ticket', 'missing_route']) {
             const {editor, provider, saved, reply} = open(sample({legacy: true}));
             const draft = editor.state.route;
             provider[phase + 'Route'] = async body => {
               const result = reply(body);
               if (field === 'request_id') result.request_id++;
               if (field === 'day') result.route.day++;
-              if (field === 'entry') result.route.entry = {id: 'west'};
+              if (field === 'missing_route') result.route = null;
               if (field === 'ticket') result.route.ticket_type = 'early';
               return result;
             };

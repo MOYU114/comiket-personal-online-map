@@ -85,7 +85,7 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
     const ui = window.__COMIKET_UI__;
     return ui?.day === target && ui.route?.day === target && !ui.routeLoading;
   }, day);
-  const checkPlan = async ({ day, ids, locks, ticket, entry }) => {
+  const checkPlan = async ({ day, ids, locks, ticket }) => {
     await waitDay(day);
     assert.deepEqual(await order(), ids);
     assert.deepEqual(await page.evaluate(() => {
@@ -96,13 +96,13 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
       };
     }), { ids, locks, invalid: [], fixed: true, side: "right", draft: null });
     assert.equal(await page.inputValue("#ticketSelect"), ticket);
-    assert.equal(await page.inputValue("#entrySelect"), entry);
+    assert.equal(await page.locator("#entrySelect").count(), 0);
   };
   const record = id => page.evaluate(key => {
     const { day, booth, budget } = window.__COMIKET_UI__.booths.find(item => item.id === key);
     return { day, booth, budget };
   }, id);
-  const first = { day: 1, ids: expected, locks: [initial.slice(0, 2), initial.slice(1, 3)], ticket: "pm", entry: "e1_wall" };
+  const first = { day: 1, ids: expected, locks: [initial.slice(0, 2), initial.slice(1, 3)], ticket: "pm" };
   const locked = initial[2];
   const unlocked = initial[4];
   await page.click('.day-tab[data-day="2"]');
@@ -114,7 +114,7 @@ async function exerciseBoothMoves(page, { mobile, click, order, initial, expecte
   await click('[data-lock-index="0"]');
   await click('[data-edit-action="save"]');
   await page.waitForSelector("#routeEditControls", { state: "hidden" });
-  const second = { day: 2, ids: reversed, locks: [reversed], ticket: "early", entry: "e1_galleria" };
+  const second = { day: 2, ids: reversed, locks: [reversed], ticket: "early" };
   await checkPlan(second);
 
   await page.click('.day-tab[data-day="1"]');
@@ -252,8 +252,7 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await order(), initial);
     await page.selectOption("#ticketSelect", "pm");
     await page.waitForFunction(() => window.__COMIKET_UI__.route.start_clock === "12:30");
-    await setSelectValue("#entrySelect", "e1_wall");
-    await page.waitForFunction(() => window.__COMIKET_UI__.route.entry.id === "e1_wall");
+    await page.waitForFunction(() => window.__COMIKET_UI__.route.steps[0].leg_meters === 0);
     if (!mobile) {
       await page.locator('.route-step[data-idx="0"]').dragTo(page.locator('.route-step[data-idx="2"]'));
       await wait();
@@ -300,7 +299,7 @@ async function exercise(browser, data, mobile) {
     assert.deepEqual(await order(), expected);
     assert.equal(await page.locator(".is-locked").count(), 2);
     assert.equal(await page.inputValue("#ticketSelect"), "pm");
-    assert.equal(await page.inputValue("#entrySelect"), "e1_wall");
+    assert.equal(await page.locator("#entrySelect").count(), 0);
     assert.match(await page.textContent("#routePlanLabel"), /右行优先/);
     if (!mobile) assert.equal(commits, 2);
     await exerciseBoothMoves(page, { mobile, click, order, initial, expected });
@@ -419,7 +418,7 @@ async function exercisePhase3(browser, data, mobile) {
     }));
     assert(counts.cells > 0 && counts.separators === 0 && counts.labels > 0, "cell overlay missing");
     assert(counts.laneLines >= 2 && counts.laneArrows > 0, "bidirectional lanes missing");
-    assert.equal(counts.strategies, 3);
+    assert.equal(counts.strategies, 4);
     assert.equal(counts.explore, 0);
     assert(counts.labels >= 100, "labels should cover every corridor segment and block");
     assert(counts.laneSides.some(item => item.axis === "horizontal" && item.a && item.b), "transverse corridor should label both sides");

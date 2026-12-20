@@ -29,7 +29,7 @@ def ids(route):
 
 
 def payload(route, **changes):
-    body = dict(day=route["day"], entry=route["entry"]["id"], ticket=route["ticket_type"],
+    body = dict(day=route["day"], ticket=route["ticket_type"],
                 version=route["edit"]["version"], ordered_ids=ids(route), locks=route["edit"]["locks"])
     return {**body, **changes}
 
@@ -76,6 +76,10 @@ class RouteEditorTests(unittest.TestCase):
         self.assertFalse(original["edit"]["fixed"])
         self.assertFalse(original["edit"]["legacy"])
         self.assertEqual(original["preferred_side"], "left")
+        snapshot = self.saved()
+        self.assertTrue(snapshot['implicit'])
+        self.assertEqual(snapshot['ordered_ids'], ids(original))
+        self.assertEqual(snapshot['revision'], 0)
         side = dict(day=1, preferred_side="right", side_version=original["edit"]["side_version"])
         right = self.edit(side, True)["route"]
         self.assertFalse(right["edit"]["fixed"])
@@ -83,7 +87,7 @@ class RouteEditorTests(unittest.TestCase):
         self.assertEqual(right["steps"], original["steps"])
         self.assertEqual(route_plan.read_route(self.uid, 2)["preferred_side"], "right")
         self.assertEqual(route_plan.read_route("other")["preferred_side"], "left")
-        self.assertFalse(self.saved())
+        self.assertEqual(self.saved(), snapshot)
         with self.assertRaises(route_plan.RouteConflict):
             self.edit({**payload(right), **side}, True)
         with db.get_conn() as conn:
@@ -91,7 +95,7 @@ class RouteEditorTests(unittest.TestCase):
         mixed = payload(right, preferred_side="left", side_version=right["edit"]["side_version"])
         with self.assertRaises(sqlite3.IntegrityError):
             self.edit(mixed, True)
-        self.assertFalse(self.saved())
+        self.assertEqual(self.saved(), snapshot)
         self.assertEqual(route_plan.read_route(self.uid), right)
         with db.get_conn() as conn:
             conn.execute("DROP TRIGGER reject_side")
@@ -121,7 +125,7 @@ class RouteEditorTests(unittest.TestCase):
         planned = result["route"]
         expected = self.ids[:4] + self.ids[6:8] + self.ids[4:6] + self.ids[8:]
         self.assertEqual(ids(planned), expected)
-        self.assertEqual(result["groups"][0]["boundaries"], ["入口衔接", "出口衔接"])
+        self.assertEqual(result["groups"][0]["boundaries"], ["前段衔接", "后段衔接"])
         self.assertNotEqual(planned["steps"][8]["corridor_pts"], self.route["steps"][8]["corridor_pts"])
         expected[6:8] = reversed(expected[6:8])
         changed = self.edit(payload(planned, ordered_ids=expected), True)["route"]
@@ -135,8 +139,13 @@ class RouteEditorTests(unittest.TestCase):
             self.assertEqual(result["request_id"], 9)
             self.assertEqual([(group["first"], group["last"]) for group in result["groups"]], [(3, 5), (10, 12), (17, 18)])
             steps = result["route"]["steps"]
-            for start, end in ((2, 5), (9, 12), (16, 18)):
-                self.assertCountEqual(ids(result["route"])[start:end], self.ids[start:end])
+            slots = [i for i, key in enumerate(self.ids) if key in selection]
+            planned = ids(result['route'])
+            self.assertCountEqual([planned[i] for i in slots], set(selection))
+            if strategy == 'strict':
+                ranks = ['SABC'.index(steps[i]['booth']['priority']) for i in slots]
+                self.assertEqual(ranks, sorted(ranks))
+                self.assertNotEqual(set(planned[2:5]), set(self.ids[2:5]))
             for start, end in ((0, 2), (5, 9), (12, 16), (18, 19)):
                 self.assertEqual(ids(result["route"])[start:end], self.ids[start:end])
                 for index in range(start + 1, end):
@@ -145,8 +154,12 @@ class RouteEditorTests(unittest.TestCase):
                 current = self.edit(payload(self.route, strategy=strategy, selected_ids=chosen))["route"]
                 self.assertCountEqual(ids(current), self.ids)
         selection.remove(self.ids[10])
-        split = self.edit(payload(self.route, strategy="strict", selected_ids=selection))["groups"]
-        self.assertEqual([item["first"] for item in split if "没有相邻" in item["reason"]], [10, 12])
+        split = self.edit(payload(self.route, strategy="strict", selected_ids=selection))
+        self.assertFalse(any('没有相邻' in item['reason'] for item in split['groups']))
+        self.assertEqual(ids(split['route'])[10], self.ids[10])
+        sparse_ranks = ['SABC'.index(step['booth']['priority']) for step in split['route']['steps']
+                        if step['booth_id'] in selection]
+        self.assertEqual(sparse_ranks, sorted(sparse_ranks))
         self.assertFalse(self.saved())
         self.assertEqual(self.route, route_plan.read_route(self.uid))
 
@@ -240,7 +253,7 @@ class RouteEditorTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.edit(payload(self.route, ordered_ids=invalid), True)
         for extra in (dict(day=0), dict(day=True), dict(locks=[[1, 2]]), dict(locks=[self.ids[:2]] * 2),
-                      dict(entry="invalid"), dict(ticket="invalid"), dict(locks=[{"pair": self.ids[:2], "path": []}]),
+                      dict(ticket="invalid"), dict(locks=[{"pair": self.ids[:2], "path": []}]),
                       dict(corridor_pts=[[-2, 100]]), dict(preferred_side="unknown"), dict(strategy="smart")):
             with self.assertRaises(ValueError):
                 self.edit(payload(self.route, **extra), True)
@@ -262,7 +275,7 @@ class RouteEditorTests(unittest.TestCase):
         self.assertEqual(saved, route_plan.read_route(self.uid))
         self.assertEqual(saved["start_clock"], "12:30")
         self.assertEqual(route_plan.read_route(self.uid, 2)["start_clock"], "10:30")
-        self.assertEqual(saved["entry"]["id"], "E1a")  # 旧 e1_wall 自动迁移到新门位
+        self.assertEqual(saved["entry"]["id"], ids(saved)[0])
         self.assertIn(saved["ticket_label"], exporter.generate_markdown(user_id=self.uid))
         self.assertTrue(route_plan.read_route(self.uid, 1, "e1_galleria", "early")["edit"]["context_changed"])
 
@@ -478,11 +491,11 @@ class RouteEditorTests(unittest.TestCase):
             stale = call("route/confirm", payload(locked), status=409)
             self.assertEqual(stale["code"], "ROUTE_CONFLICT")
             body = payload(current)
-            del body["entry"], body["ticket"]
+            del body["ticket"]
             draft = call("route/preview", body)["route"]
             for route in (current, draft):
                 self.assertEqual(ids(route), self.ids)
-                self.assertEqual((route["entry"]["id"], route["ticket_type"], route["start_clock"]), ("E1a", "pm", "12:30"))
+                self.assertEqual((route["entry"]["id"], route["ticket_type"], route["start_clock"]), (ids(route)[0], "pm", "12:30"))
                 self.assertEqual(route["edit"]["locks"], locked["edit"]["locks"])
                 self.assertEqual(route["steps"][1]["corridor_pts"], locked["steps"][1]["corridor_pts"])
             self.assertEqual(backup.call_count, 2)

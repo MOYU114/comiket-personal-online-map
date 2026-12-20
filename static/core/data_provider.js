@@ -382,8 +382,13 @@
     };
   }
 
-  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", entriesByDay = {}, plannerWeights = null,
-    visitStartsByDay = {}, visitEndsByDay = {}, orderedIdsByDay = {}, routes = {} } = {}) {
+  function dayOrder(booths, day) {
+    return booths.filter(b => b.day === day && b.priority !== "NONE").sort((a, b) =>
+      (a.route_order || Infinity) - (b.route_order || Infinity)).map(b => b.id);
+  }
+
+  function generateOfflineMarkdown(booths, config, { mode = "smart", ticketType = "early", plannerWeights = null,
+    orderedIdsByDay = {}, routes = {} } = {}) {
     const title = (config && config.event_name) || "Comiket Planner";
     const lines = [`# ${title} 参展清单（离线导出）`, ""];
     for (const day of [1, 2, 3]) {
@@ -391,14 +396,12 @@
       if (!dayBooths.length) continue;
       const route = routes[day] || routerMod.planRoute(booths, {
         day,
-        entryId: entriesByDay[day] || null,
         mode,
         ticketType,
         config,
         plannerWeights,
-        visitStarts: visitStartsByDay[day],
-        visitEnds: visitEndsByDay[day],
-        orderedIds: orderedIdsByDay[day],
+        keepCompleted: true,
+        orderedIds: orderedIdsByDay[day] ?? dayOrder(booths, day),
       });
       lines.push(`## Day ${day}（${route.steps.length} 摊 · 已知步行 ${route.total_meters}m · 预计结束 ${route.finish_clock}）`, "");
       if (route.preferred_side) lines.push(route.preferred_side === "right" ? "右行优先" : "左行优先");
@@ -410,8 +413,6 @@
         const b = s.booth;
         const chk = b.bought ? "x" : " ";
         if (s.cross_hall) lines.push(`> 跨馆移动：${s.via}（${s.transfer_meters ?? s.leg_meters}m / ${s.transfer_mins ?? s.leg_mins}分）`);
-        if (s.arrival) lines.push(s.arrival.mode === "pending" ? `> ${s.arrival.reason} · 首段待定` : `> ${s.arrival.label}${s.arrival.status === "unverified" ? "（未核实）" : ""} · 馆内首段 ${s.approach_meters}m / ${s.approach_mins}分`);
-        if (s.departure && s.departure.mode !== "none") lines.push(`> 本次出馆：${s.departure.label}${s.departure.status === "unverified" ? "（未核实）" : ""} · 出馆步行 ${s.exit_meters}m / ${s.exit_mins}分`);
         lines.push(`- [${chk}] #${s.order} [${b.priority}] **${b.artist}** (${b.booth}) · ETA ${s.eta_str}${b.budget ? ` · ¥${b.budget}` : ""}`);
       }
       lines.push("");
@@ -642,24 +643,21 @@
         const current = () => epoch === root.ComiketStartup?.epoch && String(uid) === userId();
         const row = await root.ComiketDrafts.readPlan({ id: uid }, config, day, current);
         if (!current()) throw new Error("身份已变更");
-        const local = root.ComiketDrafts.rebuild(row, snap.booths, day, config, options.ticketType);
+        const local = root.ComiketDrafts.rebuild(row, snap.booths.filter(b => !b.event_code || b.event_code === config.event_code), day, config, options.ticketType);
         await emitStatus({ lastSyncedAt: snap.savedAt, pendingCount: snap.pending.length, offline: true });
         if (!current()) throw new Error("身份已变更");
         return local;
       }
       const mode = options.mode || "smart";
-      const entryId = options.entryId || null;
       const ticketType = options.ticketType || "early";
-      const route = router.planRoute(snap.booths, {
+      const booths = snap.booths.filter(b => !b.event_code || b.event_code === config.event_code);
+      const route = router.planRoute(booths, {
         day,
-        entryId,
         mode,
         ticketType,
         config,
         keepCompleted: true,
-        visitStarts: options.visitStarts || null,
-        visitEnds: options.visitEnds || null,
-        orderedIds: options.orderedIds || null,
+        orderedIds: options.orderedIds ?? dayOrder(booths, day),
       });
       route.offline = true;
       route.warnings = Array.isArray(route.warnings) ? route.warnings : [];
@@ -1001,37 +999,40 @@
         if (store && uid && Array.isArray(d.booths)) await cacheBoothList(uid, d.booths);
         return d.booths || [];
       },
-      async saveRouteOrder(day, orderedIds, entry, ticket, visitStarts, visitEnds) {
+      async saveRouteOrder(day, orderedIds, ticket) {
         return req("/api/route/order", {
           method: "POST",
-          body: JSON.stringify({ day, ordered_ids: orderedIds, entry, ticket, visit_starts: visitStarts, visit_ends: visitEnds }),
+          body: JSON.stringify({ day, ordered_ids: orderedIds, ticket }),
         });
       },
-      async previewRoute(body) {
+      async previewRoute(body, { signal } = {}) {
         const ui = root.__COMIKET_UI__;
         if ((isBrowserOffline() || ui?.authState === "offline") && routePlans?.previewLocal) {
           if (!ui?.user || !ui.route || ui.day !== body.day || ui.route.day !== body.day) throw new Error("请先加载当天动线");
           return routePlans.previewLocal(body, ui.booths, ui.route, ui.config);
         }
-        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body) });
+        return req("/api/route/preview", { method: "POST", body: JSON.stringify(body), signal });
       },
       async confirmRoute(body) {
-        return req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+        const uid = userId();
+        const result = await req("/api/route/confirm", { method: "POST", body: JSON.stringify(body) });
+        if (store && uid && uid === userId() && Array.isArray(result.booths)) await cacheBoothList(uid, result.booths);
+        return result;
       },
-      async planRoute({ day = 1, entryId = "", mode = "smart", ticketType = "", visitStarts, visitEnds, orderedIds } = {}) {
+      async planRoute({ day = 1, mode = "smart", ticketType = "", orderedIds } = {}) {
         try {
-          if (visitStarts || visitEnds || orderedIds) {
+          if (orderedIds) {
             return await req("/api/route", {
               method: "POST",
-              body: JSON.stringify({ day, entry: entryId, mode, ticket: ticketType, visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds }),
+              body: JSON.stringify({ day, mode, ticket: ticketType, ordered_ids: orderedIds }),
             });
           }
-          const qs = new URLSearchParams({ day: String(day), entry: entryId || "", mode, ticket: ticketType || "" });
+          const qs = new URLSearchParams({ day: String(day), mode, ticket: ticketType || "" });
           return await req(`/api/route?${qs.toString()}`);
         } catch (err) {
           if (store && isNetworkError(err)) {
             try {
-              return await offlinePlanRoute({ day, entryId, mode, ticketType, visitStarts, visitEnds, orderedIds });
+              return await offlinePlanRoute({ day, mode, ticketType, orderedIds });
             } catch (offlineErr) {
               if (offlineErr && offlineErr.message) throw offlineErr;
             }
@@ -1042,21 +1043,13 @@
       async getPlannerWeights() {
         return req("/api/settings/planner");
       },
-      async loadVenueChoices() {
-        const data = await req("/api/venue/choices");
-        return data.choices || { starts: {}, ends: {}, orders: {} };
-      },
-      async saveVenueChoices(choices) {
-        const data = await req("/api/venue/choices", { method: "POST", body: JSON.stringify(choices || {}) });
-        return data.choices || { starts: {}, ends: {}, orders: {} };
-      },
       async savePlannerWeights(weights) {
         return req("/api/settings/planner", { method: "POST", body: JSON.stringify({ weights }) });
       },
-      async previewPlannerWeights(weights, { day = 1, entryId = "", mode = "smart", ticketType, visitStarts, visitEnds } = {}) {
+      async previewPlannerWeights(weights, { day = 1, mode = "smart", ticketType } = {}) {
         return req("/api/settings/planner", {
           method: "POST",
-          body: JSON.stringify({ weights, preview: true, day, entry: entryId || "", mode, ticket: ticketType, visit_starts: visitStarts, visit_ends: visitEnds }),
+          body: JSON.stringify({ weights, preview: true, day, mode, ticket: ticketType }),
         });
       },
       async importCsvText(csvText, { replace = false } = {}) {
@@ -1067,12 +1060,11 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
       },
-      async exportMarkdown({ mode = "smart", ticketType = "", entriesByDay = {}, visitStartsByDay, visitEndsByDay, orderedIdsByDay } = {}) {
+      async exportMarkdown({ mode = "smart", ticketType = "", orderedIdsByDay } = {}) {
         const qs = new URLSearchParams({ mode, ticket: ticketType });
-        for (const d of [1, 2, 3]) if (entriesByDay[d]) qs.set(`entry_${d}`, entriesByDay[d]);
-        const res = visitStartsByDay || visitEndsByDay || orderedIdsByDay ? await req("/api/export/markdown", {
+        const res = orderedIdsByDay ? await req("/api/export/markdown", {
           method: "POST",
-          body: JSON.stringify({ ...Object.fromEntries(qs), visit_starts_by_day: visitStartsByDay, visit_ends_by_day: visitEndsByDay, ordered_ids_by_day: orderedIdsByDay }),
+          body: JSON.stringify({ ...Object.fromEntries(qs), ordered_ids_by_day: orderedIdsByDay }),
         }) : await req(`/api/export/markdown?${qs.toString()}`);
         return res.markdown || "";
       },
@@ -1375,7 +1367,7 @@
     }
 
     async function eventRows(event) {
-      const rows = await driver.query("SELECT * FROM booths WHERE event_code = ? ORDER BY day ASC, route_order ASC, id ASC", [event]);
+      const rows = await driver.query("SELECT * FROM booths WHERE event_code = ? ORDER BY day ASC, route_order ASC, rowid ASC", [event]);
       return (rows || []).map(_rowToBooth);
     }
 
@@ -1609,33 +1601,6 @@
       }
     }
 
-    async function loadVenueChoices() {
-      await ensureInit();
-      const event = (await loadConfig()).event_code || "";
-      try {
-        const parsed = JSON.parse(await _getMeta(`venue_choices:${event}`) || "{}");
-        return parsed && typeof parsed === "object" ? {
-          starts: parsed.starts && typeof parsed.starts === "object" ? parsed.starts : {},
-          ends: parsed.ends && typeof parsed.ends === "object" ? parsed.ends : {},
-          orders: parsed.orders && typeof parsed.orders === "object" ? parsed.orders : {},
-        } : { starts: {}, ends: {}, orders: {} };
-      } catch (_) {
-        return { starts: {}, ends: {}, orders: {} };
-      }
-    }
-
-    async function saveVenueChoices(choices) {
-      await ensureInit();
-      const event = (await loadConfig()).event_code || "";
-      const normalized = {
-        starts: choices?.starts && typeof choices.starts === "object" ? choices.starts : {},
-        ends: choices?.ends && typeof choices.ends === "object" ? choices.ends : {},
-        orders: choices?.orders && typeof choices.orders === "object" ? choices.orders : {},
-      };
-      await _setMeta(`venue_choices:${event}`, JSON.stringify(normalized));
-      return normalized;
-    }
-
     async function getPlannerWeights() {
       await ensureInit();
       const saved = await _loadSavedPlannerWeights();
@@ -1673,27 +1638,29 @@
       }
     }
 
-    async function saveRouteOrder(day, orderedIds, entryId = null, ticketType = "early", visitStarts, visitEnds) {
+    async function saveRouteOrder(day, orderedIds, ticketType = "early") {
       await plans?.protect(day, null, true);
       await writeOrder(day, orderedIds);
       await _bumpSyncVersion();
       const booths = await listBooths();
-      const route = await planRoute({ day, entryId, mode: "custom", ticketType, visitStarts, visitEnds, orderedIds });
+      const route = await planRoute({ day, mode: "custom", ticketType, orderedIds });
       return { booths, route };
     }
 
     async function planRoute(options = {}, plannerWeights) {
       await ensureInit();
-      const { day = 1, entryId = null, mode = "smart", ticketType, visitStarts, visitEnds, orderedIds } = options;
+      const { day = 1, mode = "smart", ticketType, orderedIds } = options;
       if (plans) {
         const { route } = await plans.read({
-          day: day || 1, entry: entryId, mode, ticket: ticketType,
-          visit_starts: visitStarts, visit_ends: visitEnds, ordered_ids: orderedIds,
+          day: day || 1, mode, ticket: ticketType,
+          ordered_ids: orderedIds,
         }, plannerWeights);
         return route;
       }
-      return routerMod.planRoute(await listBooths(), {
-        day, entryId, mode, ticketType, config: await loadConfig(), plannerWeights: plannerWeights || await _loadSavedPlannerWeights(),
+      const booths = await listBooths();
+      return routerMod.planRoute(booths, {
+        keepCompleted:true, orderedIds:orderedIds ?? dayOrder(booths, day),
+        day, mode, ticketType, config: await loadConfig(), plannerWeights: plannerWeights || await _loadSavedPlannerWeights(),
       });
     }
 
@@ -1791,8 +1758,8 @@
       if (!plans) return generateOfflineMarkdown(booths, cfg, { ...opts, plannerWeights: await _loadSavedPlannerWeights() });
       const routes = {};
       for (const { day } of cfg.days) {
-        routes[day] = await planRoute({ ...opts, day, entryId: opts.entriesByDay?.[day],
-          visitStarts: opts.visitStartsByDay?.[day], visitEnds: opts.visitEndsByDay?.[day], orderedIds: opts.orderedIdsByDay?.[day] });
+        routes[day] = await planRoute({ ...opts, day,
+          orderedIds: opts.orderedIdsByDay?.[day] });
         if (routes[day].edit && routes[day].edit.invalid_locks.length) throw new Error("有失效的锁定路段，请修复后再导出");
       }
       return generateOfflineMarkdown(booths, cfg, { ...opts, routes });
@@ -1905,12 +1872,14 @@
         return route;
       }),
       ...(plans && {
-        previewRoute: serialized(async body => { await ensureInit(); return plans.preview(body); }),
+        previewRoute: serialized(async (body, { signal } = {}) => {
+          signal?.throwIfAborted();
+          await ensureInit();
+          return plans.preview(body, signal);
+        }),
         confirmRoute: write(plans.confirm),
       }),
       getPlannerWeights: serialized(getPlannerWeights),
-      loadVenueChoices: serialized(loadVenueChoices),
-      saveVenueChoices: serialized(saveVenueChoices),
       savePlannerWeights: serialized(savePlannerWeights),
       previewPlannerWeights: serialized(previewPlannerWeights),
       previewCsv: serialized(previewCsv),

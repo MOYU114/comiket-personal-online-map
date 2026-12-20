@@ -49,6 +49,14 @@
 .route-editor-modal .sim-control-bar,
 .route-editor-modal .mobile-sheet-backdrop { display: none !important; }
 .route-editor-modal .route-edit-controls { margin: 0; border-radius: 10px; }
+.route-endpoints {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; margin-block: 8px;
+}
+.route-endpoints label {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: center;
+  min-width: 0; font-weight: 600; white-space: nowrap;
+}
+.route-endpoints select { width: 100%; min-width: 0; min-height: 32px; text-overflow: ellipsis; }
 .route-editor-modal .route-edit-row { align-items: stretch; }
 .route-editor-modal .route-edit-row > span { width: 100%; }
 .route-editor-modal .itinerary-section {
