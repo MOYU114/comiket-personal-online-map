@@ -13,6 +13,22 @@ else:
 
 
 class UserOrder(unittest.TestCase):
+    def test_return_to_hall_and_export(self):
+        t = m.RouteEditorTests()
+        self.addCleanup(t.doCleanups)
+        t.setUp()
+        rows = m.sample(count=3)
+        for row, booth in zip(rows, ['東1 イ-02a', '東7 B-02a', '東1 イ-03a']):
+            row['booth'] = booth
+        db.replace_user_booths(t.uid, rows)
+        route = route_plan.read_route(t.uid, entry='__route__')
+        self.assertEqual(route['ordered_ids'], [t.uid + '_' + row['id'] for row in rows])
+        self.assertEqual([s['map_id'] for s in route['segments']], ['e123', 'e7', 'e123'])
+        self.assertEqual([v['after_index'] for v in route['transfers']], [0, 1])
+        _, exported = route_plan.export_routes(db.load_event_config(), [1], {}, None, 'smart', user_id=t.uid)
+        for field in ('segments', 'transfers', 'steps', 'finish_clock'):
+            self.assertEqual(exported[1][field], route[field])
+
     def test_real_cells(self):
         t = m.RouteEditorTests()
         self.addCleanup(t.doCleanups)
@@ -22,7 +38,7 @@ class UserOrder(unittest.TestCase):
         with db.get_conn() as conn:
             conn.execute('DELETE FROM route_plans WHERE user_id=?', (t.uid,))
         db.replace_user_booths(t.uid, rows[:42])
-        read = lambda: route_plan.read_route(t.uid)
+        read = lambda: route_plan.read_route(t.uid, entry='__route__')
         times = []
         with patch.object(router, '_optimize_time_aware') as smart, patch.object(router, '_optimize_group_geometric') as shortest:
             start = time.perf_counter()

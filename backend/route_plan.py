@@ -400,15 +400,27 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
                 if not b or b['bought'] or b['map_id'] != point['map_id']:
                     endpoints[endpoint_side] = None
                     stale.append(endpoint_side)
-    endpoints = endpoints or {}
-    entry = '__route__'
+    legacy = not saved and any(b['route_order'] > 0 for b in targets.values())
+    if _has_hall_rules(config) and saved.get('entry') not in (None, '__route__'):
+        canonical = normalize_entry_id(config, saved['entry'])
+        if canonical != saved['entry']:
+            saved['entry'] = canonical
+            conn.execute('UPDATE route_plans SET plan=? WHERE user_id=? AND event=? AND day=?',
+                         (json.dumps(saved), uid, event, day))
+    entry = entry or saved.get('entry')
+    if endpoints is not None or entry == '__route__':
+        endpoints = endpoints or {}
+        entry = '__route__'
+    else:
+        entry = resolve_day_entry(config, entry or default_entry_id(config, day), day)['id']
     ticket = ticket or saved.get('ticket') or 'early'
     if not isinstance(ticket, str) or ticket not in router.TICKET_META:
         raise ValueError('票种无效')
-    legacy = not saved and any(b['route_order'] > 0 for b in targets.values())
-    fixed = bool(targets or saved)
+    fixed = bool(saved) or legacy
     ids = sorted(targets, key=lambda k: targets[k]['route_order'] if targets[k]['route_order'] > 0 else math.inf)
-    if fixed and saved.get('ordered_ids') != ids:
+    if saved or (targets and entry == '__route__'):
+        fixed = True
+    if (saved or (targets and entry == '__route__')) and saved.get('ordered_ids') != ids:
         previous = set(saved.get('ordered_ids', []))
         added = [k for k in ids if k not in previous]
         saved = dict(saved, ordered_ids=ids, entry=entry, ticket=saved.get('ticket', ticket),
@@ -426,7 +438,7 @@ def _read(conn, uid, config, day, entry, ticket, mode, weights=None, *, snapshot
         return _walk_legs(paths, config)
 
     options['endpoints'] = endpoints
-    route = _plan(booths, mode="custom" if fixed else mode, editor_legs=saved_legs, allow_empty=True, **options)
+    route = _plan(booths, mode='custom', ordered_ids=ids, editor_legs=saved_legs, allow_empty=True, **options)
     if stale:
         route['warnings'].append(dict(level='warn', code='inactive_endpoint', message='已购或失效的摊位端点已恢复自动选择'))
     ids = [step["booth_id"] for step in route["steps"]]

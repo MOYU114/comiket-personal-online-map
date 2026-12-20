@@ -491,16 +491,21 @@
           stale = true;
         }
       }
-      const entryId = '__route__';
+      const rawEntry = entry || saved.entry;
+      const userRoute = rawEntry === '__route__' || 'start' in saved || 'end' in saved;
+      const entryId = userRoute ? '__route__' : router.resolveDayEntry(config, rawEntry || null, day).id;
+      const aliases = config.hall_entrances?.legacy_entries;
+      const migrateEntry = aliases && Object.hasOwn(aliases, saved.entry);
+      if (migrateEntry) saved.entry = router.resolveDayEntry(config, saved.entry, day).id;
       if (typeof entryId !== "string" || typeof ticketType !== "string" ||
           !Object.prototype.hasOwnProperty.call(router.TICKET_META, ticketType)) {
         throw new Error("该日入口或票种无效");
       }
       const legacy = !saved.ordered_ids && [...targets.values()].some(booth => booth.route_order > 0);
-      const fixed = !!(targets.size || saved.ordered_ids);
+      const fixed = !!saved.ordered_ids || legacy || (userRoute && targets.size > 0);
       const rank = id => targets.get(id).route_order > 0 ? targets.get(id).route_order : Infinity;
       const order = [...targets.keys()].sort((a,b) => rank(a)-rank(b));
-      const changed = fixed && encode(order) !== encode(saved.ordered_ids);
+      const changed = userRoute && fixed && encode(order) !== encode(saved.ordered_ids);
       if (changed) {
         const previous = new Set(saved.ordered_ids);
         const added = order.filter(id => !previous.has(id));
@@ -515,8 +520,12 @@
         paths = manualPaths(saved.manual_paths || [], order, targets, config, dropped);
         return walkLegs(paths, config);
       };
-      options.endpoints = endpoints;
-      const route = planEndpoints(booths, { ...options, mode: "custom", editorLegs, allowEmpty:true });
+      options.endpoints = userRoute ? endpoints : null;
+      if (saved.ordered_ids && orderedIds != null && encode(orderedIds) !== encode(order)) {
+        throw new Error('站序与已确认动线不符，请重新载入后再选择入口');
+      }
+      const route = planEndpoints(booths, { ...options, mode: 'custom', orderedIds:orderedIds ?? order,
+        visitStarts, visitEnds, editorLegs, allowEmpty:true });
       if (stale) route.warnings.push({ level:'warn', code:'inactive_endpoint', message:'已购或失效的摊位端点已恢复自动选择' });
       const firstPending = route.steps.find(step => !step.booth.bought)?.booth_id;
       const neighbors = pairs(adjacent(route.steps.map(step => step.booth_id)).filter(([start, end]) =>
@@ -543,7 +552,7 @@
           message: `${where}手绘路线已失效（站点或路网变动），已恢复为最短路径。` });
       }
       route.edit = {
-        insert_id:saved.insert_id, fixed, legacy, revision: saved.revision || 0, mesh,
+        insert_id:saved.insert_id ?? null, fixed, legacy, revision: saved.revision || 0, mesh,
         context_changed: !!saved.ordered_ids && (entryId !== saved.entry || ticketType !== saved.ticket),
         version: await version(dbName, key, saved, entryId, ticketType, [...targets], options.plannerWeights, mesh, heat,
           route.entry, config.hall_entrances),
@@ -551,7 +560,7 @@
         manual_paths: paths, invalid_manual_paths: dropped,
       };
       route.manual_paths = paths;
-      if (changed) await setMeta(key, encode(saved));
+      if (changed || migrateEntry) await setMeta(key, encode(saved));
       return { booths, targets, options, route, key, pref };
     }
 

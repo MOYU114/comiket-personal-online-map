@@ -14,7 +14,7 @@ router.planRoute = (items, opts) => {
 const api = plans.create({dbName:'sample', loadConfig:async()=>config, listBooths:async()=>api.project(structuredClone(rows)),
   getMeta:async k=>meta.get(k), setMeta:async (k,v)=>meta.set(k,v), weights:async()=>undefined});
 (async()=>{
-  const read = async()=> (await api.read({day:1})).route;
+  const read = async()=> (await api.read({day:1,entry:'__route__'})).route;
   const first = await read();
   assert.equal((await read()).edit.version, first.edit.version);
   rows.push(last);
