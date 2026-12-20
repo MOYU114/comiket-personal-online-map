@@ -8,6 +8,7 @@
 
 | 阶段 | 模块目录 | 分支 | 当前状态 | 评审文档 |
 | :--- | :--- | :--- | :--- | :--- |
+| **M35** | [m35-day-itinerary](./m35-day-itinerary/) | `feat/m35-day-itinerary` | 当日多馆分段、转场计时与展示 | 待评审 |
 | **M18** | [m18-manual-paste-import](./m18-manual-paste-import/) | `feat/m18-manual-paste-import` | 📋 Spec 定稿，待实现（**第 1 个做**：解析规则 + 粘贴识别，手动导入主入口） | `docs/reviews/phase-m18-review.md` |
 | **M21** | [m21-booth-selector](./m21-booth-selector/requirements.md) | `feat/m21-booth-selector` | 二级展位选择、切日定位、查重与整单回填（[#2](https://github.com/MOYU114/comiket-personal-online-map/issues/2)） | `docs/reviews/phase-m21-review.md` |
 | **M31** | [m31-field-startup](./m31-field-startup/) | `fix/m31-field-startup` | 启动与动线故障隔离 | 待提审 |
@@ -61,7 +62,8 @@
 | **Sheets** | [archive/fix-sheets-personal-only](./archive/fix-sheets-personal-only/) | 已合入 `main`（`170b3d2`） | ✅ 已归档（合入时自动） | [phase-sheets-personal-only-review.md](../docs/reviews/phase-sheets-personal-only-review.md) |
 
 ## 跨模块架构与设计稿
-- 总架构图与多端设计说明：[docs/design/architecture.md](../docs/design/architecture.md)
+- 产品宪章（原则与已定决策）：[docs/constitution.md](../docs/constitution.md)
+- 总架构图与多端设计说明：[docs/architecture/](../docs/architecture/README.md)
 - 评审协作协议与记录索引：[docs/reviews/README.md](../docs/reviews/README.md)
 
 - [M26 岛间过道与吸附修复](m26-lane-snap-fix/requirements.md) · editor
