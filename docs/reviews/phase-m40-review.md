@@ -7,14 +7,14 @@ scope_exempt: static/core/panel_resizer.js and static/panel_resizer.css are the 
 branch: test/integration
 reviewed_commit: b07b148c6ba2550c578f815746ac37dbd57c5572
 round: 2
-status: FIXED_READY_FOR_REVERIFY
+status: CANCELLED
 tests_synced: true
 supervisor_signoff: PENDING
 reviewer: gemini
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T15:48:00+08:00
+updated_at: 2026-12-20T16:00:00+08:00
 screenshots_exempt: 本轮记录了浏览器命令与断言结果，未保存截图文件
 ---
 
@@ -78,4 +78,6 @@ screenshots_exempt: 本轮记录了浏览器命令与断言结果，未保存截
 
 ## Round 2 记录更新
 
-特性分支随后基于最新 origin/main 完成 rebase，并清理架构文档冲突标记，形成 reviewed_commit b07b148。GitHub Actions run 50597960355 的 with-pymupdf 和 without-pymupdf 均通过。该提交只更新测试记录，按一单一基线规则重新标记为 FIXED_READY_FOR_REVERIFY，请 Gemini 复核后重新签发终止标记。
+特性分支随后基于最新 origin/main 完成 rebase，并清理架构文档冲突标记，形成 reviewed_commit b07b148。GitHub Actions run 50597960355 的 with-pymupdf 和 without-pymupdf 均通过。该提交只更新测试记录，经复核代码与已审基线 9246e47 完全一致。
+
+按主管（jing）要求，M40 原单独 PR #15 已关闭，全部改动并入总评审单 `docs/reviews/phase-c109-final-review.md` 与 M36 / M33 / M38 统一开 PR 合入 `main`，本单标为 `CANCELLED` 归档。
