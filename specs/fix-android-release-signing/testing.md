@@ -16,4 +16,12 @@
 ## 2. 执行记录
 - **定向回归测试**：`python3 -m unittest tests/test_ci_workflow.py tests/test_agent_guard.py tests/test_m3_android_offline.py -v` → **42/42 通过**（覆盖 `bash -n`、`release-signing.gradle` 契约、`setup-android.sh` 缺失变量/不存在文件/非法模式快速失败、`ci-release.yml` 标签缺密钥硬门禁/有密钥解码与版本号派生/无密钥 Fork 回退、密钥文件隐私拦截）。
 - **治理门禁**：`check-privacy`、`check-spec specs/fix-android-release-signing`、`check-branch` 全部通过。
-- **全量双环境测试与 CI 实机打包验签**：提交后执行 `agent_guard.py run-tests --env both` 与 GitHub Actions `workflow_dispatch` 实测 `android-apk` 签发和 `apksigner verify`。
+- **GitHub Actions 实机打包与双环境回归**（Run `52081028575`，基于提交 `c800087`）：
+  - `verify (with-pymupdf)`：通过（全量 unittest + node 检查，Python 3.12）
+  - `verify (without-pymupdf)`：通过（全量 unittest + node 检查，Python 3.12）
+  - `android-apk`：`assembleRelease` 构建并验签通过：
+    - `Verified using v1 scheme (JAR signing): true`
+    - `Verified using v2 scheme (APK Signature Scheme v2): true`
+    - `Verified using v3 scheme (APK Signature Scheme v3): true`
+    - 证书：`CN=Comiket Planner, OU=Mobile, O=Comiket Planner Open Source, L=Tokyo, C=JP`（X.509 v3，RSA 2048，SHA256withRSA，有效期至 2054-05-14，非 `CN=Android Debug`）
+    - `AndroidManifest.xml` 实测 `debuggable: False`，体积 12.94 MB，临时 keystore 已在 `if: always()` 步骤清理。
