@@ -9,13 +9,13 @@ scope: offline
 scope_exempt: "static/core/pwa_startup.js 隔离启动读取与动线恢复；static/app.js (+21/-17) 接入请求合并与等待提示，不改路由算法。"
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: APPROVED
+supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T11:12:52+08:00
+updated_at: 2026-12-20T11:15:00+08:00
 ---
 
 ## 第二轮返修回复（原始记录见下）
@@ -64,8 +64,5 @@ M31 应先于 M32、M35 合入 main；M32、M35 需在 M31 合入后 rebase（`s
 - CI 50572405834、50573359313 双环境通过；8f508b6 之后只有评审单提交。
 
 不阻断的遗留项（记给路线显示 v3）：联网动线现在没有任何上限，服务器卡死时提示会一直停在「计算中」。v3 改成读取已存路线后，这个问题自然消失；如果 v3 之前现场反馈卡住，可以加一个只改提示、不作废请求的长计时（例如 60 秒）。
-
-### 主管终审 · 走 GitHub PR（2026-12-20 11:12 开单）
-合入脚本把本单做成 PR（分支 `merge/phase-m31`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

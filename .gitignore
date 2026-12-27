@@ -8,6 +8,10 @@ venv/
 *.sa.json
 credentials*.json
 service-account*.json
+*.jks
+*.keystore
+*.p12
+android-signing.env
 data/booths.csv
 data/*.db
 data/*.db-wal

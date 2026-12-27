@@ -10,12 +10,12 @@ reviewed_commit: 9330a3c71f9b72b6b7ffef72408a3143cf0d0389
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: APPROVED
+supervisor_signoff: PENDING
 reviewer: gemini
 implementer: antigravity
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T15:23:16+08:00
+updated_at: 2026-12-20T15:24:00+08:00
 screenshots_exempt: 后端接口与动线编辑流程联合评审，浏览器 375px/1440px 回归已通过本机验证
 ---
 
@@ -47,8 +47,5 @@ screenshots_exempt: 后端接口与动线编辑流程联合评审，浏览器 37
   4. **动线编辑 409 锁死修复**：`backend/server.py` 对空 `ticket` 不再替换默认 `"early"` 篡改读取上下文；`backend/route_plan.py` 将 `start`/`end` 纳入 `_version` 并保持读/预/确上下文同源，新增真实 HTTP `am` 票种连续预览（`visits` + `controls`）与确认全 200 回归测试。
   5. **合规性**：无 M30/M31/M32/M35 回退，架构文档、API 文档与 Spec 四件套同步到位，无隐私/CSP 违规。
 - **结论**：通过，准予通过看板脚本开 PR 合入 `main`。
-
-### 主管终审 · 走 GitHub PR（2026-12-20 15:23 开单）
-合入脚本把本单做成 PR（分支 `merge/phase-m39-m37-m34`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

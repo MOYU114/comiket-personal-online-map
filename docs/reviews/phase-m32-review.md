@@ -9,13 +9,13 @@ reviewed_commit: d7ad151dbaa643eea15661a78fb1ddd21351c354
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: APPROVED
+supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 spec_partial: false
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T12:02:31+08:00
+updated_at: 2026-12-20T11:45:00+08:00
 ---
 
 # M32 C109 四图注册与南馆摊格
@@ -65,8 +65,5 @@ updated_at: 2026-12-20T12:02:31+08:00
 
 ### 同步 main（jing 要求审核方解冲突）
 M31 合入 main 后，M32 与 main 在 `docs/reviews/phase-m31-review.md` 上有修改/删除冲突。审核方在 `feat/m32-hall-registry` 上合并 main 7df6592（d7ad151），冲突文件取 main 版本。这次合并只带入 main 上的 M31 评审单和 `specs/archive/m31-field-startup` 归档，以及 `specs/README.md` 索引，没有代码变化。`reviewed_commit` 因此更新为 d7ad151。
-
-### 主管终审 · 走 GitHub PR（2026-12-20 12:02 开单）
-合入脚本把本单做成 PR（分支 `merge/phase-m32`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

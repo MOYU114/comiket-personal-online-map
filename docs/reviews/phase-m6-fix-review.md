@@ -10,8 +10,8 @@ tests_synced: true
 supervisor_signoff: APPROVED
 reviewer: claude
 implementer: antigravity
-release_revision: ""
-release_url: ""
+release_revision: "<service>-00013-k4w"
+release_url: "<线上地址已隐去>"
 updated_at: 2026-12-18T22:58:56+08:00
 ---
 

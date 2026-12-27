@@ -8,14 +8,14 @@ round: 1
 scope: editor
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: APPROVED
+supervisor_signoff: PENDING
 reviewer: claude
 implementer: antigravity
 spec_partial: false
 docs_exempt: "仅扩展架构文档已列出的 route_groups 双端模块并接线，未新增模块、服务接口或部署依赖。"
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T10:48:10+08:00
+updated_at: 2026-12-20T11:20:00+08:00
 ---
 
 # M35 当日多馆行程
@@ -44,8 +44,5 @@ updated_at: 2026-12-20T10:48:10+08:00
 
 ### 合入顺序与冲突
 `git merge-tree` 试合：M35 与当前 main、与 M31、与 M32 均无文本冲突，可独立合入 main；建议仍按 M31 → M32 → M35 顺序合，M35 前两单合入后无需改代码。
-
-### 主管终审 · 走 GitHub PR（2026-12-20 10:48 开单）
-合入脚本把本单做成 PR（分支 `merge/phase-m35`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

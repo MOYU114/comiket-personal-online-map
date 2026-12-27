@@ -12,13 +12,13 @@ reviewed_commit: 4e300a43f0365171ca1e473b728b81aed1f7dfac
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: APPROVED
+supervisor_signoff: PENDING
 reviewer: gemini
 implementer: codex
 screenshots_exempt: 无布局变化，两端交互经浏览器验证
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T13:03:21+08:00
+updated_at: 2026-12-20T13:05:00+08:00
 ---
 # M30 区域修复独立提审
 
@@ -35,8 +35,5 @@ updated_at: 2026-12-20T13:03:21+08:00
   3. **双向互斥（`static/app.js`、`static/core/region_editor.js`）**：正向 `canStartBoothEdit()` 覆盖 `ComiketMapPickBooth`、加摊/编辑/粘贴/分享/图选入口，不清空区域草稿与撤销栈；反向 `prepare()` 阻止在加摊或动线编辑期间进入区域选格。
   4. **合规与 CI**：符合产品宪章与隐私/CSP 约束，架构文档 `docs/architecture/map-ui.md` 与 Spec 四件套同步到位；目标提交 `4e300a4` GitHub Actions CI `50578533448`（`with-pymupdf` / `without-pymupdf`）双环境通过；本机 40 摊 511.09 ms 属已知本机负载波动，以远端严格 CI 为准，不阻断。
 - **结论**：通过，准予开 PR 合入 `main`。
-
-### 主管终审 · 走 GitHub PR（2026-12-20 13:03 开单）
-合入脚本把本单做成 PR（分支 `merge/phase-m30-region-fixes`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

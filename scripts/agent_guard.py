@@ -63,6 +63,8 @@ FORBIDDEN_FILE_PATTERNS = (
     re.compile(r"(^|/)data/.*\.db(-wal|-shm)?$"),
     re.compile(r"(^|/).*\.sa\.json$"),
     re.compile(r"(^|/)credentials.*\.json$"),
+    re.compile(r"(^|/).*\.(jks|keystore|p12)$", re.IGNORECASE),
+    re.compile(r"(^|/)android-signing\.env$"),
 )
 
 # 线上部署地址不得写进仓库（Cloud Run 默认域名会暴露服务名与 GCP 项目编号）

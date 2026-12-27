@@ -12,12 +12,12 @@ reviewed_commit: 8e4a53f7d9b42ca54b8704ccf330e8dfe34cb123
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: APPROVED
+supervisor_signoff: PENDING
 reviewer: gemini
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T16:00:10+08:00
+updated_at: 2026-12-20T16:00:00+08:00
 screenshots_exempt: 四个已独立通过审核的模块整合终审，6 套真 Chrome 375px/1440px 浏览器回归与双环境 CI 均已全绿
 ---
 
@@ -64,8 +64,5 @@ screenshots_exempt: 四个已独立通过审核的模块整合终审，6 套真 
   - `tests/m29_browser.js` ✅
 - **合规检查**：`check-privacy`、全部 4 个 Spec 目录 `check-spec`、全部静态 JS 语法检查、`sync_mobile_assets.py` 均通过，无隐私与 CSP 违规。
 - **结论**：全部通过，准予通过看板合入脚本开单一总 PR 合入 `main`。
-
-### 主管终审 · 走 GitHub PR（2026-12-20 16:00 开单）
-合入脚本把本单做成 PR（分支 `merge/phase-c109-final`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

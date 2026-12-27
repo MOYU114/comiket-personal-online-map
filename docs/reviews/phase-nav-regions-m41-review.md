@@ -10,12 +10,12 @@ reviewed_commit: 0d877fe654d9096ae58f638795f9c7bf0472a90e
 round: 1
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: APPROVED
+supervisor_signoff: PENDING
 reviewer: gemini
 implementer: codex
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T17:31:06+08:00
+updated_at: 2026-12-20T17:30:00+08:00
 screenshots_exempt: 两项已独立审核通过的功能零冲突合并，双环境单测与两套真 Chrome 375px/1440px 回归均实跑通过
 ---
 
@@ -39,8 +39,5 @@ screenshots_exempt: 两项已独立审核通过的功能零冲突合并，双环
   - 真 Chrome 375px + 1440px：`tests/m41_pdf_export_browser.js` 与 `tests/m30_preview.py` 全部通过
   - `check-privacy` 与两个 Spec 目录 `check-spec` 全部通过
 - **结论**：全部通过，准予通过看板脚本开单一 PR 合入 `main`。
-
-### 主管终审 · 走 GitHub PR（2026-12-20 17:31 开单）
-合入脚本把本单做成 PR（分支 `merge/phase-nav-regions-m41`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->
