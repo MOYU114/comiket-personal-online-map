@@ -77,6 +77,16 @@ class TestAgentGuard(unittest.TestCase):
             errs = agent_guard.check_privacy(cwd=repo)
             self.assertEqual(len(errs), 2)
 
+    def test_check_privacy_blocks_android_keystores_and_signing_env(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_temp_repo(Path(td))
+            (repo / "mobile").mkdir(exist_ok=True)
+            for rel in ("release.jks", "mobile/upload.keystore", "cert.p12", "android-signing.env"):
+                (repo / rel).write_text("dummy\n", encoding="utf-8")
+            _git(repo, "add", "-f", "release.jks", "mobile/upload.keystore", "cert.p12", "android-signing.env")
+            errs = agent_guard.check_privacy(cwd=repo)
+            self.assertEqual(len(errs), 4)
+
     def test_check_privacy_blocks_cloud_run_url_in_content(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = _init_temp_repo(Path(td))

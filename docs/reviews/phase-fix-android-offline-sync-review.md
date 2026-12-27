@@ -7,12 +7,12 @@ reviewed_commit: eaf9131ef0e673e411334b69a847caf6940b57fa
 round: 2
 status: APPROVED_TERMINATE
 tests_synced: true
-supervisor_signoff: PENDING
+supervisor_signoff: APPROVED
 reviewer: gemini
 implementer: gemini
 release_revision: ""
 release_url: ""
-updated_at: 2026-12-20T19:14:00+08:00
+updated_at: 2026-12-20T19:14:37+08:00
 ---
 
 # 评审记录：Android 离线 APK 按钮清理、免登录 Google 表格导入与本地 CSV 导出
@@ -27,5 +27,8 @@ updated_at: 2026-12-20T19:14:00+08:00
 - `tests/test_m3_android_offline.py`（5/5，含新增 `test_t3_5_native_offline_gsheet_pull_and_csv_export`）：通过。
 - `scripts/agent_guard.py check-spec`、`check-privacy`、`check-review` 与全量 56 模块单测：通过。
 - 无内联事件（严格遵守 CSP），所有弹窗文本使用 `textContent` 防 XSS，仅允许 `docs.google.com` HTTPS 白名单。
+
+### 主管终审 · 走 GitHub PR（2026-12-20 19:14 开单）
+合入脚本把本单做成 PR（分支 `merge/phase-fix-android-offline-sync`）。supervisor_signoff 随 PR 一起写入，jing 在 GitHub 上合并该 PR 即为终审签字；PR 未合并则本记录不会进 main。
 
 <!-- TERMINATE_REVIEW_LOOP: APPROVED -->

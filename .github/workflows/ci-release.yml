@@ -152,18 +152,87 @@ jobs:
           fi
           echo "[android-sdk] Using SDK at $SDK_DIR (sdkmanager: $SDKMANAGER)"
 
+      - name: Prepare Android Signing & Release Metadata
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          IS_TAG="false"
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            IS_TAG="true"
+          fi
+
+          present=0
+          [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]] && present=$((present + 1))
+          [[ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]] && present=$((present + 1))
+          [[ -n "${ANDROID_KEY_ALIAS:-}" ]] && present=$((present + 1))
+          [[ -n "${ANDROID_KEY_PASSWORD:-}" ]] && present=$((present + 1))
+
+          if [[ "$present" -gt 0 && "$present" -lt 4 ]]; then
+            echo "[android-signing] ERROR: Partial signing secrets configured ($present/4). Set all of ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD." >&2
+            exit 1
+          fi
+
+          if [[ "$IS_TAG" == "true" && "$present" -ne 4 ]]; then
+            echo "[android-signing] ERROR: Release tag '${GITHUB_REF_NAME:-}' requires Android signing secrets; refusing to publish an unsigned or debug APK." >&2
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/apk"
+          if [[ "$present" -eq 4 ]]; then
+            KS_FILE="$RUNNER_TEMP/android-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_FILE"
+            chmod 600 "$KS_FILE"
+            echo "ANDROID_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
+            echo "ANDROID_BUILD_TYPE=release" >> "$GITHUB_ENV"
+
+            if [[ "$IS_TAG" == "true" ]]; then
+              APK_NAME="comiket-planner-${GITHUB_REF_NAME}-android.apk"
+              if [[ "${GITHUB_REF_NAME}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)([+-].*)?$ ]]; then
+                VER_MAJOR="${BASH_REMATCH[1]}"
+                VER_MINOR="${BASH_REMATCH[2]}"
+                VER_PATCH="${BASH_REMATCH[3]}"
+                echo "ANDROID_VERSION_NAME=${VER_MAJOR}.${VER_MINOR}.${VER_PATCH}" >> "$GITHUB_ENV"
+                echo "ANDROID_VERSION_CODE=$(( 10#${VER_MAJOR} * 10000 + 10#${VER_MINOR} * 100 + 10#${VER_PATCH} ))" >> "$GITHUB_ENV"
+              fi
+            else
+              APK_NAME="comiket-planner-release-android.apk"
+            fi
+            echo "[android-signing] Configured signed release build -> ${APK_NAME}"
+          else
+            echo "ANDROID_BUILD_TYPE=debug" >> "$GITHUB_ENV"
+            APK_NAME="app-debug.apk"
+            echo "[android-signing] Signing secrets not configured on non-tag run; falling back to debug APK."
+          fi
+
+          APK_STAGE="$RUNNER_TEMP/apk/${APK_NAME}"
+          echo "APK_OUTPUT_PATH=${APK_STAGE}" >> "$GITHUB_ENV"
+          echo "apk_path=${APK_STAGE}" >> "$GITHUB_OUTPUT"
+
       - name: Build Offline Android APK (Capacitor + SQLite + Vector SVG)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash mobile/scripts/setup-android.sh
 
-      - name: Upload Android Debug APK Artifact
+      - name: Clean Up Temporary Android Keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/android-release.jks"
+
+      - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v6
         with:
           name: comiket-planner-android-apk
-          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.signing.outputs.apk_path }}
           retention-days: 30
 
       - name: Attach APK to GitHub Release (on version tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          files: ${{ steps.signing.outputs.apk_path }}

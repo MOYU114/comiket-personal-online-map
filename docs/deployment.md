@@ -82,14 +82,23 @@ Cloud Run 容器缩容后文件系统会重置。配置 `GCS_BUCKET` 后，容�
 
 App 基于 Capacitor，把 `static/` 下的网页、矢量地图和前端寻路引擎打包进 APK，数据存放在手机本地 SQLite。
 
-- **自动构建**：`.github/workflows/ci-release.yml` 的 `android-apk` Job 会构建 APK；推送版本标签时自动附到 GitHub Releases。
+- **自动构建与正式签名**：`.github/workflows/ci-release.yml` 的 `android-apk` Job 会构建 APK；配置 GitHub Actions Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）后自动执行 `./gradlew assembleRelease`（开启 v1/v2/v3 正式签名并执行 `apksigner` 验签），推送 `v*` 版本标签时强制校验签名密钥并将 `comiket-planner-<tag>-android.apk` 附到 GitHub Releases。
 - **本地构建**（需要 Node.js、JDK 17 与 Android SDK）：
 
   ```bash
+  # 本地调试包（无需 Keystore）
+  ./mobile/scripts/setup-android.sh
+
+  # 本地正式签名 Release APK（密钥请存放在仓库外，切勿提交到 Git）
+  ANDROID_BUILD_TYPE=release \
+  ANDROID_KEYSTORE_PATH="$HOME/.config/comiket-planner/android-release.jks" \
+  ANDROID_KEY_ALIAS="comiket-planner" \
+  ANDROID_KEYSTORE_PASSWORD="<store-pass>" \
+  ANDROID_KEY_PASSWORD="<key-pass>" \
   ./mobile/scripts/setup-android.sh
   ```
 
-  脚本依次执行：同步网页资源到 `mobile/www`（`scripts/sync_mobile_assets.py`，会剔除个人数据）→ 安装 Capacitor 依赖 → 生成/同步 Android 工程 → `./gradlew assembleDebug`。
+  脚本依次执行：同步网页资源到 `mobile/www`（`scripts/sync_mobile_assets.py`，会剔除个人数据）→ 安装 Capacitor 依赖 → 生成/同步 Android 工程并挂载 `mobile/scripts/release-signing.gradle` → Gradle 打包（Release 或 Debug）→ Release 模式下执行 `apksigner` 签名与非 Debug 证书校验。
 
 详细设计见 [specs/archive/m3-android-offline](../specs/archive/m3-android-offline/)。
 
